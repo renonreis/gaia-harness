@@ -8,6 +8,7 @@ use tempfile::TempDir;
 use crate::config::Config;
 use crate::git;
 use crate::guard::Ownership;
+use crate::runtime::{Outcome, Stop, Tokens, ToolCall};
 use crate::sandbox::{Access, Shell};
 
 /// A temporary git repository holding `files`, committed once. The path is
@@ -65,6 +66,48 @@ pub fn access_to(dir: &Path) -> Access {
 pub fn open_shell(dir: &Path) -> Shell {
     let config = Config::parse("checks = [\"true\"]\n[agent]\nsandbox = false").unwrap();
     Shell::new(&config, &access_to(dir)).unwrap()
+}
+
+/// A call that took nothing and left a message.
+pub fn saying(message: &str) -> Outcome {
+    let mut outcome = outcome(Stop::Completed, 0.0);
+    outcome.turns = 0;
+    outcome.tokens = Tokens::default();
+    outcome.tools.clear();
+    outcome.message = message.to_string();
+    outcome
+}
+
+pub fn outcome(stop: Stop, cost_usd: f64) -> Outcome {
+    Outcome {
+        session_id: "session-1".to_string(),
+        stop,
+        turns: 4,
+        cost_usd,
+        cost_known: true,
+        tokens: Tokens {
+            input: 10,
+            output: 20,
+            cache_read: 30,
+            cache_write: 40,
+        },
+        started_ms: 1,
+        ended_ms: 2,
+        model_turns: Vec::new(),
+        tools: vec![ToolCall {
+            turn: 1,
+            name: "Edit".to_string(),
+            detail: "answer.txt".to_string(),
+            failed: false,
+            error: String::new(),
+            started_ms: 1,
+            ended_ms: 2,
+        }],
+        denials: Vec::new(),
+        message: "Done.".to_string(),
+        model: "claude-sonnet".to_string(),
+        runtime_version: "test".to_string(),
+    }
 }
 
 /// A bare copy of `repo`, set as its `origin`.

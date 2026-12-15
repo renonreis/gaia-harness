@@ -2,7 +2,7 @@ use super::card::{BUDGET_MARGIN, allowed_tools};
 use super::*;
 use crate::git::git;
 use crate::runtime::{Call, Outcome, Stop, ToolCall};
-use crate::testing::{Repo, fake_secret, repo_with, write};
+use crate::testing::{Repo, fake_secret, outcome, repo_with, saying, write};
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::fs;
@@ -162,48 +162,6 @@ fn obedient(phase: &str, dir: &Path) -> Outcome {
         "document" => saying("Set the answer\n\nIt is 42."),
         "sync" => saying("Nothing to change."),
         other => panic!("`{other}` was called more often than scripted"),
-    }
-}
-
-/// A call that took nothing and left a message.
-fn saying(message: &str) -> Outcome {
-    let mut outcome = outcome(Stop::Completed, 0.0);
-    outcome.turns = 0;
-    outcome.tokens = Tokens::default();
-    outcome.tools.clear();
-    outcome.message = message.to_string();
-    outcome
-}
-
-fn outcome(stop: Stop, cost_usd: f64) -> Outcome {
-    Outcome {
-        session_id: "session-1".to_string(),
-        stop,
-        turns: 4,
-        cost_usd,
-        cost_known: true,
-        tokens: Tokens {
-            input: 10,
-            output: 20,
-            cache_read: 30,
-            cache_write: 40,
-        },
-        started_ms: 1,
-        ended_ms: 2,
-        model_turns: Vec::new(),
-        tools: vec![ToolCall {
-            turn: 1,
-            name: "Edit".to_string(),
-            detail: "answer.txt".to_string(),
-            failed: false,
-            error: String::new(),
-            started_ms: 1,
-            ended_ms: 2,
-        }],
-        denials: Vec::new(),
-        message: "Done.".to_string(),
-        model: "claude-sonnet".to_string(),
-        runtime_version: "test".to_string(),
     }
 }
 

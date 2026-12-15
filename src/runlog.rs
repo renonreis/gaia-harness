@@ -82,6 +82,14 @@ pub fn cost_so_far(log: &Path) -> Result<f64> {
     Ok(costs.sum::<f64>() + 0.0)
 }
 
+/// The worktree and the branch a run was given, read from its log.
+pub fn place_of(log: &Path) -> Option<(PathBuf, String)> {
+    let text = fs::read_to_string(log).ok()?;
+    let start: Value = serde_json::from_str(text.lines().next()?).ok()?;
+    let worktree = start["worktree"].as_str()?;
+    Some((worktree.into(), start["branch"].as_str()?.to_string()))
+}
+
 /// Where the log of the run `id` is.
 pub fn path_of(root: &Path, id: &str) -> PathBuf {
     root.join(STATE_DIR)
