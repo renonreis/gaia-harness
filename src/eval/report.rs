@@ -17,8 +17,9 @@ pub const BASELINE: &str = "baseline.json";
 /// How far the share of resolved runs may fall before it counts as a
 /// regression. Two unlucky runs in 21 stay inside it.
 const RATE_TOLERANCE: f64 = 0.10;
-/// How much dearer the same cases may get.
-const COST_TOLERANCE: f64 = 0.50;
+/// How much dearer the same cases may get. In the first baseline a single run
+/// cost up to 19% more than the mean of its case, and a round 5%.
+const COST_TOLERANCE: f64 = 0.25;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -290,9 +291,9 @@ mod tests {
     #[test]
     fn the_same_result_at_a_much_higher_cost_is_a_regression() {
         let baseline = report(vec![run("a", true, 0.10)]);
-        let dearer = report(vec![run("a", true, 0.14)]);
+        let dearer = report(vec![run("a", true, 0.12)]);
         assert!(dearer.regressions(&baseline).is_empty());
-        let much_dearer = report(vec![run("a", true, 0.16)]);
+        let much_dearer = report(vec![run("a", true, 0.13)]);
         assert!(much_dearer.regressions(&baseline)[0].contains("mean cost"));
     }
 
