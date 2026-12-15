@@ -18,7 +18,7 @@ use crate::config::{self, Config};
 use crate::git::{self, git};
 use crate::guard;
 use crate::redact::redact;
-use crate::run::{self, Status};
+use crate::run::{self, PhaseUse, Status};
 use crate::runlog::{RunLog, unix_ms};
 use crate::runtime::AgentRuntime;
 use crate::sandbox::{Access, Shell};
@@ -107,7 +107,7 @@ pub fn run(
                 report.model = graded.model;
                 report.runtime_version = graded.runtime_version;
             }
-            report.max_cost_usd = graded.max_cost_usd;
+            report.max_cost_usd = report.max_cost_usd.max(graded.max_cost_usd);
             report.runs.push(graded.run);
             // After every run: an eval that is interrupted was still paid for.
             report.save(&out.join("report.json"))?;
@@ -156,6 +156,7 @@ fn run_case(
     let task = run::Options {
         task: case.prompt.clone(),
         base: base.clone(),
+        depth: Some(case.depth),
         max_attempts: None,
         max_cost_usd: options.max_cost_usd,
         accept_flagged: false,
@@ -224,6 +225,9 @@ fn run_case(
     let kept = out.join(format!("{name}.jsonl"));
     fs::copy(&summary.log, &kept)?;
     fs::write(out.join(format!("{name}.patch")), redact(&patch) + "\n")?;
+    if let Some(text) = &summary.pull_request {
+        fs::copy(text, out.join(format!("{name}.pr.md")))?;
+    }
 
     Ok(Graded {
         run: CaseRun {
@@ -239,13 +243,22 @@ fn run_case(
             cost_usd: round(summary.cost_usd, 4),
             tokens: summary.tokens,
             secs: round(summary.secs, 1),
+            phases: summary
+                .phases
+                .into_iter()
+                .map(|used| PhaseUse {
+                    cost_usd: round(used.cost_usd, 4),
+                    secs: round(used.secs, 1),
+                    ..used
+                })
+                .collect(),
         },
         log: kept,
         model: summary.model,
         runtime_version: summary.runtime_version,
         max_cost_usd: options
             .max_cost_usd
-            .unwrap_or_else(|| config.budget.max_cost_usd.of(config.routing.default_depth)),
+            .unwrap_or_else(|| config.budget.max_cost_usd.of(case.depth)),
     })
 }
 

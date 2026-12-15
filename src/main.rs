@@ -3,7 +3,7 @@ use std::process::ExitCode;
 
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
-use gaia::config::{self, Config};
+use gaia::config::{self, Config, Depth};
 use gaia::eval::{self, report::Report, suite::Suite};
 use gaia::guard::tool;
 use gaia::run::{self, Options, Status, Summary};
@@ -32,6 +32,9 @@ enum Command {
         /// Revision the task branch starts from
         #[arg(long, default_value = "HEAD")]
         base: String,
+        /// How much process the task goes through; overrides gaia.toml
+        #[arg(long)]
+        depth: Option<Depth>,
         /// How many times the agent may try; overrides gaia.toml
         #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
         max_attempts: Option<u32>,
@@ -117,6 +120,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Command::Run {
             task,
             base,
+            depth,
             max_attempts,
             max_cost_usd,
             accept_flagged_task,
@@ -124,6 +128,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             let options = Options {
                 task,
                 base,
+                depth,
                 max_attempts,
                 max_cost_usd,
                 accept_flagged: accept_flagged_task,
@@ -294,8 +299,9 @@ fn print_summary(summary: &Summary) {
         format!("{} attempts", summary.attempts)
     };
     println!(
-        "{} after {attempts}: {} turns, ${:.4}, {:.0}s",
+        "{} ({}) after {attempts}: {} turns, ${:.4}, {:.0}s",
         summary.status.name(),
+        summary.depth.name(),
         summary.turns,
         summary.cost_usd,
         summary.secs
@@ -315,6 +321,27 @@ fn print_summary(summary: &Summary) {
     if let Some(commit) = &summary.commit {
         println!("commit:   {commit}");
     }
+    if let Some(spec) = &summary.spec {
+        println!("spec:     {spec}");
+    }
+    if !summary.untested.is_empty() {
+        println!("untested: {}", summary.untested.join(", "));
+    }
+    if let Some(verdict) = &summary.verified {
+        println!("verified: {verdict}");
+    }
+    if let Some(verdict) = &summary.review {
+        println!("review:   {verdict}");
+    }
+    if let Some(text) = &summary.pull_request {
+        println!("pr text:  {}", text.display());
+    }
+    let phases: Vec<String> = summary
+        .phases
+        .iter()
+        .map(|used| format!("{} ${:.4}", used.phase, used.cost_usd))
+        .collect();
+    println!("phases:   {}", phases.join(", "));
     let mut tools: Vec<(&String, &u32)> = summary.tools.iter().collect();
     tools.sort_by(|a, b| b.1.cmp(a.1));
     let tools: Vec<String> = tools

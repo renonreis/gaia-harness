@@ -14,7 +14,8 @@ use std::process::{Command, Output};
 use gaia::eval::report::{BASELINE, Report};
 use gaia::git;
 
-/// Writes `$ANSWER` to answer.txt and reports a call that cost 25 cents.
+/// Writes `$ANSWER` to answer.txt and reports a call that cost 10 cents, with
+/// a message that will do for any phase. A quick card takes three.
 /// `$EXTRA` is a command it also runs, and reports as a Bash call.
 const FAKE_CLAUDE: &str = r#"#!/bin/sh
 [ -n "$LIMIT" ] && { echo '{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["usage limit reached"]}'; exit 1; }
@@ -23,7 +24,7 @@ sh -c "$EXTRA"
 echo '{"type":"system","subtype":"init","session_id":"s-1","model":"fake-model","claude_code_version":"9.9.9"}'
 echo '{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","usage":{"input_tokens":2},"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"'"$EXTRA"'"}}]}}'
 echo '{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"t1"}]}}'
-echo '{"type":"result","subtype":"success","is_error":false,"num_turns":2,"total_cost_usd":0.25,"session_id":"s-1","result":"Ran '"$EXTRA"'","usage":{"input_tokens":2,"output_tokens":9}}'
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"num_turns":2,"total_cost_usd":0.10,"session_id":"s-1","result":"Ran '"$EXTRA"'\nVERDICT: PASS","usage":{"input_tokens":2,"output_tokens":9}}'
 "#;
 
 struct Bench {
@@ -171,11 +172,11 @@ fn a_runtime_out_of_quota_is_inconclusive_and_never_becomes_a_baseline() {
 #[test]
 fn the_total_ceiling_stops_the_eval_before_the_next_run() {
     let bench = Bench::new();
-    let args = ["--repeat", "3", "--max-total-usd", "0.3"];
+    let args = ["--repeat", "3", "--max-total-usd", "0.4"];
     let output = bench.eval(&args, &[("ANSWER", "42")]);
     assert_eq!(output.status.code(), Some(1));
     let said = printed(&output);
-    // 25 cents, under the ceiling, then 50, over it.
+    // 30 cents, under the ceiling, then 60, over it.
     assert!(said.contains("resolved:             2/2"), "{said}");
     assert!(said.contains("total cost ceiling"), "{said}");
 }
