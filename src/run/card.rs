@@ -302,6 +302,7 @@ impl<'a> Card<'a> {
             web_search: self.job.config.sandbox.web_search,
             changelog: self.job.workspace.dir.join("CHANGELOG.md").is_file(),
             author: &self.job.config.routing.models.develop,
+            language: self.job.config.land.language,
         };
         Ask {
             phase,

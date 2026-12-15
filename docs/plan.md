@@ -259,6 +259,7 @@ max_parallel = 2             # (M5)
 mode = "pr"
 remote = "origin"            # (M5)
 base = "main"                # (M5)
+language = "en"              # (M5) descrição do PR: "en" ou "pt"; título sempre em inglês
 ```
 
 ### Estrutura do repo
