@@ -59,6 +59,8 @@ pub enum Status {
     BudgetExceeded,
     /// A call to the runtime took too long or went silent.
     TimedOut,
+    /// The account's usage limit was reached. It says nothing about the task.
+    Limited,
     /// The runtime itself failed.
     AgentError,
 }
@@ -73,6 +75,7 @@ impl Status {
             Status::Blocked => "blocked",
             Status::BudgetExceeded => "budget_exceeded",
             Status::TimedOut => "timed_out",
+            Status::Limited => "limited",
             Status::AgentError => "agent_error",
         }
     }
@@ -125,6 +128,8 @@ pub struct Summary {
     pub review: Option<String>,
     /// The file with the text for the pull request.
     pub pull_request: Option<PathBuf>,
+    /// When the usage limit that stopped the run opens again, if known.
+    pub resets_ms: Option<u64>,
     /// The model and the runtime version that wrote the code, as they report
     /// it.
     pub model: String,
@@ -217,6 +222,7 @@ impl Summary {
             verified: None,
             review: None,
             pull_request: None,
+            resets_ms: None,
             model: String::new(),
             runtime_version: String::new(),
         }

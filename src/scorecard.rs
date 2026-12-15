@@ -120,10 +120,11 @@ pub fn read_logs(dir: &Path) -> Result<(Vec<Sample>, usize)> {
             .lines()
             .filter_map(|line| serde_json::from_str::<Value>(line).ok())
             .find(|event| event["event"] == "run_end");
-        // A card refused at the door says nothing about how runs go.
+        // A card refused at the door, or one the account had no quota left
+        // for, says nothing about how runs go.
         if let Some(end) = &end
-            && end["status"] == Status::Blocked.name()
-            && end["attempts"] == 0
+            && (end["status"] == Status::Limited.name()
+                || end["status"] == Status::Blocked.name() && end["attempts"] == 0)
         {
             continue;
         }
@@ -195,6 +196,7 @@ mod tests {
             &format!("{{\"event\":\"run_start\"}}\n{end}\n"),
         );
         write(dir.path(), "2.jsonl", "{\"event\":\"run_start\"}\n");
+        write(dir.path(), "3.jsonl", &end.replace("passed", "limited"));
         write(dir.path(), "notes.txt", "not a log");
 
         let (samples, unfinished) = read_logs(dir.path()).unwrap();

@@ -106,7 +106,7 @@ impl Report {
     /// Why this report says nothing about the factory's quality, if so. A
     /// runtime that is down or out of quota is not a worse factory.
     pub fn inconclusive(&self) -> Option<String> {
-        let broken = |run: &&CaseRun| run.status == Status::AgentError;
+        let broken = |run: &&CaseRun| matches!(run.status, Status::AgentError | Status::Limited);
         if let Some(run) = self.runs.iter().find(broken) {
             let count = self.runs.iter().filter(broken).count();
             return Some(format!(
@@ -408,9 +408,11 @@ mod tests {
         assert_eq!(now.inconclusive(), None);
         now.stopped_early = true;
         assert!(now.inconclusive().unwrap().contains("ceiling"));
-        now.runs[0].status = Status::AgentError;
-        now.runs[0].reason = "usage limit".to_string();
-        assert!(now.inconclusive().unwrap().contains("usage limit"));
+        for status in [Status::AgentError, Status::Limited] {
+            now.runs[0].status = status;
+            now.runs[0].reason = "usage limit".to_string();
+            assert!(now.inconclusive().unwrap().contains("usage limit"));
+        }
     }
 
     #[test]
