@@ -2,7 +2,7 @@
 
 An orchestrator that turns a task card into a verified pull request. It runs a coding agent headless in an isolated git worktree, one workflow phase per call, checks the result with the repository's own commands and opens a pull request for a person to approve.
 
-The plan, with every decision and milestone, is `docs/plan.md`. Read the milestone you are working on before changing code. Current state: M4 is done. `gaia run` takes one task from a fresh worktree to a verified branch, through the workflow phases of its depth, each a session and a commit of its own, inside a sandbox and behind guards; `gaia eval` measures it against a baseline. The queue, the routing and the pull request come next.
+The plan, with every decision and milestone, is `docs/plan.md`. Read the milestone you are working on before changing code. Current state: M5 is done. `gaia run` takes one task from a fresh worktree to a verified branch, through the workflow phases of its depth, each a session and a commit of its own, inside a sandbox and behind guards; `gaia worker` does that for a queue of cards, several at a time, and opens a pull request for each; `gaia eval` measures it against a baseline. Sending a card back on a review, and the panel, come next.
 
 ## Commands
 
@@ -29,6 +29,10 @@ An eval calls Claude Code: it costs money (about $0.20 for a `quick` case, $1 fo
 | `src/run/` | One task: `mod.rs` starts and sums it up, `card.rs` takes it through the phases: agent, guards, checks, correction, commit |
 | `src/phase.rs` | The phases: which ones for each depth, the model, the files and the prompt of each |
 | `src/skills.rs`, `build.rs` | The vendored skills, embedded in the binary and unpacked as the plugin `jsm` |
+| `src/worker/` | The loop that takes cards out of the queue, runs them in threads and publishes them |
+| `src/store.rs`, `src/factory.rs` | The queue of a repository; the daily ceiling and the ledger of the machine, in `~/.gaia/` |
+| `src/routing.rs`, `src/land.rs` | The rules that choose a depth; the push and the pull request, behind the `Forge` trait |
+| `src/queue.rs` | The commands `gaia task` and `gaia worker`, part of the command line |
 | `src/spec.rs` | The spec of a card: its criteria, its status and which criteria a test names |
 | `src/runtime/` | The `AgentRuntime` trait and the adapter for headless Claude Code |
 | `src/workspace.rs`, `src/index.rs`, `src/context.rs` | Worktree, repository map and what the agent is told up front |
@@ -39,7 +43,7 @@ An eval calls Claude Code: it costs money (about $0.20 for a `quick` case, $1 fo
 | `src/eval/`, `src/scorecard.rs` | The suite format, the graders, the report and its comparison, the totals |
 | `src/trace.rs` | OpenTelemetry spans, built from a run log |
 | `tests/` | Integration tests. None calls the real runtime |
-| `.gaia/` | Gaia's state for a repository: worktrees, run logs, eval results, the map. Never committed |
+| `.gaia/` | Gaia's state for a repository: the queue, worktrees, run logs, eval results, the map. Never committed |
 | `gaia.toml` | Gaia's configuration for this repository |
 | `fixtures/textkit/` | A small Rust project the factory is tested on. Not part of the `gaia` crate |
 | `fixtures/textkit-tasks/` | Tasks of known difficulty for the fixture, with acceptance tests, reference solutions and the baseline |
@@ -61,6 +65,9 @@ An eval calls Claude Code: it costs money (about $0.20 for a `quick` case, $1 fo
 - Whatever is written to a log goes through `redact`. What the agent reads is never redacted. The collector in `packaging/observability/` looks for the same shapes of secret: change both together.
 - Code the agent wrote runs only through `sandbox::Shell`. Gaia's own git runs outside the sandbox, so it goes through `git::git`, which runs no hooks.
 - What a phase must leave behind is checked by Gaia, never taken from the agent's word or from the runtime's success. A new phase needs that check in `src/run/card.rs`.
+- Only the loop in `src/worker/` changes a card that is running. What its threads find out comes back through the channel.
+- What GitHub is asked goes through `land::Forge`, so tests use a list in memory. A test that starts the `gaia` program sets `GAIA_HOME`, or it would write to the real ledger.
+- The tables in `src/store.rs` and `src/factory.rs` have a version. A change to them needs a migration from the version before: the files of users hold work that was paid for.
 - A guard that cannot decide refuses. So does a sandbox that cannot start.
 - A child process starts through `process::Group`, so a timeout or a Ctrl-C stops it with its children.
 - A change to what the sandbox or a guard allows needs a test that fails without it. The sandbox tests run only on macOS, and not inside another sandbox: run `cargo test` in a plain terminal.
