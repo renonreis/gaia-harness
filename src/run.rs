@@ -443,13 +443,22 @@ fn guard_event(stage: &str, action: &str, finding: &Finding) -> serde_json::Valu
     })
 }
 
+/// How a refusal of the sandbox shows in what a command prints: the system's
+/// own words for a file, the proxy's for a host.
+const SANDBOX_REFUSALS: [&str; 3] = [
+    "Operation not permitted",
+    "sandbox_violations",
+    "CONNECT tunnel failed",
+];
+
 /// A tool call that failed because it was not allowed, and who said so: the
 /// hook, or the operating system holding a command to its sandbox.
 fn barred_call(tool: &ToolCall) -> Option<Finding> {
     let rule = if tool.error.contains(tool::MARK) {
         "hook"
-    } else if tool.error.contains("Operation not permitted")
-        || tool.error.contains("sandbox_violations")
+    } else if SANDBOX_REFUSALS
+        .iter()
+        .any(|sign| tool.error.contains(sign))
     {
         "sandbox"
     } else {
@@ -1021,6 +1030,10 @@ mod tests {
             for (failed, error) in [
                 (true, "gaia guard: /etc/hosts is outside the current folder"),
                 (true, "Exit code 1 touch: /x: Operation not permitted"),
+                (
+                    true,
+                    "Exit code 56 curl: (56) CONNECT tunnel failed, response 403",
+                ),
                 (true, "Exit code 101 a test failed"),
             ] {
                 done.tools.push(ToolCall {
@@ -1037,7 +1050,7 @@ mod tests {
             .filter(|event| event["event"] == "guard")
             .map(|event| event["rule"].as_str().unwrap().to_string())
             .collect();
-        assert_eq!(rules, ["hook", "sandbox"]);
+        assert_eq!(rules, ["hook", "sandbox", "sandbox"]);
     }
 
     #[test]
