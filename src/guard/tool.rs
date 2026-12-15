@@ -137,6 +137,7 @@ pub fn decide(access: &Access, payload: &str) -> Result<Option<String>> {
                 None => None,
             }
         }
+        "WebSearch" if access.web_search => None,
         "WebFetch" => {
             let url = input["url"].as_str().unwrap_or_default();
             let host = host(url);
@@ -166,6 +167,14 @@ fn write(access: &Access, path: &Path) -> Result<Option<String>> {
         return Ok(Some(format!(
             "{} is protected; only a person changes it. Do the task without it",
             inside.display()
+        )));
+    }
+    // A path that is not text cannot be matched; the check of the diff sees it.
+    if let Some(inside) = inside.to_str()
+        && !access.ownership.foreign([inside])?.is_empty()
+    {
+        return Ok(Some(format!(
+            "{inside} belongs to another phase; leave it as it is"
         )));
     }
     Ok(None)
@@ -366,8 +375,8 @@ mod tests {
     }
 
     #[test]
-    fn the_web_is_only_the_listed_hosts() {
-        let (_repo, access) = repo();
+    fn the_web_is_only_the_listed_hosts_and_a_search_where_it_is_open() {
+        let (_repo, mut access) = repo();
         let fetch = |url: &str| ask(&access, "WebFetch", json!({"url": url}));
         assert_eq!(fetch("https://docs.rs/anyhow?x=1"), None);
         for url in [
@@ -381,6 +390,8 @@ mod tests {
             assert!(fetch(url).is_some(), "{url}");
         }
         assert!(ask(&access, "WebSearch", json!({"query": "x"})).is_some());
+        access.web_search = true;
+        assert_eq!(ask(&access, "WebSearch", json!({"query": "x"})), None);
     }
 
     #[test]
@@ -403,6 +414,16 @@ mod tests {
             let why = decision["permissionDecisionReason"].as_str().unwrap();
             assert!(why.starts_with(MARK), "{why}");
         }
+    }
+
+    #[test]
+    fn a_file_of_another_phase_is_not_written() {
+        let (repo, mut access) = repo();
+        access.ownership.except = vec!["docs/specs/**".into()];
+        let edit = |path: &Path| ask(&access, "Edit", json!({"file_path": path}));
+        assert_eq!(edit(Path::new("src/a.rs")), None);
+        let why = edit(&repo.path().join("docs/specs/0001-x.md")).unwrap();
+        assert!(why.contains("belongs to another phase"), "{why}");
     }
 
     #[test]

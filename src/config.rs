@@ -294,6 +294,9 @@ pub struct Sandbox {
     pub allow_write: Vec<String>,
     /// Hosts reached over HTTPS. `*.name` covers the subdomains of `name`.
     pub allow_hosts: Vec<String>,
+    /// Whether the phases that design may search the web. What is searched
+    /// for leaves the machine, and what comes back was written by anyone.
+    pub web_search: bool,
 }
 
 impl Sandbox {
