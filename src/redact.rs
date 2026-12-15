@@ -33,6 +33,34 @@ static ASSIGNED: LazyLock<Regex> = LazyLock::new(|| {
     .expect("the assignment pattern is valid")
 });
 
+/// Whether a name, such as that of an environment variable, says that what it
+/// holds is a secret.
+pub fn names_a_secret(name: &str) -> bool {
+    static NAMES: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)(?:^|_)(?:password|passwd|secrets?|token|credentials?|api_?key|(?:access|private|secret)_key)(?:_|$)",
+        )
+        .expect("the name pattern is valid")
+    });
+    NAMES.is_match(name)
+}
+
+/// The secrets in `text` that are beyond doubt, for decisions and not for
+/// hiding: stricter than [`redact`], which may remove too much at no cost.
+pub fn secrets(text: &str) -> Vec<&str> {
+    let mixed = |found: &str| {
+        found.chars().any(|c| c.is_ascii_digit()) && found.chars().any(|c| c.is_ascii_alphabetic())
+    };
+    SHAPED
+        .find_iter(text)
+        .filter(|found| {
+            let before = text[..found.start()].chars().next_back();
+            mixed(found.as_str()) && !before.is_some_and(|c| c.is_alphanumeric() || c == '-')
+        })
+        .map(|found| found.as_str())
+        .collect()
+}
+
 pub fn redact(text: &str) -> String {
     let shaped = SHAPED.replace_all(text, MARK);
     ASSIGNED
@@ -121,6 +149,34 @@ mod tests {
             "error[E0425]: cannot find value `secret` in this scope",
         ] {
             assert_eq!(redact(line), line);
+        }
+    }
+
+    #[test]
+    fn only_what_is_surely_a_secret_counts_as_one() {
+        let key = fake_secret("ghp_", 36);
+        assert_eq!(secrets(&format!("token: {key}\n")), [key.as_str()]);
+        for harmless in [
+            "task-management-system-overview-2",
+            "sk-loading-indicator-wrapper",
+            "bearer authentication-mechanisms",
+        ] {
+            assert!(secrets(harmless).is_empty(), "{harmless}");
+        }
+    }
+
+    #[test]
+    fn a_variable_is_secret_by_its_name() {
+        for name in [
+            "GITHUB_TOKEN",
+            "AWS_SECRET_ACCESS_KEY",
+            "DB_PASSWORD",
+            "OPENAI_API_KEY",
+        ] {
+            assert!(names_a_secret(name), "{name}");
+        }
+        for name in ["PATH", "MAX_TOKENS", "KEYBOARD", "TOKENIZERS_PARALLELISM"] {
+            assert!(!names_a_secret(name), "{name}");
         }
     }
 
