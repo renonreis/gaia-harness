@@ -1,0 +1,5 @@
+checks = [
+  "cargo build",
+  "cargo clippy --all-targets -- -D warnings",
+  "cargo test",
+]

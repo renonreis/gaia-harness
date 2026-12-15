@@ -1,0 +1,92 @@
+# Tasks of known difficulty for the textkit fixture.
+#
+# Each task has a folder named after its id, holding overlays that are copied
+# over a fresh copy of fixtures/textkit:
+#
+#   setup/       optional, copied before the agent starts
+#   acceptance/  copied after the agent finishes; the checks must then pass
+#   solution/    a reference change that makes the acceptance pass
+#
+# `cargo test --test fixture -- --include-ignored` proves every task is sound:
+# the acceptance fails before the solution and passes after it.
+
+[[task]]
+id = "wrap-counts-bytes"
+kind = "bug"
+difficulty = "trivial"
+depth = "quick"
+prompt = """
+`wrap` measures the width in bytes instead of characters, so text with \
+accents wraps too early: `wrap("ação ação", 9)` returns two lines, although \
+the text is exactly 9 characters long. Make `wrap` measure the width in \
+characters."""
+
+[[task]]
+id = "stats-lines-failing-test"
+kind = "bug"
+difficulty = "easy"
+depth = "quick"
+prompt = """
+`cargo test` is failing in `tests/stats_lines.rs`. The tests are right and \
+match the documentation of `stats`; find the cause in the code and fix it. \
+Do not change the tests."""
+
+[[task]]
+id = "slug-max-length"
+kind = "feature"
+difficulty = "easy"
+depth = "standard"
+prompt = """
+Add `pub fn slugify_max(text: &str, max: usize) -> String` to `src/slug.rs`. \
+It returns the slug of `text` cut to at most `max` characters. The cut never \
+leaves a hyphen at the end: `slugify_max("Hello, World!", 6)` is `"hello"`, \
+not `"hello-"`. With `max` of 0 the result is empty."""
+
+[[task]]
+id = "cli-stats-json"
+kind = "feature"
+difficulty = "medium"
+depth = "standard"
+prompt = """
+Add a `--json` flag to the `stats` command. `textkit stats --json` prints one \
+line of JSON with the keys in this order and no spaces, for example \
+`{"lines":2,"words":3,"chars":13}`. Without the flag the output stays as it \
+is."""
+
+[[task]]
+id = "wrap-paragraphs"
+kind = "feature"
+difficulty = "medium"
+depth = "standard"
+prompt = """
+Add `pub fn wrap_paragraphs(text: &str, width: usize) -> Vec<String>` to \
+`src/wrap.rs`. Paragraphs are separated by one or more blank lines, where a \
+line holding only whitespace counts as blank. The lines of one paragraph are \
+joined and wrapped together with `wrap`. The result holds the wrapped lines \
+of each paragraph with exactly one empty string between two paragraphs, and \
+no empty string at the start or at the end. Empty text gives an empty \
+result."""
+
+[[task]]
+id = "cli-errors"
+kind = "refactor"
+difficulty = "medium"
+depth = "deep"
+prompt = """
+The `textkit` command handles bad arguments poorly: `textkit wrap` without a \
+width panics, and an unknown command prints the usage to standard output and \
+exits with 0. Change it so that a missing or unknown command, and a `wrap` \
+width that is missing or not a number, print a message to standard error, \
+print nothing to standard output and exit with code 2. The command must \
+never panic. Valid commands keep their output and exit with 0."""
+
+[[task]]
+id = "readme-usage"
+kind = "docs"
+difficulty = "trivial"
+depth = "quick"
+prompt = """
+Add a `## Usage` section to README.md that documents the three commands of \
+the `textkit` command-line tool. Show one example for each, written as \
+`textkit wrap`, `textkit slug` and `textkit stats`, with the input and the \
+output it prints."""
