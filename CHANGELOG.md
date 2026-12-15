@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `gaia task add | list | show | retry | remove | sync` keep a queue of cards in `.gaia/gaia.db`.
+- `gaia worker` takes cards out of the queue, `queue.max_parallel` at a time, each in a worktree of its own from the latest `land.base`, and opens a pull request for each with `gh`. Cards follow their pull requests to `done` or `rejected`. `--until-empty` ends with the queue.
+- `[[routing.rules]]` choose the depth of a card by its labels, the files it names and its length.
+- A daily ceiling, `max_daily_usd` in `~/.gaia/config.toml`, $20 by default: once the last 24 hours reach it, over every repository, the worker starts no card.
+- At the usage limit of the account a card goes back to the queue and the worker waits for it to open again. A `gaia run` ends as `limited`, which is not counted as a failure.
 - `gaia run` takes a task through the phases of the JSM workflow, each a skill in a session of its own, on the model `[routing.models]` names, ending in a commit of its own. `--depth`, or `routing.default_depth`, picks them: `quick` develops, verifies and documents; `standard` also writes a spec with numbered criteria and a test for each; `deep` adds scope, audit, a review by another model and sync.
 - A phase changes only its own files. What belongs to another is refused, or undone, and shows in the log.
 - What fails goes back to the session that wrote the code, with the `/debug` skill: a check, or a verification that saw the program misbehave.

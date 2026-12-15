@@ -3,7 +3,7 @@
 Fábrica autônoma de software: um card de tarefa entra, um Pull Request verificado sai para aprovação humana.
 Inspirada no [Harnaissance](https://github.com/lucianodiisouza/harnaissance) e disciplinada pelo [JSM Engineering Workflow](https://github.com/JavaScript-Mastery-Pro/skills).
 
-Data: 2026-12-14 · Status: M0 a M4 concluídos; próximo marco: M5
+Data: 2026-12-14 · Status: M0 a M5 concluídos; próximos marcos: M6 e M7
 
 Os achados do spike do M0 estão em [spikes/m0-headless-runtime.md](spikes/m0-headless-runtime.md) e já foram incorporados aos marcos abaixo, marcados com **(M0)**. Os do M2 estão marcados com **(M2)**. Os do M3, com **(M3)**, e o spike dele está em [spikes/m3-sandbox-and-hook.md](spikes/m3-sandbox-and-hook.md).
 
@@ -179,7 +179,7 @@ Orçamento em três níveis:
 |---|---|---|
 | Chamada (uma fase) | 20 turnos, 45 min, 10 min sem saída | a chamada é encerrada; a fase falha. **(M3)** Turnos: o run segue para os checks, porque o trabalho pode estar pronto |
 | Card | US$ 1,00, 2,00 ou 3,50 conforme o perfil, somando todas as fases; 3 tentativas | card vai para Failed com motivo `budget_exceeded` |
-| Fábrica | US$ 20,00 em janela de 24h | a fila pausa; cards em execução terminam. Excesso máximo: `max_parallel` × teto do card |
+| Fábrica | US$ 20,00 em janela de 24h | a fila pausa; cards em execução terminam. Excesso máximo: `max_parallel` × teto do card. **(M5)** `gaia run` e `gaia eval` contam para o teto, mas só a fila para nele |
 
 Limite conhecido do runtime embrulhado: a validação de schema dos argumentos de tool e a compactação do histórico são feitas pelo Claude Code, não pelo Gaia. O Gaia controla o que entra (context pack), o que é permitido (hook) e o que sai (diff).
 
@@ -219,6 +219,7 @@ idle_minutes = 10
 
 [routing]
 default_depth = "standard"
+# [[routing.rules]] (M5): labels, paths, only_paths, min_words, max_words → depth
 [routing.models]
 scope = "opus"
 audit = "sonnet"
@@ -251,8 +252,13 @@ otlp_endpoint = "http://127.0.0.1:4318"   # vazio desliga; o JSONL é sempre gra
 every_completed_tasks = 20
 stable_rounds = 2
 
+[queue]
+max_parallel = 2             # (M5)
+
 [land]
 mode = "pr"
+remote = "origin"            # (M5)
+base = "main"                # (M5)
 ```
 
 ### Estrutura do repo
@@ -360,6 +366,15 @@ Cada marco termina com algo que roda. Evals entram cedo (M2) para que tudo depoi
 - Razão de gastos no store local e trava de 24h que pausa a fila.
 - Tratamento de limite de uso do runtime: card volta à fila e o worker espera.
 - **Pronto quando:** 3 cards em paralelo viram 3 PRs sem interferência entre worktrees, e a fila pausa ao atingir um teto diário reduzido para o teste. A partir daqui o Gaia abre PRs no próprio repo.
+- **Estado:** feito. Detalhes em [spikes/m5-queue-and-pull-requests.md](spikes/m5-queue-and-pull-requests.md).
+  - **O critério:** num repositório privado de teste, 3 cards reais em paralelo viraram 3 PRs em 2 min 4 s, cada um só com o próprio trabalho, por US$ 1,52. Com o teto reduzido para US$ 1,00, o card seguinte não começou.
+  - **Ressalva:** o limite de uso da conta nunca foi atingido de verdade; esse caminho só tem teste com a resposta simulada.
+- **(M5)** A fila é do repositório (`.gaia/gaia.db`); o teto e a razão de gastos são da máquina (`~/.gaia/`), porque a conta é uma só.
+- **(M5)** Um card que passou é salvo antes de publicar. Se o PR não abre, `gaia task retry` só publica; não paga pelo trabalho de novo.
+- **(M5)** Os cards partem do último commit da base no remoto, não do seu checkout.
+- **(M5)** Dois cards seguidos que falham por um motivo que não é deles, como login expirado, param o worker.
+- **(M5)** Um card é avaliado pelo guardrail de entrada ao ser criado, enquanto quem o escreveu está ali. Um segredo nunca chega ao store.
+- **O que ficou de fora, de propósito:** ler comentários de um PR e voltar ao trabalho. Um PR fechado sem merge leva o card a `rejected`, e `retry` recomeça do zero.
 
 ### M6 — Revisão multiagente e documentação
 - Revisor em contexto limpo e modelo diferente: lê o `git diff` contra `AGENTS.md`, escreve só em `docs/reviews/`.
@@ -408,7 +423,7 @@ M8 depende também do volume de casos reais acumulado desde M5
 | `sandbox-exec` é marcado como obsoleto pela Apple | Trait `SandboxEnforcer`. **(M3)** Os testes adversariais existem e rodam no macOS; o CI é Linux e os pula até ter um job de macOS |
 | Segredo vazar para trace ou log | Redação na origem (Gaia) e no Collector; teste com segredo plantado em M2 |
 | Langfuse self-hosted pesar na máquina local | É opcional: sem ele o Gaia grava só o JSONL |
-| Limite de uso do plano do Claude interromper a fila | Card volta à fila sem contar como falha; worker espera o reset |
+| Limite de uso do plano do Claude interromper a fila | Card volta à fila sem contar como falha; worker espera o reset. **(M5)** O que o card já tinha feito se perde; retomar a sessão fica para quando isso custar caro |
 | Skills vendorizadas divergirem do upstream | Commit de origem registrado; diff contra upstream antes de cada atualização |
 
 ## 7. Painel: três conceitos a prototipar

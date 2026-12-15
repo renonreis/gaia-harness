@@ -2,28 +2,31 @@
 
 # gaia-harness
 
-Gaia é um orquestrador que transforma um card de tarefa em um Pull Request verificado. Ele roda um agente de código em modo headless numa git worktree isolada, confere o resultado com os comandos do próprio repositório e, quando passam, deixa o trabalho commitado numa branch para uma pessoa aprovar.
+Gaia é um orquestrador que transforma um card de tarefa em um Pull Request verificado. Ele roda um agente de código em modo headless numa git worktree isolada, confere o resultado com os comandos do próprio repositório e, quando passam, abre um Pull Request para uma pessoa aprovar.
 
 Inspirado no [Harnaissance](https://github.com/lucianodiisouza/harnaissance) e disciplinado pelo [JSM Engineering Workflow](https://github.com/JavaScript-Mastery-Pro/skills).
 
 ## Estado
 
-**M4 concluído: cada tarefa passa pelas fases do workflow JSM, da spec ao texto do PR, conforme a profundidade escolhida.** O plano completo, com decisões e marcos, está em [docs/plan.md](docs/plan.md).
+**M5 concluído: você enfileira cards, e o worker roda vários em paralelo e abre um PR para cada um.** O merge é sempre seu. O plano completo, com decisões e marcos, está em [docs/plan.md](docs/plan.md).
 
-O que ainda não existe: fila, escolha automática da profundidade, abertura de PR e painel. O sandbox só existe no macOS; em outro sistema o Gaia se recusa a rodar, a menos que você o desligue com `agent.sandbox = false`.
+O que ainda não existe: correção a partir do review e painel. O sandbox só existe no macOS; em outro sistema o Gaia se recusa a rodar, a menos que você o desligue com `agent.sandbox = false`.
 
 ## Requisitos
 
 - macOS, para o sandbox.
 - Rust estável e git.
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) instalado e logado por você (`claude auth login`). O Gaia só inicia o binário `claude`; não lê nem guarda credenciais.
+- Para a fila: [GitHub CLI](https://cli.github.com) logado (`gh auth login`) e um remoto no GitHub.
 
 ## Uso
 
 ```sh
 cargo install --path .
 cd seu-repo            # precisa de um gaia.toml na raiz
-gaia run "corrija o teste que falha em src/parser.rs"
+gaia run "corrija o teste que falha em src/parser.rs"   # uma tarefa, agora, até uma branch
+gaia task add "corrija o teste que falha em src/parser.rs"   # ou na fila, até um PR
+gaia worker
 ```
 
 O que `gaia run` faz:
@@ -42,7 +45,7 @@ O que `gaia run` faz:
 O comando termina com código 0 só quando todas as fases terminaram e os checks passaram. Ctrl-C para o agente e os checks, e o custo até ali fica no log.
 
 ```sh
-gaia run --depth quick "..."      # quick, standard ou deep; sobrepõe routing.default_depth
+gaia run --depth quick "..."      # quick, standard ou deep; sobrepõe as regras de routing
 gaia run --max-attempts 5 "..."   # sobrepõe max_attempts do gaia.toml
 gaia run --base v1.2.0 "..."      # a branch da tarefa parte dessa revisão
 gaia run --max-cost-usd 2 "..."    # sobrepõe budget.max_cost_usd
@@ -51,6 +54,57 @@ gaia scorecard                    # taxa de sucesso, custo e tempo dos runs em .
 gaia index                        # atualiza o mapa do repositório em .gaia/
 gaia config                       # valida o gaia.toml e mostra os padrões
 ```
+
+## Fila
+
+```sh
+gaia task add "título e descrição" --label bug   # a primeira linha é o título
+gaia task list                  # estado de cada card e gasto das últimas 24 horas
+gaia task show 3                # o texto, os runs, o custo e o PR
+gaia task retry 3               # de volta à fila, se falhou ou foi rejeitado
+gaia task remove 3
+gaia task sync                  # consulta os PRs agora; o worker faz isso a cada minuto
+gaia worker                     # trabalha até você parar com Ctrl-C
+gaia worker --until-empty       # termina quando a fila esvazia
+```
+
+```text
+ready → running → review → done         o PR foi mesclado
+   ↑        │         └──→ rejected     o PR foi fechado sem merge
+   └────────┴→ failed                   gaia task retry devolve à fila
+```
+
+- **Paralelismo.** Até `queue.max_parallel` cards ao mesmo tempo, cada um na sua worktree, a partir do último commit de `land.base` no remoto. Cards que mexem no mesmo trecho geram PRs em conflito; resolver é com você.
+- **Publicação.** O Gaia envia o commit que passou e abre o PR. O texto é o da fase `/document`, com uma linha do que o Gaia conferiu, incluindo critérios que nenhum teste cita. A worktree é removida e a branch fica; a de um card que falhou continua lá para você olhar. Se o PR não abre, o `retry` só publica, sem rodar o card de novo.
+- **Teto diário.** Quando o gasto das últimas 24 horas chega a US$ 20, nenhum card novo começa; os que estão rodando terminam. `gaia run` e `gaia eval` contam para o teto, mas não param nele. O valor é da máquina inteira, em `~/.gaia/config.toml`:
+
+  ```toml
+  max_daily_usd = 20.0
+  ```
+
+- **Limite de uso da sua conta.** O card volta à fila, sem contar como falha, e o worker espera o limite voltar. O que o card já tinha feito se perde.
+- **Interrupções.** Se o worker para no meio, o próximo devolve à fila os cards que estavam rodando. Dois cards seguidos que falham por um motivo que não é deles, como login expirado, param o worker.
+
+### Regras de profundidade
+
+Sem regras, vale `routing.default_depth`. A primeira regra em que todas as condições escritas batem decide, e `--depth` no card passa por cima:
+
+```toml
+[[routing.rules]]
+depth = "deep"
+paths = ["src/auth/**"]        # cita algum arquivo destes
+
+[[routing.rules]]
+depth = "quick"
+labels = ["bug", "typo"]       # tem um destes rótulos
+
+[[routing.rules]]
+depth = "quick"
+only_paths = ["**/*.md"]       # cita arquivos, e todos são destes
+max_words = 80                 # há também min_words
+```
+
+Só contam como arquivos os caminhos que existem no repositório.
 
 ## Fases
 
@@ -102,6 +156,13 @@ develop = "sonnet"
 check_review = "opus"   # precisa ser diferente do develop
 document = "haiku"
 
+[queue]
+max_parallel = 2        # cards ao mesmo tempo, de 1 a 16
+
+[land]
+remote = "origin"       # para onde vão a branch e o PR
+base = "main"           # de onde os cards partem e onde entram
+
 [guard]
 protected = ["gaia.toml", ".github/**", "evals/**"]   # ninguém altera num run
 
@@ -117,7 +178,7 @@ otlp_endpoint = ""      # ex.: "http://127.0.0.1:4318"; vazio desliga
 
 O `gaia.toml` lido é sempre o do seu checkout, nunca o da worktree: o agente não consegue afrouxar a própria definição de pronto.
 
-As demais chaves (`review.max_rounds`, `hillclimb` e `land`) já são validadas, mas ainda não têm efeito. Elas entram em uso nos marcos seguintes.
+As demais chaves (`review.max_rounds` e `hillclimb`) já são validadas, mas ainda não têm efeito. Elas entram em uso nos marcos seguintes.
 
 ## Sandbox
 
