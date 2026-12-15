@@ -71,6 +71,8 @@ An eval calls Claude Code: it costs money (about $0.20 for a `quick` case, $1 fo
 - A guard that cannot decide refuses. So does a sandbox that cannot start.
 - A child process starts through `process::Group`, so a timeout or a Ctrl-C stops it with its children.
 - A change to what the sandbox or a guard allows needs a test that fails without it. The sandbox tests run only on macOS, and not inside another sandbox: run `cargo test` in a plain terminal.
+- A person is using this machine. Tests run one batch at a time, with `RUST_TEST_THREADS=4` and under `nice` when they take long. For a test that fails now and then, keep the output of the first failure and repeat that test alone with `--exact`, for 5 minutes at most; if it does not fail again, say so in the pull request and go on. More load than that is asked for first.
+- What a run starts has low priority, which `process::yield_to_others` sets once for all of it.
 - A made-up secret in a test is built at run time (`testing::fake_secret`), or secret scanners flag it.
 - New dependencies need a reason in the commit message. The fixture takes none.
 - Code, comments, commit messages and this file are in English. `README.md` and the documents under `docs/` are in Portuguese.
