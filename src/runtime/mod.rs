@@ -12,6 +12,8 @@ use anyhow::Result;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::runlog::unix_ms;
+
 /// One call to the runtime: a prompt, where to work and how far it may go.
 #[derive(Debug, Clone)]
 pub struct Call<'a> {
@@ -74,6 +76,24 @@ pub struct ToolCall {
     /// One line saying what the call was about: a command, a path.
     pub detail: String,
     pub failed: bool,
+    pub started_ms: u64,
+    pub ended_ms: u64,
+}
+
+/// One message of the model: what it read and when.
+///
+/// There is no output count here on purpose. The runtime reports the one it
+/// had when the message started, far below the real one; only the total of
+/// the whole call is right.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ModelTurn {
+    /// Counted from 1.
+    pub turn: u32,
+    pub started_ms: u64,
+    pub ended_ms: u64,
+    pub input: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
 }
 
 /// What one call did and cost. `cost_usd` is for this call alone.
@@ -84,6 +104,9 @@ pub struct Outcome {
     pub turns: u32,
     pub cost_usd: f64,
     pub tokens: Tokens,
+    pub started_ms: u64,
+    pub ended_ms: u64,
+    pub model_turns: Vec<ModelTurn>,
     pub tools: Vec<ToolCall>,
     /// Tool calls the runtime refused, one line each.
     pub denials: Vec<String>,
@@ -102,6 +125,9 @@ const DETAIL_MAX_CHARS: usize = 120;
 /// Reads the runtime's stream of JSON events, one per line, into an
 /// [`Outcome`]. Lines that are not JSON are skipped. A stream with no result
 /// event ends in [`Stop::Error`].
+///
+/// Times are when each line arrives, so `lines` must be read as the runtime
+/// prints them.
 pub fn parse_stream<I: IntoIterator<Item = String>>(lines: I) -> Outcome {
     let mut outcome = Outcome {
         session_id: String::new(),
@@ -109,6 +135,9 @@ pub fn parse_stream<I: IntoIterator<Item = String>>(lines: I) -> Outcome {
         turns: 0,
         cost_usd: 0.0,
         tokens: Tokens::default(),
+        started_ms: unix_ms(),
+        ended_ms: 0,
+        model_turns: Vec::new(),
         tools: Vec::new(),
         denials: Vec::new(),
         message: String::new(),
@@ -116,9 +145,12 @@ pub fn parse_stream<I: IntoIterator<Item = String>>(lines: I) -> Outcome {
         runtime_version: String::new(),
     };
     let mut by_id: HashMap<String, usize> = HashMap::new();
-    let mut turn = 0;
+    let mut message_id = String::new();
+    // When the model last got something to answer.
+    let mut asked_ms = outcome.started_ms;
 
     for line in lines {
+        let now = unix_ms();
         let Ok(event) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
@@ -131,7 +163,26 @@ pub fn parse_stream<I: IntoIterator<Item = String>>(lines: I) -> Outcome {
             // A subagent's messages carry the id of the call that started
             // it; they are not turns of this session.
             Some("assistant") if event["parent_tool_use_id"].is_null() => {
-                turn += 1;
+                // A message arrives as one event per content block, all with
+                // its id.
+                let id = text(&event["message"]["id"]);
+                let turns = &mut outcome.model_turns;
+                match turns.last_mut() {
+                    Some(last) if !id.is_empty() && id == message_id => last.ended_ms = now,
+                    _ => {
+                        let usage = &event["message"]["usage"];
+                        turns.push(ModelTurn {
+                            turn: turns.len() as u32 + 1,
+                            started_ms: asked_ms,
+                            ended_ms: now,
+                            input: count(usage, "input_tokens"),
+                            cache_read: count(usage, "cache_read_input_tokens"),
+                            cache_write: count(usage, "cache_creation_input_tokens"),
+                        });
+                    }
+                }
+                let turn = turns.len() as u32;
+                message_id = id;
                 for block in blocks(&event) {
                     if block["type"] == "tool_use" {
                         by_id.insert(text(&block["id"]), outcome.tools.len());
@@ -140,28 +191,34 @@ pub fn parse_stream<I: IntoIterator<Item = String>>(lines: I) -> Outcome {
                             name: text(&block["name"]),
                             detail: detail(&block["input"]),
                             failed: false,
+                            started_ms: now,
+                            ended_ms: now,
                         });
                     }
                 }
             }
             Some("user") => {
+                if event["parent_tool_use_id"].is_null() {
+                    asked_ms = now;
+                }
                 for block in blocks(&event) {
                     if block["type"] == "tool_result"
-                        && block["is_error"] == true
                         && let Some(at) = by_id.get(&text(&block["tool_use_id"]))
                     {
-                        outcome.tools[*at].failed = true;
+                        outcome.tools[*at].failed = block["is_error"] == true;
+                        outcome.tools[*at].ended_ms = now;
                     }
                 }
             }
-            Some("result") => read_result(&event, turn, &mut outcome),
+            Some("result") => read_result(&event, &mut outcome),
             _ => {}
         }
     }
+    outcome.ended_ms = unix_ms();
     outcome
 }
 
-fn read_result(event: &Value, counted_turns: u32, outcome: &mut Outcome) {
+fn read_result(event: &Value, outcome: &mut Outcome) {
     let subtype = event["subtype"].as_str().unwrap_or_default();
     outcome.message = text(&event["result"]);
     outcome.stop = match subtype {
@@ -188,15 +245,14 @@ fn read_result(event: &Value, counted_turns: u32, outcome: &mut Outcome) {
     }
     outcome.turns = event["num_turns"]
         .as_u64()
-        .map_or(counted_turns, |turns| turns as u32);
+        .map_or(outcome.model_turns.len() as u32, |turns| turns as u32);
     outcome.cost_usd = event["total_cost_usd"].as_f64().unwrap_or_default();
     let usage = &event["usage"];
-    let count = |key: &str| usage[key].as_u64().unwrap_or_default();
     outcome.tokens = Tokens {
-        input: count("input_tokens"),
-        output: count("output_tokens"),
-        cache_read: count("cache_read_input_tokens"),
-        cache_write: count("cache_creation_input_tokens"),
+        input: count(usage, "input_tokens"),
+        output: count(usage, "output_tokens"),
+        cache_read: count(usage, "cache_read_input_tokens"),
+        cache_write: count(usage, "cache_creation_input_tokens"),
     };
     outcome.denials = event["permission_denials"]
         .as_array()
@@ -213,6 +269,10 @@ fn read_result(event: &Value, counted_turns: u32, outcome: &mut Outcome) {
 
 fn blocks(event: &Value) -> impl Iterator<Item = &Value> {
     event["message"]["content"].as_array().into_iter().flatten()
+}
+
+fn count(usage: &Value, key: &str) -> u64 {
+    usage[key].as_u64().unwrap_or_default()
 }
 
 fn text(value: &Value) -> String {
@@ -297,6 +357,47 @@ not json at all
                 (2, "Bash", "cargo test", true),
             ]
         );
+    }
+
+    #[test]
+    fn a_message_split_over_several_events_is_one_turn() {
+        let split = r#"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","usage":{"input_tokens":2,"cache_read_input_tokens":100,"cache_creation_input_tokens":7,"output_tokens":6},"content":[{"type":"thinking"}]}}
+{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","usage":{"input_tokens":2,"cache_read_input_tokens":100,"cache_creation_input_tokens":7,"output_tokens":6},"content":[{"type":"tool_use","id":"t1","name":"Read","input":{}}]}}
+{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"t1"}]}}
+{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m2","usage":{"input_tokens":2,"cache_read_input_tokens":107},"content":[{"type":"tool_use","id":"t2","name":"Edit","input":{}}]}}"#;
+        let outcome = parse_stream(lines(split));
+
+        let read: Vec<(u32, u64, u64)> = outcome
+            .model_turns
+            .iter()
+            .map(|turn| (turn.turn, turn.cache_read, turn.cache_write))
+            .collect();
+        assert_eq!(read, [(1, 100, 7), (2, 107, 0)]);
+        let tools: Vec<(u32, &str)> = outcome
+            .tools
+            .iter()
+            .map(|tool| (tool.turn, tool.name.as_str()))
+            .collect();
+        assert_eq!(tools, [(1, "Read"), (2, "Edit")]);
+    }
+
+    #[test]
+    fn times_follow_the_arrival_of_the_events() {
+        // A tool that takes a while: its result arrives later than its call.
+        let slow = lines(RUN).into_iter().inspect(|line| {
+            if line.contains("tool_result") {
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+        });
+        let outcome = parse_stream(slow);
+
+        let (first, read) = (&outcome.model_turns[0], &outcome.tools[0]);
+        assert!(outcome.started_ms > 0 && outcome.started_ms <= first.started_ms);
+        assert!(read.started_ms >= first.started_ms);
+        assert!(read.ended_ms >= read.started_ms + 10);
+        // The next turn starts when the model gets the result.
+        assert_eq!(outcome.model_turns[1].started_ms, read.ended_ms);
+        assert!(outcome.ended_ms >= outcome.model_turns[2].ended_ms);
     }
 
     #[test]

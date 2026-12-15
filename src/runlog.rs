@@ -15,10 +15,10 @@ use serde_json::{Value, json};
 use crate::redact::redact_value;
 use crate::workspace::STATE_DIR;
 
-pub fn unix_ms() -> u128 {
+pub fn unix_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis())
+        .map_or(0, |elapsed| elapsed.as_millis() as u64)
 }
 
 pub struct RunLog {
@@ -44,7 +44,7 @@ impl RunLog {
     /// Appends one event. `body` must be a JSON object; its fields follow
     /// the event name and the time.
     pub fn write(&mut self, event: &str, body: Value) -> Result<()> {
-        let mut line = json!({ "event": event, "ts_ms": unix_ms() as u64 });
+        let mut line = json!({ "event": event, "ts_ms": unix_ms() });
         if let (Some(line), Value::Object(fields)) = (line.as_object_mut(), body) {
             line.extend(fields);
         }
