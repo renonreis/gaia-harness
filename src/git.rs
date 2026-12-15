@@ -2,8 +2,14 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+
+use crate::process;
+
+/// For what talks to a remote.
+const NETWORK_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Never runs the repository's hooks. They may live in the worktree, as they
 /// do with Husky, and then the agent wrote them; Gaia's git runs outside the
@@ -30,6 +36,21 @@ pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
     }
     let printed = String::from_utf8_lossy(&output.stdout);
     Ok(printed.trim_end_matches('\n').to_string())
+}
+
+/// Runs a `git` that talks to a remote. Nobody is there to type a password, so
+/// git does not ask for one, and what hangs is stopped.
+pub fn remote(dir: &Path, args: &[&str]) -> Result<()> {
+    let mut command = command(dir, args);
+    let done = process::run(command.env("GIT_TERMINAL_PROMPT", "0"), NETWORK_TIMEOUT)
+        .with_context(|| format!("could not run git {}", args.join(" ")))?;
+    if done.timed_out {
+        bail!("git {} took too long", args.join(" "));
+    }
+    if !done.success {
+        bail!("git {} failed: {}", args.join(" "), done.output.trim());
+    }
+    Ok(())
 }
 
 /// Whether `git` with these arguments exits with success.

@@ -66,3 +66,74 @@ pub fn open_shell(dir: &Path) -> Shell {
     let config = Config::parse("checks = [\"true\"]\n[agent]\nsandbox = false").unwrap();
     Shell::new(&config, &access_to(dir)).unwrap()
 }
+
+/// A bare copy of `repo`, set as its `origin`.
+pub fn remote_of(repo: &Repo) -> TempDir {
+    let remote = tempfile::tempdir().unwrap();
+    let path = remote.path().to_string_lossy().into_owned();
+    git::git(repo.path(), &["clone", "--quiet", "--bare", ".", &path]).unwrap();
+    git::git(repo.path(), &["remote", "add", "origin", &path]).unwrap();
+    remote
+}
+
+pub mod fake_forge {
+    use std::sync::Mutex;
+
+    use anyhow::{Context, Result, bail};
+
+    use crate::land::{Forge, PullState};
+
+    pub struct Pull {
+        pub branch: String,
+        pub title: String,
+        pub body: String,
+        pub state: PullState,
+    }
+
+    /// Pull requests that are only a list.
+    #[derive(Default)]
+    pub struct FakeForge {
+        pub pulls: Mutex<Vec<Pull>>,
+        /// When set, opening one fails with it.
+        pub down: Mutex<Option<String>>,
+    }
+
+    impl FakeForge {
+        pub fn titles(&self) -> Vec<String> {
+            let pulls = self.pulls.lock().unwrap();
+            pulls.iter().map(|pull| pull.title.clone()).collect()
+        }
+    }
+
+    impl Forge for FakeForge {
+        fn ready(&self) -> Result<()> {
+            Ok(())
+        }
+
+        fn find(&self, branch: &str) -> Result<Option<String>> {
+            let pulls = self.pulls.lock().unwrap();
+            let open = |pull: &Pull| pull.branch == branch && pull.state == PullState::Open;
+            Ok(pulls.iter().position(open).map(|at| at.to_string()))
+        }
+
+        fn create(&self, branch: &str, title: &str, body: &str) -> Result<String> {
+            if let Some(why) = &*self.down.lock().unwrap() {
+                bail!("{why}");
+            }
+            let mut pulls = self.pulls.lock().unwrap();
+            pulls.push(Pull {
+                branch: branch.to_string(),
+                title: title.to_string(),
+                body: body.to_string(),
+                state: PullState::Open,
+            });
+            Ok((pulls.len() - 1).to_string())
+        }
+
+        fn state(&self, pull_request: &str) -> Result<PullState> {
+            let pulls = self.pulls.lock().unwrap();
+            let pull = pulls.get(pull_request.parse::<usize>()?);
+            Ok(pull.context("no such pull request")?.state)
+        }
+    }
+}
