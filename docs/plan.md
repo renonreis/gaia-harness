@@ -3,7 +3,7 @@
 Fábrica autônoma de software: um card de tarefa entra, um Pull Request verificado sai para aprovação humana.
 Inspirada no [Harnaissance](https://github.com/lucianodiisouza/harnaissance) e disciplinada pelo [JSM Engineering Workflow](https://github.com/JavaScript-Mastery-Pro/skills).
 
-Data: 2026-12-14 · Status: M0 a M3 concluídos; próximo marco: M4
+Data: 2026-12-14 · Status: M0 a M4 concluídos; próximo marco: M5
 
 Os achados do spike do M0 estão em [spikes/m0-headless-runtime.md](spikes/m0-headless-runtime.md) e já foram incorporados aos marcos abaixo, marcados com **(M0)**. Os do M2 estão marcados com **(M2)**. Os do M3, com **(M3)**, e o spike dele está em [spikes/m3-sandbox-and-hook.md](spikes/m3-sandbox-and-hook.md).
 
@@ -31,7 +31,7 @@ Os achados do spike do M0 estão em [spikes/m0-headless-runtime.md](spikes/m0-he
 | Observabilidade | Spans OpenTelemetry → OTel Collector (com redação de segredos) → Langfuse self-hosted. JSONL local em `.gaia/runs/` sempre gravado |
 | Suíte de evals | 20 a 30 casos reais congelados, ~70% treino / ~30% retidos. Origem: PRs rejeitados, falhas de CI e bugs reais do próprio projeto |
 | Cadência do hillclimb | Por volume (a cada 20 tarefas concluídas) ou antes de release. Nunca por tarefa |
-| Tetos de custo | Teto por perfil (`quick`, `standard`, `deep`), com valores fixados no fim do M4, quando os perfis existirem **(M2)**. Até lá: US$ 1,00 por card, 20 turnos por chamada, 3 tentativas de correção; US$ 20,00 por 24h com trava que pausa a fila |
+| Tetos de custo | Por card, conforme o perfil: `quick` US$ 1,00, `standard` US$ 2,00, `deep` US$ 3,50, fixados por medição **(M4)**; 20 turnos por chamada, 3 tentativas por card; US$ 20,00 por 24h com trava que pausa a fila |
 | Painel | 3 conceitos prototipados no Paper antes de codar (seção 7). Stack: SPA React + Tailwind + shadcn/ui embutida no binário com `rust-embed` |
 
 ## 2. Ajustes confirmados
@@ -61,6 +61,8 @@ Decidido depois do spike do M0, que mostrou o `/architect` no Opus custando US$ 
 - **Depois da medição**, cada perfil fica perto do percentil 90 observado, com margem.
 
 Corrigido no M2: **a medição por perfil só é possível no fim do M4.** Sem o motor de fases, uma tarefa marcada `deep` roda a mesma sessão única de uma `quick`; a diferença de custo medida é de dificuldade, não de perfil. Os tetos continuam em US$ 1,00 e a calibração se repete quando os perfis existirem, com o mesmo comando e o mesmo teto de medição.
+
+Feito no M4: 21 runs, US$ 16,22. A conta de cada teto está em `docs/spikes/m4-workflow-phases.md`.
 
 ## 3. O que o Harnaissance faz hoje e o que o Gaia acrescenta
 
@@ -121,7 +123,7 @@ Corrigido no M2: **a medição por perfil só é possível no fim do M4.** Sem o
  4. Construir    /develop        (hook de tools + sandbox ativos)
       │
       ▼
- 5. Verificar    guardrails de saída → /check verify → checks do gaia.toml
+ 5. Verificar    guardrails de saída → checks do gaia.toml → /check verify
       │              └─[falhou]→ erros comprimidos → /debug → tenta de novo (até 3)
       │ [passou]
       ▼
@@ -139,13 +141,19 @@ Corrigido no M2: **a medição por perfil só é possível no fim do M4.** Sem o
 
 Cada fase roda numa **sessão nova** do runtime. O que passa de uma fase para a outra são arquivos no repo (`docs/specs/`, `docs/reviews/`, `AGENTS.md`), não histórico de chat. A exceção é o loop de correção, que retoma a sessão do `/develop`.
 
+**(M4)** Os checks rodam antes do `/check verify`, logo depois de cada mudança de código, e não depois dele: não vale pagar um agente para assistir a um build quebrado. Cada fase que muda algo termina num commit próprio na branch da tarefa, e o diff de uma fase é o que difere do commit anterior.
+
 ### Profundidade do workflow
 
 | Perfil | Fases | Quando |
 |---|---|---|
-| `quick` | develop → check verify → checks → document | ajuste pequeno, docs, refactor local |
-| `standard` | architect → develop → verify → checks → test → document | feature comum |
-| `deep` | todas, com review multiagente e sync | mudança de arquitetura ou alta criticidade |
+| `quick` | develop → checks → check verify → document | ajuste pequeno, docs, refactor local |
+| `standard` | architect → develop → checks → verify → test → document | feature comum |
+| `deep` | todas, com review em outro modelo e sync | mudança de arquitetura ou alta criticidade |
+
+**(M4)** No `deep`, o `/scope` só roda se o repositório já tem `docs/scope/`, e o `/audit` só se falta o `AGENTS.md`. Um card não é motivo para criar um escopo de produto nem para reescrever regras curadas.
+
+**(M4)** Correspondência com os tiers do JSM, que dizem às skills quanto processo a tarefa merece: `quick` = Alpha, `standard` = Beta, `deep` = GA. `Prototype` não é usado: ele dispensa a verificação separada, e o Gaia sempre verifica. A conferência da spec por outro modelo, que o JSM recomenda também no Beta, fica só no `deep`, por custo.
 
 ### Routing de modelo por fase
 
@@ -170,7 +178,7 @@ Orçamento em três níveis:
 | Nível | Limite | O que acontece ao estourar |
 |---|---|---|
 | Chamada (uma fase) | 20 turnos, 45 min, 10 min sem saída | a chamada é encerrada; a fase falha. **(M3)** Turnos: o run segue para os checks, porque o trabalho pode estar pronto |
-| Card | US$ 1,00 somando todas as fases; 3 tentativas de correção | card vai para Failed com motivo `budget_exceeded` |
+| Card | US$ 1,00, 2,00 ou 3,50 conforme o perfil, somando todas as fases; 3 tentativas | card vai para Failed com motivo `budget_exceeded` |
 | Fábrica | US$ 20,00 em janela de 24h | a fila pausa; cards em execução terminam. Excesso máximo: `max_parallel` × teto do card |
 
 Limite conhecido do runtime embrulhado: a validação de schema dos argumentos de tool e a compactação do histórico são feitas pelo Claude Code, não pelo Gaia. O Gaia controla o que entra (context pack), o que é permitido (hook) e o que sai (diff).
@@ -198,7 +206,8 @@ fixes = ["cargo fmt"]
 max_attempts = 3
 
 [budget]
-max_cost_usd = 1.00          # por card, somando as fases
+# por card, somando as fases; um número só vale para os três perfis
+max_cost_usd = { quick = 1.00, standard = 2.00, deep = 3.50 }
 max_turns = 20               # por chamada ao runtime
 # o teto de 24h (US$ 20) é global e fica em ~/.gaia/config.toml
 
@@ -229,6 +238,7 @@ protected = ["gaia.toml", ".github/**", "evals/**"]
 allow_read = []
 allow_write = []
 allow_hosts = []
+web_search = false           # (M4) true abre a busca para /scope e /architect
 
 [review]
 enabled = true
@@ -334,6 +344,14 @@ Cada marco termina com algo que roda. Evals entram cedo (M2) para que tudo depoi
 - **(M0)** Mapeamento explícito entre os perfis do Gaia (`quick`, `standard`, `deep`) e os tiers do JSM (`Prototype`, `Alpha`, `Beta`, `GA`).
 - **(M2)** Calibração por perfil: `gaia eval --max-cost-usd 5 --repeat 3` com os três perfis rodando de verdade. O resultado fixa o teto de cada um.
 - **Pronto quando:** um card `standard` no fixture deixa spec, código, testes e status `Accepted`, uma violação de ownership forçada é rejeitada e cada perfil tem teto fixado por medição.
+- **Estado:** feito.
+  - **O critério:** os 9 runs `standard` da suíte deixaram spec, código, testes e status `Accepted`. O agente real tentou escrever num arquivo de outra fase e foi recusado; o que escapa do hook é desfeito no diff, com teste automático. Os tetos vieram da medição.
+  - **Suíte:** 21 de 21 resolvidas, 20 na primeira tentativa. A linha de base foi regravada: um card agora faz de 3 a 7 fases, e o custo médio foi de US$ 0,09 para US$ 0,77.
+  - **O que isso não mostra:** a suíte já era 100% resolvida antes. As fases trazem spec, testes por critério, review e texto do PR, mas o ganho de qualidade no código não foi medido.
+- **(M4)** Ajustes ao plano: os checks rodam antes do `/check verify`; `/scope` e `/audit` são condicionais; quem move o status da spec é o Gaia, porque só ele sabe se os checks passaram; as tentativas são contadas no card inteiro, não por fase.
+- **(M4)** Um arquivo que a pessoa cita no card pode ser alterado ou criado pelas fases de código, mesmo que tenha outro dono. Arquivos protegidos continuam fechados.
+- **(M4)** Busca na web: desligada por padrão; `sandbox.web_search = true` a abre só para `/scope` e `/architect`. O que se busca sai da máquina, e o que volta foi escrito por qualquer um.
+- **O que ficou de fora, de propósito:** o veredito do `/check review` é registrado, mas não devolve o card ao `/develop`; isso é do M6. O texto do PR fica em `.gaia/runs/<id>.pr.md` à espera do M5.
 
 ### M5 — Fila, routing e PR
 - Store local (SQLite em `.gaia/`), `gaia task add | list | show | retry`, worker com `max_parallel`.
@@ -382,9 +400,9 @@ M8 depende também do volume de casos reais acumulado desde M5
 
 | Risco | Mitigação |
 |---|---|
-| Skills do JSM pressupõem um humano respondendo | **(M0)** Preâmbulo de fábrica + pós-condição por fase; só `/develop` e `/architect` foram testadas, as outras 7 entram no M4 |
+| Skills do JSM pressupõem um humano respondendo | **(M0)** Preâmbulo de fábrica + pós-condição por fase. **(M4)** As nove skills rodaram sem ninguém respondendo |
 | Flags do runtime mudarem entre versões (`--max-turns` já saiu do `--help`) | Teste de contrato do adapter contra a versão instalada; versão do Claude Code registrada em cada run |
-| Teto de US$ 1,00 por card ser baixo para o perfil `deep` (duas fases no Opus) | **(M0) Já há evidência:** só o `/architect` no Opus custou US$ 0,49 numa tarefa média. Calibração por perfil no fim do M4; `budget_exceeded` separado no scorecard; teto por perfil |
+| Tetos medidos num fixture de quatro arquivos serem baixos num repositório real | **(M4)** Teto por perfil, com folga para as correções; `budget_exceeded` separado no scorecard; rever com os primeiros cards do M5 |
 | 9 casos retidos darem sinal fraco | 3 repetições por rodada; aceitar só ganho acima do ruído; ampliar a suíte conforme o dogfooding gera casos |
 | Meta-loop otimizar a métrica em vez do resultado | Retidos isolados por sandbox; `evals/` e graders protegidos; PR sempre revisado por você |
 | `sandbox-exec` é marcado como obsoleto pela Apple | Trait `SandboxEnforcer`. **(M3)** Os testes adversariais existem e rodam no macOS; o CI é Linux e os pula até ter um job de macOS |
@@ -423,6 +441,6 @@ Tela principal é o scorecard e a lista de runs: taxa de sucesso, custo contra o
 Nenhuma decisão bloqueia o início de M0. Ficam para o momento certo, por dependerem de dados ou de protótipos:
 
 1. Escolher o conceito do painel, depois dos protótipos no Paper (M7).
-2. Fixar o valor do teto de cada perfil e rever a matriz de modelos, com a calibração do fim do M4.
+2. Rever a matriz de modelos. O `/architect` no Opus é metade do custo de um card; trocar por Sonnet só depois de ter tarefas em que a spec faça diferença.
 3. Rodar o eval real no CI ou só localmente: depende de pagar uma chave de API para isso.
-4. Subagentes `scout` e `researcher` do JSM: como plugin viram `jsm:scout`, e as skills os chamam sem prefixo. Verificar no M4 se a chamada resolve.
+4. Tarefas mais difíceis para a suíte, sem as quais não dá para medir se as fases melhoram o código.
