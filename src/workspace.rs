@@ -6,14 +6,24 @@
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 
 use crate::git::{self, git};
 
 pub const STATE_DIR: &str = ".gaia";
 const BRANCH_PREFIX: &str = "gaia/";
 const SLUG_MAX: usize = 40;
+
+/// Cards run in threads of one process, and two with the same title would both
+/// find its name free.
+static CHANGING: Mutex<()> = Mutex::new(());
+
+fn changing() -> MutexGuard<'static, ()> {
+    // There is nothing in it that a panic could break.
+    CHANGING.lock().unwrap_or_else(|broken| broken.into_inner())
+}
 
 #[derive(Debug, Clone)]
 pub struct Workspace {
@@ -74,11 +84,13 @@ pub fn exclude_state_dir(root: &Path) -> Result<()> {
 
 /// Creates the worktree and branch for a task, starting at `base`. An
 /// unknown revision fails before anything is created. A slug already in use
-/// gets a number appended.
+/// gets a number appended, also when only a remote has its branch: that one
+/// belongs to a card that was published before.
 pub fn create(root: &Path, task: &str, base: &str) -> Result<Workspace> {
     let commit = format!("{base}^{{commit}}");
     let base = git(root, &["rev-parse", "--verify", "--quiet", &commit])
         .with_context(|| format!("unknown base revision {base:?}"))?;
+    let _alone = changing();
     exclude_state_dir(root)?;
 
     let stem = slugify(task);
@@ -91,10 +103,13 @@ pub fn create(root: &Path, task: &str, base: &str) -> Result<Workspace> {
             format!("{stem}-{number}")
         };
         let dir = worktrees.join(&slug);
-        let branch_ref = format!("refs/heads/{BRANCH_PREFIX}{slug}");
-        let taken =
-            dir.exists() || git::succeeds(root, &["show-ref", "--verify", "--quiet", &branch_ref]);
-        if !taken {
+        let branch = format!("{BRANCH_PREFIX}{slug}");
+        let refs = [
+            format!("refs/heads/{branch}"),
+            format!("refs/remotes/*/{branch}"),
+        ];
+        let known = git(root, &["for-each-ref", "--count=1", &refs[0], &refs[1]])?;
+        if !dir.exists() && known.is_empty() {
             break (slug, dir);
         }
         number += 1;
@@ -114,6 +129,41 @@ pub fn create(root: &Path, task: &str, base: &str) -> Result<Workspace> {
         dir,
         base,
     })
+}
+
+/// Removes a worktree whose work is safe in its branch. Git refuses when it
+/// holds anything that is in no commit.
+pub fn remove(root: &Path, dir: &Path) -> Result<()> {
+    let _alone = changing();
+    git(root, &["worktree", "remove", &dir.to_string_lossy()])?;
+    Ok(())
+}
+
+/// Throws away the worktree and the branch of a run that will start over.
+pub fn discard(root: &Path, dir: &Path, branch: &str) -> Result<()> {
+    // Both were read from a file. Only what Gaia made may go.
+    let worktrees = root.join(STATE_DIR).join("worktrees");
+    if dir.parent() != Some(&worktrees) || !branch.starts_with(BRANCH_PREFIX) {
+        bail!("{} on {branch:?} is not of a task", dir.display());
+    }
+    let _alone = changing();
+    if dir.exists() {
+        let dir = dir.to_string_lossy();
+        git(root, &["worktree", "remove", "--force", &dir])?;
+    }
+    git(root, &["worktree", "prune"])?;
+    if git::succeeds(
+        root,
+        &[
+            "show-ref",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{branch}"),
+        ],
+    ) {
+        git(root, &["branch", "--quiet", "-D", branch])?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -179,6 +229,57 @@ mod tests {
         assert_eq!(first.slug, "same-task");
         assert_eq!(second.slug, "same-task-2");
         assert_eq!(second.branch, "gaia/same-task-2");
+    }
+
+    #[test]
+    fn tasks_with_the_same_title_started_together_do_not_meet() {
+        let repo = repo_with(&[("a.txt", "one\n")]);
+        let start = || create(repo.path(), "Same task", "HEAD").unwrap().slug;
+        let mut slugs = std::thread::scope(|threads| {
+            let started = [(); 4].map(|()| threads.spawn(start));
+            started.map(|thread| thread.join().unwrap())
+        });
+        slugs.sort();
+        assert_eq!(
+            slugs,
+            ["same-task", "same-task-2", "same-task-3", "same-task-4"]
+        );
+    }
+
+    #[test]
+    fn the_name_of_a_branch_that_was_published_is_taken() {
+        let repo = repo_with(&[("a.txt", "one\n")]);
+        let there = "refs/remotes/origin/gaia/same-task";
+        git(repo.path(), &["update-ref", there, "HEAD"]).unwrap();
+        let workspace = create(repo.path(), "Same task", "HEAD").unwrap();
+        assert_eq!(workspace.slug, "same-task-2");
+    }
+
+    #[test]
+    fn a_worktree_goes_only_when_nothing_in_it_would_be_lost() {
+        let repo = repo_with(&[(".gitignore", "target/\n")]);
+        let workspace = create(repo.path(), "Task", "HEAD").unwrap();
+        crate::testing::write(&workspace.dir, "target/big", "x");
+        crate::testing::write(&workspace.dir, "new.txt", "x");
+        assert!(remove(repo.path(), &workspace.dir).is_err());
+        fs::remove_file(workspace.dir.join("new.txt")).unwrap();
+        remove(repo.path(), &workspace.dir).unwrap();
+        assert!(!workspace.dir.exists());
+        git(repo.path(), &["rev-parse", "--verify", "gaia/task"]).unwrap();
+    }
+
+    #[test]
+    fn a_run_that_starts_over_leaves_nothing_and_nothing_else_is_touched() {
+        let repo = repo_with(&[("a.txt", "one\n")]);
+        let workspace = create(repo.path(), "Task", "HEAD").unwrap();
+        crate::testing::write(&workspace.dir, "new.txt", "x");
+        discard(repo.path(), &workspace.dir, &workspace.branch).unwrap();
+        // Twice is fine: the first may have been cut half way.
+        discard(repo.path(), &workspace.dir, &workspace.branch).unwrap();
+        assert_eq!(create(repo.path(), "Task", "HEAD").unwrap().slug, "task");
+
+        assert!(discard(repo.path(), &workspace.dir, "main").is_err());
+        assert!(discard(repo.path(), repo.path(), "gaia/task").is_err());
     }
 
     #[test]
