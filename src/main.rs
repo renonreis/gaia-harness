@@ -4,8 +4,11 @@ use std::process::ExitCode;
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 use gaia::config::{self, Config};
+use gaia::eval::{self, report::Report, suite::Suite};
 use gaia::run::{self, Options, Status, Summary};
 use gaia::runtime::claude_cli::ClaudeCli;
+use gaia::scorecard::{self, Scorecard};
+use gaia::workspace::STATE_DIR;
 use gaia::{git, index, trace};
 
 #[derive(Parser)]
@@ -31,7 +34,35 @@ enum Command {
         /// How many times the agent may try; overrides gaia.toml
         #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
         max_attempts: Option<u32>,
+        /// Cost ceiling of the card, in dollars; overrides gaia.toml
+        #[arg(long, value_parser = dollars)]
+        max_cost_usd: Option<f64>,
     },
+    /// Run a suite of cases and compare the result with its baseline
+    ///
+    /// Calls the real runtime, so it costs money. Exits with 1 on a
+    /// regression, or when the result proves nothing.
+    Eval {
+        /// Folder that holds the suite's tasks.toml
+        suite: PathBuf,
+        /// Run only this case; may be repeated
+        #[arg(long = "case", value_name = "ID")]
+        cases: Vec<String>,
+        /// Runs of each case. One is a smoke test; use 3 or more to compare
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
+        repeat: u32,
+        /// Cost ceiling of each run, in dollars; overrides the case's gaia.toml
+        #[arg(long, value_parser = dollars)]
+        max_cost_usd: Option<f64>,
+        /// Start no other run once the eval has cost this much, in dollars
+        #[arg(long, default_value = "5", value_parser = dollars)]
+        max_total_usd: f64,
+        /// Record the result as the suite's baseline, not compare with it
+        #[arg(long, conflicts_with = "cases")]
+        save_baseline: bool,
+    },
+    /// Show how the runs recorded in .gaia/runs/ went
+    Scorecard,
     /// Send the trace of a past run to the collector again
     Trace {
         /// The run's log, a file in .gaia/runs/
@@ -63,11 +94,13 @@ fn run(cli: Cli) -> Result<ExitCode> {
             task,
             base,
             max_attempts,
+            max_cost_usd,
         } => {
             let options = Options {
                 task,
                 base,
                 max_attempts,
+                max_cost_usd,
             };
             let here = std::env::current_dir()?;
             let progress = |line: &str| eprintln!("gaia: {line}");
@@ -79,6 +112,32 @@ fn run(cli: Cli) -> Result<ExitCode> {
             } else {
                 ExitCode::FAILURE
             })
+        }
+        Command::Eval {
+            suite,
+            cases,
+            repeat,
+            max_cost_usd,
+            max_total_usd,
+            save_baseline,
+        } => {
+            let options = eval::Options {
+                cases,
+                repeat,
+                max_cost_usd,
+                max_total_usd,
+            };
+            run_eval(&suite, &options, save_baseline)
+        }
+        Command::Scorecard => {
+            let root = git::repo_root(&std::env::current_dir()?)?;
+            let logs = root.join(STATE_DIR).join("runs");
+            let (samples, unfinished) = scorecard::read_logs(&logs)?;
+            println!("{}", Scorecard::of(&samples));
+            if unfinished > 0 {
+                println!("unfinished runs:      {unfinished}, not counted above");
+            }
+            Ok(ExitCode::SUCCESS)
         }
         Command::Trace { log } => {
             let Some(endpoint) = trace::endpoint(&load_config()?) else {
@@ -100,7 +159,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 index.files.len(),
                 built.read,
                 built.reused,
-                root.join(".gaia").join("index.md").display()
+                root.join(STATE_DIR).join("index.md").display()
             );
             Ok(ExitCode::SUCCESS)
         }
@@ -110,6 +169,69 @@ fn run(cli: Cli) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
     }
+}
+
+fn dollars(text: &str) -> Result<f64, String> {
+    match text.parse::<f64>() {
+        Ok(value) if value.is_finite() && value > 0.0 => Ok(value),
+        _ => Err("must be a number greater than 0".to_string()),
+    }
+}
+
+/// Reports an eval on the terminal and sends each run's trace.
+struct Terminal {
+    config: Config,
+}
+
+impl eval::Observer for Terminal {
+    fn progress(&self, line: &str) {
+        eprintln!("gaia: {line}");
+    }
+
+    fn graded(&self, log: &Path) {
+        send_trace(&self.config, log);
+    }
+}
+
+fn run_eval(dir: &Path, options: &eval::Options, save_baseline: bool) -> Result<ExitCode> {
+    let root = git::repo_root(&std::env::current_dir()?)?;
+    let suite = Suite::load(dir)?;
+    let baseline_path = dir.join(eval::report::BASELINE);
+    // Read first: a broken baseline should not be found out after paying.
+    let baseline = match save_baseline {
+        false if baseline_path.is_file() => Some(Report::load(&baseline_path)?),
+        _ => None,
+    };
+    let terminal = Terminal {
+        config: load_config()?,
+    };
+    let (report, out) = eval::run(&root, &suite, options, &ClaudeCli::default(), &terminal)?;
+    println!("{report}");
+    println!("logs and patches:     {}", out.display());
+
+    if let Some(why) = report.inconclusive() {
+        println!("\ninconclusive: {why}");
+        return Ok(ExitCode::FAILURE);
+    }
+    if save_baseline {
+        report.save(&baseline_path)?;
+        println!("\nbaseline saved to {}", baseline_path.display());
+        return Ok(ExitCode::SUCCESS);
+    }
+    let Some(baseline) = baseline else {
+        println!("\nno baseline to compare with; record one with --save-baseline");
+        return Ok(ExitCode::SUCCESS);
+    };
+    let regressions = report.regressions(&baseline);
+    if regressions.is_empty() {
+        println!("\nno regression against the baseline");
+        return Ok(ExitCode::SUCCESS);
+    }
+    println!("\nregression against the baseline:");
+    for line in &regressions {
+        println!("- {line}");
+    }
+    Ok(ExitCode::FAILURE)
 }
 
 /// The configuration of the repository Gaia was started in.

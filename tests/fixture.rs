@@ -4,31 +4,40 @@
 //! passes once the reference solution is applied, under the checks the
 //! fixture itself declares in its `gaia.toml`.
 
-mod common;
-
 use std::collections::HashSet;
 use std::fs;
+use std::path::{Path, PathBuf};
 
-use common::{Difficulty, Kind, base, fixtures, overlay, run_checks, task_dir, tasks};
 use gaia::config::{Config, Depth};
+use gaia::eval::suite::{Difficulty, Kind, Suite, overlay};
+use gaia::verify;
+
+fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures")
+}
+
+/// Loading it already proves the ids are unique and each task has a prompt
+/// and an acceptance.
+fn suite() -> Suite {
+    Suite::load(&fixtures().join("textkit-tasks")).unwrap()
+}
+
+fn run_checks(dir: &Path, checks: &[String]) -> Result<(), String> {
+    let results = verify::run_checks(dir, checks);
+    match results.iter().find(|check| !check.passed) {
+        Some(failed) => Err(format!("`{}` failed\n{}", failed.command, failed.errors)),
+        None => Ok(()),
+    }
+}
 
 #[test]
-fn the_task_list_is_well_formed() {
-    let tasks = tasks();
+fn the_task_list_covers_every_depth_and_kinds_of_work() {
+    let suite = suite();
+    let tasks = &suite.cases;
     assert!((5..=8).contains(&tasks.len()), "{} tasks", tasks.len());
-
-    let ids: HashSet<&str> = tasks.iter().map(|t| t.id.as_str()).collect();
-    assert_eq!(ids.len(), tasks.len(), "task ids repeat");
-
-    for task in &tasks {
-        let dir = task_dir(task);
-        assert!(!task.prompt.trim().is_empty(), "{}: empty prompt", task.id);
-        assert!(
-            dir.join("acceptance").is_dir(),
-            "{}: no acceptance",
-            task.id
-        );
-        assert!(dir.join("solution").is_dir(), "{}: no solution", task.id);
+    for task in tasks {
+        let solution = suite.dir.join(&task.id).join("solution");
+        assert!(solution.is_dir(), "{}: no solution", task.id);
     }
 
     // The bench has to exercise every workflow depth and more than one kind
@@ -45,12 +54,12 @@ fn the_task_list_is_well_formed() {
 
 #[test]
 fn every_task_folder_is_listed() {
-    let listed: HashSet<String> = tasks().into_iter().map(|t| t.id).collect();
-    for entry in fs::read_dir(fixtures().join("textkit-tasks")).unwrap() {
+    let suite = suite();
+    for entry in fs::read_dir(&suite.dir).unwrap() {
         let entry = entry.unwrap();
         if entry.file_type().unwrap().is_dir() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            assert!(listed.contains(&name), "{name} is not in tasks.toml");
+            assert!(suite.case(&name).is_ok(), "{name} is not in tasks.toml");
         }
     }
 }
@@ -58,30 +67,29 @@ fn every_task_folder_is_listed() {
 #[test]
 #[ignore = "builds the fixture once per task; CI runs it with --include-ignored"]
 fn every_task_fails_before_its_solution_and_passes_after() {
-    let base = base();
+    let base = fixtures().join("textkit");
     let checks = Config::load(&base.join("gaia.toml")).unwrap().checks;
 
     let clean = tempfile::tempdir().unwrap();
-    overlay(&base, clean.path());
+    overlay(&base, clean.path()).unwrap();
     run_checks(clean.path(), &checks).expect("the untouched fixture passes its checks");
 
+    let suite = suite();
     let failures: Vec<String> = std::thread::scope(|scope| {
-        let handles: Vec<_> = tasks()
-            .into_iter()
+        let handles: Vec<_> = suite
+            .cases
+            .iter()
             .map(|task| {
-                let (base, checks) = (&base, &checks);
+                let (suite, checks) = (&suite, &checks);
                 scope.spawn(move || {
-                    let dir = task_dir(&task);
                     let work = tempfile::tempdir().unwrap();
-                    overlay(base, work.path());
-                    if dir.join("setup").is_dir() {
-                        overlay(&dir.join("setup"), work.path());
-                    }
-                    overlay(&dir.join("acceptance"), work.path());
+                    suite.prepare(task, Path::new("."), work.path()).unwrap();
+                    suite.add_acceptance(task, work.path()).unwrap();
                     if run_checks(work.path(), checks).is_ok() {
                         return Some(format!("{}: passes without the solution", task.id));
                     }
-                    overlay(&dir.join("solution"), work.path());
+                    let solution = suite.dir.join(&task.id).join("solution");
+                    overlay(&solution, work.path()).unwrap();
                     run_checks(work.path(), checks)
                         .err()
                         .map(|error| format!("{}: fails with the solution: {error}", task.id))

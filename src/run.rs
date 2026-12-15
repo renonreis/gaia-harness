@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use anyhow::{Result, bail};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::config::{self, Config};
@@ -30,9 +31,12 @@ pub struct Options {
     pub base: String,
     /// Overrides `max_attempts` from the config for this run.
     pub max_attempts: Option<u32>,
+    /// Overrides `budget.max_cost_usd` from the config for this run.
+    pub max_cost_usd: Option<f64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Status {
     /// The checks passed and the change is committed on the task branch.
     Passed,
@@ -71,6 +75,9 @@ pub struct Summary {
     pub worktree: PathBuf,
     pub log: PathBuf,
     pub commit: Option<String>,
+    /// The model and the runtime version that answered, as they report it.
+    pub model: String,
+    pub runtime_version: String,
 }
 
 /// Runs one task in the repository that holds `start`. `progress` receives a
@@ -89,7 +96,10 @@ pub fn run(
     let root = git::repo_root(start)?;
     // Read from the main checkout, never from the worktree, so the agent
     // cannot loosen its own definition of done.
-    let config = Config::load(&root.join(config::FILE_NAME))?;
+    let mut config = Config::load(&root.join(config::FILE_NAME))?;
+    if let Some(ceiling) = options.max_cost_usd {
+        config.budget.max_cost_usd = ceiling;
+    }
     let max_attempts = options.max_attempts.unwrap_or(config.max_attempts);
     let model = &config.routing.models.develop;
 
@@ -142,6 +152,8 @@ pub fn run(
         worktree: dir.clone(),
         log: log.path().to_path_buf(),
         commit: None,
+        model: String::new(),
+        runtime_version: String::new(),
     };
     let mut session: Option<String> = None;
     let mut prompt = format!("Task:\n{task}");
@@ -179,6 +191,8 @@ pub fn run(
         summary.turns += outcome.turns;
         summary.cost_usd += outcome.cost_usd;
         summary.tokens.add(outcome.tokens);
+        summary.model = outcome.model.clone();
+        summary.runtime_version = outcome.runtime_version.clone();
         for tool in &outcome.tools {
             *summary.tools.entry(tool.name.clone()).or_default() += 1;
         }
@@ -408,6 +422,7 @@ mod tests {
             task: "Set the answer in answer.txt".to_string(),
             base: "HEAD".to_string(),
             max_attempts,
+            max_cost_usd: None,
         }
     }
 
