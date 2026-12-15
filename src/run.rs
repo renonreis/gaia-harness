@@ -21,6 +21,8 @@ use crate::verify::{self, CheckResult};
 use crate::workspace::{self, STATE_DIR};
 
 const TITLE_MAX_CHARS: usize = 72;
+/// The only phase there is until the phase engine exists.
+const PHASE: &str = "develop";
 
 pub struct Options {
     pub task: String,
@@ -348,6 +350,7 @@ fn attempt_event(
             json!({
                 "command": check.command,
                 "passed": check.passed,
+                "started_ms": check.started_ms,
                 "secs": check.secs,
                 "errors": check.errors,
             })
@@ -355,6 +358,7 @@ fn attempt_event(
         .collect();
     json!({
         "attempt": attempt,
+        "phase": PHASE,
         "agent": {
             "session_id": outcome.session_id,
             "model": outcome.model,
@@ -364,6 +368,9 @@ fn attempt_event(
             "turns": outcome.turns,
             "cost_usd": outcome.cost_usd,
             "tokens": outcome.tokens,
+            "started_ms": outcome.started_ms,
+            "ended_ms": outcome.ended_ms,
+            "model_turns": outcome.model_turns,
             "tools": outcome.tools,
             "denials": outcome.denials,
             "message": outcome.message,
@@ -464,11 +471,16 @@ mod tests {
                 cache_read: 30,
                 cache_write: 40,
             },
+            started_ms: 1,
+            ended_ms: 2,
+            model_turns: Vec::new(),
             tools: vec![ToolCall {
                 turn: 1,
                 name: "Edit".to_string(),
                 detail: "answer.txt".to_string(),
                 failed: false,
+                started_ms: 1,
+                ended_ms: 2,
             }],
             denials: Vec::new(),
             message: "Done.".to_string(),

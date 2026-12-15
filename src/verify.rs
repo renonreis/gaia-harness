@@ -10,6 +10,8 @@ use std::time::Instant;
 
 use regex::Regex;
 
+use crate::runlog::unix_ms;
+
 /// Ceiling of the errors sent back to the agent for one failed check.
 const ERRORS_CAP_BYTES: usize = 4000;
 /// Lines of one error block: the signal line and what follows it.
@@ -21,6 +23,7 @@ const TAIL_LINES: usize = 40;
 pub struct CheckResult {
     pub command: String,
     pub passed: bool,
+    pub started_ms: u64,
     pub secs: f64,
     /// The compressed output of a failed check; empty when it passed.
     pub errors: String,
@@ -46,7 +49,7 @@ pub fn run_fixes(dir: &Path, fixes: &[String]) {
 pub fn run_checks(dir: &Path, checks: &[String]) -> Vec<CheckResult> {
     let mut results = Vec::new();
     for check in checks {
-        let started = Instant::now();
+        let (started, started_ms) = (Instant::now(), unix_ms());
         let (passed, errors) = match shell(dir, check) {
             Ok(output) if output.status.success() => (true, String::new()),
             Ok(output) => {
@@ -60,6 +63,7 @@ pub fn run_checks(dir: &Path, checks: &[String]) -> Vec<CheckResult> {
         results.push(CheckResult {
             command: check.clone(),
             passed,
+            started_ms,
             secs: started.elapsed().as_secs_f64(),
             errors,
         });
