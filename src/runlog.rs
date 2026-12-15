@@ -29,9 +29,10 @@ pub struct RunLog {
 impl RunLog {
     /// Creates `.gaia/runs/<id>.jsonl` under the repository root.
     pub fn create(root: &Path, id: &str) -> Result<Self> {
-        let dir = root.join(STATE_DIR).join("runs");
-        fs::create_dir_all(&dir)?;
-        let path = dir.join(format!("{id}.jsonl"));
+        let path = path_of(root, id);
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
         let file =
             File::create(&path).with_context(|| format!("could not create {}", path.display()))?;
         Ok(Self { file, path })
@@ -64,6 +65,28 @@ impl RunLog {
         writeln!(self.file, "{line}")
             .with_context(|| format!("could not write to {}", self.path.display()))
     }
+}
+
+/// What the calls in a log cost. Each is summed as it ended, so it also works
+/// for a run that is going on or was cut.
+pub fn cost_so_far(log: &Path) -> Result<f64> {
+    let text =
+        fs::read_to_string(log).with_context(|| format!("could not read {}", log.display()))?;
+    // The last line may be cut short too.
+    let events = text
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok());
+    let costs = events
+        .filter(|event| event["event"] == "attempt")
+        .filter_map(|event| event["agent"]["cost_usd"].as_f64());
+    Ok(costs.sum::<f64>() + 0.0)
+}
+
+/// Where the log of the run `id` is.
+pub fn path_of(root: &Path, id: &str) -> PathBuf {
+    root.join(STATE_DIR)
+        .join("runs")
+        .join(format!("{id}.jsonl"))
 }
 
 #[cfg(test)]
