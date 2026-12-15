@@ -3,7 +3,7 @@
 Fábrica autônoma de software: um card de tarefa entra, um Pull Request verificado sai para aprovação humana.
 Inspirada no [Harnaissance](https://github.com/lucianodiisouza/harnaissance) e disciplinada pelo [JSM Engineering Workflow](https://github.com/JavaScript-Mastery-Pro/skills).
 
-Data: 2026-12-14 · Status: M0 concluído localmente (falta rodar o CI no GitHub); próximo marco: M1
+Data: 2026-12-14 · Status: M0 e M1 concluídos; próximo marco: M2
 
 Os achados do spike do M0 estão em [spikes/m0-headless-runtime.md](spikes/m0-headless-runtime.md) e já foram incorporados aos marcos abaixo, marcados com **(M0)**.
 
@@ -31,7 +31,7 @@ Os achados do spike do M0 estão em [spikes/m0-headless-runtime.md](spikes/m0-he
 | Observabilidade | Spans OpenTelemetry → OTel Collector (com redação de segredos) → Langfuse self-hosted. JSONL local em `.gaia/runs/` sempre gravado |
 | Suíte de evals | 20 a 30 casos reais congelados, ~70% treino / ~30% retidos. Origem: PRs rejeitados, falhas de CI e bugs reais do próprio projeto |
 | Cadência do hillclimb | Por volume (a cada 20 tarefas concluídas) ou antes de release. Nunca por tarefa |
-| Tetos de custo | US$ 1,00 por card, 20 turnos, 3 tentativas de correção; US$ 20,00 por 24h com trava que pausa a fila |
+| Tetos de custo | Teto por perfil (`quick`, `standard`, `deep`), com valores fixados após a calibração do M2. Até lá: US$ 1,00 por card, 20 turnos por chamada, 3 tentativas de correção; US$ 20,00 por 24h com trava que pausa a fila |
 | Painel | 3 conceitos prototipados no Paper antes de codar (seção 7). Stack: SPA React + Tailwind + shadcn/ui embutida no binário com `rust-embed` |
 
 ## 2. Ajustes confirmados
@@ -52,6 +52,13 @@ Também confirmados:
 
 - **Sem teto separado de tokens:** o de 50 a 100 mil é ambíguo com cache de prompt. O teto de custo cumpre esse papel.
 - **Pré-requisito do M8:** pelo menos 20 casos reais congelados, colhidos do dogfooding a partir do M5.
+
+Decidido depois do spike do M0, que mostrou o `/architect` no Opus custando US$ 0,49 sozinho:
+
+- **O teto de custo passa a ser por perfil**, não um valor único. Um card `deep` roda duas fases no Opus e um `quick` nenhuma.
+- **Os valores continuam US$ 1,00 até o M2.** Duas amostras não bastam para fixar número, e antes do M4 não existe card com várias fases.
+- **A calibração do M2 roda com teto de medição alto (US$ 5,00).** Com o teto de produção, os cards caros morreriam no teto e a medida seria o teto, não o custo.
+- **Depois do M2**, cada perfil fica perto do percentil 90 observado, com margem.
 
 ## 3. O que o Harnaissance faz hoje e o que o Gaia acrescenta
 
@@ -267,24 +274,25 @@ Cada marco termina com algo que roda. Evals entram cedo (M2) para que tudo depoi
 - Context pack: regras + mapa + arquivos citados.
 - Adapter `claude-cli` atrás do trait `AgentRuntime`.
 - **(M0)** A chamada ao runtime é isolada da máquina: `--setting-sources project --strict-mcp-config` e sem as variáveis `CLAUDE*` do processo pai. Sem isso a sessão herda plugins, MCPs e hooks do usuário.
-- **(M0)** As skills chegam ao repo alvo por `--plugin-dir`, com o prefixo `jsm:`. O fixture não tem `.claude/skills/`.
 - **(M0)** O Gaia soma o custo chamada a chamada (`total_cost_usd` é por chamada) e lê o stream de eventos (`stream-json`) para o log.
 - Checks do `gaia.toml`, compressor de erros, loop de correção retomando a sessão, commit por passo verificado.
 - Log JSONL por run em `.gaia/runs/` (tentativas, tokens, custo, tools, turnos), já com redação de segredos.
 - **Pronto quando:** 3 tarefas do fixture passam ponta a ponta e uma tarefa com teste quebrado de propósito é corrigida dentro de 3 tentativas.
+- **Estado:** feito. Quatro tarefas do fixture passaram com o runtime real e nos testes de aceite, todas na primeira tentativa, entre US$ 0,06 e US$ 0,11 cada. A tarefa com o teste quebrado de propósito está entre elas. A retomada de sessão foi exercitada à parte, com teto de 1 turno por chamada: 3 tentativas na mesma sessão até passar.
+- **O que ficou de fora, de propósito:** o `gaia run` do M1 manda a tarefa em texto puro, sem skill do JSM; as skills entram com o motor de fases (M4). O agente roda sem sandbox e sem hook (M3): as chaves `agent.sandbox`, `agent.timeout_minutes`, `agent.idle_minutes` e `guard.protected` já existem no `gaia.toml`, mas ainda não têm efeito.
 
 ### M2 — Evals e observabilidade
 - `gaia eval`: suíte versionada (revisão base + tarefa + checks), relatório de tentativas, tokens e custo por caso.
 - Graders determinísticos: compilou, testes passaram, não tocou arquivo protegido.
 - Spans OpenTelemetry com atributos GenAI; Docker Compose do Collector (com processador de redação) e do Langfuse.
 - Scorecard v0: taxa de sucesso na primeira tentativa, custo médio por tarefa resolvida, tempo de ciclo, estouros de teto.
-- **Calibração:** custo e turnos reais por fase e por perfil, comparados aos tetos de US$ 1,00 e 20 turnos (ajuste A3).
+- **Calibração:** custo e turnos reais por fase e por perfil, medidos com teto de US$ 5,00 por card para que nenhum run seja cortado. O resultado fixa o teto de cada perfil.
 - **Pronto quando:** existe linha de base registrada, `gaia eval` falha o CI em regressão, e um run aparece no Langfuse com a árvore completa e sem segredo plantado visível.
 
 ### M3 — Guardrails, sandbox e orçamento
 - Guardrails de entrada e de saída; `gaia hook` como ponto de decisão das tools.
 - Sandbox no macOS para o agente e para os checks; trait `SandboxEnforcer` pronto para o `bwrap`.
-- Supervisor de orçamento: turnos, timeout e ociosidade por chamada; custo por card.
+- Supervisor de orçamento: turnos, timeout e ociosidade por chamada; custo por card, com um teto para cada perfil.
 - **(M0)** A allowlist de tools não serve de guardrail: as skills do JSM declaram `allowed-tools: Bash`, o que libera qualquer comando enquanto a skill roda. O hook e o sandbox são a única barreira.
 - **(M0)** A política do hook nega por padrão `npx skills add` e `npx skills find`, que as skills usam para instalar ferramentas de terceiros.
 - **(M0)** O sandbox permite leitura do diretório das skills, que fica fora da worktree.
@@ -296,6 +304,7 @@ Cada marco termina com algo que roda. Evals entram cedo (M2) para que tudo depoi
 - File ownership imposto pelo diff de cada fase.
 - Fio dos critérios de aceite: `/architect` numera, `/develop` e `/check verify` referenciam, `/test` aceita a spec.
 - `/debug` ligado ao loop de correção.
+- **(M0)** As skills chegam ao repo alvo por `--plugin-dir`, com o prefixo `jsm:`. O fixture não tem `.claude/skills/`.
 - **(M0)** Preâmbulo de fábrica em toda fase: ninguém responde, siga a opção que a skill recomenda e registre em `Assumptions`. Sem ele o `/architect` termina com perguntas e não escreve a spec.
 - **(M0)** Pós-condição verificada pelo Gaia em cada fase (arquivo de spec criado, diff presente, review escrito). O `success` do runtime não basta: no spike ele veio mesmo sem a spec.
 - **(M0)** Mapeamento explícito entre os perfis do Gaia (`quick`, `standard`, `deep`) e os tiers do JSM (`Prototype`, `Alpha`, `Beta`, `GA`).
@@ -389,5 +398,5 @@ Tela principal é o scorecard e a lista de runs: taxa de sucesso, custo contra o
 Nenhuma decisão bloqueia o início de M0. Ficam para o momento certo, por dependerem de dados ou de protótipos:
 
 1. Escolher o conceito do painel, depois dos protótipos no Paper (M7).
-2. Recalibrar tetos de custo e a matriz de modelos com os dados de M2. O spike do M0 indica que US$ 1,00 não comporta um card `deep`; a decisão provável é um teto por perfil.
+2. Fixar o valor do teto de cada perfil e rever a matriz de modelos com os dados de M2.
 3. Subagentes `scout` e `researcher` do JSM: como plugin viram `jsm:scout`, e as skills os chamam sem prefixo. Verificar no M1 se a chamada resolve.
