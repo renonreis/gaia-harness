@@ -74,7 +74,7 @@ ready → running → review → done         o PR foi mesclado
    └────────┴→ failed                   gaia task retry devolve à fila
 ```
 
-- **Paralelismo.** Até `queue.max_parallel` cards ao mesmo tempo, cada um na sua worktree, a partir do último commit de `land.base` no remoto. Cards que mexem no mesmo trecho geram PRs em conflito; resolver é com você.
+- **Paralelismo.** Até `queue.max_parallel` cards ao mesmo tempo, cada um na sua worktree, a partir do último commit de `land.base` no remoto. Cards que mexem no mesmo trecho geram PRs em conflito; resolver é com você. Tudo roda com prioridade baixa, para a máquina continuar utilizável.
 - **Publicação.** O Gaia envia o commit que passou e abre o PR. O texto é o da fase `/document`, com uma linha do que o Gaia conferiu, incluindo critérios que nenhum teste cita. A worktree é removida e a branch fica; a de um card que falhou continua lá para você olhar. Se o PR não abre, o `retry` só publica, sem rodar o card de novo.
 - **Teto diário.** Quando o gasto das últimas 24 horas chega a US$ 20, nenhum card novo começa; os que estão rodando terminam. `gaia run` e `gaia eval` contam para o teto, mas não param nele. O valor é da máquina inteira, em `~/.gaia/config.toml`:
 

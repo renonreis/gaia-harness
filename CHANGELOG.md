@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `gaia task add | list | show | retry | remove | sync` keep a queue of cards in `.gaia/gaia.db`.
 - `gaia worker` takes cards out of the queue, `queue.max_parallel` at a time, each in a worktree of its own from the latest `land.base`, and opens a pull request for each with `gh`. Cards follow their pull requests to `done` or `rejected`. `--until-empty` ends with the queue.
+- `gaia run`, `gaia worker` and `gaia eval` run at a low priority, with the agent and the checks they start, so the machine stays usable.
 - `[[routing.rules]]` choose the depth of a card by its labels, the files it names and its length.
 - A daily ceiling, `max_daily_usd` in `~/.gaia/config.toml`, $20 by default: once the last 24 hours reach it, over every repository, the worker starts no card.
 - At the usage limit of the account a card goes back to the queue and the worker waits for it to open again. A `gaia run` ends as `limited`, which is not counted as a failure.
