@@ -9,7 +9,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-use crate::guard;
+use crate::{guard, routing};
 
 pub const FILE_NAME: &str = "gaia.toml";
 
@@ -201,8 +201,34 @@ impl Depth {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Routing {
+    /// The depth of a card that no rule is about.
     pub default_depth: Depth,
     pub models: Models,
+    /// Read in order; the first one that fits a card chooses its depth.
+    pub rules: Vec<Rule>,
+}
+
+/// Sends the cards it fits to a depth. Every condition that is written must
+/// hold.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rule {
+    pub depth: Depth,
+    /// The card has one of these labels.
+    #[serde(default)]
+    pub labels: Vec<String>,
+    /// The card names a file that one of these globs matches.
+    #[serde(default)]
+    pub paths: Vec<String>,
+    /// The card names files, and these globs match every one.
+    #[serde(default)]
+    pub only_paths: Vec<String>,
+    /// The text has at least this many words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_words: Option<usize>,
+    /// The text has at most this many words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_words: Option<usize>,
 }
 
 impl Default for Routing {
@@ -210,6 +236,7 @@ impl Default for Routing {
         Self {
             default_depth: Depth::Standard,
             models: Models::default(),
+            rules: Vec::new(),
         }
     }
 }
@@ -455,6 +482,7 @@ impl Config {
                 "`hillclimb.every_completed_tasks` and `hillclimb.stable_rounds` must be at least 1"
             );
         }
+        routing::validate(&self.routing.rules)?;
         self.sandbox.validate()?;
         guard::protected_set(&guard::protected_globs(self))?;
         let endpoint = self.telemetry.otlp_endpoint.trim();

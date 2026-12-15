@@ -80,7 +80,7 @@ pub fn protected_set(patterns: &[String]) -> Result<GlobSet> {
 
 /// Case is ignored, as the file system of a Mac does: `GAIA.TOML` is the
 /// same file.
-fn globs(patterns: &[String]) -> Result<GlobSet> {
+pub fn globs(patterns: &[String]) -> Result<GlobSet> {
     let mut set = GlobSetBuilder::new();
     for pattern in patterns {
         let glob = GlobBuilder::new(pattern).case_insensitive(true).build();

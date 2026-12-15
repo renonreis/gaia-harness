@@ -18,6 +18,7 @@ use crate::git;
 use crate::guard::{Finding, input};
 use crate::phase;
 use crate::redact::redact;
+use crate::routing;
 use crate::runlog::{RunLog, unix_ms};
 use crate::runtime::{AgentRuntime, Tokens};
 use crate::workspace;
@@ -27,7 +28,7 @@ pub struct Options {
     pub task: String,
     /// The revision the task branch starts from.
     pub base: String,
-    /// Overrides `routing.default_depth` from the config for this run.
+    /// Goes over what the routing rules of the config would choose.
     pub depth: Option<Depth>,
     /// Overrides `max_attempts` from the config for this run.
     pub max_attempts: Option<u32>,
@@ -153,7 +154,10 @@ pub fn run(
     // Read from the main checkout, never from the worktree, so the agent
     // cannot loosen its own definition of done.
     let config = Config::load(&root.join(config::FILE_NAME))?;
-    let depth = options.depth.unwrap_or(config.routing.default_depth);
+    let (depth, routed_by) = match options.depth {
+        Some(depth) => (depth, "asked".to_string()),
+        None => routing::route(&config.routing, &root, task, &[]),
+    };
 
     let verdict = input::inspect(task);
     let mut barred = verdict.refused;
@@ -171,6 +175,7 @@ pub fn run(
         dir.display(),
         workspace.branch
     ));
+    progress(&format!("depth {} ({routed_by})", depth.name()));
     if !config.agent.sandbox {
         progress("warning: `agent.sandbox` is off, the agent and the checks are not confined");
     }

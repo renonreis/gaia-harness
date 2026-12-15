@@ -970,3 +970,21 @@ fn the_ceiling_is_the_one_of_the_depth_and_covers_every_phase() {
     );
     assert_eq!(summary.phases[1].cost_usd, 0.48);
 }
+
+#[test]
+fn the_rules_choose_the_depth_unless_one_is_asked_for() {
+    let repo = repo(1.0);
+    let config = fs::read_to_string(repo.path().join("gaia.toml")).unwrap();
+    let rule = "[[routing.rules]]\ndepth = \"quick\"\nonly_paths = [\"*.txt\"]\n";
+    write(repo.path(), "gaia.toml", &format!("{config}{rule}"));
+    let depth_of = |depth| {
+        let runtime = Scripted::default().writes("42\n", 0.0);
+        let options = Options {
+            depth,
+            ..options(None)
+        };
+        run_in(&repo, &options, &runtime).depth
+    };
+    assert_eq!(depth_of(None), Depth::Quick);
+    assert_eq!(depth_of(Some(Depth::Standard)), Depth::Standard);
+}

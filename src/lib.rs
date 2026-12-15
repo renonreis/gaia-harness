@@ -11,6 +11,7 @@ pub mod phase;
 pub mod process;
 pub mod proxy;
 pub mod redact;
+pub mod routing;
 pub mod run;
 pub mod runlog;
 pub mod runtime;
