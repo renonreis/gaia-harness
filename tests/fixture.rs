@@ -4,102 +4,13 @@
 //! passes once the reference solution is applied, under the checks the
 //! fixture itself declares in its `gaia.toml`.
 
+mod common;
+
 use std::collections::HashSet;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
 
+use common::{Difficulty, Kind, base, fixtures, overlay, run_checks, task_dir, tasks};
 use gaia::config::{Config, Depth};
-use serde::Deserialize;
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Tasks {
-    task: Vec<Task>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Task {
-    id: String,
-    kind: Kind,
-    difficulty: Difficulty,
-    depth: Depth,
-    prompt: String,
-}
-
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[serde(rename_all = "lowercase")]
-enum Kind {
-    Bug,
-    Feature,
-    Refactor,
-    Docs,
-}
-
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[serde(rename_all = "lowercase")]
-enum Difficulty {
-    Trivial,
-    Easy,
-    Medium,
-    Hard,
-}
-
-fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures")
-}
-
-fn tasks() -> Vec<Task> {
-    let path = fixtures().join("textkit-tasks/tasks.toml");
-    let text = fs::read_to_string(&path).unwrap();
-    toml::from_str::<Tasks>(&text).unwrap().task
-}
-
-fn task_dir(task: &Task) -> PathBuf {
-    fixtures().join("textkit-tasks").join(&task.id)
-}
-
-/// Copies `from` over `to`, creating or replacing files. Build output is
-/// left behind.
-///
-/// Files are written anew instead of copied: a copy keeps the source's
-/// modification time, and cargo, which compares times, would then take a
-/// replaced file for unchanged and reuse the stale build.
-fn overlay(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            if entry.file_name() != "target" {
-                overlay(&entry.path(), &target);
-            }
-        } else {
-            fs::write(target, fs::read(entry.path()).unwrap()).unwrap();
-        }
-    }
-}
-
-/// Runs the checks in order and stops at the first that fails, as the
-/// factory does. The error names the command and ends with its output.
-fn run_checks(dir: &Path, checks: &[String]) -> Result<(), String> {
-    for check in checks {
-        let output = Command::new("sh")
-            .arg("-c")
-            .arg(check)
-            .current_dir(dir)
-            .env_remove("CARGO_TARGET_DIR")
-            .output()
-            .unwrap();
-        if !output.status.success() {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(format!("`{check}` failed\n{stdout}\n{stderr}"));
-        }
-    }
-    Ok(())
-}
 
 #[test]
 fn the_task_list_is_well_formed() {
@@ -147,7 +58,7 @@ fn every_task_folder_is_listed() {
 #[test]
 #[ignore = "builds the fixture once per task; CI runs it with --include-ignored"]
 fn every_task_fails_before_its_solution_and_passes_after() {
-    let base = fixtures().join("textkit");
+    let base = base();
     let checks = Config::load(&base.join("gaia.toml")).unwrap().checks;
 
     let clean = tempfile::tempdir().unwrap();
