@@ -727,7 +727,7 @@ impl<'a> Card<'a> {
 }
 
 /// The words of `line` that fit in `max` characters.
-fn cut(line: &str, max: usize) -> String {
+pub(crate) fn cut(line: &str, max: usize) -> String {
     if line.chars().count() <= max {
         return line.to_string();
     }

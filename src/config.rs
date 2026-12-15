@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 use crate::{guard, routing};
 
 pub const FILE_NAME: &str = "gaia.toml";
+/// Each card builds the project in a worktree of its own, on one machine.
+const MAX_PARALLEL: usize = 16;
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -31,6 +33,8 @@ pub struct Config {
     pub agent: Agent,
     #[serde(default)]
     pub routing: Routing,
+    #[serde(default)]
+    pub queue: Queue,
     #[serde(default)]
     pub guard: Guard,
     #[serde(default)]
@@ -433,10 +437,50 @@ pub enum LandMode {
     Pr,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Land {
     pub mode: LandMode,
+    /// The git remote the branches and the pull requests go to.
+    pub remote: String,
+    /// The branch of it that cards start from and are merged into.
+    pub base: String,
+}
+
+impl Default for Land {
+    fn default() -> Self {
+        Self {
+            mode: LandMode::default(),
+            remote: "origin".to_string(),
+            base: "main".to_string(),
+        }
+    }
+}
+
+impl Land {
+    /// Both end up as arguments of git.
+    fn validate(&self) -> Result<()> {
+        for (key, name) in [("remote", &self.remote), ("base", &self.base)] {
+            let plain = |c: char| c.is_ascii_alphanumeric() || "._/-".contains(c);
+            if name.is_empty() || name.starts_with('-') || !name.chars().all(plain) {
+                bail!("`land.{key}` is {name:?}, which is not a name git can use");
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Queue {
+    /// How many cards the worker runs at the same time.
+    pub max_parallel: usize,
+}
+
+impl Default for Queue {
+    fn default() -> Self {
+        Self { max_parallel: 2 }
+    }
 }
 
 impl Config {
@@ -482,6 +526,10 @@ impl Config {
                 "`hillclimb.every_completed_tasks` and `hillclimb.stable_rounds` must be at least 1"
             );
         }
+        if !(1..=MAX_PARALLEL).contains(&self.queue.max_parallel) {
+            bail!("`queue.max_parallel` must be from 1 to {MAX_PARALLEL}");
+        }
+        self.land.validate()?;
         routing::validate(&self.routing.rules)?;
         self.sandbox.validate()?;
         guard::protected_set(&guard::protected_globs(self))?;
@@ -639,6 +687,18 @@ mod tests {
     #[test]
     fn landing_by_merge_is_not_a_mode() {
         assert!(error_of("checks = [\"x\"]\n[land]\nmode = \"merge\"").contains("merge"));
+    }
+
+    #[test]
+    fn where_to_land_and_how_many_at_once_have_limits() {
+        for bad in ["base = \"\"", "base = \"--force\"", "remote = \"a b\""] {
+            let error = error_of(&format!("checks = [\"x\"]\n[land]\n{bad}"));
+            assert!(error.contains("not a name git can use"), "{bad}: {error}");
+        }
+        for bad in [0, 17] {
+            let text = format!("checks = [\"x\"]\n[queue]\nmax_parallel = {bad}");
+            assert!(error_of(&text).contains("`queue.max_parallel`"));
+        }
     }
 
     #[test]

@@ -120,6 +120,8 @@ impl Drop for Group {
 pub struct Finished {
     /// What was printed, standard output first.
     pub output: String,
+    /// Only what went to standard output, for a program that answers there.
+    pub stdout: String,
     pub success: bool,
     /// It did not end in time and was stopped.
     pub timed_out: bool,
@@ -141,13 +143,14 @@ pub fn run(command: &mut Command, timeout: Duration) -> Result<Finished> {
     // Before reading to the end: something it left in the background would
     // keep the pipes open.
     drop(group);
-    let printed: Vec<String> = readers
+    let mut printed: Vec<String> = readers
         .into_iter()
         .flatten()
         .map(|reader| reader.join().unwrap_or_default())
         .collect();
     Ok(Finished {
         output: printed.join("\n"),
+        stdout: printed.swap_remove(0),
         success: status.is_some_and(|status| status.success()),
         timed_out: status.is_none(),
     })
@@ -176,6 +179,7 @@ mod tests {
         let good = sh("echo out; echo err >&2", GRACE);
         assert!(good.success && !good.timed_out);
         assert_eq!(good.output, "out\n\nerr\n");
+        assert_eq!(good.stdout, "out\n");
         assert!(!sh("exit 3", GRACE).success);
     }
 

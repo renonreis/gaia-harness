@@ -5,6 +5,8 @@
 
 mod card;
 
+pub(crate) use card::cut;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -205,7 +207,7 @@ pub fn run(
 }
 
 impl Summary {
-    fn new(log: &Path, depth: Depth) -> Self {
+    pub(crate) fn new(log: &Path, depth: Depth) -> Self {
         Self {
             status: Status::ChecksFailed,
             reason: String::new(),
