@@ -10,7 +10,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use regex::Regex;
 
-use crate::config::Land;
+use crate::config::{Land, Language};
 use crate::git::{self, git};
 use crate::process;
 use crate::run::{self, Summary};
@@ -169,35 +169,61 @@ pub fn publish(root: &Path, land: &Land, forge: &dyn Forge, work: &Work) -> Resu
 
 /// The title and the body of the pull request of a card that passed. `text`
 /// is what the phase that documents left, with the title on the first line.
-pub fn describe(task: &str, text: Option<&str>, summary: &Summary) -> (String, String) {
+pub fn describe(
+    task: &str,
+    text: Option<&str>,
+    summary: &Summary,
+    language: Language,
+) -> (String, String) {
     let whole = text.unwrap_or(task).trim();
     let (title, body) = whole.split_once('\n').unwrap_or((whole, ""));
     let title = title.trim_start_matches('#').trim();
-    let rounds = match summary.attempts {
-        1 => "1 round".to_string(),
-        rounds => format!("{rounds} rounds"),
-    };
-    let depth = summary.depth.name();
-    let mut facts = format!("`{depth}` card, done in {rounds} with every check passing.");
-    if let Some(verdict) = &summary.verified {
-        facts += &format!(" Verification: {verdict}.");
-    }
-    if let Some(verdict) = &summary.review {
-        facts += &format!(" Review: {verdict}.");
-    }
-    if !summary.untested.is_empty() {
-        facts += &format!(" No test names {}.", summary.untested.join(", "));
-    }
     let run = summary.log.file_stem().unwrap_or_default();
     let body = format!(
-        "{}\n\n---\nGaia run `{}`: {facts}\n",
+        "{}\n\n---\nGaia run `{}`: {}\n",
         quiet(body.trim()),
-        run.to_string_lossy()
+        run.to_string_lossy(),
+        facts(summary, language)
     );
     (
         run::cut(title, TITLE_MAX_CHARS),
         body.trim_start().to_string(),
     )
+}
+
+/// What Gaia saw for itself. The verdicts stay as the phases gave them.
+fn facts(summary: &Summary, language: Language) -> String {
+    let (depth, rounds) = (summary.depth.name(), summary.attempts);
+    let untested = summary.untested.join(", ");
+    let (done, verification, review, no_test) = match language {
+        Language::En => (
+            format!(
+                "`{depth}` card, done in {rounds} {} with every check passing.",
+                if rounds == 1 { "round" } else { "rounds" }
+            ),
+            "Verification",
+            "Review",
+            format!("No test names {untested}."),
+        ),
+        Language::Pt => (
+            format!(
+                "card `{depth}`, pronto em {rounds} {}, com todos os checks passando.",
+                if rounds == 1 { "rodada" } else { "rodadas" }
+            ),
+            "Verificação",
+            "Review",
+            format!("Nenhum teste cita {untested}."),
+        ),
+    };
+    let mut facts = vec![done];
+    let verdicts = [(verification, &summary.verified), (review, &summary.review)];
+    for (what, verdict) in verdicts {
+        facts.extend(verdict.iter().map(|verdict| format!("{what}: {verdict}.")));
+    }
+    if !untested.is_empty() {
+        facts.push(no_test);
+    }
+    facts.join(" ")
 }
 
 /// Puts each `@name` in backticks. GitHub notifies whoever has that name, and
@@ -296,16 +322,25 @@ mod tests {
         summary.attempts = 2;
         summary.verified = Some("pass".to_string());
         summary.untested = vec!["AC-2".to_string()];
-        let (title, body) = describe("Task", Some("# Add it\n\nBy @ann.\n"), &summary);
+        let (title, body) = describe(
+            "Task",
+            Some("# Add it\n\nBy @ann.\n"),
+            &summary,
+            Language::En,
+        );
         assert_eq!(title, "Add it");
         assert_eq!(
             body,
             "By `@ann`.\n\n---\nGaia run `7-a`: `deep` card, done in 2 rounds with every check \
              passing. Verification: pass. No test names AC-2.\n"
         );
-        let (title, body) = describe("Fix it\nnow", None, &summary);
+        let (title, body) = describe("Fix it\nnow", None, &summary, Language::Pt);
         assert_eq!(title, "Fix it");
-        assert!(body.starts_with("now\n"));
+        assert_eq!(
+            body,
+            "now\n\n---\nGaia run `7-a`: card `deep`, pronto em 2 rodadas, com todos os checks \
+             passando. Verificação: pass. Nenhum teste cita AC-2.\n"
+        );
     }
 
     #[test]

@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use crate::config::{Config, Depth, Models};
+use crate::config::{Config, Depth, Language, Models};
 use crate::guard::Ownership;
 use crate::skills::PREFIX;
 use crate::spec::Spec;
@@ -228,6 +228,8 @@ pub struct Brief<'a> {
     pub changelog: bool,
     /// The model that wrote the code, for the reviewer.
     pub author: &'a str,
+    /// Of the description of the pull request.
+    pub language: Language,
 }
 
 impl Brief<'_> {
@@ -338,7 +340,13 @@ impl Brief<'_> {
                  not run `gh`. Say that the commands above pass, as the project's own checks. Who \
                  reads it knows of no factory: do not mention one, nor a tool, and do not sign. \
                  Your final message is used as it is, so make it nothing but the \
-                 title on the first line, without a `#`, an empty line and the body.",
+                 title on the first line, without a `#`, an empty line and the body.{language}",
+                language = match self.language {
+                    Language::En => "",
+                    Language::Pt =>
+                        " Write the title in English, and the whole body, with its headings, in \
+                         Brazilian Portuguese. Names in the code stay as they are.",
+                },
                 changelog = if self.changelog {
                     " First run the `changelog` type of this skill and add the entry to \
                      `CHANGELOG.md`; then this one."
@@ -394,6 +402,7 @@ mod tests {
             web_search: false,
             changelog: false,
             author: "sonnet",
+            language: Language::En,
         }
     }
 
@@ -511,6 +520,16 @@ mod tests {
                 .prompt(Phase::Verify)
                 .contains("come in the next phase")
         );
+    }
+
+    #[test]
+    fn the_description_is_asked_for_in_the_language_of_the_config() {
+        let mut brief = brief(None);
+        let asked = "in Brazilian Portuguese";
+        assert!(!brief.prompt(Phase::Document).contains(asked));
+        brief.language = Language::Pt;
+        assert!(brief.prompt(Phase::Document).contains(asked));
+        assert!(!brief.prompt(Phase::Develop).contains(asked));
     }
 
     #[test]

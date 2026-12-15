@@ -445,6 +445,17 @@ pub struct Land {
     pub remote: String,
     /// The branch of it that cards start from and are merged into.
     pub base: String,
+    /// Of the description of a pull request. The title, which ends up in the
+    /// history beside the commits, stays in English.
+    pub language: Language,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    #[default]
+    En,
+    Pt,
 }
 
 impl Default for Land {
@@ -453,6 +464,7 @@ impl Default for Land {
             mode: LandMode::default(),
             remote: "origin".to_string(),
             base: "main".to_string(),
+            language: Language::default(),
         }
     }
 }
@@ -691,6 +703,7 @@ mod tests {
 
     #[test]
     fn where_to_land_and_how_many_at_once_have_limits() {
+        assert!(error_of("checks = [\"x\"]\n[land]\nlanguage = \"xx\"").contains("xx"));
         for bad in ["base = \"\"", "base = \"--force\"", "remote = \"a b\""] {
             let error = error_of(&format!("checks = [\"x\"]\n[land]\n{bad}"));
             assert!(error.contains("not a name git can use"), "{bad}: {error}");

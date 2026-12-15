@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Error, Result, anyhow, bail};
 
-use crate::config::Config;
+use crate::config::{Config, Language};
 use crate::factory::{Ledger, Settings};
 use crate::land::{self, Forge, PullState};
 use crate::run::{self, Status, Summary};
@@ -408,7 +408,7 @@ impl Floor<'_> {
         match status {
             Status::Passed => {
                 self.worker.say(task.id, &format!("passed, ${cost:.2}"));
-                task.work = Some(work_of(task, &summary)?);
+                task.work = Some(work_of(task, &summary, self.worker.config.land.language)?);
             }
             Status::Limited => {
                 self.discard(&summary.worktree, &summary.branch);
@@ -477,10 +477,10 @@ impl Floor<'_> {
     }
 }
 
-fn work_of(task: &Task, summary: &Summary) -> Result<Work> {
+fn work_of(task: &Task, summary: &Summary, language: Language) -> Result<Work> {
     let text = summary.pull_request.as_ref();
     let text = text.map(std::fs::read_to_string).transpose()?;
-    let (title, body) = land::describe(&task.text, text.as_deref(), summary);
+    let (title, body) = land::describe(&task.text, text.as_deref(), summary, language);
     Ok(Work {
         branch: summary.branch.clone(),
         worktree: summary.worktree.to_string_lossy().into_owned(),
