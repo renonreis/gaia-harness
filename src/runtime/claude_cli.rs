@@ -419,6 +419,22 @@ mod tests {
     }
 
     #[test]
+    fn the_skills_can_read_their_guides_and_nobody_changes_them() {
+        let settings = settings_of(&call(&[]));
+        let permissions = &settings["permissions"];
+        assert_eq!(permissions["additionalDirectories"][0], "/skills");
+        assert_eq!(permissions["blockReadsOutsideWorkingDirectories"], true);
+        let deny = settings["sandbox"]["filesystem"]["denyWrite"].to_string();
+        assert!(deny.contains("\"/skills\""), "{deny}");
+    }
+
+    #[test]
+    fn what_the_agent_writes_carries_no_signature() {
+        let settings = settings_of(&call(&[]));
+        assert_eq!(settings["attribution"], json!({"commit": "", "pr": ""}));
+    }
+
+    #[test]
     fn without_the_sandbox_the_hook_stays() {
         let mut open = call(&[]);
         open.sandbox = false;

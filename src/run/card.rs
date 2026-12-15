@@ -347,6 +347,11 @@ impl<'a> Card<'a> {
         let mut access = self.access.clone();
         access.ownership = ask.phase.ownership(&self.named);
         access.web_search = config.sandbox.web_search && ask.phase.designs();
+        let mut allowed = self.allowed.clone();
+        if access.web_search {
+            // The hook only refuses. The runtime has to be told it may, too.
+            allowed.push("WebSearch".to_string());
+        }
         let call = Call {
             dir: &self.job.workspace.dir,
             skills: self.skills.path(),
@@ -361,7 +366,7 @@ impl<'a> Card<'a> {
             sandbox: config.agent.sandbox,
             timeout: config.agent.timeout(),
             idle: config.agent.idle(),
-            allowed_tools: &self.allowed,
+            allowed_tools: &allowed,
         };
         let outcome = match self.job.runtime.run(&call) {
             Ok(outcome) => outcome,
