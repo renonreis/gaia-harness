@@ -1,0 +1,52 @@
+# Gaia's configuration for its own repository.
+# `gaia config` validates this file and prints it with every default filled in.
+
+checks = [
+  "cargo build",
+  "cargo clippy --all-targets -- -D warnings",
+  "cargo test",
+]
+fixes = ["cargo fmt"]
+max_attempts = 3
+
+[budget]
+max_cost_usd = 1.00   # one card, summed over its phases
+max_turns = 20        # one call to the runtime (one phase)
+
+[agent]
+runtime = "claude-cli"
+sandbox = true
+timeout_minutes = 45
+idle_minutes = 10
+
+[routing]
+default_depth = "standard"
+
+[routing.models]
+scope = "opus"
+audit = "sonnet"
+architect = "opus"
+develop = "sonnet"
+check_verify = "sonnet"
+check_review = "opus"   # must differ from `develop`
+debug = "sonnet"
+test = "sonnet"
+document = "haiku"
+sync = "haiku"
+
+[guard]
+protected = ["gaia.toml", ".github/**", "evals/**"]
+
+[review]
+enabled = true
+max_rounds = 1
+
+[telemetry]
+otlp_endpoint = ""   # empty: only the JSONL run log is written
+
+[hillclimb]
+every_completed_tasks = 20
+stable_rounds = 2
+
+[land]
+mode = "pr"
