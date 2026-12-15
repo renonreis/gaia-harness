@@ -55,6 +55,8 @@ pub enum Status {
     /// Out of attempts with the checks passing, but the program was seen not
     /// to do what the task asks.
     VerifyFailed,
+    /// Out of rounds with the reviewer still seeing a blocker.
+    ReviewFailed,
     /// Out of attempts in a phase that did not leave what the next one needs,
     /// such as a spec.
     PhaseFailed,
@@ -77,6 +79,7 @@ impl Status {
             Status::Passed => "passed",
             Status::ChecksFailed => "checks_failed",
             Status::VerifyFailed => "verify_failed",
+            Status::ReviewFailed => "review_failed",
             Status::PhaseFailed => "phase_failed",
             Status::Blocked => "blocked",
             Status::BudgetExceeded => "budget_exceeded",
@@ -132,6 +135,8 @@ pub struct Summary {
     pub verified: Option<String>,
     /// What the reviewer concluded.
     pub review: Option<String>,
+    /// How many times the reviewer sent the change back.
+    pub review_rounds: u32,
     /// The file with the text for the pull request.
     pub pull_request: Option<PathBuf>,
     /// When the usage limit that stopped the run opens again, if known.
@@ -238,6 +243,7 @@ impl Summary {
             untested: Vec::new(),
             verified: None,
             review: None,
+            review_rounds: 0,
             pull_request: None,
             resets_ms: None,
             model: String::new(),
@@ -267,6 +273,7 @@ impl Summary {
                 "untested": self.untested,
                 "verified": self.verified,
                 "review": self.review,
+                "review_rounds": self.review_rounds,
             }),
         )
     }

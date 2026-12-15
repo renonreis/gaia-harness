@@ -964,3 +964,102 @@ fn a_run_keeps_the_name_it_is_given_also_when_it_is_refused() {
         assert!(log.is_file());
     }
 }
+
+/// What the reviewer does: writes its file and concludes `verdict`.
+fn reviews(verdict: &'static str) -> impl Fn(&Path) -> Result<Outcome> {
+    move |dir| {
+        let file = "docs/reviews/set-the-answer-in-answer-txt.md";
+        write(dir, file, &format!("**Verdict**: {verdict}\n"));
+        Ok(saying(&format!("VERDICT: {verdict}")))
+    }
+}
+
+fn deep() -> Options {
+    Options {
+        depth: Some(Depth::Deep),
+        ..options(None)
+    }
+}
+
+#[test]
+fn what_the_reviewer_wants_changed_goes_back_to_the_author_and_is_read_again() {
+    let repo = repo(1.0);
+    let runtime = Scripted::default()
+        .writes("42 \n", 0.1)
+        .on("check_review", reviews("Changes requested"))
+        .writes("42\n", 0.1)
+        .on("check_verify", |dir| Ok(obedient("check_verify", dir)))
+        .on("check_verify", |dir| Ok(obedient("check_verify", dir)))
+        .on("check_review", reviews("Approve"));
+
+    let summary = run_in(&repo, &deep(), &runtime);
+
+    assert_eq!(summary.status, Status::Passed, "{}", summary.reason);
+    assert_eq!(
+        runtime.phases()[4..],
+        [
+            "check_review",
+            "develop",
+            "check_verify",
+            "check_review",
+            "document",
+            "sync"
+        ]
+    );
+    let fix = &runtime.calls_to("develop")[1];
+    assert_eq!(fix.resume.as_deref(), Some("session-develop"));
+    assert!(
+        fix.prompt
+            .contains("docs/reviews/set-the-answer-in-answer-txt.md")
+    );
+    let second = &runtime.calls_to("check_review")[1];
+    assert_eq!(second.resume, None);
+    assert!(second.prompt.contains("an earlier review"));
+    assert_eq!(summary.review.as_deref(), Some("approve"));
+    assert_eq!((summary.review_rounds, summary.attempts), (1, 2));
+    let titles = titles(&summary);
+    assert!(
+        titles.iter().any(|title| title.starts_with("Fix: ")),
+        "{titles:?}"
+    );
+}
+
+#[test]
+fn out_of_rounds_a_blocker_stops_the_card_and_less_than_that_is_for_the_person() {
+    for (verdict, status) in [
+        ("Blocked", Status::ReviewFailed),
+        ("Changes requested", Status::Passed),
+    ] {
+        let repo = repo(1.0);
+        let runtime = Scripted::default()
+            .writes("42 \n", 0.1)
+            .on("check_review", reviews(verdict))
+            .writes("42\n", 0.1)
+            .on("check_review", move |dir| {
+                let done = reviews(verdict)(dir);
+                // The same verdict on a change that is not the same.
+                write(
+                    dir,
+                    "docs/reviews/set-the-answer-in-answer-txt.md",
+                    "Again.\n",
+                );
+                done
+            });
+        let summary = run_in(&repo, &deep(), &runtime);
+        assert_eq!(summary.status, status, "{verdict}: {}", summary.reason);
+        assert_eq!(summary.review, Some(verdict.to_lowercase()));
+        assert_eq!(runtime.calls_to("check_review").len(), 2);
+    }
+}
+
+#[test]
+fn a_review_without_a_verdict_of_the_guide_is_asked_for_again() {
+    let repo = repo(1.0);
+    let runtime = Scripted::default()
+        .writes("42\n", 0.1)
+        .on("check_review", reviews("Looks fine"))
+        .on("check_review", reviews("Approve"));
+    let summary = run_in(&repo, &deep(), &runtime);
+    assert_eq!(summary.review.as_deref(), Some("approve"));
+    assert_eq!((summary.review_rounds, summary.attempts), (0, 2));
+}
