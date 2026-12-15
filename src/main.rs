@@ -63,7 +63,10 @@ enum Command {
     },
     /// Show how the runs recorded in .gaia/runs/ went
     Scorecard,
-    /// Send the trace of a past run to the collector again
+    /// Send the trace of a past run, such as one the collector missed
+    ///
+    /// The ids are always the same, so a run sent twice ends up as one trace.
+    /// Langfuse may show its steps doubled until it merges them.
     Trace {
         /// The run's log, a file in .gaia/runs/
         log: PathBuf,
