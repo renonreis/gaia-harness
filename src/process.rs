@@ -204,10 +204,20 @@ mod tests {
         let left = sh("sleep 30 & echo $!", GRACE);
         assert!(left.success);
         assert!(started.elapsed() < Duration::from_secs(5));
-        let alive = Command::new("kill")
-            .args(["-0", left.output.trim()])
-            .stderr(Stdio::null())
-            .status();
-        assert!(!alive.unwrap().success(), "the sleep is still running");
+        // A process that was killed is there until the system collects it.
+        let alive = || {
+            let found = Command::new("kill")
+                .args(["-0", left.output.trim()])
+                .stderr(Stdio::null())
+                .status();
+            found.unwrap().success()
+        };
+        while alive() {
+            assert!(
+                started.elapsed() < Duration::from_secs(20),
+                "the sleep is still running"
+            );
+            thread::sleep(POLL);
+        }
     }
 }
