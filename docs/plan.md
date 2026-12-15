@@ -3,7 +3,7 @@
 Fábrica autônoma de software: um card de tarefa entra, um Pull Request verificado sai para aprovação humana.
 Inspirada no [Harnaissance](https://github.com/lucianodiisouza/harnaissance) e disciplinada pelo [JSM Engineering Workflow](https://github.com/JavaScript-Mastery-Pro/skills).
 
-Data: 2026-12-14 · Status: M0 a M5 concluídos; próximos marcos: M6 e M7
+Data: 2026-12-14 · Status: M0 a M6 concluídos; próximo marco: M7
 
 Os achados do spike do M0 estão em [spikes/m0-headless-runtime.md](spikes/m0-headless-runtime.md) e já foram incorporados aos marcos abaixo, marcados com **(M0)**. Os do M2 estão marcados com **(M2)**. Os do M3, com **(M3)**, e o spike dele está em [spikes/m3-sandbox-and-hook.md](spikes/m3-sandbox-and-hook.md).
 
@@ -382,6 +382,11 @@ Cada marco termina com algo que roda. Evals entram cedo (M2) para que tudo depoi
 - Pedido de mudança volta ao `/develop` na mesma branch, até `max_rounds`.
 - `/document` gera corpo do PR e `CHANGELOG.md`; `/sync` reconcilia `AGENTS.md` e specs.
 - **Pronto quando:** um defeito plantado no fixture é apontado pelo revisor e corrigido antes do PR.
+- **Estado:** feito. Detalhes em [spikes/m6-review-loop.md](spikes/m6-review-loop.md).
+  - **O critério:** num card real, um defeito plantado depois dos testes passou por todos os checks, o revisor o marcou como bloqueador, o autor o corrigiu com testes novos e a segunda leitura aprovou. Custo do card: US$ 2,22.
+  - **Ressalva:** foi um defeito só. Quantos defeitos sutis o revisor deixa passar não foi medido.
+- **(M6)** Depois da correção, o `/check verify` roda de novo. Esgotadas as rodadas, um bloqueador encerra o card (`review_failed`), e mudanças pedidas seguem para o PR com o veredito em destaque.
+- **(M6)** `/document` e `/sync` já faziam a parte deles desde o M4. O review continua só no `deep`.
 
 ### M7 — Painel
 - 3 conceitos prototipados no Paper (seção 7) → você escolhe → implementação.
