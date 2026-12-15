@@ -5,6 +5,7 @@
 //! one here. The checks need it as much as the agent does, because they run
 //! the code it wrote.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -26,7 +27,8 @@ pub struct Access {
     pub dir: PathBuf,
     /// The repository's `.git`, to read only.
     pub git_dir: PathBuf,
-    /// Folders inside the home that may be read. The rest of the home may not.
+    /// Files and folders that may be read outside the worktree. The rest of
+    /// the home may not.
     pub read: Vec<PathBuf>,
     /// Files inside `read` that may not be read after all.
     pub secret: Vec<PathBuf>,
@@ -41,13 +43,15 @@ pub struct Access {
 impl Access {
     pub fn new(config: &Config, worktree: &Path) -> Result<Self> {
         let home = home()?;
+        let git_dir = git::common_dir(worktree)?.canonicalize()?;
         let mut read = toolchains(&home, std::env::var_os("PATH").as_deref());
+        read.extend(main_checkout(&git_dir)?);
         read.extend(config.sandbox.read_paths(&home)?);
         let write = config.sandbox.write_paths(&home)?;
         read.extend(write.iter().cloned());
         Ok(Self {
             dir: worktree.canonicalize()?,
-            git_dir: git::common_dir(worktree)?.canonicalize()?,
+            git_dir,
             read: existing(read),
             secret: existing(vec![
                 home.join(".cargo/credentials.toml"),
@@ -87,6 +91,49 @@ fn existing(paths: Vec<PathBuf>) -> Vec<PathBuf> {
     found.sort();
     found.dedup();
     found
+}
+
+/// What git tracks in the main checkout, and its `node_modules`.
+///
+/// The worktree is inside that checkout, and tools climb: Cargo looks for a
+/// workspace above, Node for its modules. They give up when they see a file
+/// and may not read it. What is tracked is open in `.git` already; what is
+/// not may be a secret, so a folder is listed whole only when everything in
+/// it is tracked.
+fn main_checkout(git_dir: &Path) -> Result<Vec<PathBuf>> {
+    let Some(root) = git_dir.parent().filter(|_| git_dir.ends_with(".git")) else {
+        return Ok(Vec::new());
+    };
+    let list = |args: &[&str]| -> Result<Vec<String>> {
+        let paths = git::git(root, args)?;
+        let paths = paths.split('\0').filter(|path| !path.is_empty());
+        Ok(paths.map(str::to_string).collect())
+    };
+    let above = |path: &str| -> Vec<PathBuf> {
+        let mut folders: Vec<PathBuf> = Path::new(path)
+            .ancestors()
+            .skip(1)
+            .map(Path::to_path_buf)
+            .collect();
+        folders.reverse();
+        folders
+    };
+    // Ignored files too. A folder with nothing tracked comes as one line.
+    let untracked = list(&["ls-files", "--others", "--directory", "-z"])?;
+    let mut mixed: BTreeSet<PathBuf> = untracked.iter().flat_map(|path| above(path)).collect();
+    // The top holds `.git` and `.gaia`.
+    mixed.insert(PathBuf::new());
+
+    let mut found = BTreeSet::from([root.join("node_modules")]);
+    for path in list(&["ls-files", "-z"])? {
+        let whole = above(&path).into_iter().find(|dir| !mixed.contains(dir));
+        let file = root.join(&path);
+        // A link would open what it points to; a folder is a submodule.
+        if whole.is_some() || (file.is_file() && !file.is_symlink()) {
+            found.insert(whole.map_or(file, |dir| root.join(dir)));
+        }
+    }
+    Ok(found.into_iter().collect())
 }
 
 /// What a build reads from the home folder: the programs on `PATH` with the
@@ -510,6 +557,41 @@ mod tests {
             let open = format!("[sandbox]\nallow_write = [\"{folder}\"]\n");
             let (_repo, shell) = confined(&open).unwrap();
             works(&shell, &format!("echo x > {folder}/note"));
+        }
+
+        #[test]
+        fn a_tool_that_climbs_to_the_main_checkout_reads_only_what_git_tracks() {
+            let Some((repo, _shell)) = confined("") else {
+                return;
+            };
+            write(repo.path(), "Cargo.toml", "[workspace]\n");
+            write(repo.path(), ".cargo/config.toml", "");
+            write(repo.path(), "src/bin/main.rs", "");
+            write(repo.path(), "conf/a/b.toml", "");
+            write(repo.path(), "conf/c.toml", "");
+            git::git(repo.path(), &["add", "-A"]).unwrap();
+            git::git(repo.path(), &["commit", "-qm", "more"]).unwrap();
+            write(repo.path(), ".env", "x");
+            write(repo.path(), "conf/key.pem", "x");
+            write(repo.path(), "node_modules/a/index.js", "");
+            let worktree = crate::workspace::create(repo.path(), "task", "HEAD").unwrap();
+            let config = Config::parse(CONFIG).unwrap();
+            let access = Access::new(&config, &worktree.dir).unwrap();
+            let shell = Shell::new(&config, &access).unwrap();
+            for tracked in [
+                "Cargo.toml",
+                ".cargo/config.toml",
+                "src/bin/main.rs",
+                "conf/a/b.toml",
+                "conf/c.toml",
+                "node_modules/a/index.js",
+            ] {
+                works(&shell, &format!("cat ../../../{tracked}"));
+                is_barred(&shell, &format!("echo x >> ../../../{tracked}"));
+            }
+            is_barred(&shell, "cat ../../../.env");
+            is_barred(&shell, "cat ../../../conf/key.pem");
+            assert!(access.read.contains(&repo.path().join("src")));
         }
 
         #[test]
