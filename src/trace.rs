@@ -164,7 +164,8 @@ impl Tree {
             "cache_creation_input_tokens": tokens["cache_write"],
         });
         call.attributes = vec![
-            ("gen_ai.operation.name", json!("invoke_agent")),
+            // No `gen_ai.operation.name`: the right value is `invoke_agent`,
+            // and Langfuse drops the model, usage and cost of such a span.
             ("gen_ai.provider.name", json!("anthropic")),
             ("gen_ai.agent.name", json!(phase)),
             ("gen_ai.conversation.id", agent["session_id"].clone()),
@@ -450,6 +451,8 @@ mod tests {
         assert_eq!(*attribute(call, "gen_ai.usage.output_tokens"), json!(20));
         let cost = attribute(call, "langfuse.observation.cost_details");
         assert_eq!(*cost, json!(r#"{"total":0.25}"#));
+        let operation = |(key, _): &(&str, Value)| *key == "gen_ai.operation.name";
+        assert!(!call.attributes.iter().any(operation));
         for span in spans.iter().filter(|span| span.id != call.id) {
             let counted = span
                 .attributes
