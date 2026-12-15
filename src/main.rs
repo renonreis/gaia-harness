@@ -4,6 +4,9 @@ use std::process::ExitCode;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use gaia::config::{self, Config};
+use gaia::run::{self, Options, Status, Summary};
+use gaia::runtime::claude_cli::ClaudeCli;
+use gaia::{git, index};
 
 #[derive(Parser)]
 #[command(
@@ -18,6 +21,19 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Run one task in an isolated worktree until the checks pass
+    Run {
+        /// What to do, in plain words
+        task: String,
+        /// Revision the task branch starts from
+        #[arg(long, default_value = "HEAD")]
+        base: String,
+        /// How many times the agent may try; overrides gaia.toml
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        max_attempts: Option<u32>,
+    },
+    /// Build or update the map of the repository in .gaia/
+    Index,
     /// Validate gaia.toml and print it with every default filled in
     Config {
         /// Path to the config file
@@ -28,7 +44,7 @@ enum Command {
 
 fn main() -> ExitCode {
     match run(Cli::parse()) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(error) => {
             eprintln!("gaia: {error:#}");
             ExitCode::FAILURE
@@ -36,12 +52,80 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(cli: Cli) -> Result<()> {
+fn run(cli: Cli) -> Result<ExitCode> {
     match cli.command {
+        Command::Run {
+            task,
+            base,
+            max_attempts,
+        } => {
+            let options = Options {
+                task,
+                base,
+                max_attempts,
+            };
+            let here = std::env::current_dir()?;
+            let progress = |line: &str| eprintln!("gaia: {line}");
+            let summary = run::run(&here, &options, &ClaudeCli::default(), &progress)?;
+            print_summary(&summary);
+            Ok(if summary.status == Status::Passed {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            })
+        }
+        Command::Index => {
+            let root = git::repo_root(&std::env::current_dir()?)?;
+            let (index, built) = index::refresh(&root)?;
+            println!(
+                "indexed {} files ({} read, {} unchanged) into {}",
+                index.files.len(),
+                built.read,
+                built.reused,
+                root.join(".gaia").join("index.md").display()
+            );
+            Ok(ExitCode::SUCCESS)
+        }
         Command::Config { file } => {
             let config = Config::load(&file)?;
             print!("{}", toml::to_string(&config)?);
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
     }
+}
+
+fn print_summary(summary: &Summary) {
+    let attempts = if summary.attempts == 1 {
+        "1 attempt".to_string()
+    } else {
+        format!("{} attempts", summary.attempts)
+    };
+    println!(
+        "{} after {attempts}: {} turns, ${:.4}, {:.0}s",
+        summary.status.name(),
+        summary.turns,
+        summary.cost_usd,
+        summary.secs
+    );
+    if !summary.reason.is_empty() {
+        println!("reason:   {}", summary.reason);
+    }
+    println!("branch:   {}", summary.branch);
+    println!("worktree: {}", summary.worktree.display());
+    if let Some(commit) = &summary.commit {
+        println!("commit:   {commit}");
+    }
+    let mut tools: Vec<(&String, &u32)> = summary.tools.iter().collect();
+    tools.sort_by(|a, b| b.1.cmp(a.1));
+    let tools: Vec<String> = tools
+        .iter()
+        .map(|(name, count)| format!("{name} {count}"))
+        .collect();
+    println!("tools:    {}", tools.join(", "));
+    let tokens = summary.tokens;
+    println!(
+        "tokens:   {} in, {} out, {} cache read, {} cache write",
+        tokens.input, tokens.output, tokens.cache_read, tokens.cache_write
+    );
+    println!("log:      {}", summary.log.display());
 }
