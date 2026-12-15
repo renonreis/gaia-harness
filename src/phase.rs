@@ -335,8 +335,9 @@ impl Brief<'_> {
             ),
             Phase::Document => format!(
                 "pr\n{task}\n\n{spec} {diff}{changelog}\n\nWrite the pull request text only: do \
-                 not run `gh`. Say that the factory's commands above pass, and add no signature or \
-                 mention of a tool. Your final message is used as it is, so make it nothing but the \
+                 not run `gh`. Say that the commands above pass, as the project's own checks. Who \
+                 reads it knows of no factory: do not mention one, nor a tool, and do not sign. \
+                 Your final message is used as it is, so make it nothing but the \
                  title on the first line, without a `#`, an empty line and the body.",
                 changelog = if self.changelog {
                     " First run the `changelog` type of this skill and add the entry to \
