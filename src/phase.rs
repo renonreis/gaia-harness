@@ -294,10 +294,16 @@ impl Brief<'_> {
             Phase::Verify => format!(
                 "verify\n{task}\n\n{spec} {diff}\n\nDo not stop at \
                  reading the code: run the program itself, or call the library from a \
-                 scratch file, and watch what it does. Change no file and tick no box.\n\n\
+                 scratch file, and watch what it does. Change no file and tick no box.{tests}\n\n\
                  End your final message with {criteria}a last line that is exactly `VERDICT: \
                  PASS`, `VERDICT: FAIL` or `VERDICT: BLOCKED`. FAIL is for what you saw go wrong, \
                  and then say how to see it again. BLOCKED is for what cannot be exercised here.",
+                tests = if self.depth == Depth::Quick {
+                    ""
+                } else {
+                    " The tests of the new behavior come in the next phase: that they are missing \
+                     is not a failure, even where the spec asks for them."
+                },
                 criteria = if self.spec.is_some() {
                     "one line for each criterion, such as `AC-1: met` with the evidence, and "
                 } else {
@@ -488,6 +494,22 @@ mod tests {
         assert!(told(Phase::Architect).contains("no need to run them again"));
         assert!(told(Phase::Review).ends_with("- `cargo test`"));
         assert!(told(Phase::Review).contains("tier of this task is `GA`"));
+    }
+
+    #[test]
+    fn tests_that_are_still_to_come_do_not_fail_the_verification() {
+        let mut brief = brief(None);
+        assert!(
+            brief
+                .prompt(Phase::Verify)
+                .contains("come in the next phase")
+        );
+        brief.depth = Depth::Quick;
+        assert!(
+            !brief
+                .prompt(Phase::Verify)
+                .contains("come in the next phase")
+        );
     }
 
     #[test]
