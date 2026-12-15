@@ -39,6 +39,9 @@ pub struct Options {
     /// A person read the card and lets it run although it looks like it gives
     /// the agent orders. A card that holds a secret is refused all the same.
     pub accept_flagged: bool,
+    /// The name of the run and of its log, when whoever started it has to know
+    /// before it ends.
+    pub id: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,7 +170,9 @@ pub fn run(
         barred.extend(verdict.suspicious.iter().cloned());
     }
     if !barred.is_empty() {
-        return refuse(&root, task, depth, &barred, started);
+        // The name of the log file is not redacted on the way in.
+        let id = id_for(options, &workspace::slugify(&redact(task)));
+        return refuse(&root, &id, task, depth, &barred, started);
     }
 
     let workspace = workspace::create(&root, task, &options.base)?;
@@ -181,7 +186,7 @@ pub fn run(
     if !config.agent.sandbox {
         progress("warning: `agent.sandbox` is off, the agent and the checks are not confined");
     }
-    let id = format!("{}-{}", unix_ms(), workspace.slug);
+    let id = id_for(options, &workspace.slug);
     let log = RunLog::create(&root, &id)?;
     let mut summary = Summary::new(log.path(), depth);
     summary.branch = workspace.branch.clone();
@@ -204,6 +209,11 @@ pub fn run(
     let (mut summary, mut log) = Card::new(job, summary, log)?.run(&verdict.suspicious)?;
     summary.finish(started, &mut log)?;
     Ok(summary)
+}
+
+fn id_for(options: &Options, slug: &str) -> String {
+    let own = || format!("{}-{slug}", unix_ms());
+    options.id.clone().unwrap_or_else(own)
 }
 
 impl Summary {
@@ -266,15 +276,14 @@ impl Summary {
 /// no worktree and no call to the runtime.
 fn refuse(
     root: &Path,
+    id: &str,
     task: &str,
     depth: Depth,
     barred: &[Finding],
     started: Instant,
 ) -> Result<Summary> {
     workspace::exclude_state_dir(root)?;
-    // The name of the log file is not redacted on the way in.
-    let id = format!("{}-{}", unix_ms(), workspace::slugify(&redact(task)));
-    let mut log = RunLog::create(root, &id)?;
+    let mut log = RunLog::create(root, id)?;
     log.write("run_start", json!({ "id": id, "task": task }))?;
     for finding in barred {
         log.write("guard", guard_event("input", "barred", finding))?;

@@ -160,6 +160,7 @@ fn run_case(
         max_attempts: None,
         max_cost_usd: options.max_cost_usd,
         accept_flagged: false,
+        id: None,
     };
     let summary = run::run(&repo, &task, runtime, &|_| {})?;
     if summary.attempts == 0 && summary.status == Status::Blocked {
