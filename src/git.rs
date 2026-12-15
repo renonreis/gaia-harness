@@ -5,13 +5,23 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
+/// Never runs the repository's hooks. They may live in the worktree, as they
+/// do with Husky, and then the agent wrote them; Gaia's git runs outside the
+/// sandbox.
+fn command(dir: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "core.hooksPath=/dev/null"])
+        .args(args);
+    command
+}
+
 /// Runs `git` in `dir` and returns what it printed, without the final
 /// newline. A failing command is an error that carries git's own message.
 pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
+    let output = command(dir, args)
         .output()
         .with_context(|| format!("could not run git {}", args.join(" ")))?;
     if !output.status.success() {
@@ -24,10 +34,7 @@ pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
 
 /// Whether `git` with these arguments exits with success.
 pub fn succeeds(dir: &Path, args: &[&str]) -> bool {
-    Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
+    command(dir, args)
         .output()
         .is_ok_and(|output| output.status.success())
 }

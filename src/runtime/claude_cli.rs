@@ -5,15 +5,17 @@
 //! the M0 spike (`docs/spikes/m0-headless-runtime.md`).
 
 use std::io::{BufRead, BufReader};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{AgentRuntime, Call, Outcome, Stop, parse_stream};
 use crate::process::{self, Group};
+use crate::sandbox::secret_variables;
 
 pub struct ClaudeCli {
     program: String,
@@ -29,7 +31,7 @@ impl Default for ClaudeCli {
 
 impl ClaudeCli {
     /// The arguments for one call, without the program name.
-    fn args(call: &Call) -> Vec<String> {
+    fn args(call: &Call, hook: &Path) -> Vec<String> {
         let mut args: Vec<String> = ["-p", call.prompt].map(String::from).into();
         if let Some(session) = call.resume {
             args.extend(["--resume".to_string(), session.to_string()]);
@@ -57,6 +59,7 @@ impl ClaudeCli {
             "--max-budget-usd".to_string(),
             format!("{:.4}", call.max_cost_usd),
         ]);
+        args.extend(["--settings".to_string(), settings(call, hook)]);
         if !call.allowed_tools.is_empty() {
             args.push("--allowedTools".to_string());
             args.extend(call.allowed_tools.iter().cloned());
@@ -67,15 +70,76 @@ impl ClaudeCli {
     }
 }
 
-/// Set on the child so a call ends when the agent does: a command left in the
-/// background keeps the process alive after the final result.
-const NO_BACKGROUND: (&str, &str) = ("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1");
+/// How long the hook may take. The runtime blocks the call when it is over.
+const HOOK_TIMEOUT_SECS: u32 = 10;
+
+/// The runtime's settings for one call: its sandbox, and `hook` as the
+/// program asked before every tool. Passed on the command line, so nothing
+/// in the worktree can change them.
+fn settings(call: &Call, hook: &Path) -> String {
+    let access = call.access;
+    let mut settings = json!({
+        "hooks": { "PreToolUse": [{
+            "matcher": "*",
+            "hooks": [{
+                "type": "command",
+                "command": hook,
+                "args": ["hook", json!(access).to_string()],
+                "timeout": HOOK_TIMEOUT_SECS,
+                "onFailure": "block",
+            }],
+        }]},
+    });
+    if call.sandbox {
+        // The sandbox lets the worktree be written, so what must stay is
+        // listed. Nested `.git` folders too: git runs commands it finds in
+        // their configuration, and Gaia runs git here unconfined.
+        let mut deny = access.protected_paths();
+        deny.push(access.git_dir.clone());
+        deny.extend([".git", "**/.git", "**/.git/**"].map(|name| access.dir.join(name)));
+        let hidden: Vec<Value> = secret_variables()
+            .into_iter()
+            .map(|name| json!({ "name": name, "mode": "deny" }))
+            .collect();
+        settings["sandbox"] = json!({
+            "enabled": true,
+            "failIfUnavailable": true,
+            "allowUnsandboxedCommands": false,
+            // The sandbox holds a command better than a list of names does,
+            // and a refusal costs a turn.
+            "autoAllowBashIfSandboxed": true,
+            "filesystem": {
+                "allowRead": access.read,
+                "denyRead": access.secret,
+                "allowWrite": access.write,
+                "denyWrite": deny,
+            },
+            "network": {
+                "strictAllowlist": true,
+                "allowedDomains": access.hosts,
+                "allowLocalBinding": true,
+            },
+            "credentials": { "envVars": hidden },
+        });
+        settings["permissions"] = json!({ "blockReadsOutsideWorkingDirectories": true });
+    }
+    settings.to_string()
+}
+
+/// Set on the child. A command left in the background would keep the process
+/// alive after the final result, and what the runtime remembers from other
+/// sessions would make two runs of the same task differ.
+const ENVIRONMENT: [(&str, &str); 2] = [
+    ("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1"),
+    ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"),
+];
 
 impl AgentRuntime for ClaudeCli {
     fn run(&self, call: &Call) -> Result<Outcome> {
+        let hook = std::env::current_exe().context("could not find the gaia program")?;
         let mut command = Command::new(&self.program);
         command
-            .args(Self::args(call))
+            .args(Self::args(call, &hook))
             .current_dir(call.dir)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -87,7 +151,7 @@ impl AgentRuntime for ClaudeCli {
                 command.env_remove(name);
             }
         }
-        command.env(NO_BACKGROUND.0, NO_BACKGROUND.1);
+        command.envs(ENVIRONMENT);
 
         let mut group = Group::spawn(&mut command).with_context(|| {
             format!(
@@ -233,7 +297,18 @@ impl Iterator for Watch<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
+    use crate::sandbox::Access;
+    use crate::testing::access_to;
+    use std::sync::LazyLock;
+
+    static ACCESS: LazyLock<Access> = LazyLock::new(|| {
+        let mut access = access_to(Path::new("/work/tree"));
+        access.git_dir = "/work/.git".into();
+        access.read = vec!["/home/me/.cargo".into()];
+        access.protected = vec!["gaia.toml".into(), ".github/**".into(), "*.lock".into()];
+        access.hosts = vec!["index.crates.io".into()];
+        access
+    });
 
     fn call<'a>(tools: &'a [String]) -> Call<'a> {
         Call {
@@ -246,18 +321,24 @@ mod tests {
             max_cost_usd: 0.75,
             timeout: Duration::from_secs(60),
             idle: Duration::from_secs(60),
+            access: &ACCESS,
+            sandbox: true,
             allowed_tools: tools,
         }
     }
 
+    fn args_of(call: &Call) -> Vec<String> {
+        ClaudeCli::args(call, Path::new("/bin/gaia"))
+    }
+
     fn joined(call: &Call) -> String {
-        ClaudeCli::args(call).join(" ")
+        args_of(call).join(" ")
     }
 
     #[test]
     fn a_new_session_gets_the_system_text_and_is_isolated_from_the_machine() {
         let tools = ["Bash(cargo *)".to_string(), "Bash(git diff *)".to_string()];
-        let args = ClaudeCli::args(&call(&tools));
+        let args = args_of(&call(&tools));
 
         assert_eq!(args[..2], ["-p", "Task:\nFix it"]);
         let line = args.join(" ");
@@ -278,6 +359,55 @@ mod tests {
         assert!(line.contains("--resume s-1"));
         assert!(!line.contains("--append-system-prompt"));
         assert!(!line.contains("--allowedTools"));
+    }
+
+    fn settings_of(call: &Call) -> Value {
+        serde_json::from_str(&settings(call, Path::new("/bin/gaia"))).unwrap()
+    }
+
+    #[test]
+    fn every_tool_call_is_asked_of_gaia_and_blocked_when_it_cannot_answer() {
+        let settings = settings_of(&call(&[]));
+        let entry = &settings["hooks"]["PreToolUse"][0];
+        assert_eq!(entry["matcher"], "*");
+        let hook = &entry["hooks"][0];
+        assert_eq!(hook["command"], "/bin/gaia");
+        assert_eq!(hook["args"][0], "hook");
+        assert_eq!(hook["onFailure"], "block");
+        let policy = hook["args"][1].as_str().unwrap();
+        assert_eq!(serde_json::from_str::<Access>(policy).unwrap(), *ACCESS);
+    }
+
+    #[test]
+    fn the_sandbox_of_the_runtime_gets_the_same_access() {
+        let sandbox = &settings_of(&call(&[]))["sandbox"];
+        for (key, value) in [
+            ("enabled", true),
+            ("failIfUnavailable", true),
+            ("allowUnsandboxedCommands", false),
+        ] {
+            assert_eq!(sandbox[key], value, "{key}");
+        }
+        let deny = sandbox["filesystem"]["denyWrite"].to_string();
+        for path in [
+            "/work/.git",
+            "/work/tree/.git",
+            "/work/tree/gaia.toml",
+            "/work/tree/.github",
+        ] {
+            assert!(deny.contains(&format!("{path:?}")), "{path}: {deny}");
+        }
+        assert_eq!(sandbox["network"]["allowedDomains"][0], "index.crates.io");
+        assert_eq!(sandbox["network"]["strictAllowlist"], true);
+    }
+
+    #[test]
+    fn without_the_sandbox_the_hook_stays() {
+        let mut open = call(&[]);
+        open.sandbox = false;
+        let settings = settings_of(&open);
+        assert!(settings["sandbox"].is_null());
+        assert!(settings["hooks"]["PreToolUse"].is_array());
     }
 
     /// A stand-in for `claude`. On an interrupt it reports its cost, as the

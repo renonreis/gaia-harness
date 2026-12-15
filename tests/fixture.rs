@@ -7,12 +7,12 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use gaia::config::{Config, Depth};
 use gaia::eval::report::{BASELINE, Report};
 use gaia::eval::suite::{Difficulty, Kind, Suite, overlay};
-use gaia::verify;
+use gaia::sandbox::{Access, Shell};
+use gaia::{git, verify};
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures")
@@ -24,8 +24,14 @@ fn suite() -> Suite {
     Suite::load(&fixtures().join("textkit-tasks")).unwrap()
 }
 
+/// Without the sandbox: this proves the fixture, on any operating system.
 fn run_checks(dir: &Path, checks: &[String]) -> Result<(), String> {
-    let results = verify::run_checks(dir, checks, Duration::from_secs(600));
+    if !dir.join(".git").exists() {
+        git::init(dir, "fixture").unwrap();
+    }
+    let config = Config::parse("checks = [\"true\"]\n[agent]\nsandbox = false").unwrap();
+    let shell = Shell::new(&config, &Access::new(&config, dir).unwrap()).unwrap();
+    let results = verify::run_checks(&shell, checks);
     match results.iter().find(|check| !check.passed) {
         Some(failed) => Err(format!("`{}` failed\n{}", failed.command, failed.errors)),
         None => Ok(()),

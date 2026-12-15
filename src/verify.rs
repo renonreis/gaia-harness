@@ -3,16 +3,13 @@
 //! When a check fails, the agent gets back only the lines that say what went
 //! wrong, not the whole log.
 
-use std::path::Path;
-use std::process::Command;
 use std::sync::LazyLock;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use anyhow::Result;
 use regex::Regex;
 
-use crate::process::{self, Finished};
 use crate::runlog::unix_ms;
+use crate::sandbox::Shell;
 
 /// Ceiling of the errors sent back to the agent for one failed check.
 const ERRORS_CAP_BYTES: usize = 4000;
@@ -31,30 +28,24 @@ pub struct CheckResult {
     pub errors: String,
 }
 
-fn shell(dir: &Path, command: &str, timeout: Duration) -> Result<Finished> {
-    let mut shell = Command::new("sh");
-    shell.arg("-c").arg(command).current_dir(dir);
-    process::run(&mut shell, timeout)
-}
-
 /// Runs the fix commands. They tidy up before the checks (a formatter, for
 /// example), so a failure is not an error.
-pub fn run_fixes(dir: &Path, fixes: &[String], timeout: Duration) {
+pub fn run_fixes(shell: &Shell, fixes: &[String]) {
     for fix in fixes {
-        let _ = shell(dir, fix, timeout);
+        let _ = shell.run(fix);
     }
 }
 
 /// Runs the checks in order and stops at the first that fails. One that takes
-/// longer than `timeout` fails: the code under test may never end.
-pub fn run_checks(dir: &Path, checks: &[String], timeout: Duration) -> Vec<CheckResult> {
+/// longer than the shell allows fails: the code under test may never end.
+pub fn run_checks(shell: &Shell, checks: &[String]) -> Vec<CheckResult> {
     let mut results = Vec::new();
     for check in checks {
         let (started, started_ms) = (Instant::now(), unix_ms());
-        let (passed, errors) = match shell(dir, check, timeout) {
+        let (passed, errors) = match shell.run(check) {
             Ok(finished) if finished.success => (true, String::new()),
             Ok(finished) if finished.timed_out => {
-                let secs = timeout.as_secs();
+                let secs = shell.timeout().as_secs();
                 let printed = compress(&finished.output);
                 (
                     false,
@@ -151,6 +142,7 @@ fn cap(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::open_shell;
 
     const CARGO_TEST: &str = "\
    Compiling textkit v0.1.0 (/tmp/x)
@@ -254,7 +246,7 @@ error: could not compile `textkit` (test \"accept_slug_max\") due to 1 previous 
             "echo 'error: broken' >&2; exit 3".to_string(),
             "touch never-ran".to_string(),
         ];
-        let results = run_checks(dir.path(), &checks, process::GRACE);
+        let results = run_checks(&open_shell(dir.path()), &checks);
 
         assert_eq!(results.len(), 2);
         assert!(results[0].passed && results[0].errors.is_empty());
@@ -266,16 +258,9 @@ error: could not compile `textkit` (test \"accept_slug_max\") due to 1 previous 
     #[test]
     fn checks_and_fixes_run_inside_the_given_folder() {
         let dir = tempfile::tempdir().unwrap();
-        run_fixes(
-            dir.path(),
-            &["echo fixed > note.txt".into(), "exit 1".into()],
-            process::GRACE,
-        );
-        let results = run_checks(
-            dir.path(),
-            &["grep -q fixed note.txt".to_string()],
-            process::GRACE,
-        );
+        let shell = open_shell(dir.path());
+        run_fixes(&shell, &["echo fixed > note.txt".into(), "exit 1".into()]);
+        let results = run_checks(&shell, &["grep -q fixed note.txt".to_string()]);
         assert!(results[0].passed);
     }
 }

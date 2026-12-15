@@ -9,6 +9,7 @@ use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -17,6 +18,10 @@ use anyhow::Result;
 /// How long a child has to end by itself once asked to.
 pub const GRACE: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(20);
+/// The same for everything at once, when a person is waiting for the prompt.
+const STOP_GRACE: Duration = Duration::from_secs(3);
+/// Time for a run whose child just ended to close its log.
+const LAST_WORDS: Duration = Duration::from_millis(300);
 
 /// The groups that are running now.
 static RUNNING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
@@ -35,18 +40,30 @@ fn signal(group: u32, name: &str) {
         .status();
 }
 
-/// Stops every running child. For when Gaia itself is told to stop.
+/// Set once Gaia was told to stop. From then on no child starts: the run goes
+/// on for a moment on its own thread, and would answer a check that was just
+/// interrupted with another call to the agent.
+static STOPPING: AtomicBool = AtomicBool::new(false);
+
+/// Stops every running child, for when Gaia itself is told to stop. Waits a
+/// little, so a run can still write to its log how it ended.
 pub fn stop_all() {
-    let groups = running().clone();
+    let groups = {
+        let running = running();
+        STOPPING.store(true, Ordering::Relaxed);
+        running.clone()
+    };
     for group in &groups {
         signal(*group, "-INT");
     }
-    if !groups.is_empty() {
-        thread::sleep(Duration::from_secs(1));
+    let deadline = Instant::now() + STOP_GRACE;
+    while !running().is_empty() && Instant::now() < deadline {
+        thread::sleep(POLL);
     }
-    for group in &groups {
+    for group in running().iter() {
         signal(*group, "-KILL");
     }
+    thread::sleep(LAST_WORDS);
 }
 
 /// A running child and its group. Dropping it kills what is left of both.
@@ -59,6 +76,9 @@ impl Group {
     pub fn spawn(command: &mut Command) -> std::io::Result<Self> {
         // Held while starting, or a Ctrl-C in between would miss the child.
         let mut running = running();
+        if STOPPING.load(Ordering::Relaxed) {
+            return Err(std::io::Error::other("Gaia was told to stop"));
+        }
         let child = command.process_group(0).spawn()?;
         let id = child.id();
         running.push(id);

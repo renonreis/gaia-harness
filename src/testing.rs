@@ -5,8 +5,9 @@ use std::path::Path;
 
 use tempfile::TempDir;
 
+use crate::config::Config;
 use crate::git;
-use crate::sandbox::Access;
+use crate::sandbox::{Access, Shell};
 
 /// A temporary git repository holding `files`, committed once. The path is
 /// the real one, so it compares equal to what git reports.
@@ -55,4 +56,10 @@ pub fn access_to(dir: &Path) -> Access {
         protected: Vec::new(),
         hosts: Vec::new(),
     }
+}
+
+/// A shell in `dir` without a sandbox, for tests that are not about it.
+pub fn open_shell(dir: &Path) -> Shell {
+    let config = Config::parse("checks = [\"true\"]\n[agent]\nsandbox = false").unwrap();
+    Shell::new(&config, &access_to(dir)).unwrap()
 }

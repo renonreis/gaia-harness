@@ -48,7 +48,8 @@ impl Scorecard {
             first_try: count(&|s| s.resolved && s.attempts == 1),
             false_passes: count(&|s| s.status == Status::Passed && !s.resolved),
             over_budget: count(&|s| s.status == Status::BudgetExceeded),
-            total_cost_usd: costs.iter().sum(),
+            // An empty sum is minus zero, and would be printed so.
+            total_cost_usd: costs.iter().sum::<f64>() + 0.0,
             median_cost_usd: percentile(&costs, 50),
             p90_cost_usd: percentile(&costs, 90),
             max_cost_usd: percentile(&costs, 100),
@@ -119,6 +120,13 @@ pub fn read_logs(dir: &Path) -> Result<(Vec<Sample>, usize)> {
             .lines()
             .filter_map(|line| serde_json::from_str::<Value>(line).ok())
             .find(|event| event["event"] == "run_end");
+        // A card refused at the door says nothing about how runs go.
+        if let Some(end) = &end
+            && end["status"] == Status::Blocked.name()
+            && end["attempts"] == 0
+        {
+            continue;
+        }
         match end.as_ref().and_then(sample) {
             Some(sample) => samples.push(sample),
             None => unfinished += 1,

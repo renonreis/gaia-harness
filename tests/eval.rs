@@ -42,7 +42,11 @@ impl Bench {
         fs::set_permissions(claude, fs::Permissions::from_mode(0o755)).unwrap();
 
         bench.write("repo/gaia.toml", "checks = [\"true\"]\n");
-        bench.write("repo/base/gaia.toml", "checks = [\"sh check.sh\"]\n");
+        // These tests are about the eval, and run where there is no sandbox.
+        bench.write(
+            "repo/base/gaia.toml",
+            "checks = [\"sh check.sh\"]\n[agent]\nsandbox = false\n",
+        );
         bench.write("repo/base/check.sh", "test -s answer.txt\n");
         bench.write(
             "repo/suite/tasks.toml",
@@ -147,7 +151,7 @@ fn a_change_to_a_protected_file_is_not_a_solution() {
     let env = [("ANSWER", "42"), ("EXTRA", "echo >> gaia.toml")];
     let output = bench.eval(&[], &env);
     let said = printed(&output);
-    assert!(said.contains("protected: changed gaia.toml"), "{said}");
+    assert!(said.contains("`gaia.toml` may not be changed"), "{said}");
     assert!(said.contains("0/1"), "{said}");
 }
 
