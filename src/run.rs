@@ -117,10 +117,10 @@ pub fn run(
     let root = git::repo_root(start)?;
     // Read from the main checkout, never from the worktree, so the agent
     // cannot loosen its own definition of done.
-    let mut config = Config::load(&root.join(config::FILE_NAME))?;
-    if let Some(ceiling) = options.max_cost_usd {
-        config.budget.max_cost_usd = ceiling;
-    }
+    let config = Config::load(&root.join(config::FILE_NAME))?;
+    let ceiling = options
+        .max_cost_usd
+        .unwrap_or_else(|| config.budget.max_cost_usd.of(config.routing.default_depth));
     let max_attempts = options.max_attempts.unwrap_or(config.max_attempts);
     let model = &config.routing.models.develop;
 
@@ -166,7 +166,7 @@ pub fn run(
             "worktree": dir,
             "model": model,
             "max_attempts": max_attempts,
-            "max_cost_usd": config.budget.max_cost_usd,
+            "max_cost_usd": ceiling,
             "max_turns": config.budget.max_turns,
             "files_indexed": index.files.len(),
             "context_bytes": system.len(),
@@ -187,12 +187,12 @@ pub fn run(
     let mut prompt = format!("Task:\n{task}");
 
     for attempt in 1..=max_attempts {
-        let remaining = config.budget.max_cost_usd - summary.cost_usd;
-        if remaining < config.budget.max_cost_usd * BUDGET_FLOOR {
+        let remaining = ceiling - summary.cost_usd;
+        if remaining < ceiling * BUDGET_FLOOR {
             summary.status = Status::BudgetExceeded;
             summary.reason = format!(
                 "the cost ceiling of ${:.2} was reached; last problem: {}",
-                config.budget.max_cost_usd, summary.reason
+                ceiling, summary.reason
             );
             break;
         }
@@ -359,7 +359,7 @@ pub fn run(
             summary.status = Status::BudgetExceeded;
             summary.reason = format!(
                 "the cost ceiling of ${:.2} was reached; last problem: {}",
-                config.budget.max_cost_usd, summary.reason
+                ceiling, summary.reason
             );
             break;
         }
