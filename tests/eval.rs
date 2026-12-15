@@ -117,6 +117,8 @@ fn a_regression_against_the_baseline_exits_with_1() {
     assert!(baseline.runs[0].resolved());
     assert_eq!(baseline.model, "fake-model");
     assert_eq!(baseline.runtime_version, "9.9.9");
+    let commit = git::head(&bench.path("repo")).unwrap();
+    assert_eq!(baseline.gaia_commit, commit, "not marked as dirty");
 
     let same = bench.eval(&[], &[("ANSWER", "42")]);
     assert_eq!(same.status.code(), Some(0), "{}", printed(&same));
