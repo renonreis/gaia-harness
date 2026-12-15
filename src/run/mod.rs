@@ -159,10 +159,11 @@ pub fn run(
     // Read from the main checkout, never from the worktree, so the agent
     // cannot loosen its own definition of done.
     let config = Config::load(&root.join(config::FILE_NAME))?;
-    let (depth, routed_by) = match options.depth {
-        Some(depth) => (depth, "asked".to_string()),
-        None => routing::route(&config.routing, &root, task, &[]),
-    };
+    let depth = options.depth.unwrap_or_else(|| {
+        let (depth, by) = routing::route(&config.routing, &root, task, &[]);
+        progress(&format!("depth {} ({by})", depth.name()));
+        depth
+    });
 
     let verdict = input::inspect(task);
     let mut barred = verdict.refused;
@@ -182,7 +183,6 @@ pub fn run(
         dir.display(),
         workspace.branch
     ));
-    progress(&format!("depth {} ({routed_by})", depth.name()));
     if !config.agent.sandbox {
         progress("warning: `agent.sandbox` is off, the agent and the checks are not confined");
     }

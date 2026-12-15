@@ -23,6 +23,7 @@ pub mod spec;
 pub mod store;
 pub mod trace;
 pub mod verify;
+pub mod worker;
 pub mod workspace;
 
 #[cfg(test)]

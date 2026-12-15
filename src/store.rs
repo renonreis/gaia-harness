@@ -2,7 +2,7 @@
 //!
 //! A SQLite file in `.gaia/`, because the command line writes to it while a
 //! worker reads, and a panel will too. Only the worker moves a card that is
-//! running or in review; a command may touch the others.
+//! running; a command may touch the others.
 
 use std::path::Path;
 use std::time::Duration;
@@ -234,16 +234,16 @@ impl Store {
         Ok(runs.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Takes the oldest card that is ready and marks it as running. A card
-    /// that still has to run gets a run of its own; one that only lacks its
-    /// pull request gets none.
-    pub fn claim(&mut self) -> Result<Option<(Task, Option<String>)>> {
+    /// Takes a card that is ready and marks it as running; `None` when it is
+    /// no longer there to take. A card that still has to run gets a run of its
+    /// own; one that only lacks its pull request gets none.
+    pub fn claim(&mut self, id: i64) -> Result<Option<(Task, Option<String>)>> {
         let change = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let query = format!("SELECT {TASK} FROM task WHERE state = ?1 ORDER BY id LIMIT 1");
+        let query = format!("SELECT {TASK} FROM task WHERE id = ?1 AND state = ?2");
         let found = change
-            .query_row(&query, [State::Ready.name()], read_task)
+            .query_row(&query, params![id, State::Ready.name()], read_task)
             .optional()?;
         let Some(mut task) = found else {
             return Ok(None);
@@ -251,9 +251,13 @@ impl Store {
         task.state = State::Running;
         task.reason.clear();
         write_task(&change, &task)?;
+        let count = "SELECT COUNT(*) FROM run WHERE task = ?1";
+        let earlier: i64 = change.query_row(count, [id], |row| row.get(0))?;
         let run = task.work.is_none().then(|| {
-            // The number tells cards with the same title apart.
-            format!("{}-{}-{}", unix_ms(), slugify(&task.text), task.id)
+            // The numbers tell apart cards with the same title, and the runs
+            // of one, whatever the clock says.
+            let (slug, nth) = (slugify(&task.text), earlier + 1);
+            format!("{}-{slug}-{id}-{nth}", unix_ms())
         });
         if let Some(run) = &run {
             change.execute(
@@ -428,16 +432,16 @@ mod tests {
     }
 
     #[test]
-    fn cards_are_claimed_once_each_in_the_order_they_came() {
+    fn a_card_is_claimed_once_and_each_run_has_a_name_of_its_own() {
         let (repo, mut store) = store();
         add(&store, "Same");
         add(&store, "Same");
         let mut other = Store::open(repo.path()).unwrap();
-        let (first, first_run) = store.claim().unwrap().unwrap();
-        let (second, second_run) = other.claim().unwrap().unwrap();
+        let (first, first_run) = store.claim(1).unwrap().unwrap();
+        let (second, second_run) = other.claim(2).unwrap().unwrap();
         assert_eq!((first.id, second.id), (1, 2));
         assert_ne!(first_run.unwrap(), second_run.unwrap());
-        assert!(store.claim().unwrap().is_none());
+        assert!(store.claim(1).unwrap().is_none());
         assert_eq!(store.in_state(State::Running).unwrap().len(), 2);
     }
 
@@ -445,7 +449,7 @@ mod tests {
     fn a_run_keeps_how_it_ended_without_secrets() {
         let (_repo, mut store) = store();
         add(&store, "Fix it");
-        let (_, run) = store.claim().unwrap().unwrap();
+        let (_, run) = store.claim(1).unwrap().unwrap();
         assert_eq!(store.runs(1).unwrap()[0].ended_ms, None);
         let secret = fake_secret("ghp_", 36);
         let reason = format!("it printed {secret}");
@@ -462,7 +466,7 @@ mod tests {
     fn a_card_that_passed_is_only_published_again_and_a_rejected_one_starts_over() {
         let (_repo, mut store) = store();
         add(&store, "Fix it");
-        let (mut task, _) = store.claim().unwrap().unwrap();
+        let (mut task, _) = store.claim(1).unwrap().unwrap();
         assert!(store.retry(1).unwrap_err().to_string().contains("running"));
 
         task.state = State::Failed;
@@ -470,7 +474,7 @@ mod tests {
         task.work = Some(work());
         store.save(&task).unwrap();
         assert_eq!(store.retry(1).unwrap().work, Some(work()));
-        let (mut task, run) = store.claim().unwrap().unwrap();
+        let (mut task, run) = store.claim(1).unwrap().unwrap();
         assert_eq!((run, task.reason.as_str()), (None, ""));
 
         task.state = State::Rejected;
@@ -478,7 +482,7 @@ mod tests {
         store.save(&task).unwrap();
         let task = store.retry(1).unwrap();
         assert_eq!((task.work, task.pull_request), (None, None));
-        assert!(store.claim().unwrap().unwrap().1.is_some());
+        assert!(store.claim(1).unwrap().unwrap().1.is_some());
     }
 
     #[test]
@@ -486,7 +490,7 @@ mod tests {
         let (_repo, mut store) = store();
         add(&store, "One");
         add(&store, "Two");
-        store.claim().unwrap();
+        store.claim(1).unwrap();
         assert!(store.remove(1).unwrap_err().to_string().contains("running"));
         store.remove(2).unwrap();
         assert!(store.remove(2).is_err());

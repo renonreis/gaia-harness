@@ -45,6 +45,12 @@ fn signal(group: u32, name: &str) {
 /// interrupted with another call to the agent.
 static STOPPING: AtomicBool = AtomicBool::new(false);
 
+/// Whether Gaia was told to stop. What fails from then on failed because of
+/// that.
+pub fn stopping() -> bool {
+    STOPPING.load(Ordering::Relaxed)
+}
+
 /// Stops every running child, for when Gaia itself is told to stop. Waits a
 /// little, so a run can still write to its log how it ended.
 pub fn stop_all() {
