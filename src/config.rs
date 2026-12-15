@@ -53,7 +53,7 @@ fn default_max_attempts() -> u32 {
 #[serde(deny_unknown_fields, default)]
 pub struct Budget {
     /// Ceiling for one card, summed over all its phases.
-    pub max_cost_usd: f64,
+    pub max_cost_usd: Ceilings,
     /// Ceiling for one call to the runtime (one phase).
     pub max_turns: u32,
 }
@@ -61,8 +61,79 @@ pub struct Budget {
 impl Default for Budget {
     fn default() -> Self {
         Self {
-            max_cost_usd: 1.0,
+            max_cost_usd: Ceilings::default(),
             max_turns: 20,
+        }
+    }
+}
+
+/// A ceiling for each depth, since they run different phases. Written as a
+/// table, or as one number for all three.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(from = "CeilingsText")]
+pub struct Ceilings {
+    pub quick: f64,
+    pub standard: f64,
+    pub deep: f64,
+}
+
+impl Ceilings {
+    pub fn of(&self, depth: Depth) -> f64 {
+        match depth {
+            Depth::Quick => self.quick,
+            Depth::Standard => self.standard,
+            Depth::Deep => self.deep,
+        }
+    }
+
+    fn all(&self) -> [f64; 3] {
+        [self.quick, self.standard, self.deep]
+    }
+}
+
+impl Default for Ceilings {
+    fn default() -> Self {
+        Self {
+            quick: 1.0,
+            standard: 1.0,
+            deep: 1.0,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(
+    untagged,
+    expecting = "a number, or a table with `quick`, `standard` and `deep`"
+)]
+enum CeilingsText {
+    Same(f64),
+    Each(CeilingsTable),
+}
+
+/// A depth left out keeps its default.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CeilingsTable {
+    quick: Option<f64>,
+    standard: Option<f64>,
+    deep: Option<f64>,
+}
+
+impl From<CeilingsText> for Ceilings {
+    fn from(text: CeilingsText) -> Self {
+        let default = Self::default();
+        match text {
+            CeilingsText::Same(usd) => Self {
+                quick: usd,
+                standard: usd,
+                deep: usd,
+            },
+            CeilingsText::Each(table) => Self {
+                quick: table.quick.unwrap_or(default.quick),
+                standard: table.standard.unwrap_or(default.standard),
+                deep: table.deep.unwrap_or(default.deep),
+            },
         }
     }
 }
@@ -106,7 +177,8 @@ impl Default for Agent {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+/// How much process a card goes through: which phases it runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, clap::ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub enum Depth {
     Quick,
@@ -366,7 +438,8 @@ impl Config {
         if self.budget.max_turns == 0 {
             bail!("`budget.max_turns` must be at least 1");
         }
-        if !self.budget.max_cost_usd.is_finite() || self.budget.max_cost_usd <= 0.0 {
+        let ceilings = self.budget.max_cost_usd.all();
+        if ceilings.iter().any(|usd| !usd.is_finite() || *usd <= 0.0) {
             bail!("`budget.max_cost_usd` must be greater than 0: every card has a hard ceiling");
         }
         if self.agent.timeout_minutes == 0 || self.agent.idle_minutes == 0 {
@@ -415,7 +488,7 @@ mod tests {
     fn the_repository_own_config_is_valid() {
         let config = Config::parse(include_str!("../gaia.toml")).unwrap();
         assert_eq!(config.max_attempts, 3);
-        assert_eq!(config.budget.max_cost_usd, 1.0);
+        assert!(config.budget.max_cost_usd.of(Depth::Deep) > 0.0);
         assert_eq!(config.budget.max_turns, 20);
         assert_eq!(config.land.mode, LandMode::Pr);
     }
@@ -503,6 +576,23 @@ mod tests {
         assert!(error_of("checks = [\"x\"]\n[budget]\nmax_turns = 0").contains("max_turns"));
         assert!(error_of("checks = [\"x\"]\n[budget]\nmax_cost_usd = 0").contains("max_cost_usd"));
         assert!(error_of("checks = [\"x\"]\n[budget]\nmax_cost_usd = -1").contains("max_cost_usd"));
+    }
+
+    #[test]
+    fn a_ceiling_is_one_number_or_one_for_each_depth() {
+        let ceilings = |text: &str| {
+            let config = Config::parse(&format!("{MINIMAL}\n[budget]\n{text}")).unwrap();
+            config.budget.max_cost_usd
+        };
+        let same = ceilings("max_cost_usd = 2");
+        assert_eq!((same.quick, same.standard, same.deep), (2.0, 2.0, 2.0));
+        let some = ceilings("max_cost_usd = { deep = 9.5 }");
+        assert_eq!(some.of(Depth::Deep), 9.5);
+        assert_eq!(some.quick, Ceilings::default().quick);
+
+        let bad = |text: &str| error_of(&format!("{MINIMAL}\n[budget]\n{text}"));
+        assert!(bad("max_cost_usd = { deep = 0 }").contains("max_cost_usd"));
+        assert!(bad("max_cost_usd = { depth = 1 }").contains("a number, or a table"));
     }
 
     #[test]

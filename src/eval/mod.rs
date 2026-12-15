@@ -243,7 +243,9 @@ fn run_case(
         log: kept,
         model: summary.model,
         runtime_version: summary.runtime_version,
-        max_cost_usd: options.max_cost_usd.unwrap_or(config.budget.max_cost_usd),
+        max_cost_usd: options
+            .max_cost_usd
+            .unwrap_or_else(|| config.budget.max_cost_usd.of(config.routing.default_depth)),
     })
 }
 
