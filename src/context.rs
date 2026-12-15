@@ -51,19 +51,25 @@ pub fn pack(dir: &Path, task: &str, index: &Index) -> String {
     sections.join("\n\n")
 }
 
-/// Paths of the index that appear in the task text, in the order they appear.
-fn named_files<'a>(task: &str, index: &'a Index) -> Vec<&'a str> {
-    let mut named: Vec<&str> = Vec::new();
-    let words = task.split(|c: char| c.is_whitespace() || "`'\"()[]<>,;".contains(c));
-    for word in words {
+/// The words of a text that could be a path, in the order they appear,
+/// whether or not there is such a file.
+pub fn paths(text: &str) -> Vec<&str> {
+    let mut paths: Vec<&str> = Vec::new();
+    for word in text.split(|c: char| c.is_whitespace() || "`'\"()[]<>,;".contains(c)) {
         let word = word.trim_end_matches(['.', ':', '!', '?']);
-        if let Some((path, _)) = index.files.get_key_value(word)
-            && !named.contains(&path.as_str())
-        {
-            named.push(path);
+        let word = word.strip_prefix("./").unwrap_or(word);
+        if !word.is_empty() && !paths.contains(&word) {
+            paths.push(word);
         }
     }
-    named
+    paths
+}
+
+/// Paths of the index that appear in a text.
+fn named_files<'a>(task: &str, index: &'a Index) -> Vec<&'a str> {
+    let known = |path: &str| index.files.get_key_value(path);
+    let found = paths(task).into_iter().filter_map(known);
+    found.map(|(path, _)| path.as_str()).collect()
 }
 
 /// `text` cut to at most `cap` bytes, at a character boundary, saying so.

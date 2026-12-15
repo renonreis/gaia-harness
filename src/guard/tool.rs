@@ -45,7 +45,8 @@ static COMMANDS: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
              what is here",
         ),
         (
-            r"\bgit(?:\s+-{1,2}\S+(?:\s+[^-\s]\S*)?)*\s+(?:commit|push|tag|remote|config|worktree)\b",
+            // Listing the remotes or the worktrees is only reading.
+            r"\bgit(?:\s+-{1,2}\S+(?:\s+[^-\s]\S*)?)*\s+(?:(?:commit|push|tag|config)\b|remote[ \t]+[a-z]|worktree[ \t]+(?:add|move|prune|remove|repair)\b)",
             "the change is committed and published for you; leave it in the files",
         ),
         (r"(?:^|[\s;|&(])sudo\s", "there is no administrator here"),
@@ -353,6 +354,8 @@ mod tests {
             "bunx skills add x",
             "git commit -am done",
             "git -C . push origin HEAD",
+            "git remote add x /tmp/x",
+            "git worktree add ../x",
             "sudo rm x",
             "claude -p hello",
             "true && claude --version",
@@ -363,6 +366,7 @@ mod tests {
             "cargo test",
             "git status --short && git diff",
             "git log --grep commit",
+            "git remote && git remote -v; git worktree list",
             "npx vitest run",
             "ls .claude/skills",
             "grep -rn claude src",

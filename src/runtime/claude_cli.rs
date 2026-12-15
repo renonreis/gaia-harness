@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use super::{AgentRuntime, Call, Outcome, Stop, parse_stream};
 use crate::process::{self, Group};
 use crate::sandbox::secret_variables;
+use crate::skills::PREFIX;
 
 pub struct ClaudeCli {
     program: String,
@@ -32,7 +33,11 @@ impl Default for ClaudeCli {
 impl ClaudeCli {
     /// The arguments for one call, without the program name.
     fn args(call: &Call, hook: &Path) -> Vec<String> {
-        let mut args: Vec<String> = ["-p", call.prompt].map(String::from).into();
+        let prompt = match call.skill {
+            Some(skill) => format!("/{PREFIX}:{skill} {}", call.prompt),
+            None => call.prompt.to_string(),
+        };
+        let mut args = vec!["-p".to_string(), prompt];
         if let Some(session) = call.resume {
             args.extend(["--resume".to_string(), session.to_string()]);
         } else if let Some(system) = call.system {
@@ -60,6 +65,8 @@ impl ClaudeCli {
             format!("{:.4}", call.max_cost_usd),
         ]);
         args.extend(["--settings".to_string(), settings(call, hook)]);
+        let skills = call.skills.to_string_lossy().into_owned();
+        args.extend(["--plugin-dir".to_string(), skills]);
         if !call.allowed_tools.is_empty() {
             args.push("--allowedTools".to_string());
             args.extend(call.allowed_tools.iter().cloned());
@@ -89,13 +96,18 @@ fn settings(call: &Call, hook: &Path) -> String {
                 "onFailure": "block",
             }],
         }]},
+        // The skills read guides that come with them. The hook keeps anyone
+        // from writing there.
+        "permissions": { "additionalDirectories": [call.skills] },
+        // The pull request is the factory's, and its text goes out as it is.
+        "attribution": { "commit": "", "pr": "" },
     });
     if call.sandbox {
         // The sandbox lets the worktree be written, so what must stay is
         // listed. Nested `.git` folders too: git runs commands it finds in
         // their configuration, and Gaia runs git here unconfined.
         let mut deny = access.protected_paths();
-        deny.push(access.git_dir.clone());
+        deny.extend([access.git_dir.clone(), call.skills.to_path_buf()]);
         deny.extend([".git", "**/.git", "**/.git/**"].map(|name| access.dir.join(name)));
         let hidden: Vec<Value> = secret_variables()
             .into_iter()
@@ -121,7 +133,7 @@ fn settings(call: &Call, hook: &Path) -> String {
             },
             "credentials": { "envVars": hidden },
         });
-        settings["permissions"] = json!({ "blockReadsOutsideWorkingDirectories": true });
+        settings["permissions"]["blockReadsOutsideWorkingDirectories"] = json!(true);
     }
     settings.to_string()
 }
@@ -313,6 +325,8 @@ mod tests {
     fn call<'a>(tools: &'a [String]) -> Call<'a> {
         Call {
             dir: Path::new("."),
+            skills: Path::new("/skills"),
+            skill: Some("develop"),
             prompt: "Task:\nFix it",
             system: Some("context pack"),
             resume: None,
@@ -340,10 +354,11 @@ mod tests {
         let tools = ["Bash(cargo *)".to_string(), "Bash(git diff *)".to_string()];
         let args = args_of(&call(&tools));
 
-        assert_eq!(args[..2], ["-p", "Task:\nFix it"]);
+        assert_eq!(args[..2], ["-p", "/jsm:develop Task:\nFix it"]);
         let line = args.join(" ");
         assert!(line.contains("--append-system-prompt context pack"));
         assert!(line.contains("--setting-sources project --strict-mcp-config"));
+        assert!(line.contains("--plugin-dir /skills"));
         assert!(line.contains("--model sonnet"));
         assert!(line.contains("--max-turns 20 --max-budget-usd 0.7500"));
         assert!(line.contains("--allowedTools Bash(cargo *) Bash(git diff *) --output-format"));
@@ -355,7 +370,9 @@ mod tests {
     fn a_resumed_session_names_the_session_and_sends_no_system_text() {
         let mut resumed = call(&[]);
         resumed.resume = Some("s-1");
+        resumed.skill = None;
         let line = joined(&resumed);
+        assert!(line.starts_with("-p Task:\nFix it --resume"));
         assert!(line.contains("--resume s-1"));
         assert!(!line.contains("--append-system-prompt"));
         assert!(!line.contains("--allowedTools"));

@@ -42,7 +42,7 @@ fn run_in(home: &Path, check: &str) -> Child {
 
     let path = std::env::var("PATH").unwrap();
     Command::new(env!("CARGO_BIN_EXE_gaia"))
-        .args(["run", "Do it"])
+        .args(["run", "Do it", "--depth", "quick"])
         .current_dir(&repo)
         .env("PATH", format!("{}:{path}", home.join("bin").display()))
         .env_remove("GAIA_OTLP_ENDPOINT")

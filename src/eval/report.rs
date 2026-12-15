@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::config::Depth;
-use crate::run::Status;
+use crate::run::{PhaseUse, Status};
 use crate::runtime::Tokens;
 use crate::scorecard::{Sample, Scorecard};
 
@@ -30,6 +30,7 @@ pub struct Report {
     pub model: String,
     pub runtime_version: String,
     pub repeat: u32,
+    /// The highest ceiling a run had.
     pub max_cost_usd: f64,
     /// The total cost ceiling ended the eval before every run was made.
     pub stopped_early: bool,
@@ -55,6 +56,8 @@ pub struct CaseRun {
     pub cost_usd: f64,
     pub tokens: Tokens,
     pub secs: f64,
+    #[serde(default)]
+    pub phases: Vec<PhaseUse>,
 }
 
 impl CaseRun {
@@ -190,8 +193,66 @@ impl fmt::Display for Report {
                 card.median_secs,
             )?;
         }
+        self.write_phases(f)?;
         let samples: Vec<Sample> = self.runs.iter().map(CaseRun::sample).collect();
         write!(f, "\n{}", Scorecard::of(&samples))
+    }
+}
+
+impl Report {
+    /// What each depth costs and where in it the money goes: what the
+    /// ceilings of `gaia.toml` are set from.
+    fn write_phases(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        for depth in [Depth::Quick, Depth::Standard, Depth::Deep] {
+            let runs: Vec<&CaseRun> = self.runs.iter().filter(|run| run.depth == depth).collect();
+            if runs.is_empty() {
+                continue;
+            }
+            let samples: Vec<Sample> = runs.iter().map(|run| run.sample()).collect();
+            let card = Scorecard::of(&samples);
+            writeln!(
+                f,
+                "\n{:<28} {:>9} {:>9} {:>9} {:>9} {:>6}",
+                format!("{} ({} runs)", depth.name(), runs.len()),
+                "calls/run",
+                "mean $",
+                "max $",
+                "max turns",
+                "secs"
+            )?;
+            let mut names: Vec<&str> = Vec::new();
+            for used in runs.iter().flat_map(|run| &run.phases) {
+                if !names.contains(&used.phase.as_str()) {
+                    names.push(&used.phase);
+                }
+            }
+            for name in names {
+                let used: Vec<&PhaseUse> = runs
+                    .iter()
+                    .flat_map(|run| &run.phases)
+                    .filter(|used| used.phase == name)
+                    .collect();
+                let of_all = |sum: f64| sum / runs.len() as f64;
+                writeln!(
+                    f,
+                    "  {name:<26} {:>9.1} {:>9.4} {:>9.4} {:>9} {:>6.0}",
+                    of_all(used.iter().map(|used| f64::from(used.calls)).sum()),
+                    of_all(used.iter().map(|used| used.cost_usd).sum()),
+                    used.iter().map(|used| used.cost_usd).fold(0.0, f64::max),
+                    used.iter()
+                        .map(|used| used.max_turns)
+                        .max()
+                        .unwrap_or_default(),
+                    of_all(used.iter().map(|used| used.secs).sum()),
+                )?;
+            }
+            writeln!(
+                f,
+                "  a run costs: median ${:.4}, p90 ${:.4}, max ${:.4}",
+                card.median_cost_usd, card.p90_cost_usd, card.max_cost_usd
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -235,6 +296,13 @@ mod tests {
             cost_usd,
             tokens: Tokens::default(),
             secs: 10.0,
+            phases: vec![PhaseUse {
+                phase: "develop".to_string(),
+                calls: 1,
+                max_turns: 5,
+                cost_usd,
+                secs: 9.0,
+            }],
         }
     }
 
@@ -255,6 +323,26 @@ mod tests {
     /// `good` of `total` runs of one case resolved.
     fn rate(case: &str, good: usize, total: usize) -> Vec<CaseRun> {
         (0..total).map(|at| run(case, at < good, 0.1)).collect()
+    }
+
+    #[test]
+    fn the_report_says_what_each_phase_of_a_depth_costs() {
+        let mut slow = run("a", true, 0.30);
+        slow.phases[0].max_turns = 9;
+        let text = report(vec![run("a", true, 0.10), slow]).to_string();
+        let line = text.lines().find(|line| line.starts_with("  develop"));
+        let words: Vec<&str> = line.unwrap().split_whitespace().collect();
+        assert_eq!(words, ["develop", "1.0", "0.2000", "0.3000", "9", "9"]);
+        assert!(text.contains("quick (2 runs)"), "{text}");
+        assert!(!text.contains("deep ("), "{text}");
+    }
+
+    #[test]
+    fn a_report_from_before_there_were_phases_still_loads() {
+        let mut old = serde_json::to_value(report(rate("a", 1, 1))).unwrap();
+        old["runs"][0].as_object_mut().unwrap().remove("phases");
+        let read: Report = serde_json::from_value(old).unwrap();
+        assert!(read.runs[0].phases.is_empty());
     }
 
     #[test]

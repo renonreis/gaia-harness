@@ -6,6 +6,7 @@ pub mod eval;
 pub mod git;
 pub mod guard;
 pub mod index;
+pub mod phase;
 pub mod process;
 pub mod proxy;
 pub mod redact;

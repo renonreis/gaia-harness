@@ -89,6 +89,7 @@ fn spans(events: &[Value]) -> Vec<Span> {
         ("gaia.run.id", start["id"].clone()),
         ("gaia.branch", start["branch"].clone()),
         ("gaia.model", start["model"].clone()),
+        ("gaia.depth", start["depth"].clone()),
         ("gaia.max_cost_usd", start["max_cost_usd"].clone()),
     ];
     match find("run_end") {
@@ -167,10 +168,20 @@ impl Tree {
 
     fn attempt(&self, event: &Value, start: &Value, root: &str, spans: &mut Vec<Span>) {
         let agent = &event["agent"];
-        let key = format!("attempt-{}", event["attempt"]);
+        // Logs from before there were phases count attempts only, and name
+        // one model for the whole run.
+        let number = match &event["call"] {
+            Value::Null => &event["attempt"],
+            call => call,
+        };
+        let requested = match &agent["requested_model"] {
+            Value::Null => &start["model"],
+            model => model,
+        };
+        let key = format!("attempt-{number}");
         let phase = text(&event["phase"]);
 
-        let mut call = self.span(&key, Some(root), format!("{phase} {}", event["attempt"]));
+        let mut call = self.span(&key, Some(root), format!("{phase} {number}"));
         call.start_ms = millis(&agent["started_ms"]);
         call.end_ms = millis(&agent["ended_ms"]);
         let tokens = &agent["tokens"];
@@ -190,7 +201,7 @@ impl Tree {
             ("gen_ai.provider.name", json!("anthropic")),
             ("gen_ai.agent.name", json!(phase)),
             ("gen_ai.conversation.id", agent["session_id"].clone()),
-            ("gen_ai.request.model", start["model"].clone()),
+            ("gen_ai.request.model", requested.clone()),
             ("gen_ai.response.model", agent["model"].clone()),
             ("gen_ai.usage.input_tokens", json!(all_input)),
             ("gen_ai.usage.output_tokens", tokens["output"].clone()),
@@ -234,7 +245,7 @@ impl Tree {
             chat.attributes = vec![
                 ("gen_ai.operation.name", json!("chat")),
                 ("gen_ai.provider.name", json!("anthropic")),
-                ("gen_ai.request.model", start["model"].clone()),
+                ("gen_ai.request.model", requested.clone()),
                 ("gen_ai.response.model", agent["model"].clone()),
                 // A plain span, or Langfuse would price it on top of the call.
                 ("langfuse.observation.type", json!("span")),
@@ -480,6 +491,25 @@ mod tests {
         assert_eq!((bash.start_ms, bash.end_ms), (2000, 3000));
         let check = named(&spans, "check cargo test");
         assert_eq!((check.start_ms, check.end_ms), (4100, 4600));
+    }
+
+    #[test]
+    fn two_phases_of_the_same_attempt_are_two_calls_each_with_its_model() {
+        let mut events = run_events();
+        events[1]["call"] = json!(1);
+        let mut verify = events[1].clone();
+        verify["call"] = json!(2);
+        verify["phase"] = json!("check_verify");
+        verify["agent"]["requested_model"] = json!("haiku");
+        events.insert(2, verify);
+        let spans = spans(&events);
+        let model = |name: &str| attribute(named(&spans, name), "gen_ai.request.model").clone();
+        assert_eq!(model("develop 1"), "sonnet");
+        assert_eq!(model("check_verify 2"), "haiku");
+        let mut ids: Vec<&str> = spans.iter().map(|span| span.id.as_str()).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), spans.len(), "every span has its own id");
     }
 
     #[test]

@@ -20,6 +20,10 @@ use crate::sandbox::Access;
 #[derive(Debug, Clone)]
 pub struct Call<'a> {
     pub dir: &'a Path,
+    /// The folder with the workflow skills.
+    pub skills: &'a Path,
+    /// The skill the prompt is for; `None` only says the prompt.
+    pub skill: Option<&'a str>,
     pub prompt: &'a str,
     /// Added to the runtime's system prompt. Only read when a session starts.
     pub system: Option<&'a str>,
