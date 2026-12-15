@@ -76,7 +76,8 @@ fn ctrl_c_during_a_check_stops_it_and_calls_the_agent_no_more() {
 
     assert!(!status.success());
     assert!(started.elapsed() < Duration::from_secs(10));
-    assert!(!signal(&["-0", pid().trim()]), "the check is still running");
+    // It is there until the system collects it.
+    wait_for("end of the check", || !signal(&["-0", pid().trim()]));
     let calls = fs::read_to_string(home.join("bin/calls")).unwrap();
     assert_eq!(calls.lines().count(), 1);
 }
