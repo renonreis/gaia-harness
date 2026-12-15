@@ -9,7 +9,7 @@ use gaia::run::{self, Options, Status, Summary};
 use gaia::runtime::claude_cli::ClaudeCli;
 use gaia::scorecard::{self, Scorecard};
 use gaia::workspace::STATE_DIR;
-use gaia::{git, index, trace};
+use gaia::{git, index, process, trace};
 
 #[derive(Parser)]
 #[command(
@@ -82,6 +82,16 @@ enum Command {
 }
 
 fn main() -> ExitCode {
+    // Agents and checks run in process groups of their own, which a Ctrl-C
+    // does not reach. Left alone, an agent would go on spending.
+    let handler = ctrlc::set_handler(|| {
+        process::stop_all();
+        std::process::exit(130);
+    });
+    if let Err(error) = handler {
+        eprintln!("gaia: could not watch for Ctrl-C: {error}");
+        return ExitCode::FAILURE;
+    }
     match run(Cli::parse()) {
         Ok(code) => code,
         Err(error) => {
@@ -268,6 +278,9 @@ fn print_summary(summary: &Summary) {
     );
     if !summary.reason.is_empty() {
         println!("reason:   {}", summary.reason);
+    }
+    if !summary.cost_known {
+        println!("cost:     more than shown, a call was cut before it reported its cost");
     }
     println!("branch:   {}", summary.branch);
     println!("worktree: {}", summary.worktree.display());

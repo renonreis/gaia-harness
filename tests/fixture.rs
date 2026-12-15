@@ -7,6 +7,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use gaia::config::{Config, Depth};
 use gaia::eval::report::{BASELINE, Report};
@@ -24,7 +25,7 @@ fn suite() -> Suite {
 }
 
 fn run_checks(dir: &Path, checks: &[String]) -> Result<(), String> {
-    let results = verify::run_checks(dir, checks);
+    let results = verify::run_checks(dir, checks, Duration::from_secs(600));
     match results.iter().find(|check| !check.passed) {
         Some(failed) => Err(format!("`{}` failed\n{}", failed.command, failed.errors)),
         None => Ok(()),

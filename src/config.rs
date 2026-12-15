@@ -4,6 +4,7 @@
 //! falling back to a default.
 
 use std::path::Path;
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -77,6 +78,17 @@ pub struct Agent {
     pub timeout_minutes: u32,
     /// Stop one runtime call that printed nothing for this long.
     pub idle_minutes: u32,
+}
+
+impl Agent {
+    /// Also the limit of each check.
+    pub fn timeout(&self) -> Duration {
+        Duration::from_secs(u64::from(self.timeout_minutes) * 60)
+    }
+
+    pub fn idle(&self) -> Duration {
+        Duration::from_secs(u64::from(self.idle_minutes) * 60)
+    }
 }
 
 impl Default for Agent {
