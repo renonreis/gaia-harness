@@ -108,6 +108,7 @@ impl Worker<'_> {
             followed: None,
         };
         floor.adopt_orphans()?;
+        floor.ledger.catch_up(self.root)?;
         let (tell, told) = mpsc::channel();
         thread::scope(|threads| {
             let start = |task: &Task, job: Job| {

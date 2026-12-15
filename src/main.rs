@@ -1,3 +1,5 @@
+mod queue;
+
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -5,6 +7,7 @@ use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 use gaia::config::{self, Config, Depth};
 use gaia::eval::{self, report::Report, suite::Suite};
+use gaia::factory::{self, Ledger};
 use gaia::guard::tool;
 use gaia::run::{self, Options, Status, Summary};
 use gaia::runtime::claude_cli::ClaudeCli;
@@ -45,6 +48,19 @@ enum Command {
         /// orders. Read it first
         #[arg(long)]
         accept_flagged_task: bool,
+    },
+    /// Put cards in the queue and see what became of them
+    #[command(subcommand)]
+    Task(queue::Task),
+    /// Take cards out of the queue and open a pull request for each
+    ///
+    /// Runs until it is stopped. Calls the real runtime, so it costs money,
+    /// and starts no card once the last 24 hours reached the ceiling in
+    /// ~/.gaia/config.toml.
+    Worker {
+        /// Stop when no card is waiting
+        #[arg(long)]
+        until_empty: bool,
     },
     /// Run a suite of cases and compare the result with its baseline
     ///
@@ -138,6 +154,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             let progress = |line: &str| eprintln!("gaia: {line}");
             let summary = run::run(&here, &options, &ClaudeCli::default(), &progress)?;
             print_summary(&summary);
+            note_spend(&git::repo_root(&here)?, &summary.log);
             send_trace(&load_config()?, &summary.log);
             Ok(if summary.status == Status::Passed {
                 ExitCode::SUCCESS
@@ -145,6 +162,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 ExitCode::FAILURE
             })
         }
+        Command::Task(task) => queue::task(task),
+        Command::Worker { until_empty } => queue::work(until_empty),
         Command::Eval {
             suite,
             cases,
@@ -223,6 +242,7 @@ fn dollars(text: &str) -> Result<f64, String> {
 
 /// Reports an eval on the terminal and sends each run's trace.
 struct Terminal {
+    root: PathBuf,
     config: Config,
 }
 
@@ -232,6 +252,7 @@ impl eval::Observer for Terminal {
     }
 
     fn graded(&self, log: &Path) {
+        note_spend(&self.root, log);
         send_trace(&self.config, log);
     }
 }
@@ -246,6 +267,7 @@ fn run_eval(dir: &Path, options: &eval::Options, save_baseline: bool) -> Result<
         _ => None,
     };
     let terminal = Terminal {
+        root: root.clone(),
         config: load_config()?,
     };
     let (report, out) = eval::run(&root, &suite, options, &ClaudeCli::default(), &terminal)?;
@@ -281,6 +303,14 @@ fn run_eval(dir: &Path, options: &eval::Options, save_baseline: bool) -> Result<
 fn load_config() -> Result<Config> {
     let root = git::repo_root(&std::env::current_dir()?)?;
     Config::load(&root.join(config::FILE_NAME))
+}
+
+/// What runs outside the queue counts for its daily ceiling too.
+fn note_spend(root: &Path, log: &Path) {
+    let note = || Ledger::open(&factory::home()?)?.record(root, log);
+    if let Err(error) = note() {
+        eprintln!("gaia: warning: the cost was not noted: {error:#}");
+    }
 }
 
 /// Telemetry is optional: a collector that is down is worth a warning, never

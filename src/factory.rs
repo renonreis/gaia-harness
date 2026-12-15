@@ -5,11 +5,13 @@
 //! repository the money goes to.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
+use crate::workspace::STATE_DIR;
 use crate::{runlog, sandbox, store};
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
@@ -82,21 +84,42 @@ impl Ledger {
         Ok(Self { db })
     }
 
-    /// Notes what the run in `log` cost so far. Safe to repeat: a run has one
-    /// entry, and the last word wins.
+    /// Notes what the run in `log` cost so far, as spent when it last wrote.
+    /// Safe to repeat: a run has one entry, and the last word wins.
     pub fn record(&self, repo: &Path, log: &Path) -> Result<()> {
         let cost = runlog::cost_so_far(log)?;
-        let run = log.file_stem().unwrap_or_default().to_string_lossy();
-        self.write(repo, &run, runlog::unix_ms(), cost)
+        let written = log.metadata()?.modified()?;
+        let at_ms = written.duration_since(UNIX_EPOCH)?.as_millis() as u64;
+        // The logs of evals have the same names in different folders.
+        let run = log.strip_prefix(repo).unwrap_or(log).to_string_lossy();
+        self.write(repo, &run, at_ms, cost)
+    }
+
+    /// Notes the runs of the last day that nobody did, such as a `gaia run`
+    /// that was interrupted.
+    pub fn catch_up(&self, repo: &Path) -> Result<()> {
+        let Ok(logs) = std::fs::read_dir(repo.join(STATE_DIR).join("runs")) else {
+            return Ok(());
+        };
+        let day = Duration::from_millis(DAY_MS);
+        for entry in logs {
+            let log = entry?.path();
+            let recent = log
+                .metadata()?
+                .modified()?
+                .elapsed()
+                .is_ok_and(|age| age < day);
+            if recent && log.extension().is_some_and(|kind| kind == "jsonl") {
+                self.record(repo, &log)?;
+            }
+        }
+        Ok(())
     }
 
     fn write(&self, repo: &Path, run: &str, at_ms: u64, cost_usd: f64) -> Result<()> {
-        // Only a cost that changed is news: an old run noted again, as after
-        // a crash, does not count as spent today.
         self.db.execute(
             "INSERT INTO spend (repo, run, at_ms, cost_usd) VALUES (?1, ?2, ?3, ?4) \
-             ON CONFLICT (repo, run) DO UPDATE SET at_ms = ?3, cost_usd = ?4 \
-             WHERE cost_usd <> ?4",
+             ON CONFLICT (repo, run) DO UPDATE SET at_ms = ?3, cost_usd = ?4",
             params![repo.to_string_lossy(), run, at_ms as i64, cost_usd],
         )?;
         Ok(())
@@ -117,6 +140,7 @@ impl Ledger {
 mod tests {
     use super::*;
     use crate::testing::write;
+    use std::time::SystemTime;
 
     #[test]
     fn the_ceiling_has_a_default_and_is_never_off() {
@@ -141,8 +165,6 @@ mod tests {
         ledger.write(one, "1-a", 200, 1.5).unwrap();
         ledger.write(two, "1-a", 200, 2.0).unwrap();
         ledger.write(one, "0-old", 10, 9.0).unwrap();
-        // Noted again, with nothing new.
-        ledger.write(one, "0-old", 300, 9.0).unwrap();
         assert_eq!(ledger.since(150).unwrap(), 3.5);
         assert_eq!(ledger.since(0).unwrap(), 12.5);
         assert_eq!(ledger.since(400).unwrap(), 0.0);
@@ -151,13 +173,22 @@ mod tests {
     #[test]
     fn a_run_that_was_cut_still_counts_for_what_it_spent() {
         let home = tempfile::tempdir().unwrap();
+        let repo = tempfile::tempdir().unwrap();
         let ledger = Ledger::open(home.path()).unwrap();
         let attempt = r#"{"event":"attempt","agent":{"cost_usd":0.25}}"#;
         let log = format!("{{\"event\":\"run_start\"}}\n{attempt}\n{attempt}\n{{\"event\":\"att");
-        write(home.path(), "1-cut.jsonl", &log);
-        let path = home.path().join("1-cut.jsonl");
-        ledger.record(Path::new("/one"), &path).unwrap();
-        ledger.record(Path::new("/one"), &path).unwrap();
+        write(repo.path(), ".gaia/runs/1-cut.jsonl", &log);
+        write(repo.path(), ".gaia/runs/1-cut.pr.md", "Title\n");
+        ledger.catch_up(repo.path()).unwrap();
+        let path = repo.path().join(".gaia/runs/1-cut.jsonl");
+        ledger.record(repo.path(), &path).unwrap();
         assert_eq!(ledger.last_day_usd().unwrap(), 0.5);
+
+        // Yesterday's, found today, was not spent today.
+        let old = SystemTime::now() - Duration::from_millis(DAY_MS + 1000);
+        let file = std::fs::File::options().append(true).open(&path).unwrap();
+        file.set_modified(old).unwrap();
+        ledger.record(repo.path(), &path).unwrap();
+        assert_eq!(ledger.last_day_usd().unwrap(), 0.0);
     }
 }
