@@ -1,12 +1,12 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 use gaia::config::{self, Config};
 use gaia::run::{self, Options, Status, Summary};
 use gaia::runtime::claude_cli::ClaudeCli;
-use gaia::{git, index};
+use gaia::{git, index, trace};
 
 #[derive(Parser)]
 #[command(
@@ -31,6 +31,11 @@ enum Command {
         /// How many times the agent may try; overrides gaia.toml
         #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
         max_attempts: Option<u32>,
+    },
+    /// Send the trace of a past run to the collector again
+    Trace {
+        /// The run's log, a file in .gaia/runs/
+        log: PathBuf,
     },
     /// Build or update the map of the repository in .gaia/
     Index,
@@ -68,11 +73,24 @@ fn run(cli: Cli) -> Result<ExitCode> {
             let progress = |line: &str| eprintln!("gaia: {line}");
             let summary = run::run(&here, &options, &ClaudeCli::default(), &progress)?;
             print_summary(&summary);
+            send_trace(&load_config()?, &summary.log);
             Ok(if summary.status == Status::Passed {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::FAILURE
             })
+        }
+        Command::Trace { log } => {
+            let Some(endpoint) = trace::endpoint(&load_config()?) else {
+                bail!(
+                    "no collector: set `telemetry.otlp_endpoint` in {} or {}",
+                    config::FILE_NAME,
+                    trace::ENDPOINT_VAR
+                );
+            };
+            trace::export(&endpoint, &log)?;
+            println!("sent {} to {endpoint}", log.display());
+            Ok(ExitCode::SUCCESS)
         }
         Command::Index => {
             let root = git::repo_root(&std::env::current_dir()?)?;
@@ -91,6 +109,22 @@ fn run(cli: Cli) -> Result<ExitCode> {
             print!("{}", toml::to_string(&config)?);
             Ok(ExitCode::SUCCESS)
         }
+    }
+}
+
+/// The configuration of the repository Gaia was started in.
+fn load_config() -> Result<Config> {
+    let root = git::repo_root(&std::env::current_dir()?)?;
+    Config::load(&root.join(config::FILE_NAME))
+}
+
+/// Telemetry is optional: a collector that is down is worth a warning, never
+/// a failed run.
+fn send_trace(config: &Config, log: &Path) {
+    if let Some(endpoint) = trace::endpoint(config)
+        && let Err(error) = trace::export(&endpoint, log)
+    {
+        eprintln!("gaia: warning: {error:#}");
     }
 }
 
