@@ -470,7 +470,8 @@ impl Floor<'_> {
     fn is_over(&self) -> Result<bool> {
         let waiting = self.store.in_state(State::Ready)?.len();
         if waiting > 0 && self.paused {
-            bail!("stopped at the daily ceiling with {waiting} cards waiting");
+            let cards = if waiting == 1 { "card" } else { "cards" };
+            bail!("stopped at the daily ceiling with {waiting} {cards} waiting");
         }
         Ok(waiting == 0)
     }
