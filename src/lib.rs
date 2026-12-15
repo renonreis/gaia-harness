@@ -6,6 +6,7 @@ pub mod git;
 pub mod index;
 pub mod redact;
 pub mod runlog;
+pub mod runtime;
 pub mod verify;
 pub mod workspace;
 
