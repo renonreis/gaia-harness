@@ -728,6 +728,27 @@ fn each_phase_runs_on_its_own_model_and_is_told_the_spec() {
 }
 
 #[test]
+fn only_who_designs_searches_the_web_and_only_where_it_is_open() {
+    for open in [true, false] {
+        let repo = repo(1.0);
+        let config = repo.path().join("gaia.toml");
+        let text = fs::read_to_string(&config).unwrap();
+        fs::write(&config, format!("{text}[sandbox]\nweb_search = {open}\n")).unwrap();
+        let runtime = Scripted::default().writes("42\n", 0.2);
+        run_in(&repo, &standard(), &runtime);
+        for call in runtime.seen.borrow().iter() {
+            let searches = call.allowed_tools.contains(&"WebSearch".to_string());
+            assert_eq!(
+                searches,
+                open && call.phase == "architect",
+                "{}",
+                call.phase
+            );
+        }
+    }
+}
+
+#[test]
 fn a_deep_card_is_reviewed_and_its_verdict_is_kept() {
     let repo = repo(1.0);
     let runtime = Scripted::default().writes("42\n", 0.2);
