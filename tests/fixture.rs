@@ -9,6 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use gaia::config::{Config, Depth};
+use gaia::eval::report::{BASELINE, Report};
 use gaia::eval::suite::{Difficulty, Kind, Suite, overlay};
 use gaia::verify;
 
@@ -62,6 +63,20 @@ fn every_task_folder_is_listed() {
             assert!(suite.case(&name).is_ok(), "{name} is not in tasks.toml");
         }
     }
+}
+
+#[test]
+fn the_baseline_holds_every_task_and_no_machine_path() {
+    let suite = suite();
+    let path = suite.dir.join(BASELINE);
+    let baseline = Report::load(&path).unwrap();
+    assert_eq!(baseline.inconclusive(), None);
+    for task in &suite.cases {
+        let runs = baseline.runs_of(&task.id).count();
+        assert!(runs >= 3, "{}: {runs} runs are too few to compare", task.id);
+    }
+    let text = fs::read_to_string(path).unwrap();
+    assert!(!text.contains("/Users/") && !text.contains("/home/"));
 }
 
 #[test]
