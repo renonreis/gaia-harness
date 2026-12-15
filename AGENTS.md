@@ -2,7 +2,7 @@
 
 An orchestrator that turns a task card into a verified pull request. It runs a coding agent headless in an isolated git worktree, one workflow phase per call, checks the result with the repository's own commands and opens a pull request for a person to approve.
 
-The plan, with every decision and milestone, is `docs/plan.md`. Read the milestone you are working on before changing code. Current state: M1 is done. `gaia run` takes one task from a fresh worktree to a verified commit, with a plain prompt and one agent session; workflow phases, sandbox and the tool hook come in later milestones.
+The plan, with every decision and milestone, is `docs/plan.md`. Read the milestone you are working on before changing code. Current state: M2 is done. `gaia run` takes one task from a fresh worktree to a verified commit, with a plain prompt and one agent session; `gaia eval` measures it against a baseline. Workflow phases, sandbox and the tool hook come in later milestones.
 
 ## Commands
 
@@ -14,11 +14,12 @@ The plan, with every decision and milestone, is `docs/plan.md`. Read the milesto
 | Test | `cargo test` |
 | Test, with the slow fixture proof | `cargo test -- --include-ignored` |
 | Validate the config | `cargo run -- config` |
-| Eval on the fixture, with the real runtime | `cargo run -- eval fixtures/textkit-tasks --case <task id>` |
+| Eval one task, with the real runtime | `cargo run -- eval fixtures/textkit-tasks --case <task id>` |
+| Eval the suite against its baseline | `cargo run -- eval fixtures/textkit-tasks --repeat 3` |
 
 A change is done when format, build, lint and test all pass. These are the `checks` in `gaia.toml`.
 
-The end to end tests call Claude Code: they cost money and need it logged in. Run one only when a change touches `src/run.rs` or `src/runtime/`, and say in the commit which you ran.
+An eval calls Claude Code: it costs money (about $0.09 a run) and needs it logged in. Run one task when a change touches `src/run.rs`, `src/context.rs` or `src/runtime/`, and say in the commit which you ran. Run the whole suite when a change is meant to alter what the agent does. Record a new baseline (`--save-baseline`) only in a commit of its own that says why the old one no longer holds, never to make a regression go away.
 
 ## Layout
 
@@ -29,11 +30,14 @@ The end to end tests call Claude Code: they cost money and need it logged in. Ru
 | `src/runtime/` | The `AgentRuntime` trait and the adapter for headless Claude Code |
 | `src/workspace.rs`, `src/index.rs`, `src/context.rs` | Worktree, repository map and what the agent is told up front |
 | `src/verify.rs`, `src/runlog.rs`, `src/redact.rs` | Checks and error compression, the JSONL run log, secret removal |
-| `tests/` | Integration tests. `tests/e2e.rs` runs only with `GAIA_E2E=1` |
-| `.gaia/` | Gaia's state for a repository: worktrees, run logs, the map. Never committed |
+| `src/eval/`, `src/scorecard.rs` | The suite format, the graders, the report and its comparison, the totals |
+| `src/trace.rs` | OpenTelemetry spans, built from a run log |
+| `tests/` | Integration tests. None calls the real runtime |
+| `.gaia/` | Gaia's state for a repository: worktrees, run logs, eval results, the map. Never committed |
 | `gaia.toml` | Gaia's configuration for this repository |
 | `fixtures/textkit/` | A small Rust project the factory is tested on. Not part of the `gaia` crate |
-| `fixtures/textkit-tasks/` | Tasks of known difficulty for the fixture, with acceptance tests and reference solutions |
+| `fixtures/textkit-tasks/` | Tasks of known difficulty for the fixture, with acceptance tests, reference solutions and the baseline |
+| `packaging/observability/` | Docker Compose for the collector and Langfuse. Optional |
 | `.claude/skills/`, `.claude/agents/` | The JSM workflow skills, vendored. See "Vendored skills" |
 | `third_party/jsm-skills/` | License and pinned commit of the vendored skills |
 | `docs/plan.md` | The build plan |
@@ -48,7 +52,8 @@ The end to end tests call Claude Code: they cost money and need it logged in. Ru
 - Config structs reject unknown keys (`deny_unknown_fields`). A new key gets a default, a validation rule when it has a limit, and a test.
 - No placeholder commands or stub modules. A command exists when it works.
 - Code that needs the runtime takes `&dyn AgentRuntime`, so its tests script a fake one. No unit test starts `claude`.
-- Whatever is written to a log goes through `redact`. What the agent reads is never redacted.
+- Whatever is written to a log goes through `redact`. What the agent reads is never redacted. The collector in `packaging/observability/` looks for the same shapes of secret: change both together.
+- A made-up secret in a test is built at run time (`testing::fake_secret`), or secret scanners flag it.
 - New dependencies need a reason in the commit message. The fixture takes none.
 - Code, comments, commit messages and this file are in English. `README.md` and the documents under `docs/` are in Portuguese.
 - Commits are small: one logical change, building and passing the checks.
