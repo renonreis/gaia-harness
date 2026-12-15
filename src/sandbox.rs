@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 
 use crate::config::Config;
+use crate::guard::Ownership;
 use crate::process::{self, Finished};
 use crate::proxy::Proxy;
 use crate::redact;
@@ -38,6 +39,9 @@ pub struct Access {
     pub protected: Vec<String>,
     /// Hosts that may be reached, over HTTPS. `*.name` covers its subdomains.
     pub hosts: Vec<String>,
+    /// What inside the worktree is for the current phase to change.
+    pub ownership: Ownership,
+    pub web_search: bool,
 }
 
 impl Access {
@@ -60,6 +64,8 @@ impl Access {
             write: existing(write),
             protected: guard::protected_globs(config),
             hosts: config.sandbox.allow_hosts.clone(),
+            ownership: Ownership::default(),
+            web_search: false,
         })
     }
 

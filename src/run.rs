@@ -260,8 +260,15 @@ pub fn run(
             session = Some(outcome.session_id.clone());
         }
 
-        let inspect =
-            || output::inspect(dir, &workspace.branch, &workspace.base, &access.protected);
+        let inspect = || {
+            output::inspect(
+                dir,
+                &workspace.branch,
+                &workspace.base,
+                &access.protected,
+                &access.ownership,
+            )
+        };
         verify::run_fixes(&shell, &config.fixes);
         let mut diff = match inspect() {
             Ok(diff) => diff,

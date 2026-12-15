@@ -7,6 +7,7 @@ use tempfile::TempDir;
 
 use crate::config::Config;
 use crate::git;
+use crate::guard::Ownership;
 use crate::sandbox::{Access, Shell};
 
 /// A temporary git repository holding `files`, committed once. The path is
@@ -55,6 +56,8 @@ pub fn access_to(dir: &Path) -> Access {
         write: Vec::new(),
         protected: Vec::new(),
         hosts: Vec::new(),
+        ownership: Ownership::default(),
+        web_search: false,
     }
 }
 

@@ -86,7 +86,8 @@ fn the_hook_prints_its_refusal_and_nothing_when_the_call_may_go_on() {
     let dir = dir.path().canonicalize().unwrap();
     let access = json!({
         "dir": dir, "git_dir": dir.join(".git"), "read": [], "secret": [], "write": [],
-        "protected": ["gaia.toml"], "hosts": [],
+        "protected": ["gaia.toml"], "hosts": [], "web_search": false,
+        "ownership": { "only": null, "except": ["docs/specs/**"], "also": [] },
     });
     let ask = |path: &str| {
         let mut hook = Command::new(env!("CARGO_BIN_EXE_gaia"))
@@ -104,6 +105,8 @@ fn the_hook_prints_its_refusal_and_nothing_when_the_call_may_go_on() {
         String::from_utf8(output.stdout).unwrap()
     };
     assert_eq!(ask("src/a.rs"), "");
-    let refusal: Value = serde_json::from_str(&ask("gaia.toml")).unwrap();
-    assert_eq!(refusal["hookSpecificOutput"]["permissionDecision"], "deny");
+    for path in ["gaia.toml", "docs/specs/0001-x.md"] {
+        let refusal: Value = serde_json::from_str(&ask(path)).unwrap();
+        assert_eq!(refusal["hookSpecificOutput"]["permissionDecision"], "deny");
+    }
 }

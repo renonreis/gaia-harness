@@ -8,7 +8,7 @@ use std::path::Path;
 
 use anyhow::{Result, bail};
 
-use super::{Finding, protected_set};
+use super::{Finding, Ownership, protected_set};
 use crate::git::{self, git};
 use crate::redact;
 
@@ -18,12 +18,23 @@ const NESTED: &str = "160000";
 pub struct Diff {
     /// Paths that differ from the base.
     pub changed: Vec<String>,
+    /// What keeps the change from being accepted.
     pub findings: Vec<Finding>,
+    /// Changes to files of another phase. They are undone and the rest
+    /// stands: whether it is enough without them is for the checks to say.
+    pub foreign: Vec<Finding>,
 }
 
-/// Stages the whole worktree and inspects it. Changes to protected paths are
-/// undone here, so nothing that runs later sees them.
-pub fn inspect(dir: &Path, branch: &str, base: &str, protected: &[String]) -> Result<Diff> {
+/// Stages the whole worktree and inspects it. Changes to protected paths and
+/// to files of another phase are undone here, so nothing that runs later sees
+/// them.
+pub fn inspect(
+    dir: &Path,
+    branch: &str,
+    base: &str,
+    protected: &[String],
+    ownership: &Ownership,
+) -> Result<Diff> {
     stage(dir, branch, base)?;
     let mut findings = Vec::new();
 
@@ -43,6 +54,16 @@ pub fn inspect(dir: &Path, branch: &str, base: &str, protected: &[String]) -> Re
         }
     }
 
+    let mut foreign = Vec::new();
+    let changed = self::changed(dir, base)?;
+    for path in ownership.foreign(changed.iter().map(String::as_str))? {
+        restore(dir, base, path)?;
+        foreign.push(Finding::new(
+            "ownership",
+            format!("`{path}` belongs to another phase; the change was undone"),
+        ));
+    }
+
     for line in git(dir, &["diff", "--cached", "--raw", "--no-renames", base])?.lines() {
         // `:old-mode new-mode old-hash new-hash status<TAB>path`
         if line.split(' ').nth(1) == Some(NESTED)
@@ -58,6 +79,7 @@ pub fn inspect(dir: &Path, branch: &str, base: &str, protected: &[String]) -> Re
     Ok(Diff {
         changed: self::changed(dir, base)?,
         findings,
+        foreign,
     })
 }
 
@@ -169,7 +191,7 @@ mod tests {
 
     fn inspected(repo: &Repo, base: &str) -> Diff {
         let globs = [PROTECTED.to_string(), ".github/**".to_string()];
-        inspect(repo.path(), "main", base, &globs).unwrap()
+        inspect(repo.path(), "main", base, &globs, &Ownership::default()).unwrap()
     }
 
     fn base() -> (Repo, String) {
@@ -200,6 +222,23 @@ mod tests {
         let kept = std::fs::read_to_string(repo.path().join(PROTECTED)).unwrap();
         assert_eq!(kept, "checks\n");
         assert!(!repo.path().join(".github/workflows/x.yml").exists());
+    }
+
+    #[test]
+    fn a_change_to_a_file_of_another_phase_is_undone_and_the_rest_stands() {
+        let (repo, base) = base();
+        write(repo.path(), "a.txt", "two\n");
+        write(repo.path(), "docs/specs/1.md", "made up\n");
+        let code = Ownership {
+            except: vec!["docs/specs/**".to_string()],
+            ..Ownership::default()
+        };
+        let diff = inspect(repo.path(), "main", &base, &[], &code).unwrap();
+        assert_eq!(diff.changed, ["a.txt"]);
+        assert_eq!(diff.findings, []);
+        assert_eq!(diff.foreign[0].rule, "ownership");
+        assert!(diff.foreign[0].detail.contains("docs/specs/1.md"));
+        assert!(!repo.path().join("docs/specs/1.md").exists());
     }
 
     #[test]
@@ -250,7 +289,9 @@ mod tests {
     fn leaving_the_branch_is_an_error() {
         let (repo, base) = base();
         git(repo.path(), &["checkout", "-qb", "other"]).unwrap();
-        let error = inspect(repo.path(), "main", &base, &[]).err().unwrap();
+        let error = inspect(repo.path(), "main", &base, &[], &Ownership::default())
+            .err()
+            .unwrap();
         assert!(error.to_string().contains("left the branch"));
     }
 }
