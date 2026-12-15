@@ -205,8 +205,9 @@ impl Default for Review {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Telemetry {
-    /// OTLP endpoint for traces. Empty turns the export off; the JSONL run
-    /// log is written either way.
+    /// Base address of a collector that takes OTLP over HTTP, such as
+    /// `http://127.0.0.1:4318`. Empty turns the export off; the JSONL run log
+    /// is written either way.
     pub otlp_endpoint: String,
 }
 
@@ -284,6 +285,13 @@ impl Config {
                 "`hillclimb.every_completed_tasks` and `hillclimb.stable_rounds` must be at least 1"
             );
         }
+        let endpoint = self.telemetry.otlp_endpoint.trim();
+        if !endpoint.is_empty() && !endpoint.starts_with("http://") {
+            bail!(
+                "`telemetry.otlp_endpoint` must start with http://: Gaia talks to a collector on \
+                 this machine, and the collector talks to the outside"
+            );
+        }
         let models = &self.routing.models;
         if let Some((phase, _)) = models.named().iter().find(|(_, m)| m.trim().is_empty()) {
             bail!("`routing.models.{phase}` is blank");
@@ -316,6 +324,16 @@ mod tests {
         assert_eq!(config.budget.max_cost_usd, 1.0);
         assert_eq!(config.budget.max_turns, 20);
         assert_eq!(config.land.mode, LandMode::Pr);
+    }
+
+    #[test]
+    fn the_collector_address_is_plain_http_or_empty() {
+        let with =
+            |endpoint: &str| format!("{MINIMAL}\n[telemetry]\notlp_endpoint = \"{endpoint}\"\n");
+        assert!(Config::parse(&with("http://127.0.0.1:4318")).is_ok());
+        assert!(Config::parse(&with("")).is_ok());
+        assert!(error_of(&with("https://example.com")).contains("otlp_endpoint"));
+        assert!(error_of(&with("127.0.0.1:4318")).contains("otlp_endpoint"));
     }
 
     #[test]

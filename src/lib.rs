@@ -8,6 +8,7 @@ pub mod redact;
 pub mod run;
 pub mod runlog;
 pub mod runtime;
+pub mod trace;
 pub mod verify;
 pub mod workspace;
 
