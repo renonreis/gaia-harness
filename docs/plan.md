@@ -1,0 +1,393 @@
+# Gaia — plano de construção do harness
+
+Fábrica autônoma de software: um card de tarefa entra, um Pull Request verificado sai para aprovação humana.
+Inspirada no [Harnaissance](https://github.com/lucianodiisouza/harnaissance) e disciplinada pelo [JSM Engineering Workflow](https://github.com/JavaScript-Mastery-Pro/skills).
+
+Data: 2026-12-14 · Status: M0 concluído localmente (falta rodar o CI no GitHub); próximo marco: M1
+
+Os achados do spike do M0 estão em [spikes/m0-headless-runtime.md](spikes/m0-headless-runtime.md) e já foram incorporados aos marcos abaixo, marcados com **(M0)**.
+
+---
+
+## 1. Decisões
+
+| Tema | Decisão |
+|---|---|
+| Nome | `gaia`: binário `gaia`, config `gaia.toml`, estado em `.gaia/`, branches `gaia/<slug>` |
+| Linguagem do orquestrador | Rust |
+| Base de código | Escrita do zero neste repo. O Harnaissance (Apache-2.0/MIT) é referência de arquitetura, não base de código |
+| Runtime do agente | O Gaia embrulha o Claude Code headless (`claude -p`) atrás de um trait `AgentRuntime`. Loop próprio em Rust é fase opcional (M9), decidida com dados dos evals |
+| Autenticação | Login do Claude Code feito por você na máquina. O Gaia só inicia o binário e nunca lê credenciais |
+| Entrada de tarefas | CLI + store local primeiro; painel web em fase posterior, lendo o mesmo store |
+| JSM Skills | As 9 skills do repo público (MIT) vendorizadas num commit fixo, com aviso de licença, versionadas no repo |
+| Modelos | Só Claude na primeira versão, atrás de uma interface que aceita outros provedores depois |
+| Routing por fase | Opus para arquitetura e specs; Sonnet para desenvolvimento e verificação; Haiku para documentação e sync |
+| Multiagente ("A2A") | Passagem de bastão mediada pelo orquestrador (specs, reviews em Markdown, `git diff`), sem protocolo de rede |
+| MCP na v1 | Nenhum servidor obrigatório. Ferramentas nativas do runtime e `gh` para o PR |
+| Git host | Só GitHub |
+| Plataforma | macOS primeiro; Linux (`bwrap`) em fase posterior |
+| Repo alvo | Repo fixture com testes como bancada; depois o próprio repo do Gaia (dogfooding) |
+| Aterrissagem | Todo trabalho termina em PR para aprovação humana; nada é mergeado sozinho |
+| Observabilidade | Spans OpenTelemetry → OTel Collector (com redação de segredos) → Langfuse self-hosted. JSONL local em `.gaia/runs/` sempre gravado |
+| Suíte de evals | 20 a 30 casos reais congelados, ~70% treino / ~30% retidos. Origem: PRs rejeitados, falhas de CI e bugs reais do próprio projeto |
+| Cadência do hillclimb | Por volume (a cada 20 tarefas concluídas) ou antes de release. Nunca por tarefa |
+| Tetos de custo | US$ 1,00 por card, 20 turnos, 3 tentativas de correção; US$ 20,00 por 24h com trava que pausa a fila |
+| Painel | 3 conceitos prototipados no Paper antes de codar (seção 7). Stack: SPA React + Tailwind + shadcn/ui embutida no binário com `rust-embed` |
+
+## 2. Ajustes confirmados
+
+Quatro pontos das definições originais colidiam com outras decisões do plano. As resoluções abaixo foram confirmadas em 2026-12-14 e valem no lugar do texto original.
+
+| # | Definição original | Conflito | Decisão final |
+|---|---|---|---|
+| A1 | Skills em `.gaia/skills/` | `.gaia/` é estado local fora do git (worktrees, runs, store). O Claude Code descobre skills em `.claude/skills/`, e o hillclimb precisa abrir PR alterando as skills | Skills ficam em **`.claude/skills/`**, versionadas |
+| A2 | `/check` no Sonnet | `/develop` também é Sonnet, e o material pede revisor com modelo diferente do desenvolvedor | `/check verify` no Sonnet; **`/check review` no Opus** |
+| A3 | 15 a 20 turnos e US$ 0,50 a 1,00 por tarefa | Esses tetos cabem num run de sessão única. Um card do Gaia passa por até 9 fases, duas delas no Opus; 20 turnos no card inteiro daria cerca de 3 por fase | **20 turnos por chamada ao runtime (uma fase)**; **US$ 1,00 por card** como valor inicial. Estouro de teto vira motivo de falha próprio no scorecard, e o valor é recalibrado com a linha de base de M2. Não medi se US$ 1,00 comporta um card `deep` |
+| A4 | 20 a 30 casos, 30% retidos | Isso dá 6 a 9 casos retidos. Com 9 casos, um único caso mudando de resultado move a taxa em 11 pontos | Meta de **30 casos (21 treino / 9 retidos)**; cada rodada de eval repete os retidos 3 vezes para medir o ruído, e uma mudança só é aceita se o ganho passar desse ruído |
+
+Também confirmados:
+
+- **Trava de custo global:** soma os gastos a partir do store local do Gaia, não de Postgres/TimescaleDB nem dos traces no Langfuse. A trava não pode depender de um serviço opcional estar no ar.
+- **Redação de segredos:** acontece no Gaia antes de gravar o JSONL e de emitir o span. O processador de redação do Collector fica como segunda camada; sozinho ele não protegeria o arquivo local.
+
+- **Sem teto separado de tokens:** o de 50 a 100 mil é ambíguo com cache de prompt. O teto de custo cumpre esse papel.
+- **Pré-requisito do M8:** pelo menos 20 casos reais congelados, colhidos do dogfooding a partir do M5.
+
+## 3. O que o Harnaissance faz hoje e o que o Gaia acrescenta
+
+| Componente | Harnaissance (README) | Gaia |
+|---|---|---|
+| Loop do agente | Não tem loop próprio: roda `claude -p --output-format json` | Igual no início; loop próprio opcional em M9 |
+| Worktree por tarefa | `.harn/worktrees/`, branch `harn/<slug>` | Igual, com nomes `gaia` |
+| Context pack | Arquivo de regras + mapa do repo (`index.md`, teto de 32 KiB) + arquivos citados | Igual |
+| Verificação | `checks` do `harn.toml`, erros comprimidos, retoma a mesma sessão, `max_attempts = 3` | Igual |
+| Sandbox | Sandbox do próprio Claude Code via `--settings` | Igual para o agente; sandbox próprio para os `checks` |
+| Guardrails de tool | `allowed_tools`, deny list, aprovador opcional | Hook de decisão próprio (PDP/PEP) |
+| Guardrails de entrada e saída | Não descritos | **Novo** |
+| Papéis | planner e reviewer embutidos, perfis por `[agents.*]` | Fases do JSM com propriedade de arquivos imposta |
+| Metodologia por fase (JSM) | Não tem | **Novo** |
+| Observabilidade | Log JSONL por run (tokens, custo, tools, turnos) | JSONL + OpenTelemetry → Langfuse |
+| Evals | `harn eval` com suíte versionada | Igual + LLM-as-a-Judge + scorecard + casos retidos |
+| Meta-loop (hillclimb) | Não tem | **Novo** |
+| Painel | `harn serve` + `web/`, Kanban com 6 colunas | Fase M7, após as 3 propostas |
+| Routing de modelo | Manual, por perfil | Regras por tipo de tarefa e por fase |
+
+## 4. Arquitetura
+
+### Camadas
+
+```text
+┌──────────────────────────────────────────────────────────────────────┐
+│ 1. ORQUESTRAÇÃO (gaia)                                               │
+│    fila, dispatcher, worktrees, context pack, verificação, PR,       │
+│    guardrails de entrada/saída, orçamento, telemetria, evals, painel │
+├──────────────────────────────────────────────────────────────────────┤
+│ 2. PROCESSO (JSM Skills em .claude/skills/)                          │
+│    motor de fases, critérios de aceite numerados, file ownership     │
+├──────────────────────────────────────────────────────────────────────┤
+│ 3. EXECUÇÃO (trait AgentRuntime)                                     │
+│    adapter 1: Claude Code headless · adapter 2 (M9): loop próprio    │
+│    guardrails de tool (hook PDP/PEP), sandbox                        │
+├──────────────────────────────────────────────────────────────────────┤
+│ 4. MODELOS                                                           │
+│    routing Opus / Sonnet / Haiku; interface aberta a outros          │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+### Ciclo de vida de um card
+
+```text
+[ gaia task add ]
+      │
+      ▼
+ 1. Entrada      guardrails de entrada → routing (modelo + profundidade)
+      │
+      ▼
+ 2. Workspace    worktree .gaia/worktrees/<slug> → repo map → context pack
+      │
+      ▼
+ 3. Planejar     /scope (se amplo) → /audit → /architect   → docs/specs/ com ACs
+      │
+      ▼
+ 4. Construir    /develop        (hook de tools + sandbox ativos)
+      │
+      ▼
+ 5. Verificar    guardrails de saída → /check verify → checks do gaia.toml
+      │              └─[falhou]→ erros comprimidos → /debug → tenta de novo (até 3)
+      │ [passou]
+      ▼
+ 6. Consolidar   /test (spec Proposed → Accepted)
+      │
+      ▼
+ 7. Revisar      /check review em contexto limpo e outro modelo → docs/reviews/
+      │              └─[pediu mudança]→ volta a 4 (até max_rounds)
+      ▼
+ 8. Documentar   /document (corpo do PR, CHANGELOG) → /sync (AGENTS.md, specs)
+      │
+      ▼
+[ PR aberto para aprovação humana ]      telemetria e orçamento correm em paralelo
+```
+
+Cada fase roda numa **sessão nova** do runtime. O que passa de uma fase para a outra são arquivos no repo (`docs/specs/`, `docs/reviews/`, `AGENTS.md`), não histórico de chat. A exceção é o loop de correção, que retoma a sessão do `/develop`.
+
+### Profundidade do workflow
+
+| Perfil | Fases | Quando |
+|---|---|---|
+| `quick` | develop → check verify → checks → document | ajuste pequeno, docs, refactor local |
+| `standard` | architect → develop → verify → checks → test → document | feature comum |
+| `deep` | todas, com review multiagente e sync | mudança de arquitetura ou alta criticidade |
+
+### Routing de modelo por fase
+
+| Fase | Modelo | Motivo |
+|---|---|---|
+| `/scope`, `/architect` | Opus | planejamento e specs pedem raciocínio pesado |
+| `/develop`, `/check verify`, `/audit`, `/debug`, `/test` | Sonnet | leem e escrevem código; equilíbrio entre precisão e custo |
+| `/check review` | Opus | o revisor usa modelo diferente do desenvolvedor (ajuste A2) |
+| `/document`, `/sync` | Haiku | leitura de diffs e texto; rápido e barato |
+
+### Guardrails e orçamento
+
+| Guardrail | Onde roda | O que faz |
+|---|---|---|
+| Entrada | Orquestrador, antes de chamar o runtime | varre segredos no texto do card, heurísticas de prompt injection, política de uso |
+| Tool (PEP) | Hook de pré-execução do runtime chamando `gaia hook` | consulta a política (PDP): deny list, caminhos fora da worktree, arquivos protegidos, dono do arquivo na fase atual |
+| Sandbox | Runtime (agente) e Gaia (checks) | escrita só na worktree e caches; rede só em hosts permitidos |
+| Saída | Orquestrador, sobre o `git diff` de cada fase | segredos, arquivos protegidos, **file ownership**: o diff da fase só pode tocar os globs da skill |
+
+Orçamento em três níveis:
+
+| Nível | Limite | O que acontece ao estourar |
+|---|---|---|
+| Chamada (uma fase) | 20 turnos, 45 min, 10 min sem saída | a chamada é encerrada; a fase falha |
+| Card | US$ 1,00 somando todas as fases; 3 tentativas de correção | card vai para Failed com motivo `budget_exceeded` |
+| Fábrica | US$ 20,00 em janela de 24h | a fila pausa; cards em execução terminam. Excesso máximo: `max_parallel` × teto do card |
+
+Limite conhecido do runtime embrulhado: a validação de schema dos argumentos de tool e a compactação do histórico são feitas pelo Claude Code, não pelo Gaia. O Gaia controla o que entra (context pack), o que é permitido (hook) e o que sai (diff).
+
+### Observabilidade
+
+```text
+gaia ──(redação)──┬──> .gaia/runs/*.jsonl          sempre; fonte do eval e do hillclimb
+                  └──> OTLP ──> OTel Collector ──> Langfuse     opcional; visualização
+                                 (2ª redação)
+```
+
+- Spans em árvore: run → fase → chamada ao modelo → tool, com os atributos semânticos de GenAI (`gen_ai.operation.name`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`).
+- Notas dos graders e do judge são anexadas ao trace do run.
+- Langfuse e Collector sobem por um Docker Compose em `packaging/`. Sem eles o Gaia funciona igual, só com o JSONL.
+
+### Esboço do `gaia.toml`
+
+```toml
+checks = ["cargo build", "cargo clippy -- -D warnings", "cargo test"]
+fixes = ["cargo fmt"]
+max_attempts = 3
+
+[budget]
+max_cost_usd = 1.00          # por card, somando as fases
+max_turns = 20               # por chamada ao runtime
+# o teto de 24h (US$ 20) é global e fica em ~/.gaia/config.toml
+
+[agent]
+runtime = "claude-cli"
+sandbox = true
+timeout_minutes = 45
+idle_minutes = 10
+
+[routing]
+default_depth = "standard"
+[routing.models]
+scope = "opus"
+audit = "sonnet"
+architect = "opus"
+develop = "sonnet"
+check_verify = "sonnet"
+check_review = "opus"
+debug = "sonnet"
+test = "sonnet"
+document = "haiku"
+sync = "haiku"
+
+[guard]
+protected = ["gaia.toml", ".github/**", "evals/**"]
+
+[review]
+enabled = true
+max_rounds = 1
+
+[telemetry]
+otlp_endpoint = "http://127.0.0.1:4317"   # vazio desliga; o JSONL é sempre gravado
+
+[hillclimb]
+every_completed_tasks = 20
+stable_rounds = 2
+
+[land]
+mode = "pr"
+```
+
+### Estrutura do repo
+
+```text
+gaia/
+├── src/                 # um crate no início; vira workspace quando os módulos pesarem
+│   ├── cli/             # gaia run | task | eval | index | hook | serve | hillclimb
+│   ├── orchestrator/    # ciclo de vida, motor de fases, fila, dispatcher, orçamento
+│   ├── runtime/         # trait AgentRuntime + adapter claude-cli
+│   ├── workspace/       # worktrees, repo map, context pack
+│   ├── guard/           # entrada, política de tools, saída, sandbox, redação
+│   ├── verify/          # checks e compressor de erros
+│   ├── observe/         # run log, OpenTelemetry, scorecard
+│   └── eval/            # suíte, graders determinísticos, judge
+├── web/                 # SPA do painel (M7), embutida no binário
+├── .claude/skills/      # JSM vendorizadas
+├── evals/train/  evals/heldout/
+├── fixtures/            # repo de bancada
+├── packaging/           # Docker Compose: OTel Collector + Langfuse
+├── docs/specs/  docs/reviews/
+├── AGENTS.md  gaia.toml  CHANGELOG.md
+```
+
+## 5. Marcos
+
+Cada marco termina com algo que roda. Evals entram cedo (M2) para que tudo depois seja medido contra uma base.
+
+### M0 — Fundação
+- `git init`, crate Rust, CI (`fmt`, `clippy -D warnings`, `test`), `AGENTS.md`, `gaia.toml` inicial.
+- Repo fixture com testes e 5 a 8 tarefas de dificuldade conhecida.
+- Vendorizar as skills do JSM num commit fixo, com licença.
+- **Spike:** confirmar no Claude Code headless como invocar uma skill por fase, como retomar sessão e como impor teto de turnos e de custo por chamada. O resultado define o motor de fases (M4) e o supervisor de orçamento (M3).
+- **Pronto quando:** CI verde e o spike documentado em `docs/spikes/` (`docs/specs/` pertence ao `/architect`, com numeração e modelo próprios).
+- **Estado:** feito, com 7 tarefas no fixture e um teste que prova que cada uma falha antes da solução de referência e passa depois. Os checks passam localmente; o workflow de CI ainda não rodou no GitHub.
+
+### M1 — Fatia vertical: `gaia run "tarefa"`
+- Worktree e branch isoladas; `gaia index` gera o repo map (hash incremental, símbolos, teto de tamanho).
+- Context pack: regras + mapa + arquivos citados.
+- Adapter `claude-cli` atrás do trait `AgentRuntime`.
+- **(M0)** A chamada ao runtime é isolada da máquina: `--setting-sources project --strict-mcp-config` e sem as variáveis `CLAUDE*` do processo pai. Sem isso a sessão herda plugins, MCPs e hooks do usuário.
+- **(M0)** As skills chegam ao repo alvo por `--plugin-dir`, com o prefixo `jsm:`. O fixture não tem `.claude/skills/`.
+- **(M0)** O Gaia soma o custo chamada a chamada (`total_cost_usd` é por chamada) e lê o stream de eventos (`stream-json`) para o log.
+- Checks do `gaia.toml`, compressor de erros, loop de correção retomando a sessão, commit por passo verificado.
+- Log JSONL por run em `.gaia/runs/` (tentativas, tokens, custo, tools, turnos), já com redação de segredos.
+- **Pronto quando:** 3 tarefas do fixture passam ponta a ponta e uma tarefa com teste quebrado de propósito é corrigida dentro de 3 tentativas.
+
+### M2 — Evals e observabilidade
+- `gaia eval`: suíte versionada (revisão base + tarefa + checks), relatório de tentativas, tokens e custo por caso.
+- Graders determinísticos: compilou, testes passaram, não tocou arquivo protegido.
+- Spans OpenTelemetry com atributos GenAI; Docker Compose do Collector (com processador de redação) e do Langfuse.
+- Scorecard v0: taxa de sucesso na primeira tentativa, custo médio por tarefa resolvida, tempo de ciclo, estouros de teto.
+- **Calibração:** custo e turnos reais por fase e por perfil, comparados aos tetos de US$ 1,00 e 20 turnos (ajuste A3).
+- **Pronto quando:** existe linha de base registrada, `gaia eval` falha o CI em regressão, e um run aparece no Langfuse com a árvore completa e sem segredo plantado visível.
+
+### M3 — Guardrails, sandbox e orçamento
+- Guardrails de entrada e de saída; `gaia hook` como ponto de decisão das tools.
+- Sandbox no macOS para o agente e para os checks; trait `SandboxEnforcer` pronto para o `bwrap`.
+- Supervisor de orçamento: turnos, timeout e ociosidade por chamada; custo por card.
+- **(M0)** A allowlist de tools não serve de guardrail: as skills do JSM declaram `allowed-tools: Bash`, o que libera qualquer comando enquanto a skill roda. O hook e o sandbox são a única barreira.
+- **(M0)** A política do hook nega por padrão `npx skills add` e `npx skills find`, que as skills usam para instalar ferramentas de terceiros.
+- **(M0)** O sandbox permite leitura do diretório das skills, que fica fora da worktree.
+- **(M0)** `--max-budget-usd` estoura por pelo menos um turno e `--max-turns` não está documentado no `--help`: o supervisor passa o saldo com margem e conta turnos no stream como plano B.
+- **Pronto quando:** testes adversariais passam: escrita fora da worktree, rede fora da lista, segredo plantado no diff, injeção no texto do card e um card que estoura o teto são todos barrados e aparecem no log.
+
+### M4 — Workflow JSM por fase
+- Motor de fases com os três perfis de profundidade; sessão nova por fase; modelo por fase conforme `[routing.models]`.
+- File ownership imposto pelo diff de cada fase.
+- Fio dos critérios de aceite: `/architect` numera, `/develop` e `/check verify` referenciam, `/test` aceita a spec.
+- `/debug` ligado ao loop de correção.
+- **(M0)** Preâmbulo de fábrica em toda fase: ninguém responde, siga a opção que a skill recomenda e registre em `Assumptions`. Sem ele o `/architect` termina com perguntas e não escreve a spec.
+- **(M0)** Pós-condição verificada pelo Gaia em cada fase (arquivo de spec criado, diff presente, review escrito). O `success` do runtime não basta: no spike ele veio mesmo sem a spec.
+- **(M0)** Mapeamento explícito entre os perfis do Gaia (`quick`, `standard`, `deep`) e os tiers do JSM (`Prototype`, `Alpha`, `Beta`, `GA`).
+- **Pronto quando:** um card `standard` no fixture deixa spec, código, testes e status `Accepted`, e uma violação de ownership forçada é rejeitada.
+
+### M5 — Fila, routing e PR
+- Store local (SQLite em `.gaia/`), `gaia task add | list | show | retry`, worker com `max_parallel`.
+- Routing por regras (rótulo, tamanho, caminhos) → profundidade do workflow.
+- `land = "pr"`: push da branch e PR via `gh`; card acompanha o estado do PR.
+- Razão de gastos no store local e trava de 24h que pausa a fila.
+- Tratamento de limite de uso do runtime: card volta à fila e o worker espera.
+- **Pronto quando:** 3 cards em paralelo viram 3 PRs sem interferência entre worktrees, e a fila pausa ao atingir um teto diário reduzido para o teste. A partir daqui o Gaia abre PRs no próprio repo.
+
+### M6 — Revisão multiagente e documentação
+- Revisor em contexto limpo e modelo diferente: lê o `git diff` contra `AGENTS.md`, escreve só em `docs/reviews/`.
+- Pedido de mudança volta ao `/develop` na mesma branch, até `max_rounds`.
+- `/document` gera corpo do PR e `CHANGELOG.md`; `/sync` reconcilia `AGENTS.md` e specs.
+- **Pronto quando:** um defeito plantado no fixture é apontado pelo revisor e corrigido antes do PR.
+
+### M7 — Painel
+- 3 conceitos prototipados no Paper (seção 7) → você escolhe → implementação.
+- SPA React + Tailwind + shadcn/ui em `web/`, embutida no binário com `rust-embed`. Node só é necessário para compilar, não para rodar.
+- `gaia serve`: API local sobre o mesmo store. Sem autenticação, só aceita bind em loopback.
+- **Pronto quando:** dá para criar, enfileirar, acompanhar ao vivo e abrir o PR de um card só pelo painel, a partir de um único executável.
+
+### M8 — Meta-loop de melhoria
+- **Pré-requisito:** suíte congelada com pelo menos 20 casos reais (meta de 30), colhidos do dogfooding desde M5: PRs rejeitados, falhas de CI, bugs reais.
+- LLM-as-a-Judge com rubrica sobre os traces de treino: falhas recorrentes, tokens desperdiçados, erros de convenção.
+- `gaia hillclimb`: clona uma worktree do próprio Gaia, propõe mudança em `AGENTS.md`, `.claude/skills/` ou `gaia.toml`, itera até o resultado estabilizar por 2 rodadas e abre PR com o antes e depois.
+- Disparo a cada 20 tarefas concluídas ou antes de release.
+- Isolamento dos retidos: o agente de melhoria lê só os traces de treino; `evals/heldout/` e os traces dos retidos ficam fora do alcance dele (sandbox nega leitura), e ele recebe apenas a nota agregada. Não pode colar exemplos de falha nos prompts nem editar `evals/` ou os graders.
+- Critério de aceite: ganho nos retidos acima do ruído medido (3 repetições). Subiu no treino e estagnou nos retidos: descartado.
+- **Pronto quando:** um ciclo completo gera um PR de melhoria com ganho medido nos casos retidos.
+
+### M9 — Opcional, decidido com dados
+- Loop próprio em Rust como segundo `AgentRuntime` (gateway de schema, context management nosso), comparado ao adapter 1 nos mesmos evals.
+- `bwrap` no Linux e modo servidor.
+- Segundo provedor de modelo.
+
+### Dependências
+
+```text
+M0 → M1 → M2 → M3 → M4 → M5 → M6 → M8
+                          └────→ M7 (paralelo a M6)
+M9 depende de M2 (precisa dos evals para comparar)
+M8 depende também do volume de casos reais acumulado desde M5
+```
+
+## 6. Riscos
+
+| Risco | Mitigação |
+|---|---|
+| Skills do JSM pressupõem um humano respondendo | **(M0)** Preâmbulo de fábrica + pós-condição por fase; só `/develop` e `/architect` foram testadas, as outras 7 entram no M4 |
+| Flags do runtime mudarem entre versões (`--max-turns` já saiu do `--help`) | Teste de contrato do adapter contra a versão instalada; versão do Claude Code registrada em cada run |
+| Teto de US$ 1,00 por card ser baixo para o perfil `deep` (duas fases no Opus) | **(M0) Já há evidência:** só o `/architect` no Opus custou US$ 0,49 numa tarefa média. Calibração em M2; `budget_exceeded` separado no scorecard; teto por perfil |
+| 9 casos retidos darem sinal fraco | 3 repetições por rodada; aceitar só ganho acima do ruído; ampliar a suíte conforme o dogfooding gera casos |
+| Meta-loop otimizar a métrica em vez do resultado | Retidos isolados por sandbox; `evals/` e graders protegidos; PR sempre revisado por você |
+| `sandbox-exec` é marcado como obsoleto pela Apple | Trait `SandboxEnforcer`; testes adversariais em M3 rodando no CI |
+| Segredo vazar para trace ou log | Redação na origem (Gaia) e no Collector; teste com segredo plantado em M2 |
+| Langfuse self-hosted pesar na máquina local | É opcional: sem ele o Gaia grava só o JSONL |
+| Limite de uso do plano do Claude interromper a fila | Card volta à fila sem contar como falha; worker espera o reset |
+| Skills vendorizadas divergirem do upstream | Commit de origem registrado; diff contra upstream antes de cada atualização |
+
+## 7. Painel: três conceitos a prototipar
+
+Todos leem o mesmo store do CLI. A diferença é o que a tela principal privilegia.
+
+### A — Kanban clássico
+Colunas Backlog, Ready, Running, Review, Failed, Done. O card é uma conversa: spec, resumo de cada run, comentários do revisor.
+
+- **Defesa:** é o modelo que o Harnaissance já validou e o que o material chama de "card no Kanban". Mapeia direto para a fila do dispatcher.
+- **Vantagens:** familiar, bom para priorizar e reordenar backlog, menor esforço de implementação.
+- **Desvantagens:** todo o pipeline (planejar, construir, verificar, revisar) fica escondido dentro de "Running"; não mostra onde a fábrica emperra.
+
+### B — Linha de montagem
+Colunas são as fases da fábrica: Entrada, Planejamento, Construção, Verificação, Revisão, PR. Cada card mostra a skill ativa, a tentativa atual e os ACs cumpridos.
+
+- **Defesa:** o diferencial do Gaia sobre o Harnaissance é o processo por fases. Esta tela torna o processo visível e deixa claro o gargalo (ex.: muitos cards parados em Verificação).
+- **Vantagens:** diagnóstico imediato de onde os cards falham; alinha a UI com o motor de fases e com os spans de telemetria.
+- **Desvantagens:** mais colunas e mais estado por card; backlog e priorização precisam de uma área separada; cards `quick` pulam colunas, o que pode confundir.
+
+### C — Sala de controle
+Tela principal é o scorecard e a lista de runs: taxa de sucesso, custo contra os tetos, tempo de ciclo, linha do tempo do trace por run. O quadro de cards é uma aba secundária.
+
+- **Defesa:** numa fábrica autônoma, o humano supervisiona mais do que arrasta cards. O que importa é saber se a fábrica está saudável e quanto custa.
+- **Vantagens:** serve direto ao meta-loop e aos evals; escala para muitos cards sem poluição visual.
+- **Desvantagens:** pior para organizar trabalho do dia a dia; só faz sentido com volume de runs, então rende pouco no começo; parte do que mostra já existe no Langfuse.
+
+## 8. Em aberto
+
+Nenhuma decisão bloqueia o início de M0. Ficam para o momento certo, por dependerem de dados ou de protótipos:
+
+1. Escolher o conceito do painel, depois dos protótipos no Paper (M7).
+2. Recalibrar tetos de custo e a matriz de modelos com os dados de M2. O spike do M0 indica que US$ 1,00 não comporta um card `deep`; a decisão provável é um teto por perfil.
+3. Subagentes `scout` e `researcher` do JSM: como plugin viram `jsm:scout`, e as skills os chamam sem prefixo. Verificar no M1 se a chamada resolve.
