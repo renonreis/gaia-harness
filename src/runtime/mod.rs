@@ -7,6 +7,7 @@ pub mod claude_cli;
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::time::Duration;
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -26,6 +27,10 @@ pub struct Call<'a> {
     pub model: &'a str,
     pub max_turns: u32,
     pub max_cost_usd: f64,
+    /// The longest the call may take.
+    pub timeout: Duration,
+    /// The longest it may go without printing anything.
+    pub idle: Duration,
     /// Tool rules the agent may use without anyone approving them.
     pub allowed_tools: &'a [String],
 }
@@ -36,6 +41,8 @@ pub enum Stop {
     Completed,
     MaxTurns,
     Budget,
+    /// Gaia stopped it: it took too long or went silent. The text says which.
+    TimedOut(String),
     /// The runtime failed; the text says how.
     Error(String),
 }
@@ -46,6 +53,7 @@ impl Stop {
             Stop::Completed => "completed",
             Stop::MaxTurns => "max_turns",
             Stop::Budget => "budget",
+            Stop::TimedOut(_) => "timed_out",
             Stop::Error(_) => "error",
         }
     }
@@ -103,6 +111,8 @@ pub struct Outcome {
     pub stop: Stop,
     pub turns: u32,
     pub cost_usd: f64,
+    /// Whether the runtime reported a cost. One that was killed may not have.
+    pub cost_known: bool,
     pub tokens: Tokens,
     pub started_ms: u64,
     pub ended_ms: u64,
@@ -134,6 +144,7 @@ pub fn parse_stream<I: IntoIterator<Item = String>>(lines: I) -> Outcome {
         stop: Stop::Error("the runtime ended without a result".to_string()),
         turns: 0,
         cost_usd: 0.0,
+        cost_known: false,
         tokens: Tokens::default(),
         started_ms: unix_ms(),
         ended_ms: 0,
@@ -247,6 +258,7 @@ fn read_result(event: &Value, outcome: &mut Outcome) {
         .as_u64()
         .map_or(outcome.model_turns.len() as u32, |turns| turns as u32);
     outcome.cost_usd = event["total_cost_usd"].as_f64().unwrap_or_default();
+    outcome.cost_known = event["total_cost_usd"].is_number();
     let usage = &event["usage"];
     outcome.tokens = Tokens {
         input: count(usage, "input_tokens"),

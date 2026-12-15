@@ -44,6 +44,8 @@ pub enum Status {
     ChecksFailed,
     /// The card's cost ceiling was reached first.
     BudgetExceeded,
+    /// A call to the runtime took too long or went silent.
+    TimedOut,
     /// The runtime itself failed.
     AgentError,
 }
@@ -54,6 +56,7 @@ impl Status {
             Status::Passed => "passed",
             Status::ChecksFailed => "checks_failed",
             Status::BudgetExceeded => "budget_exceeded",
+            Status::TimedOut => "timed_out",
             Status::AgentError => "agent_error",
         }
     }
@@ -67,6 +70,8 @@ pub struct Summary {
     pub attempts: u32,
     pub turns: u32,
     pub cost_usd: f64,
+    /// Whether every call reported its cost. When not, more was spent.
+    pub cost_known: bool,
     pub tokens: Tokens,
     /// Tool calls by name.
     pub tools: BTreeMap<String, u32>,
@@ -145,6 +150,7 @@ pub fn run(
         attempts: 0,
         turns: 0,
         cost_usd: 0.0,
+        cost_known: true,
         tokens: Tokens::default(),
         tools: BTreeMap::new(),
         secs: 0.0,
@@ -178,6 +184,8 @@ pub fn run(
             model,
             max_turns: config.budget.max_turns,
             max_cost_usd: remaining,
+            timeout: config.agent.timeout(),
+            idle: config.agent.idle(),
             allowed_tools: &allowed,
         };
         let outcome = match runtime.run(&call) {
@@ -190,6 +198,7 @@ pub fn run(
         };
         summary.turns += outcome.turns;
         summary.cost_usd += outcome.cost_usd;
+        summary.cost_known &= outcome.cost_known;
         summary.tokens.add(outcome.tokens);
         summary.model = outcome.model.clone();
         summary.runtime_version = outcome.runtime_version.clone();
@@ -203,25 +212,30 @@ pub fn run(
             outcome.cost_usd
         ));
 
-        if let Stop::Error(error) = &outcome.stop {
+        let failed = match &outcome.stop {
+            Stop::Error(error) => Some((Status::AgentError, error)),
+            Stop::TimedOut(why) => Some((Status::TimedOut, why)),
+            _ => None,
+        };
+        if let Some((status, why)) = failed {
             log.write(
                 "attempt",
                 attempt_event(attempt, &outcome, false, &[], None),
             )?;
-            summary.status = Status::AgentError;
-            summary.reason = error.clone();
+            summary.status = status;
+            summary.reason = why.clone();
             break;
         }
         if !outcome.session_id.is_empty() {
             session = Some(outcome.session_id.clone());
         }
 
-        verify::run_fixes(dir, &config.fixes);
+        verify::run_fixes(dir, &config.fixes, config.agent.timeout());
         // A success from the runtime is not proof of work: the agent may
         // have ended on a question or changed nothing.
         let changed = git::is_dirty(dir)? || git::head(dir)? != workspace.base;
         let checks = if changed {
-            verify::run_checks(dir, &config.checks)
+            verify::run_checks(dir, &config.checks, config.agent.timeout())
         } else {
             Vec::new()
         };
@@ -288,6 +302,7 @@ pub fn run(
             "attempts": summary.attempts,
             "turns": summary.turns,
             "cost_usd": summary.cost_usd,
+            "cost_known": summary.cost_known,
             "tokens": summary.tokens,
             "tools": summary.tools,
             "secs": summary.secs,
@@ -355,7 +370,7 @@ fn attempt_event(
     commit: Option<&str>,
 ) -> serde_json::Value {
     let error = match &outcome.stop {
-        Stop::Error(error) => Some(error.as_str()),
+        Stop::Error(why) | Stop::TimedOut(why) => Some(why.as_str()),
         _ => None,
     };
     let checks: Vec<serde_json::Value> = checks
@@ -381,6 +396,7 @@ fn attempt_event(
             "error": error,
             "turns": outcome.turns,
             "cost_usd": outcome.cost_usd,
+            "cost_known": outcome.cost_known,
             "tokens": outcome.tokens,
             "started_ms": outcome.started_ms,
             "ended_ms": outcome.ended_ms,
@@ -480,6 +496,7 @@ mod tests {
             stop,
             turns: 4,
             cost_usd,
+            cost_known: true,
             tokens: Tokens {
                 input: 10,
                 output: 20,
@@ -676,6 +693,24 @@ mod tests {
         let summary = run_in(&missing, &options(None), &runtime);
         assert_eq!(summary.status, Status::AgentError);
         assert!(summary.reason.contains("could not start"));
+    }
+
+    #[test]
+    fn a_call_that_ran_out_of_time_ends_the_run_without_checks() {
+        let repo = repo(1.0);
+        let runtime = Scripted::default().then(|dir| {
+            write(dir, "answer.txt", "42\n");
+            let mut cut = outcome(Stop::TimedOut("too slow".to_string()), 0.0);
+            cut.cost_known = false;
+            Ok(cut)
+        });
+        let summary = run_in(&repo, &options(None), &runtime);
+        assert_eq!(summary.status, Status::TimedOut);
+        assert_eq!(summary.reason, "too slow");
+        assert_eq!(summary.commit, None);
+        let events = events(&summary);
+        assert_eq!(events[1]["agent"]["stop"], "timed_out");
+        assert_eq!(events[2]["cost_known"], false);
     }
 
     #[test]

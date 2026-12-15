@@ -184,7 +184,7 @@ fn run_case(
 
     let acceptance = if summary.status == Status::Passed {
         suite.add_acceptance(case, worktree)?;
-        let checks = verify::run_checks(worktree, &config.checks);
+        let checks = verify::run_checks(worktree, &config.checks, config.agent.timeout());
         checks
             .into_iter()
             .find(|check| !check.passed)

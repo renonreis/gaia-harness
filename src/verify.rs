@@ -6,10 +6,12 @@
 use std::path::Path;
 use std::process::Command;
 use std::sync::LazyLock;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use anyhow::Result;
 use regex::Regex;
 
+use crate::process::{self, Finished};
 use crate::runlog::unix_ms;
 
 /// Ceiling of the errors sent back to the agent for one failed check.
@@ -29,35 +31,37 @@ pub struct CheckResult {
     pub errors: String,
 }
 
-fn shell(dir: &Path, command: &str) -> std::io::Result<std::process::Output> {
-    Command::new("sh")
-        .arg("-c")
-        .arg(command)
-        .current_dir(dir)
-        .output()
+fn shell(dir: &Path, command: &str, timeout: Duration) -> Result<Finished> {
+    let mut shell = Command::new("sh");
+    shell.arg("-c").arg(command).current_dir(dir);
+    process::run(&mut shell, timeout)
 }
 
 /// Runs the fix commands. They tidy up before the checks (a formatter, for
 /// example), so a failure is not an error.
-pub fn run_fixes(dir: &Path, fixes: &[String]) {
+pub fn run_fixes(dir: &Path, fixes: &[String], timeout: Duration) {
     for fix in fixes {
-        let _ = shell(dir, fix);
+        let _ = shell(dir, fix, timeout);
     }
 }
 
-/// Runs the checks in order and stops at the first that fails.
-pub fn run_checks(dir: &Path, checks: &[String]) -> Vec<CheckResult> {
+/// Runs the checks in order and stops at the first that fails. One that takes
+/// longer than `timeout` fails: the code under test may never end.
+pub fn run_checks(dir: &Path, checks: &[String], timeout: Duration) -> Vec<CheckResult> {
     let mut results = Vec::new();
     for check in checks {
         let (started, started_ms) = (Instant::now(), unix_ms());
-        let (passed, errors) = match shell(dir, check) {
-            Ok(output) if output.status.success() => (true, String::new()),
-            Ok(output) => {
-                let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
-                text.push('\n');
-                text.push_str(&String::from_utf8_lossy(&output.stderr));
-                (false, compress(&text))
+        let (passed, errors) = match shell(dir, check, timeout) {
+            Ok(finished) if finished.success => (true, String::new()),
+            Ok(finished) if finished.timed_out => {
+                let secs = timeout.as_secs();
+                let printed = compress(&finished.output);
+                (
+                    false,
+                    format!("error: still running after {secs}s\n\n{printed}"),
+                )
             }
+            Ok(finished) => (false, compress(&finished.output)),
             Err(error) => (false, format!("could not run the command: {error}")),
         };
         results.push(CheckResult {
@@ -250,7 +254,7 @@ error: could not compile `textkit` (test \"accept_slug_max\") due to 1 previous 
             "echo 'error: broken' >&2; exit 3".to_string(),
             "touch never-ran".to_string(),
         ];
-        let results = run_checks(dir.path(), &checks);
+        let results = run_checks(dir.path(), &checks, process::GRACE);
 
         assert_eq!(results.len(), 2);
         assert!(results[0].passed && results[0].errors.is_empty());
@@ -265,8 +269,13 @@ error: could not compile `textkit` (test \"accept_slug_max\") due to 1 previous 
         run_fixes(
             dir.path(),
             &["echo fixed > note.txt".into(), "exit 1".into()],
+            process::GRACE,
         );
-        let results = run_checks(dir.path(), &["grep -q fixed note.txt".to_string()]);
+        let results = run_checks(
+            dir.path(),
+            &["grep -q fixed note.txt".to_string()],
+            process::GRACE,
+        );
         assert!(results[0].passed);
     }
 }

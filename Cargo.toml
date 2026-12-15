@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
+ctrlc = { version = "3.5.4", features = ["termination"] }
 globset = { version = "0.4.22", default-features = false }
 regex = "1.13.2"
 serde = { version = "1.0.230", features = ["derive"] }
