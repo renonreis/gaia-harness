@@ -1,0 +1,57 @@
+# Receives traces from Gaia, removes secrets and forwards them to Langfuse.
+
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  # The second layer of redaction. Gaia already removes secrets before it
+  # writes the log; this one also covers whatever else learns to send here.
+  # The shapes are those of `src/redact.rs`: change both together.
+  #
+  # `transform` and not `redaction`: the latter leaves the status message
+  # alone, and that is where the output of a failed check goes.
+  transform:
+    error_mode: propagate
+    trace_statements:
+      - context: span
+        statements:
+          - >-
+            replace_all_patterns(span.attributes, "value",
+            "sk-[A-Za-z0-9_\\-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9\\-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----|(?i:bearer)\\s+[A-Za-z0-9._~+/=\\-]{16,}",
+            "[REDACTED]")
+          - >-
+            replace_pattern(span.status.message,
+            "sk-[A-Za-z0-9_\\-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9\\-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----|(?i:bearer)\\s+[A-Za-z0-9._~+/=\\-]{16,}",
+            "[REDACTED]")
+          - >-
+            replace_pattern(span.name,
+            "sk-[A-Za-z0-9_\\-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9\\-]{10,}|(?i:bearer)\\s+[A-Za-z0-9._~+/=\\-]{16,}",
+            "[REDACTED]")
+
+extensions:
+  basic_auth/langfuse:
+    client_auth:
+      username: ${env:LANGFUSE_PUBLIC_KEY}
+      password: ${env:LANGFUSE_SECRET_KEY}
+
+exporters:
+  otlp_http/langfuse:
+    endpoint: http://langfuse-web:3000/api/public/otel
+    headers:
+      x-langfuse-ingestion-version: "4"
+    auth:
+      authenticator: basic_auth/langfuse
+    # Langfuse takes a minute to start; what arrives before waits here.
+    retry_on_failure:
+      max_elapsed_time: 10m
+
+service:
+  extensions: [basic_auth/langfuse]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [transform]
+      exporters: [otlp_http/langfuse]

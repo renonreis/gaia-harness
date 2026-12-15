@@ -1,3 +1,4 @@
 /target
 /.gaia/
 fixtures/*/target
+/packaging/observability/.env
