@@ -23,6 +23,20 @@ const STOP_GRACE: Duration = Duration::from_secs(3);
 /// Time for a run whose child just ended to close its log.
 const LAST_WORDS: Duration = Duration::from_millis(300);
 
+/// Lets a person go on using the machine: several cards may be compiling at
+/// once. Every child inherits it.
+const NICENESS: &str = "10";
+
+/// Gives way to whatever else runs here. Work goes on without it when the
+/// system refuses.
+pub fn yield_to_others() {
+    let _ = Command::new("renice")
+        .args(["-n", NICENESS, "-p", &std::process::id().to_string()])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
 /// The groups that are running now.
 static RUNNING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 

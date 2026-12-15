@@ -132,6 +132,12 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> Result<ExitCode> {
+    if matches!(
+        cli.command,
+        Command::Run { .. } | Command::Worker { .. } | Command::Eval { .. }
+    ) {
+        process::yield_to_others();
+    }
     match cli.command {
         Command::Run {
             task,

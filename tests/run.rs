@@ -83,6 +83,17 @@ fn ctrl_c_during_a_check_stops_it_and_calls_the_agent_no_more() {
 }
 
 #[test]
+fn what_a_run_starts_gives_way_to_the_person_at_the_machine() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path().canonicalize().unwrap();
+    let seen = home.join("nice");
+    let check = format!("ps -o nice= -p $$ > {}", seen.display());
+    run_in(&home, &check).wait().unwrap();
+    let nice = fs::read_to_string(seen).unwrap();
+    assert!(nice.trim().parse::<i32>().unwrap() >= 10, "{nice}");
+}
+
+#[test]
 fn the_hook_prints_its_refusal_and_nothing_when_the_call_may_go_on() {
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path().canonicalize().unwrap();
