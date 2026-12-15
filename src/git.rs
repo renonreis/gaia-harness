@@ -1,0 +1,58 @@
+//! Thin wrappers over the `git` command line.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use anyhow::{Context, Result, bail};
+
+/// Runs `git` in `dir` and returns what it printed, without the final
+/// newline. A failing command is an error that carries git's own message.
+pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .with_context(|| format!("could not run git {}", args.join(" ")))?;
+    if !output.status.success() {
+        let message = String::from_utf8_lossy(&output.stderr);
+        bail!("git {} failed: {}", args.join(" "), message.trim());
+    }
+    let printed = String::from_utf8_lossy(&output.stdout);
+    Ok(printed.trim_end_matches('\n').to_string())
+}
+
+/// Whether `git` with these arguments exits with success.
+pub fn succeeds(dir: &Path, args: &[&str]) -> bool {
+    Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
+/// The top folder of the working tree that holds `dir`.
+pub fn repo_root(dir: &Path) -> Result<PathBuf> {
+    git(dir, &["rev-parse", "--show-toplevel"])
+        .map(PathBuf::from)
+        .with_context(|| format!("{} is not inside a git repository", dir.display()))
+}
+
+/// The `.git` folder shared by every worktree of the repository.
+pub fn common_dir(dir: &Path) -> Result<PathBuf> {
+    git(
+        dir,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+    .map(PathBuf::from)
+}
+
+/// Whether the working tree has anything not yet committed.
+pub fn is_dirty(dir: &Path) -> Result<bool> {
+    Ok(!git(dir, &["status", "--porcelain"])?.is_empty())
+}
+
+pub fn head(dir: &Path) -> Result<String> {
+    git(dir, &["rev-parse", "HEAD"])
+}
