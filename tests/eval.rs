@@ -117,8 +117,6 @@ fn a_regression_against_the_baseline_exits_with_1() {
     assert!(baseline.runs[0].resolved());
     assert_eq!(baseline.model, "fake-model");
     assert_eq!(baseline.runtime_version, "9.9.9");
-    let commit = git::head(&bench.path("repo")).unwrap();
-    assert_eq!(baseline.gaia_commit, commit, "not marked as dirty");
 
     let same = bench.eval(&[], &[("ANSWER", "42")]);
     assert_eq!(same.status.code(), Some(0), "{}", printed(&same));
@@ -131,6 +129,16 @@ fn a_regression_against_the_baseline_exits_with_1() {
     let said = printed(&worse);
     assert!(said.contains("regression against the baseline"), "{said}");
     assert!(said.contains("passed but not right: 1/1"), "{said}");
+}
+
+#[test]
+fn what_an_eval_leaves_behind_does_not_mark_the_next_as_dirty() {
+    let bench = Bench::new();
+    bench.eval(&[], &[("ANSWER", "42")]);
+    bench.eval(&["--save-baseline"], &[("ANSWER", "42")]);
+    let baseline = Report::load(&bench.path("repo/suite").join(BASELINE)).unwrap();
+    let commit = git::head(&bench.path("repo")).unwrap();
+    assert_eq!(baseline.gaia_commit, commit);
 }
 
 #[test]

@@ -60,7 +60,8 @@ pub fn run(
         let chosen = options.cases.iter().map(|id| suite.case(id));
         chosen.collect::<Result<_>>()?
     };
-    // Or the folder created below would make the repository look changed.
+    // Or what one eval writes would make the repository look changed to the
+    // next.
     workspace::exclude_state_dir(root)?;
     let created_ms = unix_ms();
     let out = root
