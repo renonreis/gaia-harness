@@ -8,9 +8,9 @@ Inspirado no [Harnaissance](https://github.com/lucianodiisouza/harnaissance) e d
 
 ## Estado
 
-**M1 concluído: `gaia run` funciona de ponta a ponta.** O plano completo, com decisões e marcos, está em [docs/plan.md](docs/plan.md).
+**M2 concluído: `gaia run` funciona de ponta a ponta e `gaia eval` mede o resultado.** O plano completo, com decisões e marcos, está em [docs/plan.md](docs/plan.md).
 
-O que ainda não existe: fila e painel, abertura de PR, fases do workflow JSM, sandbox e hook de tools, evals e telemetria. Hoje o agente roda **sem sandbox**, limitado pelo modo de permissão do Claude Code e por uma lista de comandos permitidos.
+O que ainda não existe: fila e painel, abertura de PR, fases do workflow JSM, sandbox e hook de tools. Hoje o agente roda **sem sandbox**, limitado pelo modo de permissão do Claude Code e por uma lista de comandos permitidos.
 
 ## Requisitos
 
@@ -40,6 +40,8 @@ O comando termina com código 0 só quando os checks passaram.
 ```sh
 gaia run --max-attempts 5 "..."   # sobrepõe max_attempts do gaia.toml
 gaia run --base v1.2.0 "..."      # a branch da tarefa parte dessa revisão
+gaia run --max-cost-usd 2 "..."    # sobrepõe budget.max_cost_usd
+gaia scorecard                    # taxa de sucesso, custo e tempo dos runs em .gaia/runs/
 gaia index                        # atualiza o mapa do repositório em .gaia/
 gaia config                       # valida o gaia.toml e mostra os padrões
 ```
@@ -59,11 +61,53 @@ max_turns = 20          # teto de cada chamada ao agente
 
 [routing.models]
 develop = "sonnet"      # o modelo que o gaia run usa
+
+[guard]
+protected = ["gaia.toml", ".github/**", "evals/**"]   # por enquanto só o gaia eval confere
+
+[telemetry]
+otlp_endpoint = ""      # ex.: "http://127.0.0.1:4318"; vazio desliga
 ```
 
 O `gaia.toml` lido é sempre o do seu checkout, nunca o da worktree: o agente não consegue afrouxar a própria definição de pronto.
 
-As demais chaves (`agent`, `guard`, `review`, `telemetry`, `hillclimb`, `land` e os outros modelos de `routing.models`) já são validadas, mas ainda não têm efeito. Elas entram em uso nos marcos seguintes.
+As demais chaves (`agent`, `review`, `hillclimb`, `land` e os outros modelos de `routing.models`) já são validadas, mas ainda não têm efeito. Elas entram em uso nos marcos seguintes.
+
+## Evals
+
+`gaia eval` roda uma suíte de casos congelados com o Claude Code de verdade e compara o resultado com a linha de base da suíte. Cada caso roda num repositório temporário, fora deste. A nota vem de testes de aceite que o agente não vê e da lista de arquivos protegidos, não do que o agente diz.
+
+```sh
+gaia eval fixtures/textkit-tasks --case slug-max-length   # um caso, para conferir
+gaia eval fixtures/textkit-tasks --repeat 3               # a suíte, para comparar
+gaia eval fixtures/textkit-tasks --repeat 3 --save-baseline
+```
+
+Custa dinheiro: cerca de US$ 0,09 por run, ou US$ 1,86 pela suíte com 3 repetições. Nenhum run novo começa depois de US$ 5 gastos (`--max-total-usd`).
+
+O comando termina com código 1 quando:
+
+- um caso que passava na maioria dos runs passa a falhar na maioria;
+- a taxa de casos resolvidos cai mais de 10 pontos;
+- o custo médio por run sobe mais de 25%;
+- o resultado não prova nada, porque o Claude Code falhou (limite de uso, por exemplo) ou o teto total foi atingido.
+
+O log, o patch de cada run e o relatório ficam em `.gaia/evals/<id>/`. O formato da suíte está descrito em `src/eval/suite.rs`.
+
+## Traces no Langfuse (opcional)
+
+O log JSONL é sempre gravado. Para ver os runs como árvore (run → chamada ao agente → turno do modelo → tool), com checks e notas, suba o Collector e o Langfuse. Precisa de Docker:
+
+```sh
+cd packaging/observability
+./setup.sh             # cria o .env com senhas novas; o login da página está nele
+docker compose up -d   # página em http://localhost:3100
+export GAIA_OTLP_ENDPOINT=http://127.0.0.1:4318   # ou telemetry.otlp_endpoint no gaia.toml
+```
+
+Segredos são removidos antes de gravar o log e de novo no Collector. Os dois reconhecem chaves da Anthropic, GitHub, AWS e Slack, chaves privadas e cabeçalhos Bearer; antes do log saem também valores atribuídos a nomes como `password`. Um segredo em outro formato passa. Se o Collector estiver fora do ar, o run segue com um aviso, e `gaia trace <log>` envia depois.
+
+Limite: os tokens de saída e o custo aparecem por chamada ao agente, não por turno, porque o Claude Code só informa o total exato da chamada.
 
 ## Desenvolvimento
 
@@ -75,11 +119,7 @@ cargo test                        # rápido
 cargo test -- --include-ignored   # inclui a prova do fixture, que compila cada tarefa
 ```
 
-Os testes de ponta a ponta rodam o Claude Code de verdade numa tarefa do fixture e conferem o resultado com o teste de aceite da tarefa. Custam dinheiro (entre US$ 0,06 e US$ 0,11 por tarefa nas execuções feitas até agora), então só rodam quando pedidos pelo nome:
-
-```sh
-GAIA_E2E=1 cargo test --test e2e -- --ignored --nocapture wrap_counts_bytes
-```
+Nenhum teste chama o Claude Code de verdade; isso é papel do `gaia eval`.
 
 As convenções do repositório estão em [AGENTS.md](AGENTS.md).
 
