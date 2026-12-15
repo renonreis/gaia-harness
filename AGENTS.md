@@ -14,7 +14,7 @@ The plan, with every decision and milestone, is `docs/plan.md`. Read the milesto
 | Test | `cargo test` |
 | Test, with the slow fixture proof | `cargo test -- --include-ignored` |
 | Validate the config | `cargo run -- config` |
-| End to end on a fixture task, with the real runtime | `GAIA_E2E=1 cargo test --test e2e -- --ignored --nocapture <test name>` |
+| Eval on the fixture, with the real runtime | `cargo run -- eval fixtures/textkit-tasks --case <task id>` |
 
 A change is done when format, build, lint and test all pass. These are the `checks` in `gaia.toml`.
 

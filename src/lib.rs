@@ -2,12 +2,14 @@
 
 pub mod config;
 pub mod context;
+pub mod eval;
 pub mod git;
 pub mod index;
 pub mod redact;
 pub mod run;
 pub mod runlog;
 pub mod runtime;
+pub mod scorecard;
 pub mod trace;
 pub mod verify;
 pub mod workspace;

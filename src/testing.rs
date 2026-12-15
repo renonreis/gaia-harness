@@ -5,7 +5,7 @@ use std::path::Path;
 
 use tempfile::TempDir;
 
-use crate::git::git;
+use crate::git;
 
 /// A temporary git repository holding `files`, committed once. The path is
 /// the real one, so it compares equal to what git reports.
@@ -23,16 +23,10 @@ impl Repo {
 pub fn repo_with(files: &[(&str, &str)]) -> Repo {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().canonicalize().unwrap();
-    git(&path, &["init", "--quiet", "--initial-branch=main"]).unwrap();
-    // A CI runner has no git identity, and a commit needs one.
-    git(&path, &["config", "user.name", "Gaia Tests"]).unwrap();
-    git(&path, &["config", "user.email", "tests@gaia.invalid"]).unwrap();
-    git(&path, &["config", "commit.gpgsign", "false"]).unwrap();
     for (name, content) in files {
         write(&path, name, content);
     }
-    git(&path, &["add", "-A"]).unwrap();
-    git(&path, &["commit", "--quiet", "-m", "base"]).unwrap();
+    git::init(&path, "base").unwrap();
     Repo { _dir: dir, path }
 }
 

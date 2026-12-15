@@ -37,6 +37,18 @@ impl RunLog {
         Ok(Self { file, path })
     }
 
+    /// Opens the log of a finished run to add events to it.
+    pub fn open(path: &Path) -> Result<Self> {
+        let file = File::options()
+            .append(true)
+            .open(path)
+            .with_context(|| format!("could not open {}", path.display()))?;
+        Ok(Self {
+            file,
+            path: path.to_path_buf(),
+        })
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }

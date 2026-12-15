@@ -9,6 +9,10 @@
 #
 # `cargo test --test fixture -- --include-ignored` proves every task is sound:
 # the acceptance fails before the solution and passes after it.
+#
+# `gaia eval fixtures/textkit-tasks` runs them with the real runtime.
+
+base = "../textkit"
 
 [[task]]
 id = "wrap-counts-bytes"

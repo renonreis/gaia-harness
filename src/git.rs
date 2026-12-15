@@ -53,6 +53,18 @@ pub fn is_dirty(dir: &Path) -> Result<bool> {
     Ok(!git(dir, &["status", "--porcelain"])?.is_empty())
 }
 
+/// Turns the files in `dir` into a repository with one commit on `main`. It
+/// gets an identity of its own, since a machine may have none configured.
+pub fn init(dir: &Path, message: &str) -> Result<()> {
+    git(dir, &["init", "--quiet", "--initial-branch=main"])?;
+    git(dir, &["config", "user.name", "Gaia"])?;
+    git(dir, &["config", "user.email", "gaia@localhost.invalid"])?;
+    git(dir, &["config", "commit.gpgsign", "false"])?;
+    git(dir, &["add", "-A"])?;
+    git(dir, &["commit", "--quiet", "-m", message])?;
+    Ok(())
+}
+
 pub fn head(dir: &Path) -> Result<String> {
     git(dir, &["rev-parse", "HEAD"])
 }
