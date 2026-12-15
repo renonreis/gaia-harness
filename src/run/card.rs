@@ -391,6 +391,10 @@ impl<'a> Card<'a> {
         let failed = match &outcome.stop {
             Stop::Error(why) => Some((Status::AgentError, why.clone())),
             Stop::TimedOut(why) => Some((Status::TimedOut, why.clone())),
+            Stop::Limited { why, resets_ms } => {
+                self.summary.resets_ms = *resets_ms;
+                Some((Status::Limited, why.clone()))
+            }
             _ => None,
         };
         if let Some((status, why)) = failed {
@@ -673,7 +677,9 @@ impl<'a> Card<'a> {
         commit: Option<&str>,
     ) -> Result<()> {
         let error = match &outcome.stop {
-            Stop::Error(why) | Stop::TimedOut(why) => Some(why.as_str()),
+            Stop::Error(why) | Stop::TimedOut(why) | Stop::Limited { why, .. } => {
+                Some(why.as_str())
+            }
             _ => None,
         };
         let checks: Vec<serde_json::Value> = checks

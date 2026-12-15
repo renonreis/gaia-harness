@@ -7,9 +7,11 @@ pub mod claude_cli;
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use anyhow::Result;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -50,6 +52,13 @@ pub enum Stop {
     Completed,
     MaxTurns,
     Budget,
+    /// The account's usage limit was reached. Nothing is wrong with the task:
+    /// the same call works once the limit opens again.
+    Limited {
+        why: String,
+        /// When that is, if the runtime said.
+        resets_ms: Option<u64>,
+    },
     /// Gaia stopped it: it took too long or went silent. The text says which.
     TimedOut(String),
     /// The runtime failed; the text says how.
@@ -62,6 +71,7 @@ impl Stop {
             Stop::Completed => "completed",
             Stop::MaxTurns => "max_turns",
             Stop::Budget => "budget",
+            Stop::Limited { .. } => "limited",
             Stop::TimedOut(_) => "timed_out",
             Stop::Error(_) => "error",
         }
@@ -142,6 +152,13 @@ pub trait AgentRuntime {
     fn run(&self, call: &Call) -> Result<Outcome>;
 }
 
+/// What the runtime prints when the account ran out, for when it reports no
+/// state of the limit.
+static LIMIT_TEXT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)usage limit|hit your .{0,40}limit|out of (?:extra )?usage")
+        .expect("the limit pattern is valid")
+});
+
 const DETAIL_MAX_CHARS: usize = 120;
 const ERROR_MAX_CHARS: usize = 300;
 
@@ -170,6 +187,7 @@ pub fn parse_stream<I: IntoIterator<Item = String>>(lines: I) -> Outcome {
     };
     let mut by_id: HashMap<String, usize> = HashMap::new();
     let mut message_id = String::new();
+    let mut limit = Value::Null;
     // When the model last got something to answer.
     let mut asked_ms = outcome.started_ms;
 
@@ -239,12 +257,35 @@ pub fn parse_stream<I: IntoIterator<Item = String>>(lines: I) -> Outcome {
                     }
                 }
             }
-            Some("result") => read_result(&event, &mut outcome),
+            Some("rate_limit_event") => limit = event["rate_limit_info"].clone(),
+            Some("result") => {
+                read_result(&event, &mut outcome);
+                if let Stop::Error(why) = &outcome.stop
+                    && let Some(stop) = limited(why, &event, &limit)
+                {
+                    outcome.stop = stop;
+                }
+            }
             _ => {}
         }
     }
     outcome.ended_ms = unix_ms();
     outcome
+}
+
+/// Whether a call that failed with `why` met the usage limit. `limit` is the
+/// last state of it the runtime reported.
+fn limited(why: &str, result: &Value, limit: &Value) -> Option<Stop> {
+    let rejected = limit["status"] == "rejected";
+    if !rejected && result["api_error_status"] != 429 && !LIMIT_TEXT.is_match(why) {
+        return None;
+    }
+    // The time of a window that is still open is not the one to wait for.
+    let resets = limit["resetsAt"].as_u64().filter(|_| rejected);
+    Some(Stop::Limited {
+        why: why.to_string(),
+        resets_ms: resets.map(|secs| secs * 1000),
+    })
 }
 
 fn read_result(event: &Value, outcome: &mut Outcome) {
@@ -460,12 +501,49 @@ not json at all
 
     #[test]
     fn another_error_keeps_what_the_runtime_said() {
-        let failed = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["usage limit reached"]}"#;
+        let failed = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["no such model"]}"#;
         let stop = parse_stream(lines(failed)).stop;
         assert_eq!(
             stop,
-            Stop::Error("error_during_execution: usage limit reached".to_string())
+            Stop::Error("error_during_execution: no such model".to_string())
         );
+    }
+
+    #[test]
+    fn the_usage_limit_is_not_an_error_and_says_when_it_opens() {
+        let state = |status: &str| {
+            format!(
+                r#"{{"type":"rate_limit_event","rate_limit_info":{{"status":"{status}","resetsAt":1797348600}}}}"#
+            )
+        };
+        let ended = |text: &str| {
+            format!(
+                r#"{{"type":"result","subtype":"success","is_error":true,"result":"{text}","total_cost_usd":0.1}}"#
+            )
+        };
+        let stop = |lines: Vec<String>| parse_stream(lines).stop;
+
+        let hit = ended("You've hit your session limit");
+        let Stop::Limited { resets_ms, .. } = stop(vec![state("rejected"), hit.clone()]) else {
+            panic!("not told apart");
+        };
+        assert_eq!(resets_ms, Some(1_797_348_600_000));
+        // Known by its text alone, there is no time to go by.
+        for before in [vec![], vec![state("allowed")]] {
+            let lines = before.into_iter().chain([hit.clone()]).collect();
+            assert!(matches!(
+                stop(lines),
+                Stop::Limited {
+                    resets_ms: None,
+                    ..
+                }
+            ));
+        }
+        // Being near the limit explains no other failure.
+        let other = vec![state("allowed_warning"), ended("no such model")];
+        assert!(matches!(stop(other), Stop::Error(_)));
+        let fine = r#"{"type":"result","subtype":"success","is_error":false,"result":"The usage limit is tested"}"#;
+        assert_eq!(stop(vec![fine.to_string()]), Stop::Completed);
     }
 
     #[test]

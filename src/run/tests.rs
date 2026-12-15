@@ -373,18 +373,34 @@ fn a_call_cut_by_its_budget_ends_the_run_unless_the_checks_pass() {
 #[test]
 fn a_runtime_that_fails_ends_the_run_with_its_reason() {
     let reported = repo(1.0);
-    let runtime = Scripted::default()
-        .then(|_| Ok(outcome(Stop::Error("usage limit reached".to_string()), 0.0)));
+    let runtime =
+        Scripted::default().then(|_| Ok(outcome(Stop::Error("no such model".to_string()), 0.0)));
     let summary = run_in(&reported, &options(None), &runtime);
     assert_eq!(summary.status, Status::AgentError);
-    assert_eq!(summary.reason, "usage limit reached");
-    assert_eq!(events(&summary)[1]["agent"]["error"], "usage limit reached");
+    assert_eq!(summary.reason, "no such model");
+    assert_eq!(events(&summary)[1]["agent"]["error"], "no such model");
 
     let missing = repo(1.0);
     let runtime = Scripted::default().then(|_| bail!("could not start `claude`"));
     let summary = run_in(&missing, &options(None), &runtime);
     assert_eq!(summary.status, Status::AgentError);
     assert!(summary.reason.contains("could not start"));
+}
+
+#[test]
+fn the_usage_limit_ends_the_run_and_says_when_to_come_back() {
+    let repo = repo(1.0);
+    let runtime = Scripted::default().then(|_| {
+        let stop = Stop::Limited {
+            why: "usage limit reached".to_string(),
+            resets_ms: Some(1_000),
+        };
+        Ok(outcome(stop, 0.1))
+    });
+    let summary = run_in(&repo, &options(None), &runtime);
+    assert_eq!(summary.status, Status::Limited);
+    assert_eq!(summary.resets_ms, Some(1_000));
+    assert_eq!(events(&summary)[1]["agent"]["stop"], "limited");
 }
 
 #[test]
