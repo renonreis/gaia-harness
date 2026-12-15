@@ -118,6 +118,10 @@ fn spans(events: &[Value]) -> Vec<Span> {
     for event in events.iter().filter(|event| event["event"] == "attempt") {
         tree.attempt(event, start, &root_id, &mut spans);
     }
+    let guards = events.iter().filter(|event| event["event"] == "guard");
+    for (at, event) in guards.enumerate() {
+        spans.push(tree.guard(event, at, &root_id));
+    }
     for event in events.iter().filter(|event| event["event"] == "grade") {
         spans.push(tree.grade(event, &root_id));
     }
@@ -142,6 +146,23 @@ impl Tree {
             attributes: Vec::new(),
             error: None,
         }
+    }
+
+    /// Something a guard found, as a moment in the run.
+    fn guard(&self, event: &Value, at: usize, root: &str) -> Span {
+        let name = format!("guard {}", text(&event["stage"]));
+        let mut span = self.span(&format!("guard-{at}"), Some(root), name);
+        span.start_ms = millis(&event["ts_ms"]);
+        span.end_ms = span.start_ms;
+        span.attributes = vec![
+            ("gaia.guard.rule", event["rule"].clone()),
+            ("gaia.guard.action", event["action"].clone()),
+            ("langfuse.observation.output", event["detail"].clone()),
+        ];
+        if event["action"] == "barred" {
+            span.error = Some(text(&event["detail"]));
+        }
+        span
     }
 
     fn attempt(&self, event: &Value, start: &Value, root: &str, spans: &mut Vec<Span>) {
@@ -413,6 +434,25 @@ mod tests {
     fn attribute<'a>(span: &'a Span, key: &str) -> &'a Value {
         let found = span.attributes.iter().find(|(name, _)| *name == key);
         &found.unwrap_or_else(|| panic!("no attribute {key}")).1
+    }
+
+    #[test]
+    fn what_a_guard_barred_is_a_failed_step_of_the_run() {
+        let mut events = run_events();
+        for action in ["barred", "accepted"] {
+            events.push(json!({"event": "guard", "ts_ms": 4500, "stage": "output",
+                "action": action, "rule": "secret", "detail": "`a.rs` gains 1 secret(s)"}));
+        }
+        let spans = spans(&events);
+        let guards: Vec<&Span> = spans
+            .iter()
+            .filter(|span| span.name == "guard output")
+            .collect();
+        assert_eq!(guards.len(), 2);
+        assert_ne!(guards[0].id, guards[1].id);
+        assert_eq!(guards[0].parent.as_deref(), Some(spans[0].id.as_str()));
+        assert!(guards[0].error.as_deref().unwrap().contains("a.rs"));
+        assert_eq!(guards[1].error, None);
     }
 
     #[test]

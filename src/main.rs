@@ -5,6 +5,7 @@ use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 use gaia::config::{self, Config};
 use gaia::eval::{self, report::Report, suite::Suite};
+use gaia::guard::tool;
 use gaia::run::{self, Options, Status, Summary};
 use gaia::runtime::claude_cli::ClaudeCli;
 use gaia::scorecard::{self, Scorecard};
@@ -37,6 +38,10 @@ enum Command {
         /// Cost ceiling of the card, in dollars; overrides gaia.toml
         #[arg(long, value_parser = dollars)]
         max_cost_usd: Option<f64>,
+        /// Run a card that was stopped because its text gives the agent
+        /// orders. Read it first
+        #[arg(long)]
+        accept_flagged_task: bool,
     },
     /// Run a suite of cases and compare the result with its baseline
     ///
@@ -79,6 +84,12 @@ enum Command {
         #[arg(long, default_value = config::FILE_NAME)]
         file: PathBuf,
     },
+    /// Decide a tool call of the agent. Started by the runtime, not by hand
+    #[command(hide = true)]
+    Hook {
+        /// What the agent may touch, as JSON
+        access: String,
+    },
 }
 
 fn main() -> ExitCode {
@@ -108,12 +119,14 @@ fn run(cli: Cli) -> Result<ExitCode> {
             base,
             max_attempts,
             max_cost_usd,
+            accept_flagged_task,
         } => {
             let options = Options {
                 task,
                 base,
                 max_attempts,
                 max_cost_usd,
+                accept_flagged: accept_flagged_task,
             };
             let here = std::env::current_dir()?;
             let progress = |line: &str| eprintln!("gaia: {line}");
@@ -181,7 +194,18 @@ fn run(cli: Cli) -> Result<ExitCode> {
             print!("{}", toml::to_string(&config)?);
             Ok(ExitCode::SUCCESS)
         }
+        Command::Hook { access } => hook(&access),
     }
+}
+
+/// Answers the runtime. Failing to read the call is an error of its own, and
+/// the runtime is told to block on those.
+fn hook(access: &str) -> Result<ExitCode> {
+    let call = std::io::read_to_string(std::io::stdin())?;
+    if let Some(refusal) = tool::answer(access, &call) {
+        println!("{refusal}");
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn dollars(text: &str) -> Result<f64, String> {
@@ -281,6 +305,10 @@ fn print_summary(summary: &Summary) {
     }
     if !summary.cost_known {
         println!("cost:     more than shown, a call was cut before it reported its cost");
+    }
+    if summary.branch.is_empty() {
+        println!("log:      {}", summary.log.display());
+        return;
     }
     println!("branch:   {}", summary.branch);
     println!("worktree: {}", summary.worktree.display());

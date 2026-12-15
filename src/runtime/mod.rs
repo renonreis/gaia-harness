@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::runlog::unix_ms;
+use crate::sandbox::Access;
 
 /// One call to the runtime: a prompt, where to work and how far it may go.
 #[derive(Debug, Clone)]
@@ -31,6 +32,10 @@ pub struct Call<'a> {
     pub timeout: Duration,
     /// The longest it may go without printing anything.
     pub idle: Duration,
+    /// What the agent may touch.
+    pub access: &'a Access,
+    /// Whether its shell commands run in a sandbox.
+    pub sandbox: bool,
     /// Tool rules the agent may use without anyone approving them.
     pub allowed_tools: &'a [String],
 }
@@ -84,6 +89,9 @@ pub struct ToolCall {
     /// One line saying what the call was about: a command, a path.
     pub detail: String,
     pub failed: bool,
+    /// What it answered when it failed, cut short.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub error: String,
     pub started_ms: u64,
     pub ended_ms: u64,
 }
@@ -131,6 +139,7 @@ pub trait AgentRuntime {
 }
 
 const DETAIL_MAX_CHARS: usize = 120;
+const ERROR_MAX_CHARS: usize = 300;
 
 /// Reads the runtime's stream of JSON events, one per line, into an
 /// [`Outcome`]. Lines that are not JSON are skipped. A stream with no result
@@ -202,6 +211,7 @@ pub fn parse_stream<I: IntoIterator<Item = String>>(lines: I) -> Outcome {
                             name: text(&block["name"]),
                             detail: detail(&block["input"]),
                             failed: false,
+                            error: String::new(),
                             started_ms: now,
                             ended_ms: now,
                         });
@@ -216,8 +226,12 @@ pub fn parse_stream<I: IntoIterator<Item = String>>(lines: I) -> Outcome {
                     if block["type"] == "tool_result"
                         && let Some(at) = by_id.get(&text(&block["tool_use_id"]))
                     {
-                        outcome.tools[*at].failed = block["is_error"] == true;
-                        outcome.tools[*at].ended_ms = now;
+                        let tool = &mut outcome.tools[*at];
+                        tool.failed = block["is_error"] == true;
+                        tool.ended_ms = now;
+                        if tool.failed {
+                            tool.error = one_line(&answer(&block["content"]), ERROR_MAX_CHARS);
+                        }
                     }
                 }
             }
@@ -277,6 +291,22 @@ fn read_result(event: &Value, outcome: &mut Outcome) {
                 .to_string()
         })
         .collect();
+}
+
+/// The text of a tool's answer, which comes plain or in parts.
+fn answer(content: &Value) -> String {
+    match content {
+        Value::Array(parts) => {
+            let texts: Vec<String> = parts.iter().map(|part| text(&part["text"])).collect();
+            texts.join(" ")
+        }
+        _ => text(content),
+    }
+}
+
+fn one_line(text: &str, max_chars: usize) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    words.join(" ").chars().take(max_chars).collect()
 }
 
 fn blocks(event: &Value) -> impl Iterator<Item = &Value> {

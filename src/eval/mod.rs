@@ -12,15 +12,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use globset::{Glob, GlobSet, GlobSetBuilder};
 use serde_json::json;
 
 use crate::config::{self, Config};
 use crate::git::{self, git};
+use crate::guard;
 use crate::redact::redact;
 use crate::run::{self, Status};
 use crate::runlog::{RunLog, unix_ms};
 use crate::runtime::AgentRuntime;
+use crate::sandbox::{Access, Shell};
 use crate::verify;
 use crate::workspace::{self, STATE_DIR};
 use report::{CaseRun, Report};
@@ -157,8 +158,12 @@ fn run_case(
         base: base.clone(),
         max_attempts: None,
         max_cost_usd: options.max_cost_usd,
+        accept_flagged: false,
     };
     let summary = run::run(&repo, &task, runtime, &|_| {})?;
+    if summary.attempts == 0 && summary.status == Status::Blocked {
+        bail!("the card was refused: {}", summary.reason);
+    }
     let worktree = &summary.worktree;
 
     // Before the acceptance tests are copied in, while the worktree holds
@@ -176,7 +181,7 @@ fn run_case(
             &base,
         ],
     )?;
-    let protected = protected(&config)?;
+    let protected = guard::protected_set(&guard::protected_globs(&config))?;
     let touched: Vec<&str> = changed
         .lines()
         .filter(|path| protected.is_match(path))
@@ -184,7 +189,8 @@ fn run_case(
 
     let acceptance = if summary.status == Status::Passed {
         suite.add_acceptance(case, worktree)?;
-        let checks = verify::run_checks(worktree, &config.checks, config.agent.timeout());
+        let shell = Shell::new(&config, &Access::new(&config, worktree)?)?;
+        let checks = verify::run_checks(&shell, &config.checks);
         checks
             .into_iter()
             .find(|check| !check.passed)
@@ -239,15 +245,6 @@ fn run_case(
         runtime_version: summary.runtime_version,
         max_cost_usd: options.max_cost_usd.unwrap_or(config.budget.max_cost_usd),
     })
-}
-
-fn protected(config: &Config) -> Result<GlobSet> {
-    let mut globs = GlobSetBuilder::new();
-    for pattern in &config.guard.protected {
-        let glob = Glob::new(pattern);
-        globs.add(glob.with_context(|| format!("`guard.protected` holds {pattern:?}"))?);
-    }
-    globs.build().map_err(Into::into)
 }
 
 /// Reports are committed as baselines, so they are kept readable.
