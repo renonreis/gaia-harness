@@ -91,12 +91,14 @@ impl Ceilings {
     }
 }
 
+/// What the most expensive card of each depth cost when measured, plus the
+/// corrections `max_attempts` allows (`docs/spikes/m4-workflow-phases.md`).
 impl Default for Ceilings {
     fn default() -> Self {
         Self {
             quick: 1.0,
-            standard: 1.0,
-            deep: 1.0,
+            standard: 2.0,
+            deep: 3.5,
         }
     }
 }
