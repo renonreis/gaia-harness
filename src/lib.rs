@@ -17,6 +17,7 @@ pub mod sandbox;
 pub mod scorecard;
 pub mod skills;
 pub mod spec;
+pub mod store;
 pub mod trace;
 pub mod verify;
 pub mod workspace;

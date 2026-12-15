@@ -9,6 +9,7 @@ clap = { version = "4.6.10", features = ["derive"] }
 ctrlc = { version = "3.5.4", features = ["termination"] }
 globset = { version = "0.4.22", default-features = false }
 regex = "1.13.2"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tempfile = "3.27.0"
