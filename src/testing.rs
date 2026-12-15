@@ -41,3 +41,10 @@ pub fn write(root: &Path, name: &str, content: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, content).unwrap();
 }
+
+/// A made-up secret: `prefix` and `len` letters and digits. Tests build them
+/// here because secret scanners flag one written out in the source.
+pub fn fake_secret(prefix: &str, len: usize) -> String {
+    let filler = "a1b2c3d4".chars().cycle().take(len);
+    prefix.chars().chain(filler).collect()
+}

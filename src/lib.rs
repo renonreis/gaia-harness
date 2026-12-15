@@ -4,6 +4,8 @@ pub mod config;
 pub mod context;
 pub mod git;
 pub mod index;
+pub mod redact;
+pub mod runlog;
 pub mod workspace;
 
 #[cfg(test)]
