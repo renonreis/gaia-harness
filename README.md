@@ -166,7 +166,7 @@ max_parallel = 2        # cards ao mesmo tempo, de 1 a 16
 [land]
 remote = "origin"       # para onde vão a branch e o PR
 base = "main"           # de onde os cards partem e onde entram
-language = "en"         # descrição do PR: "en" ou "pt"; o título fica em inglês
+language = "en"         # descrição do PR: "en" ou "pt" (ou "pt-br"); o título fica em inglês
 
 [guard]
 protected = ["gaia.toml", ".github/**", "evals/**"]   # ninguém altera num run
