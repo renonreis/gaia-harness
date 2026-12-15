@@ -8,9 +8,9 @@ Inspirado no [Harnaissance](https://github.com/lucianodiisouza/harnaissance) e d
 
 ## Estado
 
-**M5 concluído: você enfileira cards, e o worker roda vários em paralelo e abre um PR para cada um.** O merge é sempre seu. O plano completo, com decisões e marcos, está em [docs/plan.md](docs/plan.md).
+**M6 concluído: você enfileira cards, o worker roda vários em paralelo e abre um PR para cada um. Nos cards `deep`, outro modelo revisa a mudança e a devolve para correção antes do PR.** O merge é sempre seu. O plano completo, com decisões e marcos, está em [docs/plan.md](docs/plan.md).
 
-O que ainda não existe: correção a partir do review e painel. O sandbox só existe no macOS; em outro sistema o Gaia se recusa a rodar, a menos que você o desligue com `agent.sandbox = false`.
+O que ainda não existe: painel e ciclo de melhoria. O sandbox só existe no macOS; em outro sistema o Gaia se recusa a rodar, a menos que você o desligue com `agent.sandbox = false`.
 
 ## Requisitos
 
@@ -126,7 +126,7 @@ Só contam como arquivos os caminhos que existem no repositório.
 - Cada fase só altera os arquivos dela: a spec é do `/architect`, o review é do `/check review`. Um arquivo que você cita na tarefa pode ser alterado por quem escreve o código.
 - O próprio Gaia move o status da spec: `In Progress` quando o código passa nos checks, `Accepted` quando os testes passam.
 - Critérios que nenhum teste cita aparecem no resumo como `untested`. Isso não reprova o card: alguns não dá para testar.
-- O veredito do review é registrado, mas ainda não devolve o card ao desenvolvimento (M6).
+- Quando o review pede mudanças ou aponta um bloqueador, a mudança volta à sessão que escreveu o código, é verificada de novo e passa por outra leitura. Isso acontece até `review.max_rounds` vezes e custa cerca de US$ 0,65 por rodada. Se ainda houver um bloqueador, o card falha como `review_failed`; se restarem só mudanças pedidas, o PR abre com o veredito em destaque.
 
 ## `gaia.toml`
 
@@ -156,13 +156,17 @@ develop = "sonnet"
 check_review = "opus"   # precisa ser diferente do develop
 document = "haiku"
 
+[review]                # só nos cards deep
+enabled = true
+max_rounds = 1          # quantas vezes o revisor pode devolver o card
+
 [queue]
 max_parallel = 2        # cards ao mesmo tempo, de 1 a 16
 
 [land]
 remote = "origin"       # para onde vão a branch e o PR
 base = "main"           # de onde os cards partem e onde entram
-language = "en"         # descrição do PR: "en" ou "pt"; o título fica em inglês
+language = "en"         # descrição do PR: "en" ou "pt" (ou "pt-br"); o título fica em inglês
 
 [guard]
 protected = ["gaia.toml", ".github/**", "evals/**"]   # ninguém altera num run
@@ -179,7 +183,7 @@ otlp_endpoint = ""      # ex.: "http://127.0.0.1:4318"; vazio desliga
 
 O `gaia.toml` lido é sempre o do seu checkout, nunca o da worktree: o agente não consegue afrouxar a própria definição de pronto.
 
-As demais chaves (`review.max_rounds` e `hillclimb`) já são validadas, mas ainda não têm efeito. Elas entram em uso nos marcos seguintes.
+As chaves de `hillclimb` já são validadas, mas ainda não têm efeito.
 
 ## Sandbox
 

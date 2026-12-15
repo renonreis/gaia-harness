@@ -455,6 +455,8 @@ pub struct Land {
 pub enum Language {
     #[default]
     En,
+    /// Of Brazil.
+    #[serde(alias = "pt-br", alias = "pt-BR")]
     Pt,
 }
 
@@ -704,6 +706,10 @@ mod tests {
     #[test]
     fn where_to_land_and_how_many_at_once_have_limits() {
         assert!(error_of("checks = [\"x\"]\n[land]\nlanguage = \"xx\"").contains("xx"));
+        for name in ["pt", "pt-br", "pt-BR"] {
+            let config = Config::parse(&format!("{MINIMAL}\n[land]\nlanguage = \"{name}\""));
+            assert_eq!(config.unwrap().land.language, Language::Pt, "{name}");
+        }
         for bad in ["base = \"\"", "base = \"--force\"", "remote = \"a b\""] {
             let error = error_of(&format!("checks = [\"x\"]\n[land]\n{bad}"));
             assert!(error.contains("not a name git can use"), "{bad}: {error}");

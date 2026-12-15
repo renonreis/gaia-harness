@@ -13,7 +13,7 @@ use anyhow::{Context, Result, bail};
 use crate::git::{self, git};
 
 pub const STATE_DIR: &str = ".gaia";
-const BRANCH_PREFIX: &str = "gaia/";
+pub const BRANCH_PREFIX: &str = "gaia/";
 const SLUG_MAX: usize = 40;
 
 /// Cards run in threads of one process, and two with the same title would both

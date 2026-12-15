@@ -228,6 +228,8 @@ pub struct Brief<'a> {
     pub changelog: bool,
     /// The model that wrote the code, for the reviewer.
     pub author: &'a str,
+    /// Whether an earlier review sent the change back.
+    pub reviewed: bool,
     /// Of the description of the pull request.
     pub language: Language,
 }
@@ -329,11 +331,18 @@ impl Brief<'_> {
                  than the author ({author}) and have seen none of its work. So skip the choice of \
                  a model and start no subagent: read `review-agent-prompt.md` and \
                  `review-guide.md` of the skill and do the review yourself. The test signal is \
-                 `configured`. Write the findings to `docs/reviews/{slug}.md`, and nothing \
-                 else.\n\nEnd your final message with a last line that is exactly `VERDICT: ` and \
+                 `configured`. Write the findings to `{path}`, and nothing \
+                 else.{again}\n\nEnd your final message with a last line that is exactly `VERDICT: ` and \
                  the verdict of the guide.",
                 author = self.author,
-                slug = self.slug
+                path = review_path(self.slug),
+                again = if self.reviewed {
+                    " That file holds an earlier review, which the author has answered in the \
+                     code. Judge for yourself whether each finding is settled, review the whole \
+                     change as it is now, and replace the file with what still holds."
+                } else {
+                    ""
+                }
             ),
             Phase::Document => format!(
                 "pr\n{task}\n\n{spec} {diff}{changelog}\n\nWrite the pull request text only: do \
@@ -362,6 +371,34 @@ impl Brief<'_> {
             Phase::Debug => task,
         }
     }
+}
+
+/// What a reviewer may conclude, in the words of the guide of the skill.
+pub const REVIEW_VERDICTS: [&str; 4] =
+    ["approve", "approve with nits", "changes requested", BLOCKED];
+/// The change would do harm.
+pub const BLOCKED: &str = "blocked";
+
+pub fn approves(verdict: &str) -> bool {
+    REVIEW_VERDICTS[..2].contains(&verdict)
+}
+
+/// Where the review of a card is.
+pub fn review_path(slug: &str) -> String {
+    format!("docs/reviews/{slug}.md")
+}
+
+/// What the session that wrote the code is told when the reviewer sends it
+/// back. The review is read from its file, so nothing of it is lost.
+pub fn answer_review(slug: &str) -> String {
+    format!(
+        "Someone on another model reviewed the change. Read `{}` and settle every blocker and \
+         major finding in the code, with a test for each one that a test can show. Settle a minor \
+         one when that is small and clearly right. Where the reviewer is wrong, keep the behavior \
+         and say why in a comment at that place: the next reviewer reads the code, not this \
+         conversation. Do not change the review, and do nothing it did not ask for.",
+        review_path(slug)
+    )
 }
 
 /// The last line `VERDICT: ...` of a message, in lower case.
@@ -402,6 +439,7 @@ mod tests {
             web_search: false,
             changelog: false,
             author: "sonnet",
+            reviewed: false,
             language: Language::En,
         }
     }

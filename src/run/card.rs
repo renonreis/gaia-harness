@@ -178,16 +178,22 @@ impl<'a> Card<'a> {
 
     fn phases(&mut self) -> Result<(), Halt> {
         for phase in self.job.phases.clone() {
-            if phase == Phase::Verify {
-                self.verify()?;
-                continue;
+            match phase {
+                Phase::Verify => {
+                    self.verify()?;
+                    continue;
+                }
+                Phase::Review => {
+                    self.review()?;
+                    continue;
+                }
+                _ => {}
             }
             let ask = self.fresh(phase);
             let done = self.work(phase, ask)?;
             match phase {
                 Phase::Develop => self.author = done.session,
                 Phase::Test => self.trace_criteria()?,
-                Phase::Review => self.summary.review = phase::verdict(&done.message),
                 Phase::Document => self.keep_pull_request(&done.message)?,
                 _ => {}
             }
@@ -226,6 +232,54 @@ impl<'a> Card<'a> {
                 resume: self.author.clone(),
             };
             self.work(Phase::Debug, ask)?;
+        }
+    }
+
+    /// Has another model read the change. What it wants changed goes back to
+    /// who wrote the code, up to `review.max_rounds` times, and is then
+    /// watched at work and read again.
+    fn review(&mut self) -> Result<(), Halt> {
+        loop {
+            let ask = self.fresh(Phase::Review);
+            let done = self.work(Phase::Review, ask)?;
+            let verdict = phase::verdict(&done.message).unwrap_or_default();
+            (self.job.progress)(&format!("check_review: {verdict}"));
+            self.summary.review = Some(verdict.clone());
+            if phase::approves(&verdict) {
+                return Ok(());
+            }
+            if self.summary.review_rounds >= self.job.config.review.max_rounds {
+                if verdict != phase::BLOCKED {
+                    // The person who reads the pull request is told.
+                    return Ok(());
+                }
+                return Err(Halt::Because(
+                    Status::ReviewFailed,
+                    format!(
+                        "the reviewer still sees a blocker, described in `{}`",
+                        phase::review_path(&self.job.workspace.slug)
+                    ),
+                ));
+            }
+            self.summary.review_rounds += 1;
+            // A round is asked for by the reviewer, so it brings its own try.
+            self.job.max_attempts += 1;
+            self.retry(&Problem {
+                status: Status::ReviewFailed,
+                reason: format!("the reviewer concluded: {verdict}"),
+                prompt: String::new(),
+                debug: false,
+            })?;
+            let ask = Ask {
+                phase: Phase::Debug,
+                with_skill: false,
+                prompt: phase::answer_review(&self.job.workspace.slug),
+                resume: self.author.clone(),
+            };
+            self.work(Phase::Debug, ask)?;
+            // It was seen to work before this.
+            self.verify()?;
+            self.trace_criteria()?;
         }
     }
 
@@ -302,6 +356,7 @@ impl<'a> Card<'a> {
             web_search: self.job.config.sandbox.web_search,
             changelog: self.job.workspace.dir.join("CHANGELOG.md").is_file(),
             author: &self.job.config.routing.models.develop,
+            reviewed: self.summary.review_rounds > 0,
             language: self.job.config.land.language,
         };
         Ask {
@@ -603,7 +658,10 @@ impl<'a> Card<'a> {
                 skipped.map(|ids| format!("the final message says nothing of {ids}"))
             }
             Phase::Review if changed.is_empty() => Some("no review was written".to_string()),
-            Phase::Review => phase::verdict(message).is_none().then(no_verdict),
+            Phase::Review => {
+                let verdict = phase::verdict(message).unwrap_or_default();
+                (!phase::REVIEW_VERDICTS.contains(&verdict.as_str())).then(no_verdict)
+            }
             Phase::Document if message.trim().is_empty() => {
                 Some("the final message is not the text of the pull request".to_string())
             }

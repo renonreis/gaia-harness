@@ -12,9 +12,11 @@ use regex::Regex;
 
 use crate::config::{Land, Language};
 use crate::git::{self, git};
+use crate::phase;
 use crate::process;
 use crate::run::{self, Summary};
 use crate::store::Work;
+use crate::workspace::BRANCH_PREFIX;
 
 /// What GitHub takes.
 const TITLE_MAX_CHARS: usize = 256;
@@ -216,9 +218,18 @@ fn facts(summary: &Summary, language: Language) -> String {
         ),
     };
     let mut facts = vec![done];
-    let verdicts = [(verification, &summary.verified), (review, &summary.review)];
-    for (what, verdict) in verdicts {
-        facts.extend(verdict.iter().map(|verdict| format!("{what}: {verdict}.")));
+    if let Some(verdict) = &summary.verified {
+        facts.push(format!("{verification}: {verdict}."));
+    }
+    if let Some(verdict) = &summary.review {
+        let slug = summary.branch.strip_prefix(BRANCH_PREFIX);
+        facts.push(match slug {
+            // What was left open is for whoever reads this to judge.
+            Some(slug) if !phase::approves(verdict) => {
+                format!("**{review}: {verdict}**, `{}`.", phase::review_path(slug))
+            }
+            _ => format!("{review}: {verdict}."),
+        });
     }
     if !untested.is_empty() {
         facts.push(no_test);
@@ -334,6 +345,19 @@ mod tests {
             "By `@ann`.\n\n---\nGaia run `7-a`: `deep` card, done in 2 rounds with every check \
              passing. Verification: pass. No test names AC-2.\n"
         );
+        summary.branch = "gaia/a".to_string();
+        for (verdict, said) in [
+            ("approve", "Review: approve."),
+            (
+                "changes requested",
+                "**Review: changes requested**, `docs/reviews/a.md`.",
+            ),
+        ] {
+            summary.review = Some(verdict.to_string());
+            let (_, body) = describe("Task", None, &summary, Language::En);
+            assert!(body.contains(said), "{body}");
+        }
+        summary.review = None;
         let (title, body) = describe("Fix it\nnow", None, &summary, Language::Pt);
         assert_eq!(title, "Fix it");
         assert_eq!(
