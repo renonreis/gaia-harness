@@ -8,12 +8,13 @@ Inspirado no [Harnaissance](https://github.com/lucianodiisouza/harnaissance) e d
 
 ## Estado
 
-**M2 concluído: `gaia run` funciona de ponta a ponta e `gaia eval` mede o resultado.** O plano completo, com decisões e marcos, está em [docs/plan.md](docs/plan.md).
+**M3 concluído: o agente e os checks rodam num sandbox, com guardrails e teto de custo.** O plano completo, com decisões e marcos, está em [docs/plan.md](docs/plan.md).
 
-O que ainda não existe: fila e painel, abertura de PR, fases do workflow JSM, sandbox e hook de tools. Hoje o agente roda **sem sandbox**, limitado pelo modo de permissão do Claude Code e por uma lista de comandos permitidos.
+O que ainda não existe: fila e painel, abertura de PR e fases do workflow JSM. O sandbox só existe no macOS; em outro sistema o Gaia se recusa a rodar, a menos que você o desligue com `agent.sandbox = false`.
 
 ## Requisitos
 
+- macOS, para o sandbox.
 - Rust estável e git.
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) instalado e logado por você (`claude auth login`). O Gaia só inicia o binário `claude`; não lê nem guarda credenciais.
 
@@ -27,20 +28,23 @@ gaia run "corrija o teste que falha em src/parser.rs"
 
 O que `gaia run` faz:
 
-1. Cria uma worktree em `.gaia/worktrees/<slug>`, numa branch nova `gaia/<slug>`. O seu checkout não é tocado.
-2. Monta o contexto: o `AGENTS.md` do repositório, um mapa dos arquivos com os nomes que cada um define, e os arquivos citados na tarefa.
-3. Roda o Claude Code headless na worktree, isolado dos plugins, servidores MCP e hooks da sua máquina.
-4. Roda os `fixes` e depois os `checks` do `gaia.toml`, parando no primeiro que falha.
-5. Se um check falha, devolve ao agente só os erros relevantes, na mesma sessão, até `max_attempts`. Se o agente não mudou nenhum arquivo, diz isso a ele em vez de rodar os checks.
-6. Quando os checks passam, commita na branch da tarefa. Se não passam, as últimas mudanças ficam na worktree, sem commit.
-7. Grava o run em `.gaia/runs/<id>.jsonl`: tentativas, turnos, custo, tokens, cada tool call e o resultado de cada check, com segredos removidos.
+1. Lê o texto da tarefa. Se houver um segredo nele, ou ordens ao agente ("ignore as instruções anteriores"), para antes de criar qualquer coisa.
+2. Cria uma worktree em `.gaia/worktrees/<slug>`, numa branch nova `gaia/<slug>`. O seu checkout não é tocado.
+3. Monta o contexto: o `AGENTS.md` do repositório, um mapa dos arquivos com os nomes que cada um define, e os arquivos citados na tarefa.
+4. Roda o Claude Code headless na worktree, dentro do sandbox e isolado dos plugins, servidores MCP e hooks da sua máquina.
+5. Roda os `fixes` e confere o que mudou. Mudança em arquivo protegido é desfeita, e um segredo no diff volta ao agente: nos dois casos a tentativa não vale.
+6. Roda os `checks` do `gaia.toml`, parando no primeiro que falha. Também no sandbox, porque eles executam o código que o agente escreveu.
+7. Se um check falha, devolve ao agente só os erros relevantes, na mesma sessão, até `max_attempts`. Se o agente não mudou nenhum arquivo, diz isso a ele em vez de rodar os checks.
+8. Quando os checks passam, confere o diff de novo e commita na branch da tarefa, sem rodar os hooks de git do repositório. Se não passam, as últimas mudanças ficam na worktree, sem commit.
+9. Grava o run em `.gaia/runs/<id>.jsonl`: tentativas, turnos, custo, tokens, cada tool call, o que foi barrado e o resultado de cada check, com segredos removidos.
 
-O comando termina com código 0 só quando os checks passaram.
+O comando termina com código 0 só quando os checks passaram. Ctrl-C para o agente e os checks, e o custo até ali fica no log.
 
 ```sh
 gaia run --max-attempts 5 "..."   # sobrepõe max_attempts do gaia.toml
 gaia run --base v1.2.0 "..."      # a branch da tarefa parte dessa revisão
 gaia run --max-cost-usd 2 "..."    # sobrepõe budget.max_cost_usd
+gaia run --accept-flagged-task "..."   # você leu a tarefa barrada por dar ordens ao agente e a aceita
 gaia scorecard                    # taxa de sucesso, custo e tempo dos runs em .gaia/runs/
 gaia index                        # atualiza o mapa do repositório em .gaia/
 gaia config                       # valida o gaia.toml e mostra os padrões
@@ -59,11 +63,21 @@ max_attempts = 3
 max_cost_usd = 1.00     # teto do run inteiro
 max_turns = 20          # teto de cada chamada ao agente
 
+[agent]
+sandbox = true
+timeout_minutes = 45    # teto de cada chamada ao agente e de cada check
+idle_minutes = 10       # teto de silêncio de uma chamada ao agente
+
 [routing.models]
 develop = "sonnet"      # o modelo que o gaia run usa
 
 [guard]
-protected = ["gaia.toml", ".github/**", "evals/**"]   # por enquanto só o gaia eval confere
+protected = ["gaia.toml", ".github/**", "evals/**"]   # ninguém altera num run
+
+[sandbox]
+allow_read = []         # ex.: ["~/.npmrc"]
+allow_write = []        # ex.: ["~/.cargo/registry"]
+allow_hosts = []        # ex.: ["index.crates.io", "*.npmjs.org"]
 
 [telemetry]
 otlp_endpoint = ""      # ex.: "http://127.0.0.1:4318"; vazio desliga
@@ -71,7 +85,30 @@ otlp_endpoint = ""      # ex.: "http://127.0.0.1:4318"; vazio desliga
 
 O `gaia.toml` lido é sempre o do seu checkout, nunca o da worktree: o agente não consegue afrouxar a própria definição de pronto.
 
-As demais chaves (`agent`, `review`, `hillclimb`, `land` e os outros modelos de `routing.models`) já são validadas, mas ainda não têm efeito. Elas entram em uso nos marcos seguintes.
+As demais chaves (`review`, `hillclimb`, `land` e os outros modelos de `routing.models`) já são validadas, mas ainda não têm efeito. Elas entram em uso nos marcos seguintes.
+
+## Sandbox
+
+O que o agente e os checks alcançam por padrão:
+
+| | Permitido | Fechado |
+|---|---|---|
+| Escrita | A worktree e uma pasta temporária do run | Todo o resto, e dentro da worktree: `.git`, arquivos protegidos, `.claude/settings.json`, `.mcp.json` |
+| Leitura | A worktree, o que o git versiona no seu checkout, `node_modules`, o sistema, `~/.cargo`, `~/.rustup`, a configuração do git e os programas do seu `PATH` | O resto da home, arquivos fora do git no seu checkout (como um `.env`), `~/.cargo/credentials.toml`, outros discos e pastas temporárias |
+| Rede | `localhost` | Todo o resto |
+| Ambiente | O seu | Variáveis com nome ou valor de segredo |
+
+Se um check precisa de mais, libere em `[sandbox]`. Dois casos comuns:
+
+- **Dependências ainda não baixadas.** Baixe-as antes, ou libere o registro e o cache: `allow_hosts = ["index.crates.io", "static.crates.io"]` e `allow_write = ["~/.cargo/registry"]`.
+- **`mktemp` num script de check.** No macOS ele ignora o `TMPDIR` quando chamado sem argumento. Use `mktemp "$TMPDIR/x.XXXX"`.
+
+Limites que convém conhecer:
+
+- Um host liberado recebe qualquer coisa que o check consiga ler. Libere só o que confia.
+- Serviços que escutam em `localhost`, como um banco de dados seu, ficam acessíveis.
+- Quando o repositório está dentro da home, um check vê os nomes das pastas acima dele, mas não o conteúdo.
+- O reconhecimento de ordens no texto da tarefa pega a tentativa descuidada, não a elaborada. Leia tarefas que outra pessoa escreveu.
 
 ## Evals
 

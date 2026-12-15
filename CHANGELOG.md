@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- The agent and the checks run in a sandbox on macOS: they write only in the worktree, read nothing else of the home but toolchains, see no secret from the environment and reach no network. `[sandbox]` in `gaia.toml` opens folders and hosts. Where there is no sandbox Gaia refuses to run unless `agent.sandbox` is off.
+- Guards. A card with a secret is refused, and one that gives the agent orders waits for `--accept-flagged-task`. Each tool call is decided by `gaia hook`. A change to a protected path is undone and a secret in the diff is never committed. What was barred is in the run log and in the trace.
+- `agent.timeout_minutes` and `agent.idle_minutes` stop a call that takes too long or goes silent; the first also limits each check. Ctrl-C stops the agent and the checks with everything they started.
 - `gaia eval <suite>` runs frozen cases with the real runtime and grades them with acceptance tests the agent never saw and the list of protected files. It prints a scorecard, keeps the log and patch of each run in `.gaia/evals/`, and exits with 1 on a regression against the suite's baseline. `--repeat`, `--case`, `--max-cost-usd`, `--max-total-usd` and `--save-baseline` shape the run.
 - `gaia scorecard` sums up the runs recorded in `.gaia/runs/`.
 - Each run can be sent as an OpenTelemetry trace to the collector in `telemetry.otlp_endpoint` or `GAIA_OTLP_ENDPOINT`. `gaia trace <log>` sends a past run.
