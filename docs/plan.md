@@ -3,9 +3,9 @@
 Fábrica autônoma de software: um card de tarefa entra, um Pull Request verificado sai para aprovação humana.
 Inspirada no [Harnaissance](https://github.com/lucianodiisouza/harnaissance) e disciplinada pelo [JSM Engineering Workflow](https://github.com/JavaScript-Mastery-Pro/skills).
 
-Data: 2026-12-14 · Status: M0, M1 e M2 concluídos; próximo marco: M3
+Data: 2026-12-14 · Status: M0 a M3 concluídos; próximo marco: M4
 
-Os achados do spike do M0 estão em [spikes/m0-headless-runtime.md](spikes/m0-headless-runtime.md) e já foram incorporados aos marcos abaixo, marcados com **(M0)**. Os do M2 estão marcados com **(M2)**.
+Os achados do spike do M0 estão em [spikes/m0-headless-runtime.md](spikes/m0-headless-runtime.md) e já foram incorporados aos marcos abaixo, marcados com **(M0)**. Os do M2 estão marcados com **(M2)**. Os do M3, com **(M3)**, e o spike dele está em [spikes/m3-sandbox-and-hook.md](spikes/m3-sandbox-and-hook.md).
 
 ---
 
@@ -169,7 +169,7 @@ Orçamento em três níveis:
 
 | Nível | Limite | O que acontece ao estourar |
 |---|---|---|
-| Chamada (uma fase) | 20 turnos, 45 min, 10 min sem saída | a chamada é encerrada; a fase falha |
+| Chamada (uma fase) | 20 turnos, 45 min, 10 min sem saída | a chamada é encerrada; a fase falha. **(M3)** Turnos: o run segue para os checks, porque o trabalho pode estar pronto |
 | Card | US$ 1,00 somando todas as fases; 3 tentativas de correção | card vai para Failed com motivo `budget_exceeded` |
 | Fábrica | US$ 20,00 em janela de 24h | a fila pausa; cards em execução terminam. Excesso máximo: `max_parallel` × teto do card |
 
@@ -224,6 +224,11 @@ sync = "haiku"
 
 [guard]
 protected = ["gaia.toml", ".github/**", "evals/**"]
+
+[sandbox]                    # (M3) vazio por padrão: sem rede, home fechada
+allow_read = []
+allow_write = []
+allow_hosts = []
 
 [review]
 enabled = true
@@ -309,6 +314,14 @@ Cada marco termina com algo que roda. Evals entram cedo (M2) para que tudo depoi
 - **(M0)** O sandbox permite leitura do diretório das skills, que fica fora da worktree.
 - **(M0)** `--max-budget-usd` estoura por pelo menos um turno e `--max-turns` não está documentado no `--help`: o supervisor passa o saldo com margem e conta turnos no stream como plano B.
 - **Pronto quando:** testes adversariais passam: escrita fora da worktree, rede fora da lista, segredo plantado no diff, injeção no texto do card e um card que estoura o teto são todos barrados e aparecem no log.
+- **Estado:** feito, com uma ressalva no CI.
+  - **Os cinco casos do critério** são barrados, com teste automático para cada um, e cada um deixa seu registro no log. Com o agente real, as 19 tentativas de um script adversarial e as 4 feitas por tools foram barradas, e o `gaia run` concluiu uma tarefa num clone do próprio Gaia; o estouro de teto e o Ctrl-C também foram exercitados com ele.
+  - **Sem perda de qualidade:** a suíte ficou em 21 de 21 na primeira tentativa, a US$ 1,79 (US$ 1,86 na linha de base). A linha de base não muda.
+  - **Ressalva:** os testes do sandbox só rodam no macOS, e o CI é Linux. Incluir um job de macOS é mudança em `.github/`, caminho protegido.
+- **(M3)** Saída verificada duas vezes: antes dos checks e depois deles, porque os checks executam código do agente e o que eles deixam na worktree também seria commitado.
+- **(M3)** O git do próprio Gaia roda fora do sandbox. Por isso ele nunca executa hooks do repositório, e nem o agente nem os checks podem criar um `.git` dentro da worktree: as configurações de um repositório aninhado fariam o git executar comandos.
+- **(M3)** O que o sandbox não cobre: um host liberado recebe qualquer coisa que o check consiga ler; serviços que escutam em `localhost` ficam acessíveis; e as heurísticas de injeção pegam só a tentativa descuidada. A contenção é o sandbox, não a heurística.
+- **O que ficou de fora, de propósito:** o teto por perfil espera os perfis (M4). Busca na web é recusada: o `/scope` e o `/architect` a usam, e o M4 decide como abri-la.
 
 ### M4 — Workflow JSM por fase
 - Motor de fases com os três perfis de profundidade; sessão nova por fase; modelo por fase conforme `[routing.models]`.
@@ -374,7 +387,7 @@ M8 depende também do volume de casos reais acumulado desde M5
 | Teto de US$ 1,00 por card ser baixo para o perfil `deep` (duas fases no Opus) | **(M0) Já há evidência:** só o `/architect` no Opus custou US$ 0,49 numa tarefa média. Calibração por perfil no fim do M4; `budget_exceeded` separado no scorecard; teto por perfil |
 | 9 casos retidos darem sinal fraco | 3 repetições por rodada; aceitar só ganho acima do ruído; ampliar a suíte conforme o dogfooding gera casos |
 | Meta-loop otimizar a métrica em vez do resultado | Retidos isolados por sandbox; `evals/` e graders protegidos; PR sempre revisado por você |
-| `sandbox-exec` é marcado como obsoleto pela Apple | Trait `SandboxEnforcer`; testes adversariais em M3 rodando no CI |
+| `sandbox-exec` é marcado como obsoleto pela Apple | Trait `SandboxEnforcer`. **(M3)** Os testes adversariais existem e rodam no macOS; o CI é Linux e os pula até ter um job de macOS |
 | Segredo vazar para trace ou log | Redação na origem (Gaia) e no Collector; teste com segredo plantado em M2 |
 | Langfuse self-hosted pesar na máquina local | É opcional: sem ele o Gaia grava só o JSONL |
 | Limite de uso do plano do Claude interromper a fila | Card volta à fila sem contar como falha; worker espera o reset |
