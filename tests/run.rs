@@ -45,6 +45,7 @@ fn run_in(home: &Path, check: &str) -> Child {
         .args(["run", "Do it", "--depth", "quick"])
         .current_dir(&repo)
         .env("PATH", format!("{}:{path}", home.join("bin").display()))
+        .env("GAIA_HOME", home.join("gaia-home"))
         .env_remove("GAIA_OTLP_ENDPOINT")
         .stdout(Stdio::null())
         .stderr(Stdio::null())

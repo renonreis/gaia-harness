@@ -81,6 +81,7 @@ impl Bench {
             .args(args)
             .current_dir(self.path("repo"))
             .env("PATH", path)
+            .env("GAIA_HOME", self.path("gaia-home"))
             .env("EXTRA", "true")
             .env_remove("GAIA_OTLP_ENDPOINT")
             .envs(env.iter().copied())
