@@ -6,6 +6,7 @@ use std::path::Path;
 use tempfile::TempDir;
 
 use crate::git;
+use crate::sandbox::Access;
 
 /// A temporary git repository holding `files`, committed once. The path is
 /// the real one, so it compares equal to what git reports.
@@ -41,4 +42,17 @@ pub fn write(root: &Path, name: &str, content: &str) {
 pub fn fake_secret(prefix: &str, len: usize) -> String {
     let filler = "a1b2c3d4".chars().cycle().take(len);
     prefix.chars().chain(filler).collect()
+}
+
+/// Access to `dir` and nothing else.
+pub fn access_to(dir: &Path) -> Access {
+    Access {
+        dir: dir.to_path_buf(),
+        git_dir: dir.join(".git"),
+        read: Vec::new(),
+        secret: Vec::new(),
+        write: Vec::new(),
+        protected: Vec::new(),
+        hosts: Vec::new(),
+    }
 }

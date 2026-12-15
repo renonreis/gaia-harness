@@ -3,11 +3,13 @@
 //! Unknown keys are rejected so a typo fails loudly instead of silently
 //! falling back to a default.
 
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
+
+use crate::guard;
 
 pub const FILE_NAME: &str = "gaia.toml";
 
@@ -31,6 +33,8 @@ pub struct Config {
     pub routing: Routing,
     #[serde(default)]
     pub guard: Guard,
+    #[serde(default)]
+    pub sandbox: Sandbox,
     #[serde(default)]
     pub review: Review,
     #[serde(default)]
@@ -207,6 +211,72 @@ impl Default for Guard {
     }
 }
 
+/// What a task may reach besides its worktree, for the agent and the checks.
+/// Empty is the default: no network, and nothing to write outside.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Sandbox {
+    /// Folders of the home a build reads, besides the toolchains on `PATH`.
+    pub allow_read: Vec<String>,
+    /// Folders a build writes outside the worktree, such as a shared cache.
+    pub allow_write: Vec<String>,
+    /// Hosts reached over HTTPS. `*.name` covers the subdomains of `name`.
+    pub allow_hosts: Vec<String>,
+}
+
+impl Sandbox {
+    pub fn read_paths(&self, home: &Path) -> Result<Vec<PathBuf>> {
+        folders("allow_read", &self.allow_read, home)
+    }
+
+    pub fn write_paths(&self, home: &Path) -> Result<Vec<PathBuf>> {
+        folders("allow_write", &self.allow_write, home)
+    }
+
+    fn validate(&self) -> Result<()> {
+        // The real home is not needed to judge the form of a path.
+        let home = Path::new("/home/someone");
+        self.read_paths(home)?;
+        self.write_paths(home)?;
+        for host in &self.allow_hosts {
+            let name = host.strip_prefix("*.").unwrap_or(host);
+            let valid = name.contains('.')
+                && name.split('.').all(|label| !label.is_empty())
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
+            if !valid {
+                bail!(
+                    "`sandbox.allow_hosts` holds {host:?}: write a host name, or `*.` and one, \
+                     without address or port"
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Paths as written in the config, made absolute. One that would open the
+/// whole home or the whole disk is refused.
+fn folders(key: &str, paths: &[String], home: &Path) -> Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    for text in paths {
+        let path = match text.strip_prefix("~/") {
+            Some(rest) => home.join(rest),
+            None => PathBuf::from(text),
+        };
+        let climbs = path.components().any(|part| part == Component::ParentDir);
+        if !path.is_absolute() || climbs {
+            bail!("`sandbox.{key}` holds {text:?}: start with `/` or `~/`, without `..`");
+        }
+        if home.starts_with(&path) {
+            bail!("`sandbox.{key}` holds {text:?}, which would open the whole home folder");
+        }
+        found.push(path);
+    }
+    Ok(found)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Review {
@@ -307,6 +377,8 @@ impl Config {
                 "`hillclimb.every_completed_tasks` and `hillclimb.stable_rounds` must be at least 1"
             );
         }
+        self.sandbox.validate()?;
+        guard::protected_set(&guard::protected_globs(self))?;
         let endpoint = self.telemetry.otlp_endpoint.trim();
         if !endpoint.is_empty() && !endpoint.starts_with("http://") {
             bail!(
@@ -356,6 +428,34 @@ mod tests {
         assert!(Config::parse(&with("")).is_ok());
         assert!(error_of(&with("https://example.com")).contains("otlp_endpoint"));
         assert!(error_of(&with("127.0.0.1:4318")).contains("otlp_endpoint"));
+    }
+
+    #[test]
+    fn the_sandbox_opens_folders_and_hosts_but_never_the_whole_home() {
+        let with = |line: &str| format!("{MINIMAL}\n[sandbox]\n{line}\n");
+        let good = Config::parse(&with(
+            "allow_read = [\"~/.npmrc\"]\nallow_write = [\"/opt/cache\"]\n\
+             allow_hosts = [\"index.crates.io\", \"*.npmjs.org\"]",
+        ))
+        .unwrap();
+        assert_eq!(
+            good.sandbox.read_paths(Path::new("/Users/me")).unwrap(),
+            [Path::new("/Users/me/.npmrc")]
+        );
+        for bad in ["/", "~/", "cache", "~/../other", "/home"] {
+            let error = error_of(&with(&format!("allow_write = [{bad:?}]")));
+            assert!(error.contains("sandbox.allow_write"), "{bad}: {error}");
+        }
+        for bad in ["*", "https://a.com", "a.com:443", "*.", "localhost", "a..b"] {
+            let error = error_of(&with(&format!("allow_hosts = [{bad:?}]")));
+            assert!(error.contains("sandbox.allow_hosts"), "{bad}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_protected_glob_that_is_not_one_is_rejected() {
+        let error = error_of(&format!("{MINIMAL}\n[guard]\nprotected = [\"a[\"]"));
+        assert!(error.contains("guard.protected"), "{error}");
     }
 
     #[test]
