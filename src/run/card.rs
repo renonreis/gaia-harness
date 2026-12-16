@@ -424,6 +424,16 @@ impl<'a> Card<'a> {
             idle: config.agent.idle(),
             allowed_tools: &allowed,
         };
+        // The panel shows who is working from this, long before the attempt
+        // ends and is written down.
+        self.log.write(
+            "call_start",
+            json!({
+                "call": self.calls + 1,
+                "phase": name,
+                "attempt": self.summary.attempts,
+            }),
+        )?;
         let outcome = match self.job.runtime.run(&call) {
             Ok(outcome) => outcome,
             Err(error) => {
