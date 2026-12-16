@@ -1,5 +1,5 @@
-//! What the panel may change: add a card, release it, try it again, remove
-//! it. Only what the command line can do, through the same store, so the
+//! What the panel may change: add a card, release it, answer it, try it
+//! again, remove it. Only what the command line can do, through the same store, so the
 //! worker keeps the only hand on a card that is running.
 //!
 //! The server has no login. Any page open in the browser can send a request
@@ -16,7 +16,7 @@ use tiny_http::Request;
 use crate::config::Depth;
 use crate::intake::{self, Refusal};
 use crate::routing;
-use crate::store::State;
+use crate::store::{self, State};
 
 use super::{Answer, Panel, json_answer};
 
@@ -185,6 +185,45 @@ pub fn act(panel: &mut Panel, id: i64, act: Act) -> Answer {
     }
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Reply {
+    text: String,
+    #[serde(default)]
+    accept_flagged: bool,
+}
+
+/// `POST /api/cards/<id>/approve`, and `POST /api/cards/<id>/reply` with
+/// the words of the reply, judged as a card's are.
+pub fn answer(panel: &mut Panel, request: &mut Request, id: i64, approves: bool) -> Answer {
+    if panel.store.get(id).is_err() {
+        return error(404, &format!("There is no card #{id}."));
+    }
+    let (answer, accept_flagged) = match approves {
+        true => (store::Answer::Approve, false),
+        false => match read_json::<Reply>(request) {
+            Ok(reply) => (store::Answer::Reply(reply.text), reply.accept_flagged),
+            Err(answer) => return answer,
+        },
+    };
+    match intake::answer(&mut panel.store, id, &answer, accept_flagged) {
+        Ok(Ok(task)) => json_answer(200, &json!({ "id": id, "state": task.state.name() })),
+        Ok(Err(refusal)) => {
+            let (kind, message) = match &refusal {
+                Refusal::Empty => ("empty", "The reply is empty.".to_string()),
+                Refusal::Refused(detail) => {
+                    ("refused", format!("The reply was refused: {detail}."))
+                }
+                Refusal::Flagged(detail) => {
+                    ("flagged", format!("The reply was refused: {detail}."))
+                }
+            };
+            json_answer(422, &json!({ "error": message, "refusal": kind }))
+        }
+        Err(why) => error(409, &format!("{why:#}")),
+    }
+}
+
 /// The JSON body of a request, or the answer that refuses it.
 fn read_json<T: serde::de::DeserializeOwned>(request: &mut Request) -> Result<T, Answer> {
     let is_json = request.headers().iter().any(|header| {
@@ -230,6 +269,8 @@ pub fn route(method: &str, path: &str) -> Option<Route> {
     match (method, verb) {
         ("POST", Some("release")) => Some(Route::Act(id, Act::Release)),
         ("POST", Some("retry")) => Some(Route::Act(id, Act::Retry)),
+        ("POST", Some("approve")) => Some(Route::Answer(id, true)),
+        ("POST", Some("reply")) => Some(Route::Answer(id, false)),
         ("DELETE", None) => Some(Route::Act(id, Act::Remove)),
         _ => None,
     }
@@ -240,4 +281,6 @@ pub enum Route {
     Add,
     Preview,
     Act(i64, Act),
+    /// An approval when `true`, else a reply.
+    Answer(i64, bool),
 }

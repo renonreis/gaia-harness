@@ -1,5 +1,6 @@
 //! What the panel shows: each card of a repository in its column, with the
-//! picks of its band, read from the store and from the log of its last run.
+//! picks of its band, read from the store and from the logs of its runs:
+//! the last one, and those it went on from.
 //!
 //! A pick is one phase of the card's plan. Its state is what the log proves,
 //! never more: a phase that left no trace yet is still to do.
@@ -12,6 +13,7 @@ use serde_json::Value;
 
 use crate::config::{Ceilings, Config, Models};
 use crate::factory::{Ledger, Settings};
+use crate::git;
 use crate::phase;
 use crate::runlog;
 use crate::store::{Run, State, Store, Task};
@@ -79,12 +81,13 @@ pub struct Card {
     /// when it is fixing what failed. `None` between calls and when the
     /// card is not running.
     pub working: Option<String>,
-    /// What its last run cost, so far when it is running.
+    /// What all its runs cost, so far when one is running.
     pub cost_usd: f64,
-    /// How long its last run took; `None` while it runs or before it ran.
+    /// How long all its runs took; `None` while it runs or before it ran.
     pub secs: Option<u64>,
     pub updated_ms: u64,
-    /// The calls of its last run, in order.
+    /// The calls of its last run and of the runs it went on from, in order,
+    /// with what a person answered between them.
     pub steps: Vec<Step>,
     /// How its last run ended, as the run log names it: `passed`,
     /// `checks_failed` and so on. `None` while it runs or before it ran.
@@ -97,6 +100,18 @@ pub struct Card {
     pub has_work: bool,
     /// When its last run started.
     pub started_ms: Option<u64>,
+    /// Whether a person may answer it now.
+    pub takes_reply: bool,
+    /// The phase whose session an answer goes to, as the log names it:
+    /// `debug` when the session that wrote the code takes it.
+    pub reply_to: Option<String>,
+    /// Whether it waits in the queue to go on from where it stopped, which
+    /// puts it ahead of the cards that never started.
+    pub goes_on: bool,
+    /// Whether it has a spec, a review and a run log to read.
+    pub has_spec: bool,
+    pub has_review: bool,
+    pub has_log: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -131,7 +146,7 @@ pub fn read(root: &Path, home: &Path, config: &Config, store: &Store) -> Result<
     let mut cards = Vec::new();
     for task in store.list()? {
         let runs = store.runs(task.id)?;
-        cards.push(card(root, config, &task, runs.last())?);
+        cards.push(card(root, config, &task, &runs)?);
     }
     sort(&mut cards);
     let project = root
@@ -158,14 +173,15 @@ pub fn read(root: &Path, home: &Path, config: &Config, store: &Store) -> Result<
 fn sort(cards: &mut [Card]) {
     cards.sort_by(|a, b| {
         let within = match a.column {
-            Column::Queue => a.id.cmp(&b.id),
+            Column::Queue => (!a.goes_on, a.id).cmp(&(!b.goes_on, b.id)),
             _ => b.updated_ms.cmp(&a.updated_ms).then(b.id.cmp(&a.id)),
         };
         a.column.cmp(&b.column).then(within)
     });
 }
 
-fn card(root: &Path, config: &Config, task: &Task, run: Option<&Run>) -> Result<Card> {
+fn card(root: &Path, config: &Config, task: &Task, runs: &[Run]) -> Result<Card> {
+    let run = runs.last();
     let events = match run {
         Some(run) => events(&runlog::path_of(root, &run.id)),
         None => Vec::new(),
@@ -179,7 +195,7 @@ fn card(root: &Path, config: &Config, task: &Task, run: Option<&Run>) -> Result<
     };
     let passed = run.is_some_and(|run| run.status == "passed")
         || matches!(task.state, State::Review | State::Done | State::Rejected);
-    let steps = steps(&events);
+    let steps = history(root, runs);
     let running = task.state == State::Running && !passed;
     let picks = if passed {
         plan.iter()
@@ -196,19 +212,27 @@ fn card(root: &Path, config: &Config, task: &Task, run: Option<&Run>) -> Result<
         Some(step) if running && step.open => Some(step.phase.clone()),
         _ => None,
     };
-    let (cost_usd, secs) = match run {
-        Some(run) => match run.ended_ms {
-            Some(ended) => (
-                run.cost_usd,
-                Some(ended.saturating_sub(run.started_ms) / 1000),
-            ),
+    let (mut cost_usd, mut secs) = (0.0, Some(0));
+    for run in runs {
+        match run.ended_ms {
+            Some(ended) => {
+                cost_usd += run.cost_usd;
+                secs = secs.map(|secs| secs + ended.saturating_sub(run.started_ms) / 1000);
+            }
             None => {
                 let log = runlog::path_of(root, &run.id);
-                (runlog::cost_so_far(&log).unwrap_or(0.0), None)
+                cost_usd += runlog::cost_so_far(&log).unwrap_or(0.0);
+                secs = None;
             }
-        },
-        None => (0.0, None),
-    };
+        }
+    }
+    if runs.is_empty() {
+        secs = None;
+    }
+    let stop = task.stop.as_ref();
+    let branch = stop
+        .map(|stop| stop.branch.as_str())
+        .or(task.work.as_ref().map(|work| work.branch.as_str()));
     let description = match task.text.split_once('\n') {
         Some((_, rest)) => rest.trim().to_string(),
         None => String::new(),
@@ -233,8 +257,86 @@ fn card(root: &Path, config: &Config, task: &Task, run: Option<&Run>) -> Result<
         max_attempts: config.max_attempts + rounds,
         has_work: task.work.is_some(),
         started_ms: run.map(|run| run.started_ms),
+        takes_reply: task.takes_reply(),
+        reply_to: stop
+            .filter(|_| task.takes_reply())
+            .map(|stop| stop.by.name().to_string()),
+        goes_on: task.state == State::Ready && stop.is_some(),
+        has_spec: stop.is_some_and(|stop| stop.spec.is_some()),
+        has_review: branch.is_some() && steps.iter().any(|step| step.phase == "check_review"),
+        has_log: !runs.is_empty(),
         steps,
     })
+}
+
+/// The steps of the runs a card went on through: from the last one that
+/// started afresh to the last of all. What a person answered comes between.
+fn history(root: &Path, runs: &[Run]) -> Vec<Step> {
+    let mut steps = Vec::new();
+    for run in runs {
+        let events = events(&runlog::path_of(root, &run.id));
+        let start = events.iter().find(|event| event["event"] == "run_start");
+        // A run that did not go on from another starts the card over.
+        if start.is_some_and(|start| start["resumes"].is_null()) {
+            steps.clear();
+        }
+        steps.extend(self::steps(&events));
+    }
+    steps
+}
+
+/// Where the spec, the review and the logs of a card are, for a person to
+/// read them in full.
+pub enum Text {
+    Spec,
+    Review,
+    Log,
+}
+
+/// The whole of one text of a card: the spec or the review as its branch
+/// holds them, or the logs of its runs one after the other. `None` when it
+/// has none.
+pub fn text_of(root: &Path, store: &Store, id: i64, text: Text) -> Result<Option<String>> {
+    let task = store.get(id)?;
+    let stop = task.stop.as_ref();
+    let branch = stop
+        .map(|stop| stop.branch.clone())
+        .or(task.work.as_ref().map(|work| work.branch.clone()));
+    let in_branch = |path: String| -> Result<Option<String>> {
+        let Some(branch) = &branch else {
+            return Ok(None);
+        };
+        let at = format!("{branch}:{path}");
+        if !git::succeeds(root, &["cat-file", "-e", &at]) {
+            return Ok(None);
+        }
+        Ok(Some(git::git(root, &["show", &at])? + "\n"))
+    };
+    match text {
+        Text::Spec => match stop.and_then(|stop| stop.spec.clone()) {
+            Some(path) => in_branch(path),
+            None => Ok(None),
+        },
+        Text::Review => {
+            let slug = branch
+                .as_deref()
+                .and_then(|branch| branch.strip_prefix(crate::workspace::BRANCH_PREFIX));
+            match slug {
+                Some(slug) => in_branch(phase::review_path(slug)),
+                None => Ok(None),
+            }
+        }
+        Text::Log => {
+            let runs = store.runs(id)?;
+            let mut logs = String::new();
+            for run in &runs {
+                if let Ok(log) = std::fs::read_to_string(runlog::path_of(root, &run.id)) {
+                    logs.push_str(&log);
+                }
+            }
+            Ok((!runs.is_empty()).then_some(logs))
+        }
+    }
 }
 
 /// The events of a log. A log that is missing or cut short gives what it has:
@@ -280,11 +382,30 @@ pub struct Step {
     pub open: bool,
     /// When the call started.
     pub started_ms: Option<u64>,
+    /// What a person answered, on a step of `you`: the words of a reply,
+    /// `None` for an approval.
+    pub said: Option<String>,
+    /// The session it went on in was gone, so a new one took its place.
+    pub lost: bool,
 }
+
+/// The phase of a step that is a person's answer.
+const YOU: &str = "you";
 
 fn steps(events: &[Value]) -> Vec<Step> {
     let mut steps: Vec<Step> = Vec::new();
     for event in events {
+        if event["event"] == "answer" {
+            let reply = event["kind"] == "reply";
+            steps.push(Step {
+                phase: YOU.to_string(),
+                verdict: (!reply).then(|| "approve".to_string()),
+                said: event["text"].as_str().filter(|_| reply).map(str::to_string),
+                started_ms: event["ts_ms"].as_u64(),
+                ..Step::default()
+            });
+            continue;
+        }
         let Some(phase) = event["phase"].as_str() else {
             continue;
         };
@@ -318,6 +439,8 @@ fn steps(events: &[Value]) -> Vec<Step> {
                     .and_then(phase::verdict),
                 open: false,
                 started_ms: agent["started_ms"].as_u64(),
+                said: None,
+                lost: agent["stop"] == "lost",
             };
             match steps.last_mut() {
                 Some(last) if last.open && last.phase == phase => *last = ended,
@@ -593,6 +716,12 @@ mod tests {
             max_attempts: 3,
             has_work: false,
             started_ms: None,
+            takes_reply: false,
+            reply_to: None,
+            goes_on: false,
+            has_spec: false,
+            has_review: false,
+            has_log: false,
         };
         let mut cards = vec![
             card(1, Column::Queue, 30),
@@ -681,5 +810,71 @@ mod tests {
             3,
             "a repository with rules needs no audit"
         );
+    }
+
+    #[test]
+    fn a_card_that_went_on_shows_every_run_it_went_through_and_what_they_cost() {
+        let repo = crate::testing::repo_with(&[("AGENTS.md", "rules")]);
+        let home = tempfile::tempdir().unwrap();
+        let config = Config::parse("checks = [\"true\"]").unwrap();
+        let mut store = Store::open(repo.path()).unwrap();
+        store
+            .add(&NewTask {
+                text: "Deep one",
+                labels: &[],
+                depth: Depth::Deep,
+                routed_by: "asked",
+                accept_flagged: false,
+                backlog: false,
+            })
+            .unwrap();
+        let mut runs = Vec::new();
+        for (resumes, phase, cost) in [
+            (json!(null), "architect", 0.5),
+            (json!({"status": "waiting"}), "develop", 0.25),
+        ] {
+            let (_, run) = store.claim(1).unwrap().unwrap();
+            let run = run.unwrap();
+            let mut log = RunLog::create(repo.path(), &run).unwrap();
+            log.write(
+                "run_start",
+                json!({"phases": ["architect", "develop"], "resumes": resumes}),
+            )
+            .unwrap();
+            if !resumes.is_null() {
+                log.write("answer", json!({"kind": "reply", "text": "Smaller."}))
+                    .unwrap();
+            }
+            let commit = json!({"phase": phase, "commit": "abc", "agent": {"cost_usd": cost}});
+            log.write("attempt", commit).unwrap();
+            store.end_run(&run, "waiting", "", cost).unwrap();
+            let mut task = store.get(1).unwrap();
+            task.state = State::Ready;
+            store.save(&task).unwrap();
+            runs.push(run);
+        }
+        let mut task = store.get(1).unwrap();
+        task.state = State::Waiting;
+        store.save(&task).unwrap();
+
+        let board = read(repo.path(), home.path(), &config, &store).unwrap();
+
+        let card = &board.cards[0];
+        assert_eq!(card.cost_usd, 0.75);
+        assert!(card.secs.is_some());
+        let phases: Vec<&str> = card.steps.iter().map(|step| step.phase.as_str()).collect();
+        assert_eq!(phases, ["architect", "you", "develop"]);
+        assert_eq!(card.steps[1].said.as_deref(), Some("Smaller."));
+        assert_eq!(states(&card.picks), [PickState::Done, PickState::Done]);
+        let log = text_of(repo.path(), &store, 1, Text::Log).unwrap().unwrap();
+        assert_eq!(log.matches("run_start").count(), 2);
+    }
+
+    #[test]
+    fn an_approval_is_a_step_of_the_person_without_words() {
+        let approved = json!({"event": "answer", "kind": "approve", "text": ""});
+        let step = &steps(&[approved])[0];
+        assert_eq!((step.phase.as_str(), step.said.as_deref()), ("you", None));
+        assert_eq!(step.verdict.as_deref(), Some("approve"));
     }
 }
