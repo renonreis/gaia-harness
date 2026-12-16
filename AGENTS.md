@@ -83,7 +83,7 @@ An eval calls Claude Code: it costs money (about $0.20 for a `quick` case, $1 fo
 - New dependencies need a reason in the commit message. The fixture takes none.
 - The page's packages are managed with pnpm, never npm: `web/pnpm-lock.yaml` is the only lockfile. A package newer than pnpm's minimum release age waits; it gets no exception.
 - The panel follows the identity in `docs/decisions.md`, "Regras de construção". What it still marks [confirmar] from the storyboard and the prototype stays out of `web/`; the few choices the code had to make are listed there under "A fatia vertical, feita". The page loads nothing from another host: its fonts come with it.
-- `gaia serve` listens on 127.0.0.1 alone and answers only requests addressed to 127.0.0.1 or localhost. It has no login, so a change that lets it write needs a defence against other pages first.
+- `gaia serve` listens on 127.0.0.1 alone and answers only requests addressed to 127.0.0.1 or localhost. It has no login, so a write must carry the token the panel's page was served with, and a browser that names another origin is refused (`src/serve/write.rs`). A new write goes through the same check and changes a card only as the command line can, through the store.
 - Code, comments, commit messages and this file are in English. `README.md` and the documents under `docs/` are in Portuguese.
 - Commits are small: one logical change, building and passing the checks.
 

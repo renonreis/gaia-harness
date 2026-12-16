@@ -199,7 +199,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Command::Serve { port } => {
             let root = git::repo_root(&std::env::current_dir()?)?;
             let config = Config::load(&root.join(config::FILE_NAME))?;
-            let panel = Panel::bind(&root, &factory::home()?, config, port)?;
+            let mut panel = Panel::bind(&root, &factory::home()?, config, port)?;
             println!(
                 "the panel is at http://127.0.0.1:{}/ (Ctrl-C stops it)",
                 panel.port()
