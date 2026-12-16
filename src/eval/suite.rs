@@ -313,6 +313,67 @@ mod tests {
         assert!(!target.path().join(".git").exists());
     }
 
+    fn three() -> (tempfile::TempDir, Suite) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut manifest = String::from("base = \"../base\"\n");
+        write(dir.path(), "base/answer.txt", "0\n");
+        for id in ["zeta", "a", "middle"] {
+            manifest += &case(id, "");
+            let acceptance = format!("suite/{id}/acceptance/answer.txt");
+            write(dir.path(), &acceptance, "42\n");
+        }
+        write(dir.path(), "suite/tasks.toml", &manifest);
+        let suite = Suite::load(&dir.path().join("suite")).unwrap();
+        (dir, suite)
+    }
+
+    // covers: AC-3, AC-4
+    #[test]
+    fn selected_cases_come_once_each_in_the_order_of_the_manifest() {
+        let (_dir, suite) = three();
+        let ids_of = |ids: &[&str]| {
+            let ids: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
+            let cases = suite.select(&ids)?;
+            Ok::<_, anyhow::Error>(cases.iter().map(|c| c.id.clone()).collect::<Vec<_>>())
+        };
+        assert_eq!(ids_of(&[]).unwrap(), ["zeta", "a", "middle"]);
+        let chosen = ids_of(&["middle", "zeta", "middle"]).unwrap();
+        assert_eq!(chosen, ["zeta", "middle"]);
+        let error = ids_of(&["a", "nope"]).unwrap_err().to_string();
+        assert!(error.contains("no case called \"nope\""), "{error}");
+    }
+
+    // covers: AC-2
+    #[test]
+    fn a_listing_aligns_its_columns_to_the_cases_it_prints() {
+        let (_dir, mut suite) = three();
+        suite.cases[0].kind = Kind::Refactor;
+        suite.cases[0].difficulty = Difficulty::Trivial;
+        let all = suite.select(&[]).unwrap();
+        assert_eq!(
+            listing(&all),
+            "zeta    refactor  trivial  quick\n\
+             a       bug       easy     quick\n\
+             middle  bug       easy     quick\n"
+        );
+        assert_eq!(listing(&all[1..2]), "a  bug  easy  quick\n");
+    }
+
+    // covers: AC-2
+    #[test]
+    fn kinds_and_difficulties_are_named_as_the_manifest_writes_them() {
+        for kind in [Kind::Bug, Kind::Feature, Kind::Refactor, Kind::Docs] {
+            let name = toml::Value::String(kind.name().into());
+            assert_eq!(name.try_into::<Kind>().unwrap().name(), kind.name());
+        }
+        use Difficulty::*;
+        for difficulty in [Trivial, Easy, Medium, Hard] {
+            let name = toml::Value::String(difficulty.name().into());
+            let read = name.try_into::<Difficulty>().unwrap();
+            assert_eq!(read.name(), difficulty.name());
+        }
+    }
+
     #[test]
     fn a_suite_that_could_not_give_a_verdict_is_refused() {
         let base = "base = \"../base\"\n";

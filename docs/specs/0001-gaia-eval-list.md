@@ -1,7 +1,7 @@
 # 0001. `gaia eval --list`: os casos de uma suíte, sem rodar nenhum
 
 **Date**: 2026-12-16
-**Status**: In Progress
+**Status**: Accepted
 
 ## Summary
 
