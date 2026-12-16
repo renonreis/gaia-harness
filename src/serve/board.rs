@@ -33,7 +33,7 @@ impl Column {
         match state {
             State::Backlog => Column::Backlog,
             State::Ready => Column::Queue,
-            State::Failed => Column::NeedsYou,
+            State::Failed | State::Waiting => Column::NeedsYou,
             State::Running => Column::Running,
             State::Review => Column::Review,
             State::Done | State::Rejected => Column::Done,

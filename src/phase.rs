@@ -8,20 +8,26 @@
 
 use std::path::Path;
 
+use serde::{Deserialize, Serialize};
+
 use crate::config::{Config, Depth, Language, Models};
 use crate::guard::Ownership;
 use crate::skills::PREFIX;
 use crate::spec::Spec;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Written by its name in the log, as `name` gives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Phase {
     Scope,
     Audit,
     Architect,
     Develop,
+    #[serde(rename = "check_verify")]
     Verify,
     Debug,
     Test,
+    #[serde(rename = "check_review")]
     Review,
     Document,
     Sync,
@@ -441,6 +447,15 @@ mod tests {
             author: "sonnet",
             reviewed: false,
             language: Language::En,
+        }
+    }
+
+    #[test]
+    fn a_phase_is_written_down_by_its_name_in_the_log() {
+        for phase in EVERY {
+            let written = serde_json::to_value(phase).unwrap();
+            assert_eq!(written, phase.name());
+            assert_eq!(serde_json::from_value::<Phase>(written).unwrap(), phase);
         }
     }
 

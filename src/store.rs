@@ -12,20 +12,36 @@ use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
 use crate::config::Depth;
+use crate::phase::Phase;
 use crate::redact::redact;
 use crate::runlog::unix_ms;
 use crate::workspace::{self, STATE_DIR, slugify};
 
 const FILE: &str = "gaia.db";
 /// Of the tables below. A file from a later Gaia is left alone.
-const VERSION: i64 = 3;
+const VERSION: i64 = 4;
 /// From each version to the next, in order: the first takes 1 to 2.
 ///
 /// 2 adds the `backlog` state. The tables are the same, but a Gaia that
 /// knows only version 1 cannot read a card in it, so the file says so.
 /// 3 keeps a removed card, with when it was removed: it may have cost money,
 /// and a person may want it back.
-const MIGRATIONS: &[&str] = &["", "ALTER TABLE task ADD COLUMN removed_ms INTEGER;"];
+/// 4 adds the `waiting` state, where a card stopped and goes on from, and
+/// what a person answered a card that stopped.
+const MIGRATIONS: &[&str] = &[
+    "",
+    "ALTER TABLE task ADD COLUMN removed_ms INTEGER;",
+    "ALTER TABLE task ADD COLUMN stop TEXT; \
+     CREATE TABLE reply ( \
+         id INTEGER PRIMARY KEY AUTOINCREMENT, \
+         task INTEGER NOT NULL REFERENCES task(id) ON DELETE CASCADE, \
+         kind TEXT NOT NULL, \
+         text TEXT NOT NULL, \
+         created_ms INTEGER NOT NULL, \
+         run TEXT \
+     ); \
+     CREATE INDEX reply_of_task ON reply(task);",
+];
 const TABLES: &str = "
     CREATE TABLE task (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -40,7 +56,8 @@ const TABLES: &str = "
         pull_request TEXT,
         created_ms INTEGER NOT NULL,
         updated_ms INTEGER NOT NULL,
-        removed_ms INTEGER
+        removed_ms INTEGER,
+        stop TEXT
     );
     CREATE TABLE run (
         id TEXT PRIMARY KEY,
@@ -52,6 +69,15 @@ const TABLES: &str = "
         ended_ms INTEGER
     );
     CREATE INDEX run_of_task ON run(task);
+    CREATE TABLE reply (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        task INTEGER NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        text TEXT NOT NULL,
+        created_ms INTEGER NOT NULL,
+        run TEXT
+    );
+    CREATE INDEX reply_of_task ON reply(task);
 ";
 
 /// How long to wait for another process that is writing.
@@ -111,10 +137,13 @@ pub enum State {
     /// The pull request was closed without merging.
     Rejected,
     Failed,
+    /// Stopped for a person to decide, with nothing gone wrong: the spec of
+    /// a `deep` card waits to be approved.
+    Waiting,
 }
 
 impl State {
-    const ALL: [State; 7] = [
+    const ALL: [State; 8] = [
         State::Backlog,
         State::Ready,
         State::Running,
@@ -122,6 +151,7 @@ impl State {
         State::Done,
         State::Rejected,
         State::Failed,
+        State::Waiting,
     ];
 
     pub fn name(self) -> &'static str {
@@ -133,6 +163,7 @@ impl State {
             State::Done => "done",
             State::Rejected => "rejected",
             State::Failed => "failed",
+            State::Waiting => "waiting",
         }
     }
 }
@@ -145,6 +176,64 @@ pub struct Work {
     pub commit: String,
     pub title: String,
     pub body: String,
+}
+
+/// Where a card that stopped goes on from. Kept with the card from the end
+/// of a run until the next one starts, with its worktree on the disk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stop {
+    /// How the run ended, as the run log names it: `waiting` for a spec to
+    /// be approved, `passed`, or why it failed, such as `checks_failed`.
+    pub status: String,
+    /// Why, in the words of the run.
+    pub reason: String,
+    /// The phase of the plan it stopped in; `None` when it passed.
+    pub phase: Option<Phase>,
+    /// The phase whose session takes what comes next: the one it stopped
+    /// in, or `Debug` when the session that wrote the code fixes it.
+    pub by: Phase,
+    /// That session, when the runtime named one.
+    pub session: Option<String>,
+    /// The session that wrote the code.
+    pub author: Option<String>,
+    /// The spec, relative to the worktree.
+    pub spec: Option<String>,
+    /// Whether a reviewer wrote a review the next one should read.
+    pub reviewed: bool,
+    /// Every phase of the card, in order.
+    pub plan: Vec<Phase>,
+    pub branch: String,
+    pub worktree: String,
+    /// Names the files a phase writes for the card.
+    pub slug: String,
+    /// The commit the card started from.
+    pub base: String,
+}
+
+impl Stop {
+    /// Whether a person's answer can take the card on. A runtime that failed
+    /// is not the card's to fix, and a guard that stopped it would again.
+    pub fn takes_reply(&self) -> bool {
+        !["agent_error", "blocked"].contains(&self.status.as_str())
+    }
+}
+
+/// What a person answered a card that stopped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    /// The spec is right: go on.
+    Approve,
+    Reply(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reply {
+    pub id: i64,
+    pub task: i64,
+    pub answer: Answer,
+    pub created_ms: u64,
+    /// The run it was given to; `None` until a worker takes the card.
+    pub run: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -166,11 +255,21 @@ pub struct Task {
     pub pull_request: Option<String>,
     pub created_ms: u64,
     pub updated_ms: u64,
+    /// Where it goes on from when it stopped, or when its pull request has
+    /// to change.
+    pub stop: Option<Stop>,
 }
 
 impl Task {
     pub fn title(&self) -> &str {
         self.text.lines().next().unwrap_or_default()
+    }
+
+    /// Whether a person may answer it now, and so take it on from where it
+    /// stopped.
+    pub fn takes_reply(&self) -> bool {
+        let stopped = matches!(self.state, State::Waiting | State::Failed | State::Review);
+        stopped && self.stop.as_ref().is_some_and(Stop::takes_reply)
     }
 }
 
@@ -203,7 +302,8 @@ pub struct Store {
 }
 
 const TASK: &str = "id, text, labels, depth, routed_by, accept_flagged, state, reason, work, \
-                    pull_request, created_ms, updated_ms";
+                    pull_request, created_ms, updated_ms, stop";
+const REPLY: &str = "id, task, kind, text, created_ms, run";
 const RUN: &str = "id, task, status, reason, cost_usd, started_ms, ended_ms";
 
 impl Store {
@@ -261,6 +361,67 @@ impl Store {
         Ok(tasks)
     }
 
+    /// The cards in the queue, in the order a worker takes them: those that
+    /// go on from where they stopped first, because they already cost money
+    /// and a person just looked at them, then the oldest.
+    pub fn queue(&self) -> Result<Vec<Task>> {
+        let mut tasks = self.in_state(State::Ready)?;
+        tasks.sort_by_key(|task| (task.stop.is_none(), task.id));
+        Ok(tasks)
+    }
+
+    /// What people answered a card, the oldest first.
+    pub fn replies(&self, task: i64) -> Result<Vec<Reply>> {
+        let query = format!("SELECT {REPLY} FROM reply WHERE task = ?1 ORDER BY id");
+        let mut query = self.db.prepare(&query)?;
+        let replies = query.query_map([task], read_reply)?;
+        Ok(replies.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Takes a card that stopped on from there: back in the queue, with the
+    /// answer for the run that takes it. The text was judged by the caller,
+    /// as the text of a card is.
+    pub fn answer(&mut self, id: i64, answer: &Answer) -> Result<Task> {
+        let change = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let query = format!("SELECT {TASK} FROM task WHERE id = ?1 AND removed_ms IS NULL");
+        let found = change.query_row(&query, [id], read_task).optional()?;
+        let mut task = found.with_context(|| format!("there is no card #{id}"))?;
+        let state = task.state.name();
+        match answer {
+            Answer::Approve if task.state != State::Waiting => {
+                bail!("card #{id} is {state}; only one whose spec waits can be approved")
+            }
+            Answer::Reply(text) if text.trim().is_empty() => bail!("the reply is empty"),
+            Answer::Reply(_) if !task.takes_reply() => match &task.stop {
+                Some(_) if task.state == State::Failed => bail!(
+                    "card #{id} stopped for a reason an answer cannot fix ({}); try it from \
+                     the start",
+                    task.reason
+                ),
+                _ => bail!("card #{id} is {state} and has nowhere to go on from"),
+            },
+            _ => {}
+        }
+        let (kind, text) = match answer {
+            Answer::Approve => ("approve", ""),
+            Answer::Reply(text) => ("reply", text.trim()),
+        };
+        change.execute(
+            "INSERT INTO reply (task, kind, text, created_ms) VALUES (?1, ?2, ?3, ?4)",
+            params![id, kind, text, unix_ms() as i64],
+        )?;
+        // A pull request that has to change keeps its address: the new work
+        // goes to the same one.
+        task.work = None;
+        task.state = State::Ready;
+        task.reason.clear();
+        write_task(&change, &task)?;
+        change.commit()?;
+        Ok(task)
+    }
+
     /// The runs of a card, the oldest first.
     pub fn runs(&self, task: i64) -> Result<Vec<Run>> {
         let query = format!("SELECT {RUN} FROM run WHERE task = ?1 ORDER BY started_ms, id");
@@ -299,6 +460,10 @@ impl Store {
             change.execute(
                 "INSERT INTO run (id, task, started_ms) VALUES (?1, ?2, ?3)",
                 params![run, task.id, unix_ms() as i64],
+            )?;
+            change.execute(
+                "UPDATE reply SET run = ?1 WHERE task = ?2 AND run IS NULL",
+                params![run, task.id],
             )?;
         }
         change.commit()?;
@@ -368,6 +533,8 @@ impl Store {
         if task.pull_request.take().is_some() {
             task.work = None;
         }
+        // From the start: the caller threw its worktree away.
+        task.stop = None;
         task.state = State::Ready;
         task.reason.clear();
         write_task(&change, &task)?;
@@ -422,16 +589,18 @@ impl Store {
 
 fn write_task(db: &Connection, task: &Task) -> Result<()> {
     let work = task.work.as_ref().map(serde_json::to_string).transpose()?;
+    let stop = task.stop.as_ref().map(serde_json::to_string).transpose()?;
     db.execute(
-        "UPDATE task SET state = ?2, reason = ?3, work = ?4, pull_request = ?5, updated_ms = ?6 \
-         WHERE id = ?1",
+        "UPDATE task SET state = ?2, reason = ?3, work = ?4, pull_request = ?5, updated_ms = ?6, \
+         stop = ?7 WHERE id = ?1",
         params![
             task.id,
             task.state.name(),
             redact(&task.reason),
             work,
             task.pull_request,
-            unix_ms() as i64
+            unix_ms() as i64,
+            stop
         ],
     )?;
     Ok(())
@@ -467,6 +636,26 @@ fn read_task(row: &Row) -> rusqlite::Result<Task> {
         pull_request: row.get(9)?,
         created_ms: row.get::<_, i64>(10)? as u64,
         updated_ms: row.get::<_, i64>(11)? as u64,
+        stop: row
+            .get::<_, Option<String>>(12)?
+            .map(|stop| json(12, &stop))
+            .transpose()?,
+    })
+}
+
+fn read_reply(row: &Row) -> rusqlite::Result<Reply> {
+    let kind: String = row.get(2)?;
+    let answer = match kind.as_str() {
+        "approve" => Answer::Approve,
+        "reply" => Answer::Reply(row.get(3)?),
+        _ => return Err(broken(2, "an unknown kind of reply")),
+    };
+    Ok(Reply {
+        id: row.get(0)?,
+        task: row.get(1)?,
+        answer,
+        created_ms: row.get::<_, i64>(4)? as u64,
+        run: row.get(5)?,
     })
 }
 
@@ -814,6 +1003,144 @@ mod tests {
             .unwrap();
         store.remove(held.id).unwrap();
         assert!(store.list().unwrap().is_empty());
+    }
+
+    fn stopped(store: &Store, text: &str, state: State, status: &str) -> Task {
+        let mut task = add(store, text);
+        task.state = state;
+        task.reason = status.to_string();
+        task.stop = Some(crate::testing::stop(status, Some(Phase::Develop)));
+        store.save(&task).unwrap();
+        store.get(task.id).unwrap()
+    }
+
+    #[test]
+    fn a_spec_that_waits_is_approved_and_goes_back_to_the_queue_with_its_stop() {
+        let (_repo, mut store) = store();
+        let card = stopped(&store, "Deep one", State::Waiting, "waiting");
+        assert!(card.takes_reply());
+
+        let task = store.answer(card.id, &Answer::Approve).unwrap();
+
+        assert_eq!(task.state, State::Ready);
+        assert!(task.stop.is_some(), "it goes on from there");
+        let replies = store.replies(card.id).unwrap();
+        assert_eq!(replies.len(), 1);
+        assert_eq!(
+            (&replies[0].answer, &replies[0].run),
+            (&Answer::Approve, &None)
+        );
+        let error = store.answer(card.id, &Answer::Approve).err().unwrap();
+        assert!(format!("{error:#}").contains("is ready"), "{error:#}");
+    }
+
+    #[test]
+    fn a_reply_goes_to_the_run_that_takes_the_card() {
+        let (_repo, mut store) = store();
+        let card = stopped(&store, "Fix it", State::Failed, "checks_failed");
+
+        store
+            .answer(
+                card.id,
+                &Answer::Reply("  Use the other parser. ".to_string()),
+            )
+            .unwrap();
+        let (_, run) = store.claim(card.id).unwrap().unwrap();
+
+        let replies = store.replies(card.id).unwrap();
+        assert_eq!(
+            replies[0].answer,
+            Answer::Reply("Use the other parser.".to_string())
+        );
+        assert_eq!(replies[0].run, run);
+    }
+
+    #[test]
+    fn only_a_card_with_somewhere_to_go_on_from_takes_a_reply() {
+        let (_repo, mut store) = store();
+        let reply = Answer::Reply("try again".to_string());
+        let fresh = add(&store, "Never ran");
+        assert!(store.answer(fresh.id, &reply).is_err());
+        let broken = stopped(&store, "Not logged in", State::Failed, "agent_error");
+        let error = store.answer(broken.id, &reply).err().unwrap();
+        assert!(format!("{error:#}").contains("from the start"), "{error:#}");
+        let waiting = stopped(&store, "Deep", State::Waiting, "waiting");
+        assert!(
+            store
+                .answer(waiting.id, &Answer::Reply(" ".to_string()))
+                .is_err()
+        );
+        assert!(store.replies(fresh.id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_pull_request_that_has_to_change_keeps_its_address() {
+        let (_repo, mut store) = store();
+        let mut card = stopped(&store, "Fix wrap", State::Review, "passed");
+        card.work = Some(work());
+        card.pull_request = Some("https://example.com/1".to_string());
+        store.save(&card).unwrap();
+
+        let task = store
+            .answer(card.id, &Answer::Reply("Name it wrap_at.".to_string()))
+            .unwrap();
+
+        assert_eq!(task.pull_request.as_deref(), Some("https://example.com/1"));
+        assert_eq!(task.work, None, "it runs again");
+        assert!(store.claim(card.id).unwrap().unwrap().1.is_some());
+    }
+
+    #[test]
+    fn a_card_that_goes_on_is_taken_before_those_that_never_started() {
+        let (_repo, mut store) = store();
+        add(&store, "First in");
+        let card = stopped(&store, "Deep", State::Waiting, "waiting");
+        store.answer(card.id, &Answer::Approve).unwrap();
+        let order: Vec<i64> = store.queue().unwrap().iter().map(|task| task.id).collect();
+        assert_eq!(order, [card.id, 1]);
+    }
+
+    #[test]
+    fn a_card_tried_from_the_start_forgets_where_it_stopped() {
+        let (_repo, mut store) = store();
+        let card = stopped(&store, "Fix it", State::Failed, "checks_failed");
+        assert!(store.retry(card.id).unwrap().stop.is_none());
+        assert!(store.get(card.id).unwrap().stop.is_none());
+    }
+
+    #[test]
+    fn a_file_of_version_3_keeps_its_cards_and_takes_replies() {
+        let repo = repo_with(&[("a.txt", "one\n")]);
+        let path = repo.path().join(STATE_DIR).join(FILE);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(V1_TABLES).unwrap();
+        old.execute_batch(
+            "ALTER TABLE task ADD COLUMN removed_ms INTEGER; \
+             INSERT INTO task (text, labels, depth, routed_by, accept_flagged, state, reason, \
+             created_ms, updated_ms) VALUES \
+             ('Fix wrap', '[]', 'quick', 'asked', 0, 'failed', 'checks_failed', 1, 2);",
+        )
+        .unwrap();
+        old.pragma_update(None, "user_version", 3).unwrap();
+        drop(old);
+
+        let mut store = Store::open(repo.path()).unwrap();
+
+        let task = store.get(1).unwrap();
+        assert_eq!((task.state, &task.stop), (State::Failed, &None));
+        assert!(
+            !task.takes_reply(),
+            "nobody knows where it would go on from"
+        );
+        assert!(store.answer(1, &Answer::Reply("go".to_string())).is_err());
+        assert_eq!(store.retry(1).unwrap().state, State::Ready);
+        let mut card = add(&store, "New");
+        card.state = State::Waiting;
+        card.stop = Some(crate::testing::stop("waiting", Some(Phase::Architect)));
+        store.save(&card).unwrap();
+        store.answer(card.id, &Answer::Approve).unwrap();
+        assert_eq!(store.replies(card.id).unwrap().len(), 1);
     }
 
     #[test]

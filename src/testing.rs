@@ -180,3 +180,23 @@ pub mod fake_forge {
         }
     }
 }
+
+/// Where a card stopped, as a run of `status` would leave it, in `phase`.
+pub fn stop(status: &str, phase: Option<crate::phase::Phase>) -> crate::store::Stop {
+    use crate::phase::Phase;
+    crate::store::Stop {
+        status: status.to_string(),
+        reason: String::new(),
+        phase,
+        by: phase.unwrap_or(Phase::Debug),
+        session: Some("s-1".to_string()),
+        author: Some("s-1".to_string()),
+        spec: None,
+        reviewed: false,
+        plan: vec![Phase::Develop, Phase::Verify, Phase::Document],
+        branch: "gaia/a".to_string(),
+        worktree: "/w".to_string(),
+        slug: "a".to_string(),
+        base: "abc".to_string(),
+    }
+}
