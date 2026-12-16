@@ -17,10 +17,11 @@ interface Props {
   onToggle?: (id: number) => void
   /** Does what the person asked of the card. */
   onAct?: (id: number, action: Action) => void
+  onDetails?: (id: number) => void
   ref?: React.Ref<HTMLDivElement>
 }
 
-export function Card({ card, ceilingHit, arrived, open = false, onToggle, onAct, ref }: Props) {
+export function Card({ card, ceilingHit, arrived, open = false, onToggle, onAct, onDetails, ref }: Props) {
   const closed = card.state === 'rejected'
   const stopped = card.column === 'needs_you'
   const onRelease = onAct && ((id: number) => onAct(id, 'release'))
@@ -50,25 +51,42 @@ export function Card({ card, ceilingHit, arrived, open = false, onToggle, onAct,
       )}
       <Meta card={card} ceilingHit={ceilingHit} onRelease={onRelease} />
       <Band picks={card.picks} cut={card.state === 'done'} arrived={arrived} faded={closed} />
-      {open && <OpenPart card={card} ceilingHit={ceilingHit} onAct={onAct} />}
+      {open && <OpenPart card={card} ceilingHit={ceilingHit} onAct={onAct} onDetails={onDetails} />}
     </div>
   )
 }
 
-/** The last steps and the actions, under the band of an open card. */
+/** The last steps and the actions, under the band of an open card. Details
+ *  opens its drawer. */
 function OpenPart({
   card,
   ceilingHit,
   onAct,
+  onDetails,
 }: {
   card: CardData
   ceilingHit: boolean
   onAct?: (id: number, action: Action) => void
+  onDetails?: (id: number) => void
 }) {
   const said = lines(card, ceilingHit)
   const can = actions(card)
   const act = (action: Action) => onAct?.(card.id, action)
   const retry = card.has_work ? 'Retry' : 'Retry from the start'
+  const details = onDetails && (
+    <button type="button" onClick={() => onDetails(card.id)} className="text-12 text-muted">
+      Details
+    </button>
+  )
+  const first = can.includes('release') ? (
+    <Button onClick={() => act('release')}>Release</Button>
+  ) : can.includes('remove') ? (
+    <Button onClick={() => act('remove')}>Remove</Button>
+  ) : card.column === 'done' && can.includes('retry') ? (
+    <Button neutral onClick={() => act('retry')}>
+      Retry
+    </Button>
+  ) : null
   return (
     <div data-open-part className="flex cursor-default flex-col">
       {said.length > 0 && (
@@ -78,43 +96,30 @@ function OpenPart({
           ))}
         </div>
       )}
-      {can.length > 0 && (
+      {(can.length > 0 || details) && (
         <div className="mt-3 flex flex-col gap-2">
-          {can.includes('release') && (
-            <ActRow>
-              <Button onClick={() => act('release')}>Release</Button>
-            </ActRow>
-          )}
-          {card.column === 'needs_you' && (
-            <>
-              <Button primary onClick={() => act('retry')}>
-                {retry}
-              </Button>
-              <ActRow>
-                <Button onClick={() => act('remove')}>Remove</Button>
-              </ActRow>
-            </>
-          )}
-          {card.column === 'done' && can.includes('retry') && (
-            <ActRow>
-              <Button neutral onClick={() => act('retry')}>
-                Retry
-              </Button>
-            </ActRow>
+          {card.column === 'needs_you' && can.includes('retry') && (
+            <Button primary onClick={() => act('retry')}>
+              {retry}
+            </Button>
           )}
           {can.includes('pull_request') && card.pull_request && (
+            <a
+              href={card.pull_request}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex h-[26px] items-center gap-1.5 self-start rounded-md border border-line2 bg-chip px-2.5 text-12 font-medium whitespace-pre text-text"
+            >
+              Open pull request
+              <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden>
+                <path d="M3 1.5H8.5V7M8.5 1.5L1.5 8.5" fill="none" stroke="var(--color-muted)" strokeWidth="1.2" />
+              </svg>
+            </a>
+          )}
+          {(first || details) && (
             <ActRow>
-              <a
-                href={card.pull_request}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex h-[26px] items-center gap-1.5 rounded-md border border-line2 bg-chip px-2.5 text-12 font-medium whitespace-pre text-text"
-              >
-                Open pull request
-                <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden>
-                  <path d="M3 1.5H8.5V7M8.5 1.5L1.5 8.5" fill="none" stroke="var(--color-muted)" strokeWidth="1.2" />
-                </svg>
-              </a>
+              {first}
+              {details}
             </ActRow>
           )}
         </div>

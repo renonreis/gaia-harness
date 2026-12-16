@@ -659,4 +659,23 @@ Escolhas minhas no card aberto, que o usuário ainda não viu [confirmar]:
 - o card do Backlog aberto mostra Release duas vezes, no link e no botão, como no protótipo;
 - Remove aparece só em Needs you, onde foi desenhado, embora o store também deixe remover em Backlog, Queue e Done.
 
-Details fica para quando o drawer existir.
+Details ficou para quando o drawer existisse; ele existe, abaixo.
+
+### O drawer, feito
+
+Em 2026-12-15. "Details", no canto do card aberto, abre o drawer por cima do quadro: 600 px, em 320 ms, com o véu em 200 ms. Esc, o botão Esc ou um clique no véu fecham. Em cima vêm a profundidade e as fases, o título e o total; no meio, Gaia e as dez funções nas quatro colunas do Tear, com a linha acesa até quem tem o bastão; embaixo, as tentativas e o tempo por chamada da configuração.
+
+- **Os limites vêm do `gaia serve`.** O quadro passou a mandar as tentativas, o tempo por chamada, as rodadas de review, o teto de cada profundidade e o modelo de cada fase, tirados do `gaia.toml`, e a hora em que cada chamada e cada execução começaram. O relógio de quem trabalha corre a partir dessa hora.
+- **Cada entrega são dois pulsos,** um subindo de quem entregou até Gaia e outro descendo de Gaia até quem recebe. Não há pulso com movimento reduzido nem sem conexão.
+- **As células e Gaia de um card parado** dizem o que os quadros do storyboard dizem para cada parada: "Stopped · 3 of 3", "Fail · 2 of 3", "Blocked · 2 of 2", "No spec · 1 of 3", "Over ceiling", "Timed out", "Agent error", e em Gaia "Out of attempts. 3 of 3.", "It does not do what the card asks.", "The reviewer still sees a blocker.", "Minerva did not leave a spec.", "Reached the ceiling of $1.00.", "{Função} took too long.", "Claude Code failed." e "A guard stopped it before it ran.", com o relatório de quem parou embaixo. A linha quebra em açafrão na função que parou, ou logo abaixo de Gaia quando a guarda parou o card antes de qualquer chamada.
+
+Escolhas minhas no drawer, que o usuário ainda não viu [confirmar]:
+
+- uma função que terminou mostra o tempo e o custo, "1m 35s · $0.10", em todos os estados, em vez dos rótulos dos quadros de parada ("Wrote it · $0.21", "Spec · …", "Pass · …"), que não existem para todas as fases; isso vale também para a função que escreveu e falhou num check;
+- no card rodando, Gaia diz "Watching" e "{Função} has the baton", como no protótipo; entre duas chamadas diz "Delegating" e só o relatório da última;
+- uma parada sem quadro no storyboard mostra o motivo do motor como frase, em vez de uma frase inventada;
+- as células usam mono de 10 px, como os quadros confirmados, fora da escala de 12/13/14/20/32: a de 12 px não cabe numa célula de 117 px;
+- a caixa de Gaia tem 240 px como no protótipo, ou 320 px num card parado, e cresce até 320 px quando o relatório não cabe, em vez de cortá-lo;
+- Reply, "Edit the card", "Read the review" e "Open the run log" ficam de fora: Reply e a edição são do M7b, o review mora num arquivo que o painel ainda não lê, e o log não tem onde ser mostrado;
+- com o drawer aberto, N não abre o card novo, e Esc fecha só o drawer, deixando abertos os cards que estavam;
+- o drawer fecha quando o card dele sai do quadro.

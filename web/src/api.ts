@@ -33,6 +33,8 @@ export interface Card {
   max_attempts: number
   /** It holds work that passed, so a retry only publishes it. */
   has_work: boolean
+  /** When its last run started. */
+  started_ms: number | null
 }
 
 export interface Step {
@@ -46,6 +48,7 @@ export interface Step {
   /** What a verify or a review concluded, in lower case. */
   verdict: string | null
   open: boolean
+  started_ms: number | null
 }
 
 export interface Board {
@@ -53,6 +56,17 @@ export interface Board {
   spent_usd: number
   ceiling_usd: number
   cards: Card[]
+  limits: Limits
+}
+
+/** What the configuration promises a card. */
+export interface Limits {
+  max_attempts: number
+  timeout_minutes: number
+  review_rounds: number
+  ceilings: Record<Card['depth'], number>
+  /** The model of each phase, by its name in the log. */
+  models: Record<string, string>
 }
 
 export async function fetchBoard(signal: AbortSignal): Promise<Board> {

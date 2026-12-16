@@ -6,6 +6,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { LIMITS } from './fixtures'
 import type { Board as BoardData, Card } from './api'
 import { Board } from './Board'
 
@@ -36,11 +37,12 @@ function card(id: number, column: Card['column'], state: Card['state']): Card {
     status: null,
     max_attempts: 3,
     has_work: false,
+    started_ms: null,
   }
 }
 
 function board(cards: Card[]): BoardData {
-  return { project: 'textkit', spent_usd: 0, ceiling_usd: 20, cards }
+  return { project: 'textkit', spent_usd: 0, ceiling_usd: 20, cards, limits: LIMITS }
 }
 
 const BEFORE = board([card(1, 'running', 'running'), card(2, 'running', 'running'), card(3, 'review', 'review')])

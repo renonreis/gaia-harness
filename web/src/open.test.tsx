@@ -5,6 +5,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { LIMITS } from './fixtures'
 import type { Board as BoardData, Card, Step } from './api'
 import { Board } from './Board'
 import { actions, lines } from './steps'
@@ -24,6 +25,7 @@ function step(phase: string, more: Partial<Step> = {}): Step {
     checks_failed: false,
     verdict: null,
     open: false,
+    started_ms: null,
     ...more,
   }
 }
@@ -55,6 +57,7 @@ function card(column: Card['column'], more: Partial<Card> = {}): Card {
     status: null,
     max_attempts: 3,
     has_work: false,
+    started_ms: null,
     ...more,
   }
 }
@@ -176,7 +179,7 @@ afterEach(() => {
 })
 
 function show(cards: Card[], onAct?: (id: number, action: string) => void) {
-  const data: BoardData = { project: 'textkit', spent_usd: 0, ceiling_usd: 20, cards }
+  const data: BoardData = { project: 'textkit', spent_usd: 0, ceiling_usd: 20, cards, limits: LIMITS }
   act(() => root.render(<Board board={data} animate onAct={onAct} />))
 }
 

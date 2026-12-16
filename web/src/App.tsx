@@ -2,9 +2,10 @@
 // seconds and at once after the page writes. A card is written down here,
 // released from the backlog, retried and removed.
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { type Board as BoardData, fetchBoard, release, remove, retry } from './api'
 import { Board } from './Board'
+import { Drawer } from './Drawer'
 import { NewCard } from './NewCard'
 import type { Action } from './steps'
 import { Sidebar } from './Sidebar'
@@ -27,6 +28,9 @@ export function App() {
   const back = useRef(false)
   const refresh = useRef(() => {})
   const [writing, setWriting] = useState(false)
+  // The card whose drawer is open, and the last one, kept while it closes.
+  const [details, setDetails] = useState<{ id: number; open: boolean } | null>(null)
+  const closeDetails = useCallback(() => setDetails((was) => (was ? { ...was, open: false } : was)), [])
 
   useEffect(() => {
     let stopped = false
@@ -80,6 +84,7 @@ export function App() {
       if (event.key.toLowerCase() !== 'n' || event.metaKey || event.ctrlKey || event.altKey) return
       const target = event.target
       if (target instanceof Element && target.closest('input, textarea, select, [contenteditable="true"]')) return
+      if (document.querySelector('aside[role="dialog"][aria-hidden="false"]')) return
       event.preventDefault()
       setWriting(true)
     }
@@ -149,10 +154,27 @@ export function App() {
               <NewCardButton pressed={writing} onClick={() => setWriting(true)} />
             </Empty>
           ) : (
-            <Board board={board} animate={!lost && !back.current} onAct={act} keys={!writing} />
+            <Board
+              board={board}
+              animate={!lost && !back.current}
+              onAct={act}
+              onDetails={(id) => setDetails({ id, open: true })}
+              keys={!writing && !details?.open}
+            />
           )}
         </div>
         <NewCard open={writing} onClose={() => setWriting(false)} onAdded={() => refresh.current()} />
+        {board && (
+          <Drawer
+            card={board.cards.find((card) => card.id === details?.id) ?? null}
+            open={details?.open === true && board.cards.some((card) => card.id === details.id)}
+            limits={board.limits}
+            ceilingHit={hit}
+            lost={lost}
+            onClose={closeDetails}
+            onAct={act}
+          />
+        )}
       </main>
     </div>
   )

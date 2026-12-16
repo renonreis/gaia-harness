@@ -23,6 +23,7 @@ interface Props {
    *  connection comes back: then the board just updates. */
   animate: boolean
   onAct?: (id: number, action: Action) => void
+  onDetails?: (id: number) => void
   /** Whether Esc is the board's: not while the New card panel is open. */
   keys?: boolean
 }
@@ -33,7 +34,7 @@ interface Place {
   h: number
 }
 
-export function Board({ board, animate, onAct, keys = true }: Props) {
+export function Board({ board, animate, onAct, onDetails, keys = true }: Props) {
   const nodes = useRef(new Map<number, HTMLDivElement>())
   const places = useRef(new Map<number, Place>())
   const [open, setOpen] = useState<Set<number>>(() => new Set())
@@ -132,6 +133,7 @@ export function Board({ board, animate, onAct, keys = true }: Props) {
                 open={open.has(card.id)}
                 onToggle={toggle}
                 onAct={onAct}
+                onDetails={onDetails}
                 ref={(node) => {
                   if (node) nodes.current.set(card.id, node)
                   else nodes.current.delete(card.id)

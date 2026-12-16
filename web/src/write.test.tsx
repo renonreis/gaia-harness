@@ -6,6 +6,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { LIMITS } from './fixtures'
 import type { Board as BoardData, Card } from './api'
 import { App } from './App'
 import { find, NewCard, quoted, sentence } from './NewCard'
@@ -247,12 +248,13 @@ function backlogCard(): Card {
     status: null,
     max_attempts: 3,
     has_work: false,
+    started_ms: null,
   }
 }
 
 describe('the page', () => {
   it('opens the panel with N, but not while the person types', async () => {
-    const board: BoardData = { project: 'textkit', spent_usd: 0, ceiling_usd: 20, cards: [] }
+    const board: BoardData = { project: 'textkit', spent_usd: 0, ceiling_usd: 20, cards: [], limits: LIMITS }
     answers.set('GET /api/board', () => ({ status: 200, body: board }))
     act(() => root.render(<App />))
     await settle()
@@ -273,6 +275,7 @@ describe('the page', () => {
         spent_usd: 0,
         ceiling_usd: 20,
         cards: [released ? { ...backlogCard(), column: 'queue', state: 'ready' } : backlogCard()],
+        limits: LIMITS,
       },
     }))
     answers.set('POST /api/cards/3/release', () => {

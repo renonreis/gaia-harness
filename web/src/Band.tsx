@@ -66,7 +66,8 @@ function Segment({ pick, arrived, faded }: { pick: Pick; arrived: boolean; faded
 /** Every breathing pick follows one clock: its delay is taken once, when it
  *  appears, so it is in step with the others and a new render does not
  *  shift it. */
-function Breath({ className, style, testid }: { className: string; style: React.CSSProperties; testid?: string }) {
+/** Breathes on the one clock every breathing thing shares. */
+export function Breath({ className, style, testid }: { className: string; style: React.CSSProperties; testid?: string }) {
   const [delay] = useState(() => `-${Math.round(performance.now() % BREATH_MS)}ms`)
   return <i className={`breathe ${className}`} data-testid={testid} style={{ ...style, animationDelay: delay }} />
 }
