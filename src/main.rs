@@ -12,6 +12,7 @@ use gaia::guard::tool;
 use gaia::run::{self, Options, Status, Summary};
 use gaia::runtime::claude_cli::ClaudeCli;
 use gaia::scorecard::{self, Scorecard};
+use gaia::serve::Panel;
 use gaia::workspace::STATE_DIR;
 use gaia::{git, index, process, trace};
 
@@ -84,6 +85,15 @@ enum Command {
         /// Record the result as the suite's baseline, not compare with it
         #[arg(long, conflicts_with = "cases")]
         save_baseline: bool,
+    },
+    /// Show the board of this repository in a browser, on this machine only
+    ///
+    /// Reads the queue the worker and `gaia task` write, and changes nothing.
+    /// Listens on 127.0.0.1 alone.
+    Serve {
+        /// Port on 127.0.0.1
+        #[arg(long, default_value_t = 7070)]
+        port: u16,
     },
     /// Show how the runs recorded in .gaia/runs/ went
     Scorecard,
@@ -185,6 +195,17 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 max_total_usd,
             };
             run_eval(&suite, &options, save_baseline)
+        }
+        Command::Serve { port } => {
+            let root = git::repo_root(&std::env::current_dir()?)?;
+            let config = Config::load(&root.join(config::FILE_NAME))?;
+            let panel = Panel::bind(&root, &factory::home()?, config, port)?;
+            println!(
+                "the panel is at http://127.0.0.1:{}/ (Ctrl-C stops it)",
+                panel.port()
+            );
+            panel.serve()?;
+            Ok(ExitCode::SUCCESS)
         }
         Command::Scorecard => {
             let root = git::repo_root(&std::env::current_dir()?)?;

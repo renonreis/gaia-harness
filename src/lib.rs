@@ -18,6 +18,7 @@ pub mod runlog;
 pub mod runtime;
 pub mod sandbox;
 pub mod scorecard;
+pub mod serve;
 pub mod skills;
 pub mod spec;
 pub mod store;
