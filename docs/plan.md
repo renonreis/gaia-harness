@@ -392,7 +392,16 @@ Cada marco termina com algo que roda. Evals entram cedo (M2) para que tudo depoi
 - 3 conceitos prototipados no Paper (seção 7) → você escolhe → implementação.
 - SPA React + Tailwind + shadcn/ui em `web/`, embutida no binário com `rust-embed`. Node só é necessário para compilar, não para rodar.
 - `gaia serve`: API local sobre o mesmo store. Sem autenticação, só aceita bind em loopback.
+- As colunas do quadro são Backlog, Queue, Needs you, Running, Review e Done, nessa ordem e com esses nomes na interface (`docs/decisions.md`, "Colunas do quadro"). Elas pedem duas mudanças no motor:
+  - **Estado Backlog:** um card anotado que só vai para a fila quando a pessoa o libera. Hoje `gaia task add` já o põe na fila. Exige migrar o banco da versão anterior, sem perder os cards que existem.
+  - **Etapa atual:** o painel sabe em que fase está cada card em execução.
 - **Pronto quando:** dá para criar, enfileirar, acompanhar ao vivo e abrir o PR de um card só pelo painel, a partir de um único executável.
+
+### M7b — Parar e esperar a pessoa
+- Um card que para guarda a sessão, a worktree e o motivo, e continua dali quando a pessoa responde. Hoje `gaia task retry` recomeça do zero.
+- Duas paradas usam isso: a aprovação da spec nos cards `deep`, depois do `/architect`, e a resposta a um card que falhou ou cujo PR precisa mudar.
+- Os cards `quick` e `standard` não param para aprovar spec; o que a fase assumiu aparece na conversa.
+- **Pronto quando:** um card `deep` espera a aprovação da spec sem ocupar vaga na fila, e um card que falhou continua a partir da resposta, sem pagar de novo pelas fases já feitas.
 
 ### M8 — Meta-loop de melhoria
 - **Pré-requisito:** suíte congelada com pelo menos 20 casos reais (meta de 30), colhidos do dogfooding desde M5: PRs rejeitados, falhas de CI, bugs reais.
@@ -412,7 +421,7 @@ Cada marco termina com algo que roda. Evals entram cedo (M2) para que tudo depoi
 
 ```text
 M0 → M1 → M2 → M3 → M4 → M5 → M6 → M8
-                          └────→ M7 (paralelo a M6)
+                          └────→ M7 (paralelo a M6) → M7b
 M9 depende de M2 (precisa dos evals para comparar)
 M8 depende também do volume de casos reais acumulado desde M5
 ```
