@@ -679,3 +679,15 @@ Escolhas minhas no drawer, que o usuário ainda não viu [confirmar]:
 - Reply, "Edit the card", "Read the review" e "Open the run log" ficam de fora: Reply e a edição são do M7b, o review mora num arquivo que o painel ainda não lê, e o log não tem onde ser mostrado;
 - com o drawer aberto, N não abre o card novo, e Esc fecha só o drawer, deixando abertos os cards que estavam;
 - o drawer fecha quando o card dele sai do quadro.
+
+### O refino adiado
+
+Decidido pelo usuário em 2026-12-16: o painel fica como está até ser usado com cards de verdade. Voltar atrás numa decisão agora seria refinar antes de usar, só que pelo outro lado.
+
+- **Os itens [confirmar] que já estão no código** valem como o padrão atual. Saem da pendência e só voltam quando algo incomodar no uso.
+- **O que ainda não entrou no código** continua fora: a lançadeira, o relógio nos cards em Running, a linha de atividade, as contradições do storyboard e os quadros a atualizar a partir do protótipo.
+- **Três escolhas mudam com o M7b,** porque o card passa a continuar de onde parou:
+  - "Read the review" e "Open the run log" entram no drawer: para responder a um card, a pessoa precisa ver por que ele parou;
+  - tempo e custo passam a somar as execuções do card, e não só a última, senão o painel diz que o card custou menos do que custou;
+  - Reply passa a ser a ação principal de um card parado, e "Retry from the start" deixa de ser.
+- **Para observar no uso:** a regra "sem som e sem notificação do sistema". Com o M7b, um card `deep` espera a aprovação da spec, e o número na aba pode não bastar para a pessoa notar.
