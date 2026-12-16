@@ -84,6 +84,17 @@ pub struct Card {
     /// How long its last run took; `None` while it runs or before it ran.
     pub secs: Option<u64>,
     pub updated_ms: u64,
+    /// The calls of its last run, in order.
+    pub steps: Vec<Step>,
+    /// How its last run ended, as the run log names it: `passed`,
+    /// `checks_failed` and so on. `None` while it runs or before it ran.
+    pub status: Option<String>,
+    /// The attempts its last run may take: the configured ones, plus one for
+    /// each round a reviewer asked for.
+    pub max_attempts: u32,
+    /// Whether it holds work that passed, so that a retry only publishes it
+    /// and does not start over.
+    pub has_work: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -153,6 +164,10 @@ fn card(root: &Path, config: &Config, task: &Task, run: Option<&Run>) -> Result<
     } else {
         picks(&plan, &steps, task.state == State::Failed, running)
     };
+    let rounds = steps
+        .windows(2)
+        .filter(|pair| pair[0].phase == "check_review" && pair[1].phase == "debug")
+        .count() as u32;
     let working = match steps.last() {
         Some(step) if running && step.open => Some(step.phase.clone()),
         _ => None,
@@ -188,6 +203,12 @@ fn card(root: &Path, config: &Config, task: &Task, run: Option<&Run>) -> Result<
         cost_usd,
         secs,
         updated_ms: task.updated_ms,
+        status: run
+            .map(|run| run.status.clone())
+            .filter(|status| !status.is_empty()),
+        max_attempts: config.max_attempts + rounds,
+        has_work: task.work.is_some(),
+        steps,
     })
 }
 
@@ -215,10 +236,23 @@ fn planned(events: &[Value]) -> Option<Vec<String>> {
 
 /// One call of the agent: open from its `call_start` until its `attempt`
 /// is written.
-struct Step {
-    phase: String,
-    committed: bool,
-    open: bool,
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Step {
+    /// The phase's name in the log; `debug` for a fix.
+    pub phase: String,
+    /// The attempt of the card it belongs to, counted from 1.
+    pub attempt: u32,
+    /// How long the agent took; `None` while it works.
+    pub secs: Option<u64>,
+    pub cost_usd: f64,
+    /// Whether Gaia committed what it left.
+    pub committed: bool,
+    /// Whether a check failed on what it left.
+    pub checks_failed: bool,
+    /// What a verify or a review concluded, in lower case.
+    pub verdict: Option<String>,
+    /// The agent is still at work on it.
+    pub open: bool,
 }
 
 fn steps(events: &[Value]) -> Vec<Step> {
@@ -227,25 +261,39 @@ fn steps(events: &[Value]) -> Vec<Step> {
         let Some(phase) = event["phase"].as_str() else {
             continue;
         };
+        let attempt = event["attempt"].as_u64().unwrap_or(0) as u32;
         if event["event"] == "call_start" {
             steps.push(Step {
                 phase: phase.to_string(),
-                committed: false,
+                attempt,
                 open: true,
+                ..Step::default()
             });
         } else if event["event"] == "attempt" {
-            let committed = event["commit"].is_string();
+            let agent = &event["agent"];
+            let secs = match (agent["started_ms"].as_u64(), agent["ended_ms"].as_u64()) {
+                (Some(started), Some(ended)) => Some(ended.saturating_sub(started) / 1000),
+                _ => None,
+            };
+            let checks = event["checks"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+            let judges = matches!(phase, "check_verify" | "check_review");
+            let ended = Step {
+                phase: phase.to_string(),
+                attempt,
+                secs,
+                cost_usd: agent["cost_usd"].as_f64().unwrap_or(0.0),
+                committed: event["commit"].is_string(),
+                checks_failed: checks.iter().any(|check| check["passed"] == false),
+                verdict: agent["message"]
+                    .as_str()
+                    .filter(|_| judges)
+                    .and_then(phase::verdict),
+                open: false,
+            };
             match steps.last_mut() {
-                Some(last) if last.open && last.phase == phase => {
-                    last.open = false;
-                    last.committed = committed;
-                }
+                Some(last) if last.open && last.phase == phase => *last = ended,
                 // A log written before calls said when they start.
-                _ => steps.push(Step {
-                    phase: phase.to_string(),
-                    committed,
-                    open: false,
-                }),
+                _ => steps.push(ended),
             }
         }
     }
@@ -334,15 +382,15 @@ mod tests {
         Step {
             phase: phase.to_string(),
             committed,
-            open: false,
+            ..Step::default()
         }
     }
 
     fn started(phase: &str) -> Step {
         Step {
             phase: phase.to_string(),
-            committed: false,
             open: true,
+            ..Step::default()
         }
     }
 
@@ -474,6 +522,28 @@ mod tests {
     }
 
     #[test]
+    fn a_step_says_how_long_it_took_what_failed_and_what_a_judge_concluded() {
+        let events = [
+            json!({"event": "call_start", "phase": "develop", "attempt": 1}),
+            json!({"event": "attempt", "phase": "develop", "attempt": 1,
+                   "agent": {"started_ms": 1_000, "ended_ms": 62_500, "cost_usd": 0.4,
+                             "message": "VERDICT: PASS"},
+                   "checks": [{"passed": true}, {"passed": false}]}),
+            json!({"event": "attempt", "phase": "check_review", "attempt": 2,
+                   "agent": {"message": "Two problems.\n\nVERDICT: **BLOCKED**"},
+                   "checks": []}),
+        ];
+        let steps = steps(&events);
+        assert_eq!(steps[0].secs, Some(61));
+        assert_eq!(steps[0].cost_usd, 0.4);
+        assert!(steps[0].checks_failed && !steps[0].committed);
+        assert_eq!(steps[0].verdict, None, "only a judge concludes");
+        assert_eq!(steps[1].attempt, 2);
+        assert_eq!(steps[1].verdict.as_deref(), Some("blocked"));
+        assert!(!steps[1].checks_failed);
+    }
+
+    #[test]
     fn the_queue_shows_the_oldest_first_and_the_rest_the_latest_first() {
         let card = |id, column, updated_ms| Card {
             id,
@@ -489,6 +559,10 @@ mod tests {
             cost_usd: 0.0,
             secs: None,
             updated_ms,
+            steps: Vec::new(),
+            status: None,
+            max_attempts: 3,
+            has_work: false,
         };
         let mut cards = vec![
             card(1, Column::Queue, 30),
@@ -558,6 +632,10 @@ mod tests {
         assert_eq!(running.working.as_deref(), Some("check_verify"));
         assert_eq!(states(&running.picks)[1], PickState::Working);
         assert_eq!(running.secs, None);
+        assert_eq!(running.steps.len(), 2);
+        assert!(running.steps[1].open);
+        assert_eq!(running.status, None);
+        assert_eq!(running.max_attempts, 3);
         let queued = board.cards.iter().find(|card| card.id == 2).unwrap();
         assert_eq!(queued.column, Column::Queue);
         assert_eq!(queued.working, None);
