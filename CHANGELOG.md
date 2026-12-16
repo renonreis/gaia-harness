@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `gaia --version` has a smoke test. It runs the program and checks that it exits with 0 and prints `gaia` followed by the version of the crate (see spec 0001).
 - On a `deep` card, what the reviewer wants changed goes back to the session that wrote the code, up to `review.max_rounds` times. The change is then verified and reviewed again. A blocker that is left ends the card as `review_failed`; requested changes that are left show in the pull request.
 - `gaia task add | list | show | retry | remove | sync` keep a queue of cards in `.gaia/gaia.db`.
 - `gaia worker` takes cards out of the queue, `queue.max_parallel` at a time, each in a worktree of its own from the latest `land.base`, and opens a pull request for each with `gh`. Cards follow their pull requests to `done` or `rejected`. `--until-empty` ends with the queue.
