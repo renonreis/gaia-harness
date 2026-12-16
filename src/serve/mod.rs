@@ -285,9 +285,13 @@ mod tests {
     }
 
     fn running() -> Running {
+        running_with("checks = [\"true\"]")
+    }
+
+    fn running_with(config: &str) -> Running {
         let repo = crate::testing::repo_with(&[("AGENTS.md", "rules")]);
         let home = tempfile::tempdir().unwrap();
-        let config = Config::parse("checks = [\"true\"]").unwrap();
+        let config = Config::parse(config).unwrap();
         let panel = Panel::bind(repo.path(), home.path(), config, 0).unwrap();
         let (port, stop, token) = (panel.port(), panel.stopper(), panel.token.clone());
         let thread = thread::spawn(move || {
@@ -399,6 +403,48 @@ mod tests {
         assert_eq!(cards.len(), 1);
         assert_eq!(cards[0]["column"], "backlog");
         assert_eq!(cards[0]["title"], "Fix wrap");
+    }
+
+    // covers: AC-4, AC-5, AC-13
+    #[test]
+    fn a_card_written_with_a_title_of_its_own_shows_it_apart_from_the_description() {
+        for (body, title, description) in [
+            (
+                r#"{"title": " Fix wrap ", "text": "Ele conta bytes.\nNão letras."}"#,
+                "Fix wrap",
+                "Ele conta bytes.\nNão letras.",
+            ),
+            (r#"{"title": "Corrigir a quebra"}"#, "Corrigir a quebra", ""),
+            (r#"{"title": "Fix wrap", "text": "  "}"#, "Fix wrap", ""),
+        ] {
+            let panel = running();
+            let (status, card) = panel.write("POST", "/api/cards", body);
+            assert_eq!(status, 201, "{card}");
+            let cards = panel.cards();
+            assert_eq!(cards[0]["title"], title);
+            assert_eq!(cards[0]["description"].as_str().unwrap_or(""), description);
+        }
+    }
+
+    // covers: AC-8, AC-9, AC-13
+    #[test]
+    fn a_card_without_a_title_of_one_line_is_refused_and_not_stored() {
+        let panel = running();
+        for (title, why) in [
+            ("", "the card has no title"),
+            ("   ", "the card has no title"),
+            ("Fix\nwrap", "the title must be one line"),
+            ("Fix\rwrap", "the title must be one line"),
+        ] {
+            let body = serde_json::json!({ "title": title, "text": "It counts bytes." });
+            let (status, answer) = panel.write("POST", "/api/cards", &body.to_string());
+            assert_eq!(status, 422, "{title:?}");
+            assert_eq!(answer["refusal"], "untitled", "{answer}");
+            assert!(answer["error"].as_str().unwrap().contains(why), "{answer}");
+        }
+        assert!(panel.cards().is_empty());
+        let (status, answer) = panel.write("POST", "/api/cards", "{}");
+        assert_eq!((status, &answer["refusal"]), (422, &"empty".into()));
     }
 
     #[test]
@@ -515,6 +561,25 @@ mod tests {
         let (status, answer) = panel.write("POST", "/api/route", r#"{"text": "Fix wrap"}"#);
         assert_eq!(status, 200, "{answer}");
         assert!(answer["depth"].is_string() && answer["routed_by"].is_string());
+        assert!(panel.cards().is_empty());
+    }
+
+    // covers: AC-12, AC-13
+    #[test]
+    fn the_rules_read_the_title_and_the_description_together() {
+        let panel =
+            running_with("checks = [\"true\"]\n[[routing.rules]]\ndepth = \"deep\"\nmin_words = 4");
+        for (body, by) in [
+            (r#"{"text": "wrap now"}"#, "default"),
+            (r#"{"title": "Fix the", "text": "wrap now"}"#, "rule 1"),
+            (r#"{"title": "Fix the wrap now"}"#, "rule 1"),
+        ] {
+            let (status, answer) = panel.write("POST", "/api/route", body);
+            assert_eq!((status, &answer["routed_by"]), (200, &by.into()), "{body}");
+        }
+        let body = r#"{"title": "Fix", "owner": "me"}"#;
+        let (status, _) = panel.write("POST", "/api/route", body);
+        assert_eq!(status, 400, "unknown fields are refused");
         assert!(panel.cards().is_empty());
     }
 
@@ -662,6 +727,10 @@ mod tests {
         assert!(!answer.to_string().contains(&secret));
         let (status, answer) = panel.write("POST", &path, r#"{"text": "  "}"#);
         assert_eq!((status, &answer["refusal"]), (422, &"empty".into()));
+        // covers: AC-15. A reply has no title to give.
+        let titled = r#"{"title": "Fix wrap", "text": "Add AC-2."}"#;
+        let (status, _) = panel.write("POST", &path, titled);
+        assert_eq!(status, 400);
 
         let (status, answer) = panel.write("POST", &path, r#"{"text": "Add AC-2."}"#);
 

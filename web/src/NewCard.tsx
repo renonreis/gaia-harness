@@ -27,6 +27,7 @@ interface Stop {
 }
 
 export function NewCard({ open, onClose, onAdded }: Props) {
+  const [title, setTitle] = useState('')
   const [text, setText] = useState('')
   const [labels, setLabels] = useState<string[]>([])
   const [label, setLabel] = useState('')
@@ -35,12 +36,13 @@ export function NewCard({ open, onClose, onAdded }: Props) {
   const [stop, setStop] = useState<Stop | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const titleField = useRef<HTMLInputElement>(null)
   const field = useRef<HTMLTextAreaElement>(null)
-  const empty = text.trim() === ''
+  const empty = title.trim() === ''
 
   useEffect(() => {
     if (!open) return
-    const timer = window.setTimeout(() => field.current?.focus(), reducedMotion() ? 0 : PANEL_MS)
+    const timer = window.setTimeout(() => titleField.current?.focus(), reducedMotion() ? 0 : PANEL_MS)
     return () => window.clearTimeout(timer)
   }, [open])
 
@@ -51,17 +53,18 @@ export function NewCard({ open, onClose, onAdded }: Props) {
       return
     }
     const timer = window.setTimeout(async () => {
-      const answer = await route(text, labels).catch(() => null)
+      const answer = await route(title, text, labels).catch(() => null)
       if (answer?.ok) setRouted(`${answer.data.depth} · ${answer.data.routed_by}`)
     }, 300)
     return () => window.clearTimeout(timer)
-  }, [open, depth, text, labels, empty])
+  }, [open, depth, title, text, labels, empty])
 
   async function add(release: boolean, accepted = false) {
     if (empty || busy) return
     setBusy(true)
     setFailure(null)
     const answer = await addCard({
+      title,
       text,
       labels,
       depth: depth === 'auto' ? undefined : depth,
@@ -74,6 +77,7 @@ export function NewCard({ open, onClose, onAdded }: Props) {
       return
     }
     if (answer.ok) {
+      setTitle('')
       setText('')
       setLabels([])
       setDepth('auto')
@@ -83,7 +87,7 @@ export function NewCard({ open, onClose, onAdded }: Props) {
       return
     }
     const refusal = answer.data.refusal
-    if (answer.status === 422 && refusal && refusal !== 'empty') {
+    if (answer.status === 422 && refusal && refusal !== 'empty' && refusal !== 'untitled') {
       const message = sentence(answer.data.error ?? '')
       setStop({ kind: refusal, message, quote: refusal === 'flagged' ? quoted(message) : null, release })
       return
@@ -121,18 +125,35 @@ export function NewCard({ open, onClose, onAdded }: Props) {
         <span className="font-mono text-12 font-normal text-dim">esc</span>
       </div>
       {stop?.kind === 'flagged' ? (
-        <div className="min-h-28 rounded-md border border-line3 bg-field p-3 text-13 leading-[18px] whitespace-pre-wrap text-soft">
-          <Underlined text={text} quote={stop.quote} />
-        </div>
+        <>
+          <div className="min-h-[44px] rounded-md border border-line3 bg-field p-3 text-13 leading-[18px] break-words text-soft">
+            <Underlined text={title} quote={stop.quote} />
+          </div>
+          <div className="min-h-28 rounded-md border border-line3 bg-field p-3 text-13 leading-[18px] whitespace-pre-wrap text-soft">
+            <Underlined text={text} quote={stop.quote} />
+          </div>
+        </>
       ) : (
-        <textarea
-          ref={field}
-          value={text}
-          readOnly={stop !== null}
-          onChange={(event) => setText(event.target.value)}
-          placeholder="What to do, in plain words. The first line is its title."
-          className="block min-h-28 w-full resize-none rounded-md border border-line3 bg-field p-3 text-13 leading-[18px] text-soft outline-none placeholder:text-dim"
-        />
+        <>
+          <input
+            ref={titleField}
+            value={title}
+            readOnly={stop !== null}
+            onChange={(event) => setTitle(event.target.value)}
+            placeholder="Title"
+            aria-label="Title"
+            className="block w-full rounded-md border border-line3 bg-field p-3 text-13 leading-[18px] text-soft outline-none placeholder:text-dim"
+          />
+          <textarea
+            ref={field}
+            value={text}
+            readOnly={stop !== null}
+            onChange={(event) => setText(event.target.value)}
+            placeholder="What to do, in plain words."
+            aria-label="Description"
+            className="block min-h-28 w-full resize-none rounded-md border border-line3 bg-field p-3 text-13 leading-[18px] text-soft outline-none placeholder:text-dim"
+          />
+        </>
       )}
       {stop && <Notice stop={stop} />}
       {failure && <span className="text-12 leading-[17px] text-muted">{failure}</span>}
@@ -194,8 +215,12 @@ export function NewCard({ open, onClose, onAdded }: Props) {
           <Button
             light
             onClick={() => {
+              // Back to where the excerpt is; the title when it is in both
+              // or in neither.
+              const { quote } = stop
+              const inDescription = quote !== null && !find(title, quote) && find(text, quote)
               setStop(null)
-              window.setTimeout(() => field.current?.focus(), 0)
+              window.setTimeout(() => (inDescription ? field : titleField).current?.focus(), 0)
             }}
           >
             Edit

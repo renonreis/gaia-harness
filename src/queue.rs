@@ -20,8 +20,12 @@ use gaia::{git, runlog};
 pub enum Task {
     /// Write a card down in the backlog
     Add {
-        /// What to do, in plain words. The first line is its title
-        text: String,
+        /// What to do, in plain words. Without --title, the first line is
+        /// its title; with it, this is the description and may be left out
+        text: Option<String>,
+        /// The title, on one line, kept as written
+        #[arg(long, value_name = "TITLE")]
+        title: Option<String>,
         /// A label for the routing rules; may be repeated
         #[arg(long = "label", value_name = "LABEL")]
         labels: Vec<String>,
@@ -98,13 +102,15 @@ pub fn task(command: Task) -> Result<ExitCode> {
     match command {
         Task::Add {
             text,
+            title,
             labels,
             depth,
             accept_flagged_task,
             release,
         } => {
             let card = intake::Card {
-                text: &text,
+                title: title.as_deref(),
+                text: text.as_deref().unwrap_or_default(),
                 labels: &labels,
                 depth,
                 accept_flagged: accept_flagged_task,
@@ -151,6 +157,7 @@ pub fn task(command: Task) -> Result<ExitCode> {
             match intake::answer(&mut store, id, &reply, accept_flagged_task)? {
                 Ok(_) => println!("#{id} ready, goes on from where it stopped"),
                 Err(Refusal::Empty) => bail!("the reply is empty"),
+                Err(refusal @ Refusal::Untitled(_)) => bail!("{refusal}"),
                 Err(Refusal::Flagged(detail)) => bail!(
                     "the reply was refused: {detail}. If that is what you meant, add \
                      --accept-flagged-task"

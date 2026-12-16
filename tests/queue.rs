@@ -290,6 +290,61 @@ fn a_card_that_gives_orders_is_judged_before_it_enters_the_queue() {
     assert!(done);
 }
 
+// covers: AC-4, AC-5, AC-6
+#[test]
+fn a_card_takes_its_title_apart_from_its_description_on_the_command_line() {
+    let bench = Bench::new();
+    let cases: [(&[&str], &str); 3] = [
+        (
+            &["--title", " Corrigir a Quebra ", " It counts bytes. "],
+            "Corrigir a Quebra\n\nIt counts bytes.",
+        ),
+        (&["--title", "Fix the wrap"], "Fix the wrap"),
+        (&["--title", "Fix the slug", ""], "Fix the slug"),
+    ];
+    for (at, (args, text)) in cases.into_iter().enumerate() {
+        let args = [&["task", "add", "--label", "small"], args].concat();
+        let (done, said) = bench.gaia(&args);
+        assert!(done, "{said}");
+        let line = format!("#{} backlog, quick (rule 1)", at + 1);
+        assert!(said.contains(&line), "{said}");
+        let store = gaia::store::Store::open(&bench.path("repo")).unwrap();
+        assert_eq!(store.get(at as i64 + 1).unwrap().text, text);
+    }
+}
+
+// covers: AC-7, AC-8, AC-9
+#[test]
+fn a_card_with_no_usable_title_or_text_is_not_written_down() {
+    let bench = Bench::new();
+    let cases: [(&[&str], &str); 6] = [
+        (
+            &["--title", "", "It counts bytes."],
+            "gaia: the card has no title",
+        ),
+        (&["--title", "   "], "gaia: the card has no title"),
+        (
+            &["--title", "Fix\nthe wrap"],
+            "gaia: the title must be one line",
+        ),
+        (
+            &["--title", "Fix\rthe wrap"],
+            "gaia: the title must be one line",
+        ),
+        (&[], "gaia: the card is empty"),
+        (&["   "], "gaia: the card is empty"),
+    ];
+    for (args, why) in cases {
+        let args = [&["task", "add"], args].concat();
+        let output = bench.command(&args).output().unwrap();
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {said}");
+        assert!(said.contains(why), "{args:?}: {said}");
+    }
+    let (_, said) = bench.gaia(&["task", "list"]);
+    assert!(said.contains("no cards"), "{said}");
+}
+
 #[test]
 fn a_card_in_the_backlog_runs_only_after_it_is_released() {
     let bench = Bench::new();
