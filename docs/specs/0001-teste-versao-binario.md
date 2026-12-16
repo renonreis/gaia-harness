@@ -1,6 +1,6 @@
 # 0001. Teste: um teste de fumaça para `gaia --version`
 
-**Status**: Proposed
+**Status**: In Progress
 **Data**: 2026-12-16
 **Modo**: ENHANCEMENT
 **Tier**: Beta

@@ -87,7 +87,12 @@ fn what_a_run_starts_gives_way_to_the_person_at_the_machine() {
     let home = tempfile::tempdir().unwrap();
     let home = home.path().canonicalize().unwrap();
     let seen = home.join("nice");
-    let check = format!("ps -o nice= -p $$ > {}", seen.display());
+    // `ps` is setuid on macOS, so no sandbox runs it, the one around Gaia's own
+    // checks included. `perl` inherits the same priority and can tell it.
+    let check = format!(
+        "{{ ps -o nice= -p $$ || perl -e 'print getpriority(0, 0)'; }} > {}",
+        seen.display()
+    );
     run_in(&home, &check).wait().unwrap();
     let nice = fs::read_to_string(seen).unwrap();
     assert!(nice.trim().parse::<i32>().unwrap() >= 10, "{nice}");
