@@ -2,7 +2,7 @@
 
 An orchestrator that turns a task card into a verified pull request. It runs a coding agent headless in an isolated git worktree, one workflow phase per call, checks the result with the repository's own commands and opens a pull request for a person to approve.
 
-The plan, with every decision and milestone, is `docs/plan.md`. Read the milestone you are working on before changing code. Current state: M6 is done. `gaia run` takes one task from a fresh worktree to a verified branch, through the workflow phases of its depth, each a session and a commit of its own, inside a sandbox and behind guards, and on a `deep` card a reviewer on another model can send it back; `gaia worker` does that for a queue of cards, several at a time, and opens a pull request for each; `gaia eval` measures it against a baseline. M7 has begun: `gaia serve` shows the board of a repository in a browser on this machine, where a card can be written down and released from the backlog.
+The plan, with every decision and milestone, is `docs/plan.md`. Read the milestone you are working on before changing code. Current state: M6 is done. `gaia run` takes one task from a fresh worktree to a verified branch, through the workflow phases of its depth, each a session and a commit of its own, inside a sandbox and behind guards, and on a `deep` card a reviewer on another model can send it back; `gaia worker` does that for a queue of cards, several at a time, and opens a pull request for each; `gaia eval` measures it against a baseline. M7 has begun: `gaia serve` shows the board of a repository in a browser on this machine, where a card can be written down and released from the backlog, and runs a worker beside it, so a card released there runs.
 
 ## Commands
 
@@ -18,7 +18,7 @@ The plan, with every decision and milestone, is `docs/plan.md`. Read the milesto
 | Eval the suite against its baseline | `cargo run -- eval fixtures/textkit-tasks --repeat 3 --max-total-usd 22` |
 | Build the panel's page | `cd web && pnpm install --frozen-lockfile && pnpm build` |
 | Check and test the page | `cd web && pnpm check && pnpm test` |
-| Serve the panel | `cargo run -- serve`, then open http://127.0.0.1:7070/ |
+| Serve the panel | `cargo run -- serve`, then open http://127.0.0.1:7070/. It runs the cards released in this repository, which costs money |
 | Work on the page with hot reload | `cargo run -- serve` and, beside it, `cd web && pnpm dev` |
 
 A change is done when format, build, lint and test all pass. These are the `checks` in `gaia.toml`.

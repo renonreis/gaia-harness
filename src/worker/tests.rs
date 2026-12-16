@@ -84,6 +84,15 @@ impl Place {
 
     /// Works until the queue is empty.
     fn work(&self, agent: impl Fn(&Call) -> Result<Outcome> + Sync) -> Result<()> {
+        self.work_or_finish(&AtomicBool::new(false), agent)
+    }
+
+    /// The same, until `finish` is set and what runs ended.
+    fn work_or_finish(
+        &self,
+        finish: &AtomicBool,
+        agent: impl Fn(&Call) -> Result<Outcome> + Sync,
+    ) -> Result<()> {
         let root = self.repo.path();
         let config = Config::load(&root.join("gaia.toml")).unwrap();
         let worker = Worker {
@@ -99,6 +108,7 @@ impl Place {
                 remote: Duration::from_millis(100),
                 limit: Duration::from_millis(300),
             },
+            finish,
         };
         worker.work(true)
     }
@@ -150,6 +160,30 @@ fn three_cards_at_once_become_three_pull_requests_with_only_their_own_work() {
     }
     assert_eq!(place.worktrees(), 0);
     assert!(!git::is_dirty(place.repo.path()).unwrap());
+}
+
+#[test]
+fn told_to_finish_the_worker_lets_the_running_card_reach_its_pull_request_and_starts_no_other() {
+    let place = Place::new(&["One"]);
+    let finish = AtomicBool::new(false);
+    place
+        .work_or_finish(&finish, |call| {
+            finish.store(true, Ordering::SeqCst);
+            let new = NewTask {
+                text: "Two",
+                labels: &[],
+                depth: Depth::Quick,
+                routed_by: "default",
+                accept_flagged: false,
+                backlog: false,
+            };
+            place.store().add(&new).unwrap();
+            works(call)
+        })
+        .unwrap();
+
+    assert_eq!(place.states(), [State::Review, State::Ready]);
+    assert_eq!(place.forge.pulls.lock().unwrap().len(), 1);
 }
 
 #[test]

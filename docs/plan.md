@@ -392,6 +392,7 @@ Cada marco termina com algo que roda. Evals entram cedo (M2) para que tudo depoi
 - 3 conceitos prototipados no Paper (seção 7) → você escolhe → implementação.
 - SPA React + Tailwind + shadcn/ui em `web/`, embutida no binário com `rust-embed`. Node só é necessário para compilar, não para rodar.
 - `gaia serve`: API local sobre o mesmo store. Sem autenticação, só aceita bind em loopback.
+- **O painel roda o worker** (decidido em 2026-12-16). O `gaia serve` sobe um worker ao lado, e o Release é o início do card: não há botão de Start nem de Pause. Se um `gaia worker` já está rodando no repositório, a trava dele vale e o painel só mostra. O primeiro Ctrl-C, no painel e no worker, deixa terminar os cards que estão rodando e não começa outro; o segundo para na hora, porque um card cortado recomeça do zero até o M7b. Ainda não há como devolver um card da fila ao backlog; hoje só dá para removê-lo, e o painel não mostra Remove na Queue.
 - As colunas do quadro são Backlog, Queue, Needs you, Running, Review e Done, nessa ordem e com esses nomes na interface (`docs/decisions.md`, "Colunas do quadro"). Elas pedem duas mudanças no motor:
   - **Estado Backlog:** um card anotado que só vai para a fila quando a pessoa o libera. Hoje `gaia task add` já o põe na fila. Exige migrar o banco da versão anterior, sem perder os cards que existem.
   - **Etapa atual:** o painel sabe em que fase está cada card em execução.

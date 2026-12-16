@@ -1,7 +1,9 @@
-//! The commands about the queue: `gaia task` and `gaia worker`.
+//! The commands about the queue: `gaia task` and `gaia worker`, and the
+//! worker that `gaia serve` runs beside its panel.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Result, bail};
 use clap::Subcommand;
@@ -226,18 +228,41 @@ impl Observer for Terminal<'_> {
     }
 }
 
+/// Set by the first Ctrl-C while a worker runs: see [`Worker::finish`].
+pub static FINISH: AtomicBool = AtomicBool::new(false);
+/// Whether a worker of this process is in its loop, so a Ctrl-C can let its
+/// cards end instead of cutting them.
+pub static WORKING: AtomicBool = AtomicBool::new(false);
+
+/// What `gaia worker` and `gaia serve` say when a Ctrl-C lets the cards end.
+pub const FINISHING: &str =
+    "gaia: the cards that run will end, and no other starts. Ctrl-C again stops them now";
+
 pub fn work(until_empty: bool) -> Result<ExitCode> {
     let Place { root, config } = Place::here()?;
-    let worker = Worker {
-        root: &root,
-        home: &factory::home()?,
-        config: &config,
-        runtime: &ClaudeCli::default(),
-        forge: &Gh::new(&root, &config.land)?,
-        observer: &Terminal { config: &config },
-        pace: Pace::default(),
-    };
-    worker.work(until_empty)?;
+    work_in(&root, &config, until_empty)?;
+    if FINISH.load(Ordering::Relaxed) {
+        println!("the cards that ran have ended");
+        return Ok(ExitCode::from(130));
+    }
     println!("no card is waiting");
     Ok(ExitCode::SUCCESS)
+}
+
+/// Runs the worker of the repository at `root` until it has a reason to stop.
+pub fn work_in(root: &Path, config: &Config, until_empty: bool) -> Result<()> {
+    let worker = Worker {
+        root,
+        home: &factory::home()?,
+        config,
+        runtime: &ClaudeCli::default(),
+        forge: &Gh::new(root, &config.land)?,
+        observer: &Terminal { config },
+        pace: Pace::default(),
+        finish: &FINISH,
+    };
+    WORKING.store(true, Ordering::Relaxed);
+    let worked = worker.work(until_empty);
+    WORKING.store(false, Ordering::Relaxed);
+    worked
 }

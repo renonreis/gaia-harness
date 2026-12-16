@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::fs::{File, TryLockError};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -72,6 +73,9 @@ pub struct Worker<'a> {
     pub forge: &'a (dyn Forge + Sync),
     pub observer: &'a (dyn Observer + Sync),
     pub pace: Pace,
+    /// Once set, the cards that run end, with their pull requests, and no
+    /// other starts. A card cut halfway would start over, so it is let be.
+    pub finish: &'a AtomicBool,
 }
 
 /// Work for a thread.
@@ -124,12 +128,16 @@ impl Worker<'_> {
                     floor.halt.get_or_insert(error);
                 }
                 floor.look_at_pulls()?;
-                while let Some((task, job)) = floor.next()? {
+                let finishing = self.finish.load(Ordering::Relaxed);
+                while !finishing && let Some((task, job)) = floor.next()? {
                     start(&task, job);
                 }
                 if floor.busy.is_empty() {
                     if let Some(why) = floor.halt.take() {
                         return Err(why);
+                    }
+                    if finishing {
+                        return Ok(());
                     }
                     if until_empty && floor.is_over()? {
                         return Ok(());
