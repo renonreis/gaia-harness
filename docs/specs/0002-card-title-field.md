@@ -1,7 +1,7 @@
 # 0002. Um campo de título próprio para o card novo
 
 **Date**: 2026-12-16
-**Status**: In Progress
+**Status**: Accepted
 
 ## Summary
 
