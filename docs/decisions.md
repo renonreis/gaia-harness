@@ -617,14 +617,14 @@ A página faz o que a cena 09 confirmou:
 
 A regra do açafrão ganhou o aviso e o sublinhado do card que dá ordens, que a cena 09 confirmou: é a vez da pessoa ler o card.
 
-Escolhas minhas na escrita, que o usuário ainda não viu [confirmar]:
+Escolhas minhas na escrita, confirmadas pelo usuário em 2026-12-15, menos a do Release recusado, que ele ainda não viu [confirmar]:
 
 - o campo usa o texto do storyboard, "What to do, in plain words. The first line is its title.", e o rodapé não repete a dica, como fazia o protótipo;
 - a página pergunta às regras 300 ms depois que a pessoa para de digitar, e com o campo vazio não mostra nada;
 - clicar num rótulo o tira;
 - N não abre o painel enquanto a pessoa digita num campo, e o botão New card abre e fecha;
 - se a escrita não chega ao `gaia serve`, o painel diz "Lost the connection to gaia serve." e guarda o rascunho;
-- um Release que o store recusa, porque o card já saiu do Backlog, não diz nada: o quadro relido mostra onde o card está;
+- um Release que o store recusa, porque o card já saiu do Backlog, não diz nada: o quadro relido mostra onde o card está [confirmar];
 - os controles são feitos à mão, com os tokens da identidade, e o shadcn/ui ainda não entrou. São poucos, e o shadcn traria o visual dele para tirar.
 
 Ficam para depois, porque têm textos ou lugares ainda marcados [confirmar]: Retry e Remove no card, o card aberto e o drawer.
