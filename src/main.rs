@@ -1,5 +1,6 @@
 mod queue;
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::Ordering;
@@ -8,7 +9,11 @@ use std::thread;
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 use gaia::config::{self, Config, Depth};
-use gaia::eval::{self, report::Report, suite::Suite};
+use gaia::eval::{
+    self,
+    report::Report,
+    suite::{Suite, listing},
+};
 use gaia::factory::{self, Ledger};
 use gaia::guard::tool;
 use gaia::run::{self, Options, Status, Summary};
@@ -69,7 +74,8 @@ enum Command {
     /// Run a suite of cases and compare the result with its baseline
     ///
     /// Calls the real runtime, so it costs money. Exits with 1 on a
-    /// regression, or when the result proves nothing.
+    /// regression, or when the result proves nothing. With --list it only
+    /// prints the cases.
     Eval {
         /// Folder that holds the suite's tasks.toml
         suite: PathBuf,
@@ -88,6 +94,12 @@ enum Command {
         /// Record the result as the suite's baseline, not compare with it
         #[arg(long, conflicts_with = "cases")]
         save_baseline: bool,
+        /// Print the cases of the suite, one per line, and run none
+        #[arg(
+            long,
+            conflicts_with_all = ["save_baseline", "repeat", "max_cost_usd", "max_total_usd"]
+        )]
+        list: bool,
     },
     /// Show the board of this repository in a browser, on this machine only
     ///
@@ -234,7 +246,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
             max_cost_usd,
             max_total_usd,
             save_baseline,
+            list,
         } => {
+            if list {
+                return list_cases(&suite, &cases);
+            }
             let options = eval::Options {
                 cases,
                 repeat,
@@ -319,6 +335,16 @@ impl eval::Observer for Terminal {
         note_spend(&self.root, log);
         send_trace(&self.config, log);
     }
+}
+
+/// Reads the suite's folder and nothing else: no repository, no
+/// configuration, no baseline.
+fn list_cases(dir: &Path, ids: &[String]) -> Result<ExitCode> {
+    let suite = Suite::load(dir)?;
+    let lines = listing(&suite.select(ids)?);
+    // Not `print!`, which panics when a reader such as `head` closes the pipe.
+    std::io::stdout().lock().write_all(lines.as_bytes())?;
+    Ok(ExitCode::SUCCESS)
 }
 
 fn run_eval(dir: &Path, options: &eval::Options, save_baseline: bool) -> Result<ExitCode> {

@@ -60,6 +60,28 @@ pub enum Difficulty {
     Hard,
 }
 
+impl Kind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Bug => "bug",
+            Self::Feature => "feature",
+            Self::Refactor => "refactor",
+            Self::Docs => "docs",
+        }
+    }
+}
+
+impl Difficulty {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Trivial => "trivial",
+            Self::Easy => "easy",
+            Self::Medium => "medium",
+            Self::Hard => "hard",
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Suite {
     pub dir: PathBuf,
@@ -119,6 +141,16 @@ impl Suite {
         found.with_context(|| format!("no case called {id:?} in {}", self.dir.display()))
     }
 
+    /// The cases named in `ids`, or all of them when there is none, in the
+    /// order of the manifest and each one once.
+    pub fn select(&self, ids: &[String]) -> Result<Vec<&Case>> {
+        for id in ids {
+            self.case(id)?;
+        }
+        let chosen = |case: &&Case| ids.is_empty() || ids.contains(&case.id);
+        Ok(self.cases.iter().filter(chosen).collect())
+    }
+
     /// Writes the files a case starts from into `target`. `repo` is where a
     /// `base_rev` is looked up.
     ///
@@ -142,6 +174,31 @@ impl Suite {
     pub fn add_acceptance(&self, case: &Case, worktree: &Path) -> Result<()> {
         overlay(&self.dir.join(&case.id).join("acceptance"), worktree)
     }
+}
+
+/// One line per case: id, kind, difficulty and depth, in aligned columns.
+pub fn listing(cases: &[&Case]) -> String {
+    let rows: Vec<[&str; 4]> = cases
+        .iter()
+        .map(|case| {
+            [
+                case.id.as_str(),
+                case.kind.name(),
+                case.difficulty.name(),
+                case.depth.name(),
+            ]
+        })
+        .collect();
+    let mut widths = [0; 4];
+    for row in &rows {
+        for (width, field) in widths.iter_mut().zip(row) {
+            *width = (*width).max(field.len());
+        }
+    }
+    let [id, kind, difficulty, _] = widths.map(|width| width + 2);
+    rows.iter()
+        .map(|[a, b, c, d]| format!("{a:id$}{b:kind$}{c:difficulty$}{d}\n"))
+        .collect()
 }
 
 /// Copies `from` over `to`, creating or replacing files. Build output is
