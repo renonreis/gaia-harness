@@ -5,6 +5,9 @@ checks = [
   "cargo build",
   "cargo clippy --all-targets -- -D warnings",
   "cargo test",
+  "cd web && pnpm install --frozen-lockfile --offline --store-dir ~/Library/pnpm/store </dev/null",
+  "cd web && pnpm check </dev/null",
+  "cd web && pnpm test </dev/null",
 ]
 fixes = ["cargo fmt"]
 max_attempts = 3
@@ -18,6 +21,11 @@ runtime = "claude-cli"
 sandbox = true
 timeout_minutes = 45
 idle_minutes = 10
+
+[sandbox]
+# pnpm's store, its metadata cache and the folder where it locks the store,
+# for the page's checks; it installs offline, so no host is opened.
+allow_write = ["~/Library/pnpm/store", "~/Library/Caches/pnpm", "/private/tmp/pnpm-store-operation-locks-501"]
 
 [routing]
 default_depth = "standard"
