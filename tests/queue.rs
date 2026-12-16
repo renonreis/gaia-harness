@@ -14,14 +14,15 @@ use std::time::{Duration, Instant};
 
 use gaia::git::{self, git};
 
-/// Leaves a file named after its worktree. Each call costs 10 cents, and a
-/// quick card takes three. While there is a file `hang` it does not end.
+/// Leaves a file named after its worktree, which says how many calls there
+/// were. Each call costs 10 cents, and a quick card takes three. While there
+/// is a file `hang` it does not end.
 const FAKE_CLAUDE: &str = r#"#!/bin/sh
 here="$(dirname "$0")"
 echo call >> "$here/calls"
 while [ -e "$here/hang" ]; do sleep 0.05; done
 name="$(basename "$PWD")"
-echo done > "$name.txt"
+wc -l < "$here/calls" > "$name.txt"
 printf '%s\n' '{"type":"result","subtype":"success","total_cost_usd":0.10,"session_id":"s","result":"Text of '"$name"'\n\nVERDICT: PASS"}'
 "#;
 
@@ -342,4 +343,37 @@ fn a_removed_card_leaves_the_board_and_can_be_brought_back() {
     assert!(said.contains("#1 backlog"), "{said}");
     let (_, said) = bench.gaia(&["task", "list"]);
     assert!(said.contains("One"), "{said}");
+}
+
+#[test]
+fn a_reply_takes_a_card_in_review_on_and_a_reply_with_a_secret_is_refused() {
+    let bench = Bench::new();
+    bench.add("One");
+    let (done, said) = bench.gaia(&["worker", "--until-empty"]);
+    assert!(done, "{said}");
+    let before = bench.calls();
+
+    let (done, said) = bench.gaia(&["task", "approve", "1"]);
+    assert!(
+        !done && said.contains("only one whose spec waits"),
+        "{said}"
+    );
+    // Built here, as `testing::fake_secret` does: a scanner flags one written out.
+    let filler: String = "a1b2c3d4".chars().cycle().take(36).collect();
+    let secret = format!("ghp_{filler}");
+    let (done, said) = bench.gaia(&["task", "reply", "1", &format!("use {secret}")]);
+    assert!(!done && said.contains("the reply was refused"), "{said}");
+    assert!(!said.contains(&secret), "{said}");
+
+    let (done, said) = bench.gaia(&["task", "reply", "1", "Add a second line."]);
+    assert!(done && said.contains("#1 ready"), "{said}");
+    let (done, said) = bench.gaia(&["worker", "--until-empty"]);
+    assert!(done, "{said}");
+    assert!(said.contains("goes on from passed"), "{said}");
+
+    assert!(bench.calls() > before);
+    let (_, said) = bench.gaia(&["task", "show", "1"]);
+    assert!(said.contains("state:    review"), "{said}");
+    assert!(said.contains("you:      Add a second line."), "{said}");
+    assert_eq!(said.matches("run:      passed").count(), 2, "{said}");
 }

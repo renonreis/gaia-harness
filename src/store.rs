@@ -541,8 +541,11 @@ impl Store {
         if task.pull_request.take().is_some() {
             task.work = None;
         }
-        // From the start: the caller threw its worktree away.
-        task.stop = None;
+        // From the start: the caller threw its worktree away. Work that only
+        // waits to be published keeps where it would go on from.
+        if task.work.is_none() {
+            task.stop = None;
+        }
         task.state = State::Ready;
         task.reason.clear();
         write_task(&change, &task)?;

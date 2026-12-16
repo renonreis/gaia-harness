@@ -175,7 +175,7 @@ pub fn act(panel: &mut Panel, id: i64, act: Act) -> Answer {
     }
     let done = match act {
         Act::Release => panel.store.release(id).map(|task| task.state),
-        Act::Retry => panel.store.retry(id).map(|task| task.state),
+        Act::Retry => intake::retry(&mut panel.store, &panel.root, id).map(|task| task.state),
         Act::Remove => panel.store.remove(id).map(|()| State::Backlog),
     };
     match (done, act) {
