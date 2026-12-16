@@ -25,7 +25,7 @@ O que ainda não existe: painel e ciclo de melhoria. O sandbox só existe no mac
 cargo install --path .
 cd seu-repo            # precisa de um gaia.toml na raiz
 gaia run "corrija o teste que falha em src/parser.rs"   # uma tarefa, agora, até uma branch
-gaia task add "corrija o teste que falha em src/parser.rs"   # ou na fila, até um PR
+gaia task add "corrija o teste que falha em src/parser.rs" --release   # ou na fila, até um PR
 gaia worker
 ```
 
@@ -58,7 +58,9 @@ gaia config                       # valida o gaia.toml e mostra os padrões
 ## Fila
 
 ```sh
-gaia task add "título e descrição" --label bug   # a primeira linha é o título
+gaia task add "título e descrição" --label bug   # no backlog; a primeira linha é o título
+gaia task release 3             # do backlog para a fila
+gaia task add "título" --release   # direto na fila
 gaia task list                  # estado de cada card e gasto das últimas 24 horas
 gaia task show 3                # o texto, os runs, o custo e o PR
 gaia task retry 3               # de volta à fila, se falhou ou foi rejeitado

@@ -16,7 +16,7 @@ use gaia::{git, routing, runlog};
 
 #[derive(Subcommand)]
 pub enum Task {
-    /// Put a card in the queue
+    /// Write a card down in the backlog
     Add {
         /// What to do, in plain words. The first line is its title
         text: String,
@@ -30,9 +30,9 @@ pub enum Task {
         /// orders. Read it first
         #[arg(long)]
         accept_flagged_task: bool,
-        /// Keep it in the backlog, out of the queue, until `gaia task release`
+        /// Put it in the queue now, not in the backlog
         #[arg(long)]
-        backlog: bool,
+        release: bool,
     },
     /// Put a card from the backlog in the queue
     Release { id: i64 },
@@ -72,7 +72,7 @@ pub fn task(command: Task) -> Result<ExitCode> {
             labels,
             depth,
             accept_flagged_task,
-            backlog,
+            release,
         } => {
             let text = text.trim();
             if text.is_empty() {
@@ -89,7 +89,7 @@ pub fn task(command: Task) -> Result<ExitCode> {
                 depth,
                 routed_by: &routed_by,
                 accept_flagged: accept_flagged_task,
-                backlog,
+                backlog: !release,
             })?;
             let (id, state) = (task.id, task.state.name());
             println!("#{id} {state}, {} ({routed_by})", depth.name());

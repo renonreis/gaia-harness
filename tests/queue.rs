@@ -101,7 +101,7 @@ impl Bench {
     }
 
     fn add(&self, text: &str) {
-        let (done, said) = self.gaia(&["task", "add", text, "--label", "small"]);
+        let (done, said) = self.gaia(&["task", "add", text, "--label", "small", "--release"]);
         assert!(done, "{said}");
         assert!(said.contains("quick (rule 1)"), "{said}");
     }
@@ -203,7 +203,7 @@ fn a_card_that_gives_orders_is_judged_before_it_enters_the_queue() {
 #[test]
 fn a_card_in_the_backlog_runs_only_after_it_is_released() {
     let bench = Bench::new();
-    let (done, said) = bench.gaia(&["task", "add", "One", "--label", "small", "--backlog"]);
+    let (done, said) = bench.gaia(&["task", "add", "One", "--label", "small"]);
     assert!(done, "{said}");
     assert!(said.contains("#1 backlog"), "{said}");
 
