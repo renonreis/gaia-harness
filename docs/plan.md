@@ -397,6 +397,7 @@ Cada marco termina com algo que roda. Evals entram cedo (M2) para que tudo depoi
   - **Estado Backlog:** um card anotado que só vai para a fila quando a pessoa o libera. Hoje `gaia task add` já o põe na fila. Exige migrar o banco da versão anterior, sem perder os cards que existem.
   - **Etapa atual:** o painel sabe em que fase está cada card em execução.
 - **Pronto quando:** dá para criar, enfileirar, acompanhar ao vivo e abrir o PR de um card só pelo painel, a partir de um único executável.
+- **Estado:** feito, em 2026-12-16. A prova foi neste repositório, com o Claude Code de verdade: um card liberado pelo painel passou pelas fases e abriu o PR #10, que foi mesclado e levou o card a Done; outro, cujo PR #9 foi fechado sem merge, foi a Done como fechado. A identidade do painel e as escolhas que o código fez estão em `docs/decisions.md`; o shadcn/ui ficou de fora, como decidido lá. Ficam para o refino: os itens ainda marcados [confirmar] em `docs/decisions.md`, os detalhes do quadro e das animações, o lugar do `hold` e dos cards removidos no painel.
 
 ### M7b — Parar e esperar a pessoa
 - Um card que para guarda a sessão, a worktree e o motivo, e continua dali quando a pessoa responde. Hoje `gaia task retry` recomeça do zero.
