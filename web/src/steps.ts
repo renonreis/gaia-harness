@@ -6,13 +6,13 @@ import type { Card, Step } from './api'
 import { fnOf } from './functions'
 
 export interface Line {
-  /** A phase, whose function speaks, or Gaia. */
-  who: string | 'gaia'
+  /** A phase, whose function speaks, Gaia, or the person. */
+  who: string | 'gaia' | 'you'
   secs: number | null
   text: string
 }
 
-export type Action = 'release' | 'retry' | 'remove' | 'pull_request'
+export type Action = 'release' | 'retry' | 'remove' | 'pull_request' | 'approve' | 'reply'
 
 const WRITES_CODE = ['develop', 'test', 'debug']
 
@@ -29,6 +29,8 @@ function capital(text: string): string {
  *  says what it means. */
 export function ended(step: Step): Line | null {
   const line = (text: string): Line => ({ who: step.phase, secs: step.secs, text })
+  if (step.phase === 'you') return { who: 'you', secs: null, text: step.said ?? 'Approved the spec.' }
+  if (step.lost) return gaia(`${fnOf(step.phase).name}'s session was gone. A new one took it on.`)
   if (step.phase === 'check_review') {
     if (step.verdict === 'blocked') return line('Review blocked it.')
     if (step.verdict !== null && !step.verdict.startsWith('approve')) return null
@@ -61,7 +63,8 @@ export function lines(card: Card, ceilingHit: boolean): Line[] {
     case 'backlog':
       return [gaia('In the backlog. Nothing runs until you release it.')]
     case 'queue':
-      return [gaia(ceilingHit ? 'Waits for the daily ceiling. Running cards finish first.' : 'Waiting for a worker.')]
+      if (ceilingHit) return [gaia('Waits for the daily ceiling. Running cards finish first.')]
+      return [gaia(card.goes_on ? 'Goes on where it stopped.' : 'Waiting for a worker.')]
     case 'running': {
       if (!last) return []
       if (!last.open) return some(ended(last))
@@ -69,6 +72,9 @@ export function lines(card: Card, ceilingHit: boolean): Line[] {
       return some(before ? ended(before) : null, passed(last, before, card))
     }
     case 'needs_you': {
+      if (card.state === 'waiting') {
+        return some(lastEnded(), gaia('Stopped before Hephaestus · develop. Deep cards wait for your approval.'))
+      }
       const out =
         card.status === 'checks_failed' && last && last.attempt >= card.max_attempts
           ? gaia(`Out of attempts. ${last.attempt} of ${card.max_attempts}.`)
@@ -88,9 +94,12 @@ export function actions(card: Card): Action[] {
     case 'backlog':
       return ['release']
     case 'needs_you':
-      return ['retry', 'remove']
-    case 'review':
-      return card.pull_request ? ['pull_request'] : []
+      if (card.state === 'waiting') return ['approve', 'reply']
+      return card.takes_reply ? ['reply', 'retry', 'remove'] : ['retry', 'remove']
+    case 'review': {
+      const open: Action[] = card.pull_request ? ['pull_request'] : []
+      return card.takes_reply ? [...open, 'reply'] : open
+    }
     case 'done':
       return card.state === 'rejected' ? ['retry'] : []
     default:

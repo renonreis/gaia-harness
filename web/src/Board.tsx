@@ -5,6 +5,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Board as BoardData, Card as CardData, Column } from './api'
 import { Card } from './Card'
+import type { SendReply } from './ReplyBox'
 import { ENTER_MS, OPEN_MS, WALK_MS, reducedMotion } from './motion'
 import type { Action } from './steps'
 
@@ -23,6 +24,7 @@ interface Props {
    *  connection comes back: then the board just updates. */
   animate: boolean
   onAct?: (id: number, action: Action) => void
+  onReply?: SendReply
   onDetails?: (id: number) => void
   /** Whether Esc is the board's: not while the New card panel is open. */
   keys?: boolean
@@ -34,7 +36,7 @@ interface Place {
   h: number
 }
 
-export function Board({ board, animate, onAct, onDetails, keys = true }: Props) {
+export function Board({ board, animate, onAct, onReply, onDetails, keys = true }: Props) {
   const nodes = useRef(new Map<number, HTMLDivElement>())
   const places = useRef(new Map<number, Place>())
   const [open, setOpen] = useState<Set<number>>(() => new Set())
@@ -133,6 +135,7 @@ export function Board({ board, animate, onAct, onDetails, keys = true }: Props) 
                 open={open.has(card.id)}
                 onToggle={toggle}
                 onAct={onAct}
+                onReply={onReply}
                 onDetails={onDetails}
                 ref={(node) => {
                   if (node) nodes.current.set(card.id, node)

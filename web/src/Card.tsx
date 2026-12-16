@@ -2,10 +2,12 @@
 // numbers are in Geist Mono. A click on it opens it in place, with its last
 // steps and what the person can do; a click on those does not close it.
 
+import { useState } from 'react'
 import type { Card as CardData } from './api'
 import { Band } from './Band'
 import { duration, usd } from './format'
 import { fnOf } from './functions'
+import { Reading, ReplyBox, type SendReply } from './ReplyBox'
 import { type Action, actions, lines, type Line } from './steps'
 
 interface Props {
@@ -17,11 +19,12 @@ interface Props {
   onToggle?: (id: number) => void
   /** Does what the person asked of the card. */
   onAct?: (id: number, action: Action) => void
+  onReply?: SendReply
   onDetails?: (id: number) => void
   ref?: React.Ref<HTMLDivElement>
 }
 
-export function Card({ card, ceilingHit, arrived, open = false, onToggle, onAct, onDetails, ref }: Props) {
+export function Card({ card, ceilingHit, arrived, open = false, onToggle, onAct, onReply, onDetails, ref }: Props) {
   const closed = card.state === 'rejected'
   const stopped = card.column === 'needs_you'
   const onRelease = onAct && ((id: number) => onAct(id, 'release'))
@@ -51,7 +54,7 @@ export function Card({ card, ceilingHit, arrived, open = false, onToggle, onAct,
       )}
       <Meta card={card} ceilingHit={ceilingHit} onRelease={onRelease} />
       <Band picks={card.picks} cut={card.state === 'done'} arrived={arrived} faded={closed} />
-      {open && <OpenPart card={card} ceilingHit={ceilingHit} onAct={onAct} onDetails={onDetails} />}
+      {open && <OpenPart card={card} ceilingHit={ceilingHit} onAct={onAct} onReply={onReply} onDetails={onDetails} />}
     </div>
   )
 }
@@ -62,15 +65,18 @@ function OpenPart({
   card,
   ceilingHit,
   onAct,
+  onReply,
   onDetails,
 }: {
   card: CardData
   ceilingHit: boolean
   onAct?: (id: number, action: Action) => void
+  onReply?: SendReply
   onDetails?: (id: number) => void
 }) {
+  const [replying, setReplying] = useState(false)
   const said = lines(card, ceilingHit)
-  const can = actions(card)
+  const can = actions(card).filter((action) => action !== 'reply' || onReply)
   const act = (action: Action) => onAct?.(card.id, action)
   const retry = card.has_work ? 'Retry' : 'Retry from the start'
   const details = onDetails && (
@@ -78,8 +84,17 @@ function OpenPart({
       Details
     </button>
   )
+  const stopped = card.column === 'needs_you'
+  const replyFirst = stopped && can[0] === 'reply'
   const first = can.includes('release') ? (
     <Button onClick={() => act('release')}>Release</Button>
+  ) : can.includes('approve') ? (
+    <Button onClick={() => setReplying(true)}>Reply</Button>
+  ) : replyFirst ? (
+    <span className="flex items-center gap-1.5">
+      <Button onClick={() => act('retry')}>{retry}</Button>
+      <Button onClick={() => act('remove')}>Remove</Button>
+    </span>
   ) : can.includes('remove') ? (
     <Button onClick={() => act('remove')}>Remove</Button>
   ) : card.column === 'done' && can.includes('retry') ? (
@@ -96,9 +111,23 @@ function OpenPart({
           ))}
         </div>
       )}
-      {(can.length > 0 || details) && (
+      {replying && onReply ? (
+        <div className="mt-3">
+          <ReplyBox card={card} onSend={onReply} onCancel={() => setReplying(false)} />
+        </div>
+      ) : (can.length > 0 || details) && (
         <div className="mt-3 flex flex-col gap-2">
-          {card.column === 'needs_you' && can.includes('retry') && (
+          {can.includes('approve') && (
+            <Button primary onClick={() => act('approve')}>
+              Approve spec
+            </Button>
+          )}
+          {replyFirst && (
+            <Button primary onClick={() => setReplying(true)}>
+              Reply
+            </Button>
+          )}
+          {stopped && !replyFirst && can.includes('retry') && (
             <Button primary onClick={() => act('retry')}>
               {retry}
             </Button>
@@ -116,12 +145,20 @@ function OpenPart({
               </svg>
             </a>
           )}
+          {card.column === 'review' && can.includes('reply') && (
+            <span className="self-start">
+              <Button neutral onClick={() => setReplying(true)}>
+                Reply
+              </Button>
+            </span>
+          )}
           {(first || details) && (
             <ActRow>
               {first}
               {details}
             </ActRow>
           )}
+          {card.state === 'waiting' && <Reading card={card} only="spec" />}
         </div>
       )}
     </div>
@@ -129,6 +166,7 @@ function OpenPart({
 }
 
 function StepLine({ line }: { line: Line }) {
+  if (line.who === 'you') return <YouLine line={line} />
   const fn = line.who === 'gaia' ? null : fnOf(line.who)
   return (
     <div className="flex flex-col gap-1 text-12">
@@ -146,6 +184,16 @@ function StepLine({ line }: { line: Line }) {
         {line.secs !== null && <span className="font-mono whitespace-pre text-dim">{duration(line.secs)}</span>}
       </div>
       <span className={`leading-[17px] ${fn ? 'text-muted' : 'text-soft'}`}>{line.text}</span>
+    </div>
+  )
+}
+
+/** What the person answered, under their name. */
+function YouLine({ line }: { line: Line }) {
+  return (
+    <div className="flex flex-col gap-1 text-12">
+      <span className="whitespace-pre text-soft">You</span>
+      <span className="leading-[17px] whitespace-pre-wrap text-text">{line.text}</span>
     </div>
   )
 }
@@ -216,14 +264,22 @@ function Meta({
     case 'queue':
       return (
         <Row
-          left={<span className="text-muted">{ceilingHit ? 'Waits for the ceiling' : 'Waiting for a worker'}</span>}
+          left={
+            <span className="text-muted">
+              {ceilingHit ? 'Waits for the ceiling' : card.goes_on ? 'Goes on where it stopped' : 'Waiting for a worker'}
+            </span>
+          }
           right={<span className="font-mono whitespace-pre text-dim">{card.depth}</span>}
         />
       )
     case 'needs_you':
       return (
         <Row
-          left={<span className="whitespace-pre text-saffron">Retry or remove</span>}
+          left={
+            <span className="whitespace-pre text-saffron">
+              {card.state === 'waiting' ? 'Approve the spec' : card.takes_reply ? 'Reply or retry' : 'Retry or remove'}
+            </span>
+          }
           right={<span className="font-mono whitespace-pre text-muted">{usd(card.cost_usd)}</span>}
         />
       )

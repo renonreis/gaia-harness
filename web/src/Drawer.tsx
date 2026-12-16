@@ -10,6 +10,7 @@ import { Breath } from './Band'
 import { CREW, type Cell, crew, footer, GROUPS, heading, type Lead, lead, total } from './crew'
 import { fnOf } from './functions'
 import { reducedMotion } from './motion'
+import { Reading, ReplyBox, type SendReply } from './ReplyBox'
 import { type Action, word } from './steps'
 
 export const DRAWER_MS = 320
@@ -30,6 +31,7 @@ interface Props {
   lost: boolean
   onClose: () => void
   onAct: (id: number, action: Action) => void
+  onReply: SendReply
 }
 
 /** A clock for the drawer, every second while something runs. */
@@ -44,7 +46,7 @@ function useNow(running: boolean): number {
   return now
 }
 
-export function Drawer({ card, open, limits, ceilingHit, lost, onClose, onAct }: Props) {
+export function Drawer({ card, open, limits, ceilingHit, lost, onClose, onAct, onReply }: Props) {
   useEffect(() => {
     if (!open) return
     const key = (event: KeyboardEvent) => {
@@ -97,6 +99,7 @@ export function Drawer({ card, open, limits, ceilingHit, lost, onClose, onAct }:
                 lost={lost}
                 open={open}
                 onAct={(action) => onAct(card.id, action)}
+                onReply={onReply}
               />
             </div>
             <footer className="mt-auto flex items-center border-t border-line px-6 pt-3.5 pb-[18px] text-13 text-dim">
@@ -117,6 +120,7 @@ function Diagram({
   lost,
   open,
   onAct,
+  onReply,
 }: {
   card: Card
   lead: Lead
@@ -125,6 +129,7 @@ function Diagram({
   lost: boolean
   open: boolean
   onAct: (action: Action) => void
+  onReply: SendReply
 }) {
   const leadBox = useRef<HTMLDivElement>(null)
   const [leadH, setLeadH] = useState(92)
@@ -220,7 +225,7 @@ function Diagram({
       <svg className="pointer-events-none absolute top-0 left-0 overflow-visible" width={WIDTH} height={height} aria-hidden>
         {pulses}
       </svg>
-      <LeadCard box={leadBox} lead={gaia} width={width} card={card} lost={lost} onAct={onAct} />
+      <LeadCard box={leadBox} lead={gaia} width={width} card={card} lost={lost} onAct={onAct} onReply={onReply} />
       {GROUPS.map((name, col) => (
         <span
           key={name}
@@ -317,6 +322,7 @@ function LeadCard({
   card,
   lost,
   onAct,
+  onReply,
 }: {
   box: React.Ref<HTMLDivElement>
   lead: Lead
@@ -324,9 +330,14 @@ function LeadCard({
   card: Card
   lost: boolean
   onAct: (action: Action) => void
+  onReply: SendReply
 }) {
+  const [replying, setReplying] = useState(false)
   const border = gaia.stopped ? '#5A4520' : gaia.pill[0] === 'pr' ? '#2E3A24' : '#24262C'
   const retry = card.has_work ? 'Retry' : 'Retry from the start'
+  // A reply is the main action of a failed card that takes one; on a spec
+  // that waits, approving is.
+  const replyFirst = gaia.actions[0] === 'reply' && card.column === 'needs_you'
   return (
     <div
       ref={box}
@@ -346,11 +357,25 @@ function LeadCard({
       </div>
       {gaia.main && <span className="text-13 leading-[17px]">{gaia.main}</span>}
       {gaia.report && <span className="truncate font-mono text-12 leading-[14px] text-dim">{gaia.report}</span>}
-      {gaia.actions.length > 0 && (
+      {replying ? (
+        <div className={`w-[288px] ${lost ? 'pointer-events-none opacity-60' : ''}`}>
+          <ReplyBox card={card} onSend={onReply} onCancel={() => setReplying(false)} />
+        </div>
+      ) : gaia.actions.length > 0 && (
         <div className={`flex items-center gap-1.5 ${lost ? 'pointer-events-none opacity-60' : ''}`}>
           {gaia.actions.includes('release') && <Button onClick={() => onAct('release')}>Release</Button>}
+          {gaia.actions.includes('approve') && (
+            <Button primary onClick={() => onAct('approve')}>
+              Approve spec
+            </Button>
+          )}
+          {gaia.actions.includes('reply') && card.column === 'needs_you' && (
+            <Button primary={replyFirst} onClick={() => setReplying(true)}>
+              Reply
+            </Button>
+          )}
           {gaia.actions.includes('retry') && (
-            <Button primary onClick={() => onAct('retry')}>
+            <Button primary={!replyFirst} onClick={() => onAct('retry')}>
               {retry}
             </Button>
           )}
@@ -365,8 +390,12 @@ function LeadCard({
               Open pull request
             </a>
           )}
+          {gaia.actions.includes('reply') && card.column === 'review' && (
+            <Button onClick={() => setReplying(true)}>Reply</Button>
+          )}
         </div>
       )}
+      <Reading card={card} />
     </div>
   )
 }
