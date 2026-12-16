@@ -7,6 +7,7 @@ pub mod factory;
 pub mod git;
 pub mod guard;
 pub mod index;
+pub mod intake;
 pub mod land;
 pub mod phase;
 pub mod process;

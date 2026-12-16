@@ -7,12 +7,12 @@ use anyhow::{Result, bail};
 use clap::Subcommand;
 use gaia::config::{self, Config, Depth};
 use gaia::factory::{self, Ledger, Settings};
-use gaia::guard::input;
+use gaia::intake::{self, Refusal};
 use gaia::land::Gh;
 use gaia::runtime::claude_cli::ClaudeCli;
-use gaia::store::{self, NewTask, State, Store};
+use gaia::store::{self, State, Store};
 use gaia::worker::{self, Observer, Pace, Worker};
-use gaia::{git, routing, runlog};
+use gaia::{git, runlog};
 
 #[derive(Subcommand)]
 pub enum Task {
@@ -74,25 +74,22 @@ pub fn task(command: Task) -> Result<ExitCode> {
             accept_flagged_task,
             release,
         } => {
-            let text = text.trim();
-            if text.is_empty() {
-                bail!("the card is empty");
-            }
-            judge(text, accept_flagged_task)?;
-            let (depth, routed_by) = match depth {
-                Some(depth) => (depth, "asked".to_string()),
-                None => routing::route(&config.routing, &root, text, &labels),
-            };
-            let task = store.add(&NewTask {
-                text,
+            let card = intake::Card {
+                text: &text,
                 labels: &labels,
                 depth,
-                routed_by: &routed_by,
                 accept_flagged: accept_flagged_task,
-                backlog: !release,
-            })?;
+                release,
+            };
+            let (task, routed_by) = match intake::add(&store, &config, &root, &card)? {
+                Ok(added) => added,
+                Err(refusal @ Refusal::Flagged(_)) => {
+                    bail!("{refusal}. If that is what you meant, add --accept-flagged-task")
+                }
+                Err(refusal) => bail!("{refusal}"),
+            };
             let (id, state) = (task.id, task.state.name());
-            println!("#{id} {state}, {} ({routed_by})", depth.name());
+            println!("#{id} {state}, {} ({routed_by})", task.depth.name());
         }
         Task::Release { id } => {
             store.release(id)?;
@@ -121,26 +118,6 @@ pub fn task(command: Task) -> Result<ExitCode> {
         }
     }
     Ok(ExitCode::SUCCESS)
-}
-
-/// Judged on the way in, while the person who wrote it is here. A secret
-/// never reaches the store.
-fn judge(text: &str, accept_flagged: bool) -> Result<()> {
-    let verdict = input::inspect(text);
-    let details = |findings: &[gaia::guard::Finding]| {
-        let details: Vec<&str> = findings.iter().map(|found| found.detail.as_str()).collect();
-        details.join("; ")
-    };
-    if !verdict.refused.is_empty() {
-        bail!("the card was refused: {}", details(&verdict.refused));
-    }
-    if !verdict.suspicious.is_empty() && !accept_flagged {
-        bail!(
-            "the card was refused: {}. If that is what you meant, add --accept-flagged-task",
-            details(&verdict.suspicious)
-        );
-    }
-    Ok(())
 }
 
 fn list(root: &Path, store: &Store) -> Result<()> {
