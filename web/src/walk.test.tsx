@@ -38,6 +38,12 @@ function card(id: number, column: Card['column'], state: Card['state']): Card {
     max_attempts: 3,
     has_work: false,
     started_ms: null,
+    takes_reply: false,
+    reply_to: null,
+    goes_on: false,
+    has_spec: false,
+    has_review: false,
+    has_log: false,
   }
 }
 

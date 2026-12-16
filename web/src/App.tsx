@@ -3,7 +3,7 @@
 // released from the backlog, retried and removed.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { type Board as BoardData, fetchBoard, release, remove, retry } from './api'
+import { approve, type Board as BoardData, fetchBoard, release, remove, reply, retry } from './api'
 import { Board } from './Board'
 import { Drawer } from './Drawer'
 import { NewCard } from './NewCard'
@@ -95,10 +95,17 @@ export function App() {
   // A refusal of the store needs no word: the board read again shows where
   // the card is.
   const act = async (id: number, action: Action) => {
-    const write = { release, retry, remove }[action as 'release' | 'retry' | 'remove']
+    const write = { release, retry, remove, approve }[action as 'release' | 'retry' | 'remove' | 'approve']
     if (!write) return
     await write(id).catch(() => null)
     refresh.current()
+  }
+
+  // A refused reply is told in its field, which keeps the words.
+  const answer = async (id: number, text: string, acceptFlagged: boolean) => {
+    const sent = await reply(id, text, acceptFlagged).catch(() => null)
+    if (sent?.ok) refresh.current()
+    return sent
   }
 
   const board = seen?.board ?? null
@@ -158,6 +165,7 @@ export function App() {
               board={board}
               animate={!lost && !back.current}
               onAct={act}
+              onReply={answer}
               onDetails={(id) => setDetails({ id, open: true })}
               keys={!writing && !details?.open}
             />
@@ -173,6 +181,7 @@ export function App() {
             lost={lost}
             onClose={closeDetails}
             onAct={act}
+            onReply={answer}
           />
         )}
       </main>

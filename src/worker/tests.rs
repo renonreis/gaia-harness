@@ -2,7 +2,7 @@ use super::*;
 use crate::config::Depth;
 use crate::git::git;
 use crate::runtime::{Call, Outcome, Stop};
-use crate::store::NewTask;
+use crate::store::{Answer, NewTask};
 use crate::testing::fake_forge::FakeForge;
 use crate::testing::{Repo, outcome, remote_of, repo_with, saying, write};
 use std::sync::Mutex;
@@ -28,16 +28,42 @@ impl Observer for Place {
     }
 }
 
-/// An agent for quick cards: `develop` is the test's, the rest goes well.
+/// An agent: `develop` is the test's, the rest goes well.
 struct Agent<F>(F);
+
+/// The spec the design of a `deep` card leaves.
+const SPEC: &str = "docs/specs/0001-card.md";
 
 impl<F: Fn(&Call) -> Result<Outcome> + Sync> AgentRuntime for Agent<F> {
     fn run(&self, call: &Call) -> Result<Outcome> {
+        let first = call.prompt.lines().next().unwrap_or_default();
         match call.skill {
             // Without a skill it is asked to correct its change.
             Some("develop") | None => (self.0)(call),
-            Some("check") => Ok(saying("VERDICT: PASS")),
+            Some("check") if first == "review" => {
+                let file = format!("docs/reviews/{}.md", name(call.dir));
+                write(call.dir, &file, "Fine.\n");
+                Ok(saying("VERDICT: Approve"))
+            }
+            Some("check") => Ok(saying("AC-1: met\nVERDICT: PASS")),
             Some("document") => Ok(saying(&format!("PR of {}\n\nDone.", name(call.dir)))),
+            Some("architect") => {
+                write(
+                    call.dir,
+                    SPEC,
+                    "# Card\n\n**Status**: Proposed\n\n- **AC-1**: done\n",
+                );
+                Ok(saying("The spec is written."))
+            }
+            Some("audit") => {
+                write(call.dir, "AGENTS.md", "Rules.\n");
+                Ok(saying("Written."))
+            }
+            Some("test") => {
+                write(call.dir, "tests.txt", "ac_1_done\n");
+                Ok(saying("Pinned."))
+            }
+            Some("sync") => Ok(saying("Nothing to change.")),
             other => panic!("{other:?} was not expected"),
         }
     }
@@ -54,6 +80,23 @@ fn works(call: &Call) -> Result<Outcome> {
 }
 
 impl Place {
+    /// With a card of `depth`, after those of `new`.
+    fn with(cards: &[&str], depth: Depth) -> Self {
+        let place = Self::new(&[]);
+        for text in cards {
+            let new = NewTask {
+                text,
+                labels: &[],
+                depth,
+                routed_by: "asked",
+                accept_flagged: false,
+                backlog: false,
+            };
+            place.store().add(&new).unwrap();
+        }
+        place
+    }
+
     fn new(cards: &[&str]) -> Self {
         let config = "checks = [\"true\"]\n[agent]\nsandbox = false\n[queue]\nmax_parallel = 3\n";
         let repo = repo_with(&[("gaia.toml", config), ("a.txt", "one\n")]);
@@ -237,7 +280,7 @@ fn at_the_usage_limit_the_card_goes_back_and_the_worker_waits() {
     let runs = place.store().runs(1).unwrap();
     let statuses: Vec<&str> = runs.iter().map(|run| run.status.as_str()).collect();
     assert_eq!(statuses, ["limited", "passed"]);
-    // The first try left nothing, not even its name.
+    // It went on in the worktree it had.
     assert_eq!(place.forge.pulls.lock().unwrap()[0].branch, "gaia/one");
 }
 
@@ -363,4 +406,123 @@ fn without_the_remote_no_card_is_taken() {
     assert!(error.contains("could not get the base branch"), "{error}");
     assert_eq!(place.states(), [State::Ready]);
     assert!(place.store().runs(1).unwrap().is_empty());
+}
+
+fn statuses(place: &Place, id: i64) -> Vec<String> {
+    let runs = place.store().runs(id).unwrap();
+    runs.iter().map(|run| run.status.clone()).collect()
+}
+
+#[test]
+fn a_deep_card_waits_for_its_spec_out_of_the_queue_and_goes_on_when_approved() {
+    let place = Place::with(&["Deep"], Depth::Deep);
+    place
+        .store()
+        .add(&NewTask {
+            text: "Quick",
+            labels: &[],
+            depth: Depth::Quick,
+            routed_by: "asked",
+            accept_flagged: false,
+            backlog: false,
+        })
+        .unwrap();
+    let developed = AtomicU32::new(0);
+    let agent = |call: &Call| {
+        developed.fetch_add(1, Ordering::SeqCst);
+        works(call)
+    };
+
+    place.work(agent).unwrap();
+
+    // The quick card did not wait behind it.
+    assert_eq!(place.states(), [State::Waiting, State::Review]);
+    assert!(place.said("waits for its spec to be approved"));
+    let waiting = place.store().get(1).unwrap();
+    assert_eq!(waiting.stop.as_ref().unwrap().spec.as_deref(), Some(SPEC));
+    assert_eq!(place.worktrees(), 1, "kept for when it goes on");
+
+    place.store().answer(1, &Answer::Approve).unwrap();
+    place.work(agent).unwrap();
+
+    assert_eq!(place.states(), [State::Review, State::Review]);
+    assert_eq!(statuses(&place, 1), ["waiting", "passed"]);
+    assert_eq!(developed.load(Ordering::SeqCst), 2, "once for each card");
+    assert!(place.said("goes on from waiting"));
+    let replies = place.store().replies(1).unwrap();
+    let runs = place.store().runs(1).unwrap();
+    assert_eq!(replies[0].run.as_ref(), Some(&runs[1].id));
+    let range = "main...gaia/deep";
+    let changed = git(place.remote.path(), &["diff", "--name-only", range]).unwrap();
+    assert!(changed.contains(SPEC), "{changed}");
+}
+
+#[test]
+fn a_reply_takes_a_failed_card_on_in_the_worktree_it_had() {
+    let place = Place::new(&["One"]);
+    // An agent that changes nothing runs out of attempts.
+    place.work(|_| Ok(outcome(Stop::Completed, 0.1))).unwrap();
+    let failed = place.store().get(1).unwrap();
+    assert_eq!(failed.state, State::Failed);
+    assert!(failed.takes_reply());
+    let worktree = failed.stop.clone().unwrap().worktree;
+
+    let reply = Answer::Reply("Write the file named after the card.".to_string());
+    place.store().answer(1, &reply).unwrap();
+    let asked = Mutex::new(Vec::new());
+    place
+        .work(|call| {
+            asked
+                .lock()
+                .unwrap()
+                .push((call.prompt.to_string(), call.resume.map(str::to_string)));
+            works(call)
+        })
+        .unwrap();
+
+    assert_eq!(place.states(), [State::Review]);
+    assert_eq!(statuses(&place, 1), ["checks_failed", "passed"]);
+    let asked = asked.lock().unwrap();
+    assert!(asked[0].0.contains("Write the file named after the card."));
+    assert!(asked[0].1.is_some(), "it went on in the session it had");
+    let pulls = place.forge.pulls.lock().unwrap();
+    assert_eq!(pulls[0].branch, "gaia/one");
+    assert!(!Path::new(&worktree).exists(), "published, and so removed");
+}
+
+#[test]
+fn a_reply_to_a_card_in_review_updates_its_pull_request() {
+    let place = Place::new(&["One"]);
+    place.work(works).unwrap();
+    let url = place.store().get(1).unwrap().pull_request.unwrap();
+
+    let reply = Answer::Reply("Add a second line.".to_string());
+    place.store().answer(1, &reply).unwrap();
+    place
+        .work(|call| {
+            write(call.dir, "one.txt", "done\nagain\n");
+            Ok(outcome(Stop::Completed, 0.2))
+        })
+        .unwrap();
+
+    let task = place.store().get(1).unwrap();
+    assert_eq!((task.state, task.pull_request), (State::Review, Some(url)));
+    assert_eq!(place.forge.pulls.lock().unwrap().len(), 1);
+    let sent = git(place.remote.path(), &["show", "gaia/one:one.txt"]).unwrap();
+    assert_eq!(sent, "done\nagain");
+    assert_eq!(place.worktrees(), 0);
+}
+
+#[test]
+fn a_card_tried_from_the_start_after_it_stopped_is_taken_fresh() {
+    let place = Place::new(&["One"]);
+    place.work(|_| Ok(outcome(Stop::Completed, 0.1))).unwrap();
+    let stop = place.store().get(1).unwrap().stop.unwrap();
+    workspace::discard(place.repo.path(), Path::new(&stop.worktree), &stop.branch).unwrap();
+    place.store().retry(1).unwrap();
+
+    place.work(works).unwrap();
+
+    assert_eq!(place.states(), [State::Review]);
+    assert_eq!(place.forge.pulls.lock().unwrap()[0].branch, "gaia/one");
 }

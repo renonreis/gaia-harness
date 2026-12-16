@@ -8,20 +8,26 @@
 
 use std::path::Path;
 
+use serde::{Deserialize, Serialize};
+
 use crate::config::{Config, Depth, Language, Models};
 use crate::guard::Ownership;
 use crate::skills::PREFIX;
 use crate::spec::Spec;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Written by its name in the log, as `name` gives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Phase {
     Scope,
     Audit,
     Architect,
     Develop,
+    #[serde(rename = "check_verify")]
     Verify,
     Debug,
     Test,
+    #[serde(rename = "check_review")]
     Review,
     Document,
     Sync,
@@ -401,6 +407,33 @@ pub fn answer_review(slug: &str) -> String {
     )
 }
 
+/// What the session that takes a card on from where it stopped is told.
+/// `status` and `reason` are how the run before ended; `reply`, what a
+/// person answered, if anything.
+pub fn go_on(status: &str, reason: &str, reply: Option<&str>) -> String {
+    let said = |text: &str| format!("The person who reads this card answered:\n\n{text}\n\n");
+    match (status, reply) {
+        ("limited", _) => "The usage limit of the account cut you off, and it is open again. Go \
+             on with your part from where you stopped."
+            .to_string(),
+        ("waiting", Some(text)) => format!(
+            "{}Revise the spec with that. Keep its `**Status**: Proposed`, and say in your final \
+             message what changed.",
+            said(text)
+        ),
+        ("passed", Some(text)) => format!(
+            "The change passed and its pull request is open. {}Make that change in the code, \
+             with a test where a test can show it, and nothing else.",
+            said(text)
+        ),
+        (_, Some(text)) => format!(
+            "The card stopped: {reason}. {}Go on with your part with that in mind.",
+            said(text)
+        ),
+        (_, None) => format!("The card stopped: {reason}. Go on with your part."),
+    }
+}
+
 /// The last line `VERDICT: ...` of a message, in lower case.
 pub fn verdict(message: &str) -> Option<String> {
     let line = message.lines().rev().find_map(|line| {
@@ -441,6 +474,15 @@ mod tests {
             author: "sonnet",
             reviewed: false,
             language: Language::En,
+        }
+    }
+
+    #[test]
+    fn a_phase_is_written_down_by_its_name_in_the_log() {
+        for phase in EVERY {
+            let written = serde_json::to_value(phase).unwrap();
+            assert_eq!(written, phase.name());
+            assert_eq!(serde_json::from_value::<Phase>(written).unwrap(), phase);
         }
     }
 

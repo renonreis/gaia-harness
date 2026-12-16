@@ -679,3 +679,68 @@ Escolhas minhas no drawer, que o usuário ainda não viu [confirmar]:
 - Reply, "Edit the card", "Read the review" e "Open the run log" ficam de fora: Reply e a edição são do M7b, o review mora num arquivo que o painel ainda não lê, e o log não tem onde ser mostrado;
 - com o drawer aberto, N não abre o card novo, e Esc fecha só o drawer, deixando abertos os cards que estavam;
 - o drawer fecha quando o card dele sai do quadro.
+
+### O refino adiado
+
+Decidido pelo usuário em 2026-12-16: o painel fica como está até ser usado com cards de verdade. Voltar atrás numa decisão agora seria refinar antes de usar, só que pelo outro lado.
+
+- **Os itens [confirmar] que já estão no código** valem como o padrão atual. Saem da pendência e só voltam quando algo incomodar no uso.
+- **O que ainda não entrou no código** continua fora: a lançadeira, o relógio nos cards em Running, a linha de atividade, as contradições do storyboard e os quadros a atualizar a partir do protótipo.
+- **Três escolhas mudam com o M7b,** porque o card passa a continuar de onde parou:
+  - "Read the review" e "Open the run log" entram no drawer: para responder a um card, a pessoa precisa ver por que ele parou;
+  - tempo e custo passam a somar as execuções do card, e não só a última, senão o painel diz que o card custou menos do que custou;
+  - Reply passa a ser a ação principal de um card parado, e "Retry from the start" deixa de ser.
+- **Para observar no uso:** a regra "sem som e sem notificação do sistema". Com o M7b, um card `deep` espera a aprovação da spec, e o número na aba pode não bastar para a pessoa notar.
+
+## M7b · Parar e esperar a pessoa
+
+Decidido pelo usuário em 2026-12-16, uma pergunta por vez, antes do código. Cada item diz o que ficou e o que ficou de fora.
+
+### As decisões
+
+1. **O estado de espera é `waiting`, e `failed` continua.** `waiting` é só do card que espera uma decisão sem que nada tenha dado errado: a aprovação da spec de um card `deep`. `failed` mantém o sentido de hoje no scorecard, no eval e na linha de comando, mas um card `failed` que guardou o ponto de parada passa a aceitar Reply. Os dois ficam em Needs you e somam no "(1)". Ficaram de fora um `waiting` para tudo que pode continuar, que mudaria o sentido de `failed` em todo lugar que o lê, e nenhum estado novo, que misturaria espera com falha.
+2. **A resposta é só texto.** Na spec, Approve segue sem texto, e Reply com texto volta ao `/architect`, que revisa a spec; o card para de novo para aprovar. Num card `failed`, Reply com texto continua o card. O texto do card não muda: ele é o pedido original, e a resposta entra na conversa com o nome "You". Ficaram de fora editar o card e editar a spec à mão antes de aprovar.
+3. **O card `deep` para depois do commit da spec,** quando o Gaia já conferiu que ela tem critérios. Ele vai para `waiting` e libera a vaga do worker. Aprovado, volta à Queue na frente dos cards que ainda não começaram, porque já custou e a pessoa acabou de olhar; um Reply faz o mesmo, para o `/architect` revisar. Ficaram de fora voltar no fim da fila e o worker segurar a vaga.
+4. **Quem recebe o Reply de um card `failed` é a sessão onde o fio partiu,** por regra e sem perguntar:
+   - `checks_failed`, `verify_failed` e `review_failed` vão à sessão de quem escreveu o código, como a correção de hoje, e depois o card refaz o verify e, no `deep`, o review;
+   - `phase_failed`, `budget_exceeded` e `timed_out` vão à sessão da fase em que o card parou;
+   - `agent_error` e `blocked` não têm Reply: o primeiro é do ambiente, e o segundo nem rodou.
+
+   Em todos os casos as fases já commitadas ficam, e o card segue pelas que faltam. Ficaram de fora a pessoa escolher a fase e mandar tudo ao autor.
+5. **Cada continuação ganha o teto do perfil e as tentativas de novo,** para as fases que faltam. O total fica limitado pela pessoa, que tem de responder a cada vez, e pelo teto diário da fábrica. O painel mostra o custo somado de todas as execuções. Ficaram de fora um teto somado do card, que pediria aumentar o teto no Reply, e tentativas novas com teto somado, que deixaria `budget_exceeded` sem Reply.
+6. **A worktree e a sessão de um card parado ficam sem prazo.** Saem quando o card continua e chega ao pull request, como hoje, ou quando a pessoa escolhe "Retry from the start", que passa a descartar a worktree e a branch velhas. Remove guarda as duas, porque o card pode ser restaurado. Ficaram de fora um prazo de 14 dias e guardar só a branch, que perderia o conserto em andamento de um `checks_failed`.
+7. **Sem sessão, a fase continua numa sessão nova.** O Gaia tenta o `--resume`; se a sessão expirou ou não pode ser retomada, abre uma sessão nova da mesma fase, na mesma worktree, com o motivo da parada e a resposta da pessoa no prompt. Perde só a conversa daquela fase, porque o que as fases deixaram está nos arquivos e nos commits. O run log e o painel dizem que a sessão não foi retomada. Ficaram de fora nunca retomar e falhar para recomeçar do zero.
+8. **Um card em Review também tem Reply,** para o pull request que precisa mudar. O card volta à Queue na frente, a worktree é recriada da branch no mesmo caminho, para que a sessão do autor ainda possa ser retomada, o autor recebe a resposta, o card refaz as fases de verificação e de documentação do seu perfil, e o push atualiza o mesmo pull request. Os comentários do GitHub não são lidos: a pessoa traz no Reply o que importa. Ficaram de fora ler o pull request pelo `land::Forge` e deixar o Review para depois.
+9. **O store vai para a versão 4 só acrescentando.** Entram o estado `waiting`, uma coluna `stop` no card com o que é preciso para continuar (a fase, as sessões, a worktree, a branch, o commit e o motivo) e uma tabela `reply` com cada resposta da pessoa, quando veio e a que execução levou. Nada é reescrito: um card `failed` de antes do M7b continua só com "Retry from the start" e Remove, porque não se sabe ao certo de onde ele continuaria. Ficou de fora reconstruir o `stop` dos cards antigos a partir do run log.
+10. **O limite de uso da conta usa o mesmo caminho, e o corte não.** Um card `limited` guarda a worktree e o ponto onde parou, volta à Queue e continua sozinho dali quando o limite passa, sem Reply. O card cortado pelo segundo Ctrl-C ou por uma queda do Gaia continua recomeçando do zero: continuar dele pede gravar o ponto de parada a cada fase, e não só quando o card para. Ficou para depois.
+11. **No painel, a spec, o review e o run log abrem numa aba nova,** servida pelo `gaia serve`: "Read the spec" no card em `waiting`, "Read the review" e "Open the run log" no drawer. A spec e o review vêm como o markdown está na branch do card, e o run log como o JSONL, que já é redigido. Nada de desenho novo, de acordo com o refino adiado; se incomodar no uso, vira uma vista no painel. Ficaram de fora uma vista dentro do painel, que pediria protótipo no Paper, e mostrar só o caminho do arquivo.
+12. **Quem constrói é esta thread,** em commits pequenos na branch `m7b`, com os checks e um eval rodados aqui. Ficaram de fora o Gaia construir as fatias em Rust como cards, com esta thread revisando, e o Gaia construir tudo, que pediria pnpm nos checks e na worktree.
+
+### O que sai das decisões
+
+Não são escolhas novas, e sim o que as de cima pedem:
+
+- **A linha de comando faz o que o painel faz:** `gaia task approve <id>` e `gaia task reply <id> <texto>`. A resposta passa pelo guard de entrada, como o texto de um card novo: um segredo é recusado e uma ordem ao agente é sinalizada.
+- **Uma continuação é uma execução nova,** com o seu run log e a sua linha em `run`. O painel soma tempo e custo de todas elas.
+- **Reply é a ação principal de um card parado,** e "Retry from the start" fica como secundária, como diz "O refino adiado". No card em `waiting`, a ação principal é Approve, com Reply ao lado.
+- **Os cards `quick` e `standard` não param para aprovar a spec.** O que a fase assumiu aparece na conversa, como hoje.
+
+### O painel do M7b, feito
+
+Propostos por esta thread e aceitos pelo usuário em 2026-12-16, de uma vez, como escolhas do M7b. Valem até o uso dizer outra coisa:
+
+- **O resumo do card parado diz "Reply or retry"** quando ele aceita resposta, "Approve the spec" quando espera a aprovação e "Goes on where it stopped" quando já foi respondido e espera um worker na Queue.
+- **No card `failed` que aceita resposta, Reply é o botão em açafrão,** e "Retry from the start" e Remove ficam na linha de baixo, ao lado de Details. No card em `waiting`, Approve spec é o principal, e Reply fica na linha de baixo.
+- **No drawer, a ordem é Reply, Retry, Remove.**
+- **O campo de resposta diz "What should change? Gaia passes it on as you write it."** Ele toma o lugar das ações, com a borda de açafrão escuro, e embaixo diz a quem o Gaia passa a resposta: "↪ Gaia passes it to {Função}".
+- **No card em Review, Reply é neutro,** porque a ação principal continua sendo abrir o pull request.
+- **Os links de leitura ficam abaixo das ações:** "Read the spec" no card em `waiting`, e no drawer também "Read the review" e "Open the run log", só os que o card tem.
+- **Quando a sessão não volta, a conversa diz "{Função}'s session was gone. A new one took it on."**
+
+O código precisou de alguns textos que ninguém tinha escrito; ficam como estão até alguém pedir outros:
+
+- a linha da pessoa na conversa diz o texto da resposta, ou "Approved the spec." numa aprovação;
+- no relato do drawer, "↪ You · approved the spec" e "↪ You · replied";
+- uma resposta sinalizada pelo guard mostra o motivo no lugar do campo de erro e oferece "Send anyway", como o "Add anyway" do card novo; uma resposta recusada, com segredo, só pode ser editada.
+
+Ficaram de fora, para o uso dizer se fazem falta: uma escolha a mais da Minerva a cada resposta, fechar o card ou o drawer sozinho depois de aprovar ou responder, e trocar as ações por "Approved by you" enquanto o card espera o worker.

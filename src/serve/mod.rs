@@ -118,6 +118,7 @@ impl Panel {
                 write::Route::Add => write::add(self, request),
                 write::Route::Preview => write::preview(self, request),
                 write::Route::Act(id, act) => write::act(self, id, act),
+                write::Route::Answer(id, approves) => write::answer(self, request, id, approves),
             };
         }
         let path = path.as_str();
@@ -130,11 +131,32 @@ impl Panel {
                 Err(error) => text(500, &format!("{error:#}\n")),
             };
         }
+        if let Some((id, which)) = text_route(path) {
+            return match board::text_of(&self.root, &self.store, id, which) {
+                Ok(Some(body)) => text(200, &body),
+                Ok(None) => text(404, "The card has none.\n"),
+                Err(error) => text(404, &format!("{error:#}\n")),
+            };
+        }
         if path.starts_with("/api/") {
             return text(404, "No such thing in the panel's API.\n");
         }
         page(path, &self.token)
     }
+}
+
+/// `/api/cards/<id>/spec`, `.../review` and `.../log`: a text of a card,
+/// opened in a tab of its own.
+fn text_route(path: &str) -> Option<(i64, board::Text)> {
+    let rest = path.strip_prefix("/api/cards/")?;
+    let (id, which) = rest.split_once('/')?;
+    let which = match which {
+        "spec" => board::Text::Spec,
+        "review" => board::Text::Review,
+        "log" => board::Text::Log,
+        _ => return None,
+    };
+    Some((id.parse().ok()?, which))
 }
 
 /// A browser always says which host it meant. One that means another name,
@@ -559,5 +581,105 @@ mod tests {
         );
         assert_eq!(content_type("assets/geist.woff2"), "font/woff2");
         assert_eq!(content_type("index.html"), "text/html; charset=utf-8");
+    }
+
+    /// A `deep` card whose spec, committed on its branch, waits.
+    fn waiting(panel: &Running) -> i64 {
+        use crate::git::git;
+        let root = panel._repo.path();
+        let workspace = crate::workspace::create(root, "Deep one", "HEAD").unwrap();
+        let spec = "docs/specs/0001-deep.md";
+        crate::testing::write(&workspace.dir, spec, "**Status**: Proposed\n- AC-1: x\n");
+        git(&workspace.dir, &["add", spec]).unwrap();
+        git(&workspace.dir, &["commit", "--quiet", "-m", "Spec"]).unwrap();
+        let store = Store::open(root).unwrap();
+        let mut task = store
+            .add(&crate::store::NewTask {
+                text: "Deep one",
+                labels: &[],
+                depth: crate::config::Depth::Deep,
+                routed_by: "asked",
+                accept_flagged: false,
+                backlog: false,
+            })
+            .unwrap();
+        let mut stop = crate::testing::stop("waiting", Some(crate::phase::Phase::Architect));
+        stop.branch = workspace.branch;
+        stop.spec = Some(spec.to_string());
+        task.state = crate::store::State::Waiting;
+        task.stop = Some(stop);
+        store.save(&task).unwrap();
+        task.id
+    }
+
+    #[test]
+    fn a_spec_that_waits_is_read_in_full_and_approved_from_the_panel() {
+        let panel = running();
+        let id = waiting(&panel);
+        let host = format!("127.0.0.1:{}", panel.port);
+        let card = &panel.cards()[0];
+        assert_eq!(
+            (&card["column"], &card["takes_reply"]),
+            (&"needs_you".into(), &true.into())
+        );
+        assert_eq!(
+            (&card["has_spec"], &card["reply_to"]),
+            (&true.into(), &"architect".into())
+        );
+
+        let (status, spec) = ask(panel.port, "GET", &format!("/api/cards/{id}/spec"), &host);
+        assert_eq!(status, 200);
+        assert!(spec.contains("- AC-1: x"), "{spec}");
+        let (status, _) = ask(panel.port, "GET", &format!("/api/cards/{id}/review"), &host);
+        assert_eq!(status, 404, "no review was written");
+        let (status, _) = ask(panel.port, "GET", &format!("/api/cards/{id}/log"), &host);
+        assert_eq!(status, 404, "it never ran");
+
+        let (status, answer) = panel.write("POST", &format!("/api/cards/{id}/approve"), "");
+        assert_eq!(
+            (status, &answer["state"]),
+            (200, &"ready".into()),
+            "{answer}"
+        );
+        let card = &panel.cards()[0];
+        assert_eq!(
+            (&card["column"], &card["goes_on"]),
+            (&"queue".into(), &true.into())
+        );
+        let (status, _) = panel.write("POST", &format!("/api/cards/{id}/approve"), "");
+        assert_eq!(status, 409, "it no longer waits");
+    }
+
+    #[test]
+    fn a_reply_from_the_panel_is_judged_as_a_card_is() {
+        let panel = running();
+        let id = waiting(&panel);
+        let path = format!("/api/cards/{id}/reply");
+        let secret = crate::testing::fake_secret("ghp_", 36);
+        let body = serde_json::json!({ "text": format!("use {secret}") }).to_string();
+        let (status, answer) = panel.write("POST", &path, &body);
+        assert_eq!((status, &answer["refusal"]), (422, &"refused".into()));
+        assert!(!answer.to_string().contains(&secret));
+        let (status, answer) = panel.write("POST", &path, r#"{"text": "  "}"#);
+        assert_eq!((status, &answer["refusal"]), (422, &"empty".into()));
+
+        let (status, answer) = panel.write("POST", &path, r#"{"text": "Add AC-2."}"#);
+
+        assert_eq!(
+            (status, &answer["state"]),
+            (200, &"ready".into()),
+            "{answer}"
+        );
+        let (status, _) = panel.write("POST", &path, r#"{"text": "Again."}"#);
+        assert_eq!(status, 409);
+        assert_eq!(
+            write::route("POST", "/api/cards/3/reply"),
+            Some(write::Route::Answer(3, false))
+        );
+        assert_eq!(
+            write::route("POST", "/api/cards/3/approve"),
+            Some(write::Route::Answer(3, true))
+        );
+        assert_eq!(write::route("GET", "/api/cards/3/approve"), None);
     }
 }

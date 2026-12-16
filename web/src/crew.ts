@@ -64,7 +64,8 @@ function plan(card: Card): string[] {
 
 /** Where a stopped card stopped: the function of its last call. */
 export function stoppedAt(card: Card): string | null {
-  if (card.column !== 'needs_you') return null
+  // A spec that waits is no failure: nothing broke.
+  if (card.column !== 'needs_you' || card.state === 'waiting') return null
   return card.steps.at(-1)?.phase ?? null
 }
 
@@ -158,6 +159,7 @@ export function crew(card: Card, limits: Limits, now: number): Record<string, Ce
 
 function reportOf(step: Step | undefined): string {
   if (!step) return '↪ You · released it'
+  if (step.phase === 'you') return step.said === null ? '↪ You · approved the spec' : '↪ You · replied'
   const name = fnOf(step.phase).name
   if (step.checks_failed) return `↪ ${name} · a check fails`
   if (step.phase === 'check_review' && step.verdict === 'blocked') return '↪ Poseidon · review blocked it'
@@ -165,6 +167,18 @@ function reportOf(step: Step | undefined): string {
 }
 
 function stopLead(card: Card, limits: Limits): Lead {
+  if (card.state === 'waiting') {
+    return {
+      pill: ['needs', 'Needs you'],
+      main: 'Stopped before Hephaestus · develop. Deep cards wait for your approval.',
+      report: reportOf(ended(card).at(-1)),
+      to: null,
+      broken: false,
+      brokenAtGaia: false,
+      stopped: true,
+      actions: ['approve', 'reply'],
+    }
+  }
   const at = stoppedAt(card)
   const name = at ? fnOf(at).name : ''
   const tries = `${lastAttempt(card)} of ${card.max_attempts}`
@@ -176,7 +190,7 @@ function stopLead(card: Card, limits: Limits): Lead {
     broken: at !== null,
     brokenAtGaia: at === null,
     stopped: true,
-    actions: ['retry', 'remove'],
+    actions: card.takes_reply ? ['reply', 'retry', 'remove'] : ['retry', 'remove'],
   }
   const reason = firstClause(card.reason)
   switch (card.status) {
@@ -249,7 +263,7 @@ export function lead(card: Card, limits: Limits, ceilingHit: boolean): Lead {
       return {
         ...plain,
         pill: ['idle', 'Queue'],
-        main: ceilingHit ? 'Waits for the daily ceiling.' : 'Waiting for a worker.',
+        main: ceilingHit ? 'Waits for the daily ceiling.' : card.goes_on ? 'Goes on where it stopped.' : 'Waiting for a worker.',
         report: '↪ You · released it',
       }
     case 'running': {
@@ -271,7 +285,7 @@ export function lead(card: Card, limits: Limits, ceilingHit: boolean): Lead {
         pill: ['pr', 'PR open'],
         main: 'Pull request open',
         report: last ? reportOf(last) : null,
-        actions: card.pull_request ? ['pull_request'] : [],
+        actions: [...(card.pull_request ? (['pull_request'] as Action[]) : []), ...(card.takes_reply ? (['reply'] as Action[]) : [])],
       }
     case 'done':
       return card.state === 'rejected'
@@ -289,6 +303,7 @@ export function total(card: Card, limits: Limits, now: number): string {
     case 'queue':
       return `Not started · $0.00 of ${ceiling}`
     case 'needs_you':
+      if (card.state === 'waiting') return card.secs !== null ? `${duration(card.secs)} · ${spent}` : spent
       return `${lastAttempt(card)} of ${card.max_attempts} tries · ${spent}`
     case 'running': {
       const secs = card.started_ms !== null ? (now - card.started_ms) / 1000 : 0

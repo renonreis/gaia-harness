@@ -2,7 +2,7 @@
 
 An orchestrator that turns a task card into a verified pull request. It runs a coding agent headless in an isolated git worktree, one workflow phase per call, checks the result with the repository's own commands and opens a pull request for a person to approve.
 
-The plan, with every decision and milestone, is `docs/plan.md`. Read the milestone you are working on before changing code. Current state: M6 is done. `gaia run` takes one task from a fresh worktree to a verified branch, through the workflow phases of its depth, each a session and a commit of its own, inside a sandbox and behind guards, and on a `deep` card a reviewer on another model can send it back; `gaia worker` does that for a queue of cards, several at a time, and opens a pull request for each; `gaia eval` measures it against a baseline. M7 is done: `gaia serve` shows the board of a repository in a browser on this machine, where a card can be written down, released from the backlog and followed to its pull request, and runs a worker beside it, so a card released there runs. M7b, a card that stops and waits for a person, is next.
+The plan, with every decision and milestone, is `docs/plan.md`. Read the milestone you are working on before changing code. Current state: M6 is done. `gaia run` takes one task from a fresh worktree to a verified branch, through the workflow phases of its depth, each a session and a commit of its own, inside a sandbox and behind guards, and on a `deep` card a reviewer on another model can send it back; `gaia worker` does that for a queue of cards, several at a time, and opens a pull request for each; `gaia eval` measures it against a baseline. M7 is done: `gaia serve` shows the board of a repository in a browser on this machine, where a card can be written down, released from the backlog and followed to its pull request, and runs a worker beside it, so a card released there runs. M7b is done: a card that stops keeps its worktree, its sessions and where it stopped, and goes on from there when a person approves its spec or replies, from `gaia task approve`, `gaia task reply` or the panel; a `deep` card waits for its spec to be approved without holding a slot. M8, the improvement loop, comes next, once enough real cases are collected.
 
 ## Commands
 
@@ -37,7 +37,7 @@ An eval calls Claude Code: it costs money (about $0.20 for a `quick` case, $1 fo
 | `src/worker/` | The loop that takes cards out of the queue, runs them in threads and publishes them |
 | `src/store.rs`, `src/factory.rs` | The queue of a repository; the daily ceiling and the ledger of the machine, in `~/.gaia/` |
 | `src/routing.rs`, `src/land.rs` | The rules that choose a depth; the push and the pull request, behind the `Forge` trait |
-| `src/queue.rs` | The commands `gaia task` and `gaia worker`, part of the command line |
+| `src/queue.rs`, `src/intake.rs` | The commands `gaia task` and `gaia worker`, part of the command line; what the command line and the panel share to write a card or a reply |
 | `src/spec.rs` | The spec of a card: its criteria, its status and which criteria a test names |
 | `src/runtime/` | The `AgentRuntime` trait and the adapter for headless Claude Code |
 | `src/workspace.rs`, `src/index.rs`, `src/context.rs` | Worktree, repository map and what the agent is told up front |

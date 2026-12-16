@@ -26,6 +26,8 @@ function step(phase: string, more: Partial<Step> = {}): Step {
     verdict: null,
     open: false,
     started_ms: null,
+    said: null,
+    lost: false,
     ...more,
   }
 }
@@ -60,6 +62,12 @@ function card(column: Card['column'], more: Partial<Card> = {}): Card {
     max_attempts: 3,
     has_work: false,
     started_ms: null,
+    takes_reply: false,
+    reply_to: null,
+    goes_on: false,
+    has_spec: false,
+    has_review: false,
+    has_log: false,
     ...more,
   }
 }
@@ -224,6 +232,7 @@ function show(one: Card, more: { open?: boolean; lost?: boolean; onClose?: () =>
         lost={more.lost ?? false}
         onClose={more.onClose ?? (() => {})}
         onAct={() => {}}
+        onReply={async () => null}
       />,
     ),
   )

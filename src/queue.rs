@@ -12,7 +12,7 @@ use gaia::factory::{self, Ledger, Settings};
 use gaia::intake::{self, Refusal};
 use gaia::land::Gh;
 use gaia::runtime::claude_cli::ClaudeCli;
-use gaia::store::{self, State, Store};
+use gaia::store::{self, Answer, State, Store};
 use gaia::worker::{self, Observer, Pace, Worker};
 use gaia::{git, runlog};
 
@@ -48,9 +48,27 @@ pub enum Task {
     },
     /// Show a card with its runs
     Show { id: i64 },
-    /// Put a card that failed or was rejected back in the queue
+    /// Approve the spec of a card that waits, so that it goes on to the code
+    Approve { id: i64 },
+    /// Answer a card that stopped, and let it go on from where it stopped
     ///
-    /// One that passed and only lacks its pull request does not run again.
+    /// A card whose spec waits gets it to its writer, who revises it. One
+    /// that failed, or whose pull request has to change, gets it to the
+    /// session that stopped, which goes on with it.
+    Reply {
+        id: i64,
+        /// What to tell it, in plain words
+        text: String,
+        /// Take a reply that was refused because it gives the agent
+        /// orders. Read it first
+        #[arg(long)]
+        accept_flagged_task: bool,
+    },
+    /// Put a card that failed or was rejected back in the queue, from the
+    /// start
+    ///
+    /// Its worktree and branch are thrown away. One that passed and only
+    /// lacks its pull request does not run again.
     Retry { id: i64 },
     /// Take a card off the board and out of the queue. It is kept, with its
     /// runs and their logs, and `restore` brings it back
@@ -119,8 +137,29 @@ pub fn task(command: Task) -> Result<ExitCode> {
             }
         }
         Task::Show { id } => show(&root, &store, id)?,
+        Task::Approve { id } => {
+            intake::answer(&mut store, id, &Answer::Approve, false)?
+                .map_err(|refusal| anyhow::anyhow!("{refusal}"))?;
+            println!("#{id} ready, goes on to the code");
+        }
+        Task::Reply {
+            id,
+            text,
+            accept_flagged_task,
+        } => {
+            let reply = Answer::Reply(text);
+            match intake::answer(&mut store, id, &reply, accept_flagged_task)? {
+                Ok(_) => println!("#{id} ready, goes on from where it stopped"),
+                Err(Refusal::Empty) => bail!("the reply is empty"),
+                Err(Refusal::Flagged(detail)) => bail!(
+                    "the reply was refused: {detail}. If that is what you meant, add \
+                     --accept-flagged-task"
+                ),
+                Err(Refusal::Refused(detail)) => bail!("the reply was refused: {detail}"),
+            }
+        }
         Task::Retry { id } => {
-            let task = store.retry(id)?;
+            let task = intake::retry(&mut store, &root, id)?;
             let what = match task.work {
                 Some(_) => "only its pull request is missing",
                 None => "starts over",
@@ -197,7 +236,18 @@ fn show(root: &Path, store: &Store, id: i64) -> Result<()> {
         println!("branch:   {}", work.branch);
         println!("commit:   {}", work.commit);
     }
+    if let Some(stop) = task.stop.as_ref().filter(|_| task.takes_reply()) {
+        let at = stop.phase.map_or("its pull request", |phase| phase.name());
+        println!("stopped:  in {at}, in {}", stop.worktree);
+    }
+    let replies = store.replies(id)?;
     for run in store.runs(id)? {
+        for reply in replies
+            .iter()
+            .filter(|reply| reply.run.as_ref() == Some(&run.id))
+        {
+            println!("\n{}", said(&reply.answer));
+        }
         println!("\nrun:      {}", outcome_of(&run, task.state));
         if !run.reason.is_empty() {
             println!("reason:   {}", run.reason);
@@ -205,7 +255,17 @@ fn show(root: &Path, store: &Store, id: i64) -> Result<()> {
         let log = runlog::path_of(root, &run.id);
         println!("log:      {}", log.display());
     }
+    for reply in replies.iter().filter(|reply| reply.run.is_none()) {
+        println!("\n{}", said(&reply.answer));
+    }
     Ok(())
+}
+
+fn said(answer: &Answer) -> String {
+    match answer {
+        Answer::Approve => "you:      approved the spec".to_string(),
+        Answer::Reply(text) => format!("you:      {}", text.replace('\n', "\n          ")),
+    }
 }
 
 fn outcome_of(run: &store::Run, state: State) -> String {
