@@ -84,6 +84,10 @@ fn same(a: &[u8], b: &[u8]) -> bool {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NewCard {
+    #[serde(default)]
+    title: Option<String>,
+    /// The whole card, or only its description when there is a `title`.
+    #[serde(default)]
     text: String,
     #[serde(default)]
     labels: Vec<String>,
@@ -102,6 +106,7 @@ pub fn add(panel: &Panel, request: &mut Request) -> Answer {
         Err(answer) => return answer,
     };
     let card = intake::Card {
+        title: new.title.as_deref(),
         text: &new.text,
         labels: &new.labels,
         depth: new.depth,
@@ -121,6 +126,7 @@ pub fn add(panel: &Panel, request: &mut Request) -> Answer {
         Ok(Err(refusal)) => {
             let kind = match refusal {
                 Refusal::Empty => "empty",
+                Refusal::Untitled(_) => "untitled",
                 Refusal::Refused(_) => "refused",
                 Refusal::Flagged(_) => "flagged",
             };
@@ -136,6 +142,9 @@ pub fn add(panel: &Panel, request: &mut Request) -> Answer {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Draft {
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
     text: String,
     #[serde(default)]
     labels: Vec<String>,
@@ -149,12 +158,14 @@ pub fn preview(panel: &Panel, request: &mut Request) -> Answer {
         Ok(draft) => draft,
         Err(answer) => return answer,
     };
-    let (depth, why) = routing::route(
-        &panel.config.routing,
-        &panel.root,
-        &draft.text,
-        &draft.labels,
-    );
+    // A preview stores nothing, so a title that would be refused is still
+    // routed with the rest.
+    let text = match &draft.title {
+        Some(title) => intake::compose(title, &draft.text)
+            .unwrap_or_else(|_| format!("{title}\n\n{}", draft.text)),
+        None => draft.text,
+    };
+    let (depth, why) = routing::route(&panel.config.routing, &panel.root, &text, &draft.labels);
     json_answer(200, &json!({ "depth": depth.name(), "routed_by": why }))
 }
 
@@ -211,6 +222,7 @@ pub fn answer(panel: &mut Panel, request: &mut Request, id: i64, approves: bool)
         Ok(Err(refusal)) => {
             let (kind, message) = match &refusal {
                 Refusal::Empty => ("empty", "The reply is empty.".to_string()),
+                Refusal::Untitled(why) => ("untitled", why.to_string()),
                 Refusal::Refused(detail) => {
                     ("refused", format!("The reply was refused: {detail}."))
                 }

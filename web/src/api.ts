@@ -121,6 +121,8 @@ async function send<T>(method: string, path: string, body?: unknown): Promise<An
 export type Depth = Card['depth']
 
 export interface NewCard {
+  title: string
+  /** The description, which may be empty. */
   text: string
   labels: string[]
   depth?: Depth
@@ -128,14 +130,14 @@ export interface NewCard {
   accept_flagged: boolean
 }
 
-export type Refusal = 'empty' | 'refused' | 'flagged'
+export type Refusal = 'empty' | 'untitled' | 'refused' | 'flagged'
 
 export function addCard(card: NewCard) {
   return send<{ id: number; state: string; refusal?: Refusal }>('POST', '/api/cards', card)
 }
 
-export function route(text: string, labels: string[]) {
-  return send<{ depth: Depth; routed_by: string }>('POST', '/api/route', { text, labels })
+export function route(title: string, text: string, labels: string[]) {
+  return send<{ depth: Depth; routed_by: string }>('POST', '/api/route', { title, text, labels })
 }
 
 export function release(id: number) {

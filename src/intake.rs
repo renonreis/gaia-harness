@@ -14,6 +14,10 @@ use crate::store::{Answer, NewTask, State, Store, Task};
 use crate::workspace;
 
 pub struct Card<'a> {
+    /// The title, when the person wrote it apart from the rest.
+    pub title: Option<&'a str>,
+    /// The whole card, its first line the title. With `title`, only the
+    /// description, which may be empty.
     pub text: &'a str,
     pub labels: &'a [String],
     /// Asked for by the person, whatever the rules say.
@@ -29,6 +33,9 @@ pub struct Card<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
     Empty,
+    /// The title given apart cannot be the first line of the card. Holds
+    /// the sentence that says why.
+    Untitled(&'static str),
     /// It holds what must never be stored, such as a secret. The detail
     /// never repeats it.
     Refused(String),
@@ -40,11 +47,29 @@ impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Refusal::Empty => write!(f, "the card is empty"),
+            Refusal::Untitled(why) => write!(f, "{why}"),
             Refusal::Refused(detail) | Refusal::Flagged(detail) => {
                 write!(f, "the card was refused: {detail}")
             }
         }
     }
+}
+
+/// The text of a card whose title was written apart. It stays one text,
+/// because the board, the branch and the commits read the title from its
+/// first line; a title of more than one line would not survive that.
+pub fn compose(title: &str, description: &str) -> Result<String, Refusal> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err(Refusal::Untitled("the card has no title"));
+    }
+    if title.contains(['\n', '\r']) {
+        return Err(Refusal::Untitled("the title must be one line"));
+    }
+    Ok(match description.trim() {
+        "" => title.to_string(),
+        description => format!("{title}\n\n{description}"),
+    })
 }
 
 /// Stores `card`, or says why it was not taken. A secret in it is never
@@ -55,10 +80,20 @@ pub fn add(
     root: &Path,
     card: &Card,
 ) -> Result<Result<(Task, String), Refusal>> {
-    let text = card.text.trim();
-    if text.is_empty() {
-        return Ok(Err(Refusal::Empty));
-    }
+    let composed;
+    let text = match card.title {
+        Some(title) => match compose(title, card.text) {
+            Ok(text) => {
+                composed = text;
+                composed.as_str()
+            }
+            Err(refusal) => return Ok(Err(refusal)),
+        },
+        None => match card.text.trim() {
+            "" => return Ok(Err(Refusal::Empty)),
+            text => text,
+        },
+    };
     if let Err(refusal) = judge(text, card.accept_flagged) {
         return Ok(Err(refusal));
     }

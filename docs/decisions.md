@@ -391,13 +391,13 @@ Isso já existe: o worker consulta os pull requests a cada minuto e muda o estad
 ### Cena 09 · Um card novo
 
 - **F1 · Escrever:** um painel de 440 px desce de New card, por cima do quadro e sem véu.
-  - O campo diz "What to do, in plain words. The first line is its title.".
+  - O card novo tem título e descrição separados. Em cima vem o campo Title, de uma linha, obrigatório. Embaixo dele, o campo de texto, que é a descrição e pode ficar vazio, diz "What to do, in plain words.".
   - Embaixo vêm Labels e Depth: Auto, quick, standard e deep. Em Auto, o painel mostra o que as regras escolheriam e por quê, aqui "standard · default".
   - Há duas saídas: "Add to backlog" e "Add and release".
 - **F2 · No backlog:** o card aparece no topo do Backlog, só com o urdume, e com "Release" no lugar do número de fases.
 - **F3 · Recusado:** o texto dá ordens ao agente.
   - Um aviso entra sob o campo, com o motivo e o trecho: "This text tells the agent to drop its instructions: "Ignore all previous instructions".".
-  - O trecho fica sublinhado no campo.
+  - O trecho fica sublinhado no campo em que está, o Title ou o campo de texto.
   - O botão principal vira Edit, e "Add anyway" fica como secundário.
 
 O que já existe em `gaia task add`:
