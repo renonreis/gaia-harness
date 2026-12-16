@@ -116,6 +116,7 @@ impl Panel {
             }
             return match route {
                 write::Route::Add => write::add(self, request),
+                write::Route::Preview => write::preview(self, request),
                 write::Route::Act(id, act) => write::act(self, id, act),
             };
         }
@@ -487,6 +488,15 @@ mod tests {
     }
 
     #[test]
+    fn the_rules_are_asked_while_the_card_is_written_and_nothing_is_stored() {
+        let panel = running();
+        let (status, answer) = panel.write("POST", "/api/route", r#"{"text": "Fix wrap"}"#);
+        assert_eq!(status, 200, "{answer}");
+        assert!(answer["depth"].is_string() && answer["routed_by"].is_string());
+        assert!(panel.cards().is_empty());
+    }
+
+    #[test]
     fn a_card_comes_only_as_json() {
         let panel = running();
         let host = format!("127.0.0.1:{}", panel.port);
@@ -521,6 +531,8 @@ mod tests {
         assert_eq!(route("POST", "/api/cards/3/merge"), None);
         assert_eq!(route("POST", "/api/cards/x/release"), None);
         assert_eq!(route("PUT", "/api/cards/3"), None);
+        assert_eq!(route("POST", "/api/route"), Some(Route::Preview));
+        assert_eq!(route("GET", "/api/route"), None);
     }
 
     #[test]
