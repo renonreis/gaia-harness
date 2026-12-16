@@ -1,22 +1,24 @@
-//! The commands about the queue: `gaia task` and `gaia worker`.
+//! The commands about the queue: `gaia task` and `gaia worker`, and the
+//! worker that `gaia serve` runs beside its panel.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Result, bail};
 use clap::Subcommand;
 use gaia::config::{self, Config, Depth};
 use gaia::factory::{self, Ledger, Settings};
-use gaia::guard::input;
+use gaia::intake::{self, Refusal};
 use gaia::land::Gh;
 use gaia::runtime::claude_cli::ClaudeCli;
-use gaia::store::{self, NewTask, State, Store};
+use gaia::store::{self, State, Store};
 use gaia::worker::{self, Observer, Pace, Worker};
-use gaia::{git, routing, runlog};
+use gaia::{git, runlog};
 
 #[derive(Subcommand)]
 pub enum Task {
-    /// Put a card in the queue
+    /// Write a card down in the backlog
     Add {
         /// What to do, in plain words. The first line is its title
         text: String,
@@ -30,17 +32,31 @@ pub enum Task {
         /// orders. Read it first
         #[arg(long)]
         accept_flagged_task: bool,
+        /// Put it in the queue now, not in the backlog
+        #[arg(long)]
+        release: bool,
     },
+    /// Put a card from the backlog in the queue
+    Release { id: i64 },
+    /// Take a card that waits in the queue back to the backlog
+    Hold { id: i64 },
     /// List the cards and what was spent in the last 24 hours
-    List,
+    List {
+        /// List the removed cards instead
+        #[arg(long)]
+        removed: bool,
+    },
     /// Show a card with its runs
     Show { id: i64 },
     /// Put a card that failed or was rejected back in the queue
     ///
     /// One that passed and only lacks its pull request does not run again.
     Retry { id: i64 },
-    /// Take a card out of the queue. The logs of its runs stay
+    /// Take a card off the board and out of the queue. It is kept, with its
+    /// runs and their logs, and `restore` brings it back
     Remove { id: i64 },
+    /// Bring back a card that was removed, in the state it had
+    Restore { id: i64 },
     /// Look at the open pull requests now, as the worker does every minute
     Sync,
 }
@@ -67,26 +83,41 @@ pub fn task(command: Task) -> Result<ExitCode> {
             labels,
             depth,
             accept_flagged_task,
+            release,
         } => {
-            let text = text.trim();
-            if text.is_empty() {
-                bail!("the card is empty");
-            }
-            judge(text, accept_flagged_task)?;
-            let (depth, routed_by) = match depth {
-                Some(depth) => (depth, "asked".to_string()),
-                None => routing::route(&config.routing, &root, text, &labels),
-            };
-            let task = store.add(&NewTask {
-                text,
+            let card = intake::Card {
+                text: &text,
                 labels: &labels,
                 depth,
-                routed_by: &routed_by,
                 accept_flagged: accept_flagged_task,
-            })?;
-            println!("#{} ready, {} ({routed_by})", task.id, depth.name());
+                release,
+            };
+            let (task, routed_by) = match intake::add(&store, &config, &root, &card)? {
+                Ok(added) => added,
+                Err(refusal @ Refusal::Flagged(_)) => {
+                    bail!("{refusal}. If that is what you meant, add --accept-flagged-task")
+                }
+                Err(refusal) => bail!("{refusal}"),
+            };
+            let (id, state) = (task.id, task.state.name());
+            println!("#{id} {state}, {} ({routed_by})", task.depth.name());
         }
-        Task::List => list(&root, &store)?,
+        Task::Release { id } => {
+            store.release(id)?;
+            println!("#{id} ready");
+        }
+        Task::Hold { id } => {
+            store.hold(id)?;
+            println!("#{id} backlog");
+        }
+        Task::List { removed: false } => list(&root, &store)?,
+        Task::List { removed: true } => {
+            let tasks = store.removed()?;
+            tasks.iter().for_each(|task| println!("{}", line(task)));
+            if tasks.is_empty() {
+                println!("no card was removed");
+            }
+        }
         Task::Show { id } => show(&root, &store, id)?,
         Task::Retry { id } => {
             let task = store.retry(id)?;
@@ -98,7 +129,11 @@ pub fn task(command: Task) -> Result<ExitCode> {
         }
         Task::Remove { id } => {
             store.remove(id)?;
-            println!("#{id} removed");
+            println!("#{id} removed; `gaia task restore {id}` brings it back");
+        }
+        Task::Restore { id } => {
+            let task = store.restore(id)?;
+            println!("#{id} {}", task.state.name());
         }
         Task::Sync => {
             let news = worker::follow(&store, &Gh::new(&root, &config.land)?)?;
@@ -111,41 +146,9 @@ pub fn task(command: Task) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// Judged on the way in, while the person who wrote it is here. A secret
-/// never reaches the store.
-fn judge(text: &str, accept_flagged: bool) -> Result<()> {
-    let verdict = input::inspect(text);
-    let details = |findings: &[gaia::guard::Finding]| {
-        let details: Vec<&str> = findings.iter().map(|found| found.detail.as_str()).collect();
-        details.join("; ")
-    };
-    if !verdict.refused.is_empty() {
-        bail!("the card was refused: {}", details(&verdict.refused));
-    }
-    if !verdict.suspicious.is_empty() && !accept_flagged {
-        bail!(
-            "the card was refused: {}. If that is what you meant, add --accept-flagged-task",
-            details(&verdict.suspicious)
-        );
-    }
-    Ok(())
-}
-
 fn list(root: &Path, store: &Store) -> Result<()> {
     let tasks = store.list()?;
-    for task in &tasks {
-        let note = match (&task.pull_request, task.reason.lines().next()) {
-            (Some(url), _) => format!("  {url}"),
-            (None, Some(reason)) => format!("  ({reason})"),
-            (None, None) => String::new(),
-        };
-        let (state, depth) = (task.state.name(), task.depth.name());
-        println!(
-            "#{:<4} {state:<9} {depth:<9} {}{note}",
-            task.id,
-            task.title()
-        );
-    }
+    tasks.iter().for_each(|task| println!("{}", line(task)));
     if tasks.is_empty() {
         println!("no cards; add one with `gaia task add`");
     }
@@ -159,6 +162,21 @@ fn list(root: &Path, store: &Store) -> Result<()> {
     };
     println!("\nspent in 24 hours: ${spent:.2} of ${ceiling:.2}{paused}; {worker}");
     Ok(())
+}
+
+/// A card in one line: its number, state, depth, title and what to know.
+fn line(task: &store::Task) -> String {
+    let note = match (&task.pull_request, task.reason.lines().next()) {
+        (Some(url), _) => format!("  {url}"),
+        (None, Some(reason)) => format!("  ({reason})"),
+        (None, None) => String::new(),
+    };
+    let (state, depth) = (task.state.name(), task.depth.name());
+    format!(
+        "#{:<4} {state:<9} {depth:<9} {}{note}",
+        task.id,
+        task.title()
+    )
 }
 
 fn show(root: &Path, store: &Store, id: i64) -> Result<()> {
@@ -216,18 +234,41 @@ impl Observer for Terminal<'_> {
     }
 }
 
+/// Set by the first Ctrl-C while a worker runs: see [`Worker::finish`].
+pub static FINISH: AtomicBool = AtomicBool::new(false);
+/// Whether a worker of this process is in its loop, so a Ctrl-C can let its
+/// cards end instead of cutting them.
+pub static WORKING: AtomicBool = AtomicBool::new(false);
+
+/// What `gaia worker` and `gaia serve` say when a Ctrl-C lets the cards end.
+pub const FINISHING: &str =
+    "gaia: the cards that run will end, and no other starts. Ctrl-C again stops them now";
+
 pub fn work(until_empty: bool) -> Result<ExitCode> {
     let Place { root, config } = Place::here()?;
-    let worker = Worker {
-        root: &root,
-        home: &factory::home()?,
-        config: &config,
-        runtime: &ClaudeCli::default(),
-        forge: &Gh::new(&root, &config.land)?,
-        observer: &Terminal { config: &config },
-        pace: Pace::default(),
-    };
-    worker.work(until_empty)?;
+    work_in(&root, &config, until_empty)?;
+    if FINISH.load(Ordering::Relaxed) {
+        println!("the cards that ran have ended");
+        return Ok(ExitCode::from(130));
+    }
     println!("no card is waiting");
     Ok(ExitCode::SUCCESS)
+}
+
+/// Runs the worker of the repository at `root` until it has a reason to stop.
+pub fn work_in(root: &Path, config: &Config, until_empty: bool) -> Result<()> {
+    let worker = Worker {
+        root,
+        home: &factory::home()?,
+        config,
+        runtime: &ClaudeCli::default(),
+        forge: &Gh::new(root, &config.land)?,
+        observer: &Terminal { config },
+        pace: Pace::default(),
+        finish: &FINISH,
+    };
+    WORKING.store(true, Ordering::Relaxed);
+    let worked = worker.work(until_empty);
+    WORKING.store(false, Ordering::Relaxed);
+    worked
 }

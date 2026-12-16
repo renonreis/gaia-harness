@@ -18,7 +18,14 @@ use crate::workspace::{self, STATE_DIR, slugify};
 
 const FILE: &str = "gaia.db";
 /// Of the tables below. A file from a later Gaia is left alone.
-const VERSION: i64 = 1;
+const VERSION: i64 = 3;
+/// From each version to the next, in order: the first takes 1 to 2.
+///
+/// 2 adds the `backlog` state. The tables are the same, but a Gaia that
+/// knows only version 1 cannot read a card in it, so the file says so.
+/// 3 keeps a removed card, with when it was removed: it may have cost money,
+/// and a person may want it back.
+const MIGRATIONS: &[&str] = &["", "ALTER TABLE task ADD COLUMN removed_ms INTEGER;"];
 const TABLES: &str = "
     CREATE TABLE task (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -32,7 +39,8 @@ const TABLES: &str = "
         work TEXT,
         pull_request TEXT,
         created_ms INTEGER NOT NULL,
-        updated_ms INTEGER NOT NULL
+        updated_ms INTEGER NOT NULL,
+        removed_ms INTEGER
     );
     CREATE TABLE run (
         id TEXT PRIMARY KEY,
@@ -49,8 +57,10 @@ const TABLES: &str = "
 /// How long to wait for another process that is writing.
 const PATIENCE: Duration = Duration::from_secs(10);
 
-/// Opens a database, with `tables` in it when it is new.
-pub fn open(path: &Path, version: i64, tables: &str) -> Result<Connection> {
+/// Opens a database, with `tables` in it when it is new. A file from an
+/// earlier version goes through `migrations`, where the one at index `i`
+/// takes version `i + 1` to the next, in the same transaction.
+pub fn open(path: &Path, version: i64, tables: &str, migrations: &[&str]) -> Result<Connection> {
     let open = || -> Result<Connection> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
@@ -68,6 +78,16 @@ pub fn open(path: &Path, version: i64, tables: &str) -> Result<Connection> {
                 change.pragma_update(None, "user_version", version)?;
             }
             found if found == version => {}
+            found if found > 0 && found < version => {
+                let steps = migrations.get(found as usize - 1..version as usize - 1);
+                let Some(steps) = steps else {
+                    bail!("there is no way from version {found} to {version}");
+                };
+                for step in steps {
+                    change.execute_batch(step)?;
+                }
+                change.pragma_update(None, "user_version", version)?;
+            }
             found => bail!("it is from another version of Gaia ({found}, not {version})"),
         }
         change.commit()?;
@@ -79,6 +99,8 @@ pub fn open(path: &Path, version: i64, tables: &str) -> Result<Connection> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
+    /// Written down, and out of the queue until a person releases it.
+    Backlog,
     /// Waiting for a worker.
     Ready,
     Running,
@@ -92,7 +114,8 @@ pub enum State {
 }
 
 impl State {
-    const ALL: [State; 6] = [
+    const ALL: [State; 7] = [
+        State::Backlog,
         State::Ready,
         State::Running,
         State::Review,
@@ -103,6 +126,7 @@ impl State {
 
     pub fn name(self) -> &'static str {
         match self {
+            State::Backlog => "backlog",
             State::Ready => "ready",
             State::Running => "running",
             State::Review => "review",
@@ -157,6 +181,8 @@ pub struct NewTask<'a> {
     pub depth: Depth,
     pub routed_by: &'a str,
     pub accept_flagged: bool,
+    /// Kept out of the queue until it is released.
+    pub backlog: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -184,7 +210,12 @@ impl Store {
     /// The store of the repository at `root`, made when there is none.
     pub fn open(root: &Path) -> Result<Self> {
         workspace::exclude_state_dir(root)?;
-        let db = open(&root.join(STATE_DIR).join(FILE), VERSION, TABLES)?;
+        let db = open(
+            &root.join(STATE_DIR).join(FILE),
+            VERSION,
+            TABLES,
+            MIGRATIONS,
+        )?;
         Ok(Self { db })
     }
 
@@ -199,22 +230,26 @@ impl Store {
                 new.depth.name(),
                 new.routed_by,
                 new.accept_flagged,
-                State::Ready.name(),
+                match new.backlog {
+                    true => State::Backlog.name(),
+                    false => State::Ready.name(),
+                },
                 now
             ],
         )?;
         self.get(self.db.last_insert_rowid())
     }
 
+    /// A card that was not removed.
     pub fn get(&self, id: i64) -> Result<Task> {
-        let query = format!("SELECT {TASK} FROM task WHERE id = ?1");
+        let query = format!("SELECT {TASK} FROM task WHERE id = ?1 AND removed_ms IS NULL");
         let found = self.db.query_row(&query, [id], read_task).optional()?;
         found.with_context(|| format!("there is no card #{id}"))
     }
 
-    /// Every card, the oldest first.
+    /// Every card that was not removed, the oldest first.
     pub fn list(&self) -> Result<Vec<Task>> {
-        let query = format!("SELECT {TASK} FROM task ORDER BY id");
+        let query = format!("SELECT {TASK} FROM task WHERE removed_ms IS NULL ORDER BY id");
         let mut query = self.db.prepare(&query)?;
         let tasks = query.query_map([], read_task)?;
         Ok(tasks.collect::<rusqlite::Result<_>>()?)
@@ -241,7 +276,8 @@ impl Store {
         let change = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let query = format!("SELECT {TASK} FROM task WHERE id = ?1 AND state = ?2");
+        let query =
+            format!("SELECT {TASK} FROM task WHERE id = ?1 AND state = ?2 AND removed_ms IS NULL");
         let found = change
             .query_row(&query, params![id, State::Ready.name()], read_task)
             .optional()?;
@@ -282,13 +318,45 @@ impl Store {
         Ok(())
     }
 
+    /// Puts a card from the backlog in the queue.
+    pub fn release(&self, id: i64) -> Result<Task> {
+        self.shift(
+            id,
+            State::Backlog,
+            State::Ready,
+            "only one in the backlog can be released",
+        )
+    }
+
+    /// Takes a card that waits in the queue back to the backlog. One a worker
+    /// took already is running, and stays the worker's.
+    pub fn hold(&self, id: i64) -> Result<Task> {
+        let why = "only one that waits in the queue can be held back";
+        self.shift(id, State::Ready, State::Backlog, why)
+    }
+
+    /// In one statement, so a worker that claims the card at the same moment
+    /// either gets it or finds it gone.
+    fn shift(&self, id: i64, from: State, to: State, why: &str) -> Result<Task> {
+        let shifted = self.db.execute(
+            "UPDATE task SET state = ?2, updated_ms = ?3 \
+             WHERE id = ?1 AND state = ?4 AND removed_ms IS NULL",
+            params![id, to.name(), unix_ms() as i64, from.name()],
+        )?;
+        let task = self.get(id)?;
+        if shifted == 0 {
+            bail!("card #{id} is {}; {why}", task.state.name());
+        }
+        Ok(task)
+    }
+
     /// Puts a card that failed or was turned down back in the queue. One that
     /// passed and was never published keeps its work; any other starts over.
     pub fn retry(&mut self, id: i64) -> Result<Task> {
         let change = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let query = format!("SELECT {TASK} FROM task WHERE id = ?1");
+        let query = format!("SELECT {TASK} FROM task WHERE id = ?1 AND removed_ms IS NULL");
         let found = change.query_row(&query, [id], read_task).optional()?;
         let mut task = found.with_context(|| format!("there is no card #{id}"))?;
         if !matches!(task.state, State::Failed | State::Rejected) {
@@ -307,18 +375,48 @@ impl Store {
         Ok(task)
     }
 
-    /// Takes a card out of the queue, with the record of its runs. Their logs
-    /// stay.
+    /// Takes a card off the board and out of the queue. It is only marked:
+    /// the card, its runs and their logs stay, and `restore` brings it back.
     pub fn remove(&self, id: i64) -> Result<()> {
         let removed = self.db.execute(
-            "DELETE FROM task WHERE id = ?1 AND state NOT IN (?2, ?3)",
-            params![id, State::Running.name(), State::Review.name()],
+            "UPDATE task SET removed_ms = ?4 \
+             WHERE id = ?1 AND state NOT IN (?2, ?3) AND removed_ms IS NULL",
+            params![
+                id,
+                State::Running.name(),
+                State::Review.name(),
+                unix_ms() as i64
+            ],
         )?;
         if removed == 0 {
             let state = self.get(id)?.state.name();
             bail!("card #{id} is {state} and cannot be removed now");
         }
         Ok(())
+    }
+
+    /// Cards that were removed, the last removed first.
+    pub fn removed(&self) -> Result<Vec<Task>> {
+        let query = format!(
+            "SELECT {TASK} FROM task WHERE removed_ms IS NOT NULL ORDER BY removed_ms DESC, id DESC"
+        );
+        let mut query = self.db.prepare(&query)?;
+        let tasks = query.query_map([], read_task)?;
+        Ok(tasks.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Puts a removed card back where it was. It keeps its state, so one that
+    /// was ready goes back to the queue.
+    pub fn restore(&self, id: i64) -> Result<Task> {
+        let restored = self.db.execute(
+            "UPDATE task SET removed_ms = NULL WHERE id = ?1 AND removed_ms IS NOT NULL",
+            [id],
+        )?;
+        if restored == 0 {
+            self.get(id)?;
+            bail!("card #{id} was not removed");
+        }
+        self.get(id)
     }
 }
 
@@ -403,6 +501,7 @@ mod tests {
             depth: Depth::Quick,
             routed_by: "default",
             accept_flagged: false,
+            backlog: false,
         };
         store.add(&new).unwrap()
     }
@@ -495,6 +594,226 @@ mod tests {
         store.remove(2).unwrap();
         assert!(store.remove(2).is_err());
         assert_eq!(store.list().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_removed_card_keeps_its_runs_and_can_be_brought_back() {
+        let (_repo, mut store) = store();
+        let card = add(&store, "Fix wrap");
+        let (_, run) = store.claim(card.id).unwrap().unwrap();
+        store
+            .end_run(&run.unwrap(), "failed", "a check fails", 0.4)
+            .unwrap();
+        let mut failed = store.get(card.id).unwrap();
+        failed.state = State::Failed;
+        store.save(&failed).unwrap();
+
+        store.remove(card.id).unwrap();
+
+        assert!(store.list().unwrap().is_empty());
+        assert!(store.get(card.id).is_err());
+        assert!(store.retry(card.id).is_err(), "it is off the board");
+        let removed = store.removed().unwrap();
+        assert_eq!(removed.len(), 1);
+        assert_eq!(store.runs(card.id).unwrap()[0].cost_usd, 0.4);
+
+        let back = store.restore(card.id).unwrap();
+
+        assert_eq!(back.state, State::Failed);
+        assert_eq!(store.list().unwrap().len(), 1);
+        assert!(store.restore(card.id).is_err(), "it is not removed");
+    }
+
+    #[test]
+    fn a_removed_card_is_neither_taken_nor_released() {
+        let (_repo, mut store) = store();
+        let ready = add(&store, "Now");
+        let held = store
+            .add(&NewTask {
+                text: "Later",
+                labels: &[],
+                depth: Depth::Quick,
+                routed_by: "asked",
+                accept_flagged: false,
+                backlog: true,
+            })
+            .unwrap();
+        store.remove(ready.id).unwrap();
+        store.remove(held.id).unwrap();
+
+        assert!(store.claim(ready.id).unwrap().is_none());
+        assert!(store.release(held.id).is_err());
+        assert!(store.in_state(State::Ready).unwrap().is_empty());
+
+        store.restore(ready.id).unwrap();
+        assert!(
+            store.claim(ready.id).unwrap().is_some(),
+            "back in the queue"
+        );
+    }
+
+    /// The tables as version 1 made them, kept as they were so that the
+    /// migration is tested against a real file of that version.
+    const V1_TABLES: &str = "
+        CREATE TABLE task (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            text TEXT NOT NULL,
+            labels TEXT NOT NULL,
+            depth TEXT NOT NULL,
+            routed_by TEXT NOT NULL,
+            accept_flagged INTEGER NOT NULL,
+            state TEXT NOT NULL,
+            reason TEXT NOT NULL DEFAULT '',
+            work TEXT,
+            pull_request TEXT,
+            created_ms INTEGER NOT NULL,
+            updated_ms INTEGER NOT NULL
+        );
+        CREATE TABLE run (
+            id TEXT PRIMARY KEY,
+            task INTEGER NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+            status TEXT NOT NULL DEFAULT '',
+            reason TEXT NOT NULL DEFAULT '',
+            cost_usd REAL NOT NULL DEFAULT 0,
+            started_ms INTEGER NOT NULL,
+            ended_ms INTEGER
+        );
+        CREATE INDEX run_of_task ON run(task);
+    ";
+
+    #[test]
+    fn a_file_of_version_1_keeps_its_cards_and_runs() {
+        let repo = repo_with(&[("a.txt", "one\n")]);
+        let path = repo.path().join(STATE_DIR).join(FILE);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(V1_TABLES).unwrap();
+        old.execute_batch(
+            "INSERT INTO task (text, labels, depth, routed_by, accept_flagged, state, \
+             pull_request, created_ms, updated_ms) VALUES \
+             ('Fix wrap', '[]', 'quick', 'asked', 0, 'review', 'https://pr/1', 1, 2), \
+             ('Add a flag', '[]', 'standard', 'default', 0, 'failed', NULL, 3, 4); \
+             INSERT INTO run (id, task, status, cost_usd, started_ms, ended_ms) \
+             VALUES ('r1', 1, 'passed', 0.5, 10, 20);",
+        )
+        .unwrap();
+        old.pragma_update(None, "user_version", 1).unwrap();
+        drop(old);
+
+        let store = Store::open(repo.path()).unwrap();
+
+        let tasks = store.list().unwrap();
+        let states: Vec<State> = tasks.iter().map(|task| task.state).collect();
+        assert_eq!(states, [State::Review, State::Failed]);
+        assert_eq!(tasks[0].pull_request.as_deref(), Some("https://pr/1"));
+        assert_eq!(store.runs(1).unwrap()[0].cost_usd, 0.5);
+        let version: i64 = store
+            .db
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, VERSION);
+    }
+
+    #[test]
+    fn a_file_of_version_2_keeps_its_cards_and_can_remove_them() {
+        let repo = repo_with(&[("a.txt", "one\n")]);
+        let path = repo.path().join(STATE_DIR).join(FILE);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let old = Connection::open(&path).unwrap();
+        // Version 2 had the tables of version 1.
+        old.execute_batch(V1_TABLES).unwrap();
+        old.execute_batch(
+            "INSERT INTO task (text, labels, depth, routed_by, accept_flagged, state, \
+             created_ms, updated_ms) VALUES \
+             ('Later', '[]', 'quick', 'asked', 0, 'backlog', 1, 2);",
+        )
+        .unwrap();
+        old.pragma_update(None, "user_version", 2).unwrap();
+        drop(old);
+
+        let store = Store::open(repo.path()).unwrap();
+
+        assert_eq!(store.list().unwrap()[0].state, State::Backlog);
+        store.remove(1).unwrap();
+        assert!(store.list().unwrap().is_empty());
+        assert_eq!(store.removed().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_card_in_the_backlog_waits_until_it_is_released() {
+        let (_repo, mut store) = store();
+        let held = store
+            .add(&NewTask {
+                text: "Later",
+                labels: &[],
+                depth: Depth::Quick,
+                routed_by: "asked",
+                accept_flagged: false,
+                backlog: true,
+            })
+            .unwrap();
+        assert_eq!(held.state, State::Backlog);
+        assert!(
+            store.claim(held.id).unwrap().is_none(),
+            "no worker takes it"
+        );
+
+        let released = store.release(held.id).unwrap();
+
+        assert_eq!(released.state, State::Ready);
+        assert!(store.claim(held.id).unwrap().is_some());
+    }
+
+    #[test]
+    fn only_a_card_in_the_backlog_can_be_released() {
+        let (_repo, store) = store();
+        let ready = add(&store, "Now");
+        let error = store.release(ready.id).err().unwrap();
+        assert!(format!("{error:#}").contains("is ready"), "{error:#}");
+    }
+
+    #[test]
+    fn a_card_held_back_leaves_the_queue_until_it_is_released_again() {
+        let (_repo, mut store) = store();
+        let ready = add(&store, "Not yet");
+
+        let held = store.hold(ready.id).unwrap();
+
+        assert_eq!(held.state, State::Backlog);
+        assert!(store.claim(ready.id).unwrap().is_none(), "a worker took it");
+        store.release(ready.id).unwrap();
+        assert!(store.claim(ready.id).unwrap().is_some());
+    }
+
+    #[test]
+    fn only_a_card_that_waits_in_the_queue_can_be_held_back() {
+        let (_repo, mut store) = store();
+        let taken = add(&store, "Taken");
+        store.claim(taken.id).unwrap().unwrap();
+        let error = store.hold(taken.id).err().unwrap();
+        assert!(format!("{error:#}").contains("is running"), "{error:#}");
+        assert_eq!(store.get(taken.id).unwrap().state, State::Running);
+
+        let removed = add(&store, "Removed");
+        store.remove(removed.id).unwrap();
+        assert!(store.hold(removed.id).is_err());
+    }
+
+    #[test]
+    fn a_card_in_the_backlog_can_be_removed() {
+        let (_repo, store) = store();
+        let held = store
+            .add(&NewTask {
+                text: "Never mind",
+                labels: &[],
+                depth: Depth::Quick,
+                routed_by: "asked",
+                accept_flagged: false,
+                backlog: true,
+            })
+            .unwrap();
+        store.remove(held.id).unwrap();
+        assert!(store.list().unwrap().is_empty());
     }
 
     #[test]

@@ -25,7 +25,7 @@ O que ainda não existe: painel e ciclo de melhoria. O sandbox só existe no mac
 cargo install --path .
 cd seu-repo            # precisa de um gaia.toml na raiz
 gaia run "corrija o teste que falha em src/parser.rs"   # uma tarefa, agora, até uma branch
-gaia task add "corrija o teste que falha em src/parser.rs"   # ou na fila, até um PR
+gaia task add "corrija o teste que falha em src/parser.rs" --release   # ou na fila, até um PR
 gaia worker
 ```
 
@@ -58,13 +58,18 @@ gaia config                       # valida o gaia.toml e mostra os padrões
 ## Fila
 
 ```sh
-gaia task add "título e descrição" --label bug   # a primeira linha é o título
+gaia task add "título e descrição" --label bug   # no backlog; a primeira linha é o título
+gaia task release 3             # do backlog para a fila
+gaia task hold 3                # da fila de volta ao backlog, se ainda não começou
+gaia task add "título" --release   # direto na fila
 gaia task list                  # estado de cada card e gasto das últimas 24 horas
 gaia task show 3                # o texto, os runs, o custo e o PR
 gaia task retry 3               # de volta à fila, se falhou ou foi rejeitado
-gaia task remove 3
+gaia task remove 3              # sai do quadro e da fila, mas fica guardado com os runs
+gaia task list --removed        # os cards removidos
+gaia task restore 3             # volta ao quadro, no estado em que estava
 gaia task sync                  # consulta os PRs agora; o worker faz isso a cada minuto
-gaia worker                     # trabalha até você parar com Ctrl-C
+gaia worker                     # trabalha até você parar; veja Interrupções
 gaia worker --until-empty       # termina quando a fila esvazia
 ```
 
@@ -83,7 +88,16 @@ ready → running → review → done         o PR foi mesclado
   ```
 
 - **Limite de uso da sua conta.** O card volta à fila, sem contar como falha, e o worker espera o limite voltar. O que o card já tinha feito se perde.
-- **Interrupções.** Se o worker para no meio, o próximo devolve à fila os cards que estavam rodando. Dois cards seguidos que falham por um motivo que não é deles, como login expirado, param o worker.
+- **Interrupções.** O primeiro Ctrl-C deixa terminar os cards que estão rodando, com os PRs deles, e não começa nenhum outro; o segundo para tudo na hora. Um card cortado no meio recomeça do zero, por isso o primeiro espera. Se o worker para no meio, o próximo devolve à fila os cards que estavam rodando. Dois cards seguidos que falham por um motivo que não é deles, como login expirado, param o worker.
+
+### O painel
+
+```sh
+gaia serve                      # o quadro em http://127.0.0.1:7070/
+gaia serve --port 7071
+```
+
+O painel mostra o quadro do repositório e deixa anotar um card, liberar do backlog, tentar de novo e remover. Ao lado dele roda um worker: liberar um card é mandar rodar, e isso custa dinheiro. Um card anotado fica no backlog até você liberar. Se um `gaia worker` já está rodando no repositório, é ele quem pega a fila, e o painel só mostra o que ele faz. O Ctrl-C funciona como no worker: o primeiro deixa terminar o que está rodando e o segundo para na hora.
 
 ### Regras de profundidade
 

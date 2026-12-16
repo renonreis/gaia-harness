@@ -2,6 +2,8 @@ mod queue;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::Ordering;
+use std::thread;
 
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
@@ -12,8 +14,9 @@ use gaia::guard::tool;
 use gaia::run::{self, Options, Status, Summary};
 use gaia::runtime::claude_cli::ClaudeCli;
 use gaia::scorecard::{self, Scorecard};
+use gaia::serve::Panel;
 use gaia::workspace::STATE_DIR;
-use gaia::{git, index, process, trace};
+use gaia::{git, index, process, trace, worker};
 
 #[derive(Parser)]
 #[command(
@@ -56,7 +59,8 @@ enum Command {
     ///
     /// Runs until it is stopped. Calls the real runtime, so it costs money,
     /// and starts no card once the last 24 hours reached the ceiling in
-    /// ~/.gaia/config.toml.
+    /// ~/.gaia/config.toml. The first Ctrl-C lets the cards that run end,
+    /// the second stops them.
     Worker {
         /// Stop when no card is waiting
         #[arg(long)]
@@ -84,6 +88,18 @@ enum Command {
         /// Record the result as the suite's baseline, not compare with it
         #[arg(long, conflicts_with = "cases")]
         save_baseline: bool,
+    },
+    /// Show the board of this repository in a browser, on this machine only
+    ///
+    /// A card written down there waits in the backlog; one released goes to
+    /// the queue, and a worker started beside the panel runs it, which costs
+    /// money. When `gaia worker` already runs here, the panel only shows what
+    /// it does. Listens on 127.0.0.1 alone. The first Ctrl-C lets the cards
+    /// that run end, the second stops them.
+    Serve {
+        /// Port on 127.0.0.1
+        #[arg(long, default_value_t = 7070)]
+        port: u16,
     },
     /// Show how the runs recorded in .gaia/runs/ went
     Scorecard,
@@ -115,6 +131,12 @@ fn main() -> ExitCode {
     // Agents and checks run in process groups of their own, which a Ctrl-C
     // does not reach. Left alone, an agent would go on spending.
     let handler = ctrlc::set_handler(|| {
+        // A worker's first Ctrl-C lets its cards end: one cut halfway would
+        // be paid for again from the start.
+        if queue::WORKING.load(Ordering::Relaxed) && !queue::FINISH.swap(true, Ordering::Relaxed) {
+            eprintln!("{}", queue::FINISHING);
+            return;
+        }
         process::stop_all();
         std::process::exit(130);
     });
@@ -131,10 +153,45 @@ fn main() -> ExitCode {
     }
 }
 
+/// The panel, and beside it the worker that runs the cards the panel
+/// releases. Another worker already at work here keeps the queue, and the
+/// panel only shows it.
+fn serve(port: u16) -> Result<ExitCode> {
+    let root = git::repo_root(&std::env::current_dir()?)?;
+    let config = Config::load(&root.join(config::FILE_NAME))?;
+    let mut panel = Panel::bind(&root, &factory::home()?, config.clone(), port)?;
+    let stop = panel.stopper();
+    let beside = !worker::is_at_work(&root);
+    println!(
+        "the panel is at http://127.0.0.1:{}/ (Ctrl-C stops it)",
+        panel.port()
+    );
+    if beside {
+        println!("it runs the cards you release, which costs money");
+    } else {
+        println!("another worker takes the queue here; the panel shows what it does");
+    }
+    thread::scope(|threads| {
+        if beside {
+            threads.spawn(|| match queue::work_in(&root, &config, false) {
+                // Only a Ctrl-C ends it well, and then the panel goes too.
+                Ok(()) => stop.stop(),
+                Err(error) => eprintln!("gaia: no card runs from this panel: {error:#}"),
+            });
+        }
+        panel.serve()
+    })?;
+    Ok(if queue::FINISH.load(Ordering::Relaxed) {
+        ExitCode::from(130)
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
 fn run(cli: Cli) -> Result<ExitCode> {
     if matches!(
         cli.command,
-        Command::Run { .. } | Command::Worker { .. } | Command::Eval { .. }
+        Command::Run { .. } | Command::Worker { .. } | Command::Eval { .. } | Command::Serve { .. }
     ) {
         process::yield_to_others();
     }
@@ -186,6 +243,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             };
             run_eval(&suite, &options, save_baseline)
         }
+        Command::Serve { port } => serve(port),
         Command::Scorecard => {
             let root = git::repo_root(&std::env::current_dir()?)?;
             let logs = root.join(STATE_DIR).join("runs");

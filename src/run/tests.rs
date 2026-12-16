@@ -177,6 +177,13 @@ fn events(summary: &Summary) -> Vec<serde_json::Value> {
         .collect()
 }
 
+/// The events called `name`, in order.
+fn named(summary: &Summary, name: &str) -> Vec<serde_json::Value> {
+    let mut events = events(summary);
+    events.retain(|event| event["event"] == name);
+    events
+}
+
 #[test]
 fn a_change_that_passes_the_checks_is_committed_on_the_task_branch() {
     let repo = repo(1.0);
@@ -285,9 +292,9 @@ fn an_agent_that_changes_nothing_is_told_so_and_the_checks_are_not_run() {
             .prompt
             .contains("You changed no file")
     );
-    let events = events(&summary);
-    assert_eq!(events[1]["changed"], false);
-    assert_eq!(events[1]["checks"].as_array().unwrap().len(), 0);
+    let attempts = named(&summary, "attempt");
+    assert_eq!(attempts[0]["changed"], false);
+    assert_eq!(attempts[0]["checks"].as_array().unwrap().len(), 0);
 }
 
 #[test]
@@ -337,7 +344,10 @@ fn a_runtime_that_fails_ends_the_run_with_its_reason() {
     let summary = run_in(&reported, &options(None), &runtime);
     assert_eq!(summary.status, Status::AgentError);
     assert_eq!(summary.reason, "no such model");
-    assert_eq!(events(&summary)[1]["agent"]["error"], "no such model");
+    assert_eq!(
+        named(&summary, "attempt")[0]["agent"]["error"],
+        "no such model"
+    );
 
     let missing = repo(1.0);
     let runtime = Scripted::default().then(|_| bail!("could not start `claude`"));
@@ -359,7 +369,7 @@ fn the_usage_limit_ends_the_run_and_says_when_to_come_back() {
     let summary = run_in(&repo, &options(None), &runtime);
     assert_eq!(summary.status, Status::Limited);
     assert_eq!(summary.resets_ms, Some(1_000));
-    assert_eq!(events(&summary)[1]["agent"]["stop"], "limited");
+    assert_eq!(named(&summary, "attempt")[0]["agent"]["stop"], "limited");
 }
 
 #[test]
@@ -375,9 +385,8 @@ fn a_call_that_ran_out_of_time_ends_the_run_without_checks() {
     assert_eq!(summary.status, Status::TimedOut);
     assert_eq!(summary.reason, "too slow");
     assert_eq!(summary.commit, None);
-    let events = events(&summary);
-    assert_eq!(events[1]["agent"]["stop"], "timed_out");
-    assert_eq!(events[2]["cost_known"], false);
+    assert_eq!(named(&summary, "attempt")[0]["agent"]["stop"], "timed_out");
+    assert_eq!(named(&summary, "run_end")[0]["cost_known"], false);
 }
 
 #[test]
@@ -395,44 +404,61 @@ fn the_log_tells_the_run_from_start_to_end() {
         names,
         [
             "run_start",
+            "call_start",
             "attempt",
+            "call_start",
             "attempt",
+            "call_start",
             "attempt",
+            "call_start",
             "attempt",
             "run_end"
         ]
     );
-    let phases: Vec<&str> = events[1..5]
-        .iter()
-        .map(|event| event["phase"].as_str().unwrap())
-        .collect();
-    assert_eq!(phases, ["develop", "debug", "check_verify", "document"]);
-    assert_eq!(events[4]["call"], 4);
-    assert_eq!(events[4]["attempt"], 2);
+    // Each call says what it is before it runs, and the same again once it ended.
+    let phases = |name: &str| -> Vec<String> {
+        named(&summary, name)
+            .iter()
+            .map(|event| event["phase"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(
+        phases("attempt"),
+        ["develop", "debug", "check_verify", "document"]
+    );
+    assert_eq!(phases("call_start"), phases("attempt"));
+    let starts = named(&summary, "call_start");
+    assert_eq!(starts[1]["call"], 2);
+    assert_eq!(starts[1]["attempt"], 2);
+
+    let attempts = named(&summary, "attempt");
+    assert_eq!(attempts[3]["call"], 4);
+    assert_eq!(attempts[3]["attempt"], 2);
 
     assert_eq!(events[0]["task"], "Set the answer in answer.txt");
     assert_eq!(events[0]["branch"], summary.branch.as_str());
     assert_eq!(events[0]["max_attempts"], 3);
 
-    assert_eq!(events[1]["attempt"], 1);
-    assert_eq!(events[1]["agent"]["stop"], "completed");
-    assert_eq!(events[1]["agent"]["tools"][0]["name"], "Edit");
-    assert_eq!(events[1]["checks"][0]["passed"], false);
+    assert_eq!(attempts[0]["attempt"], 1);
+    assert_eq!(attempts[0]["agent"]["stop"], "completed");
+    assert_eq!(attempts[0]["agent"]["tools"][0]["name"], "Edit");
+    assert_eq!(attempts[0]["checks"][0]["passed"], false);
     assert_eq!(
-        events[1]["checks"][0]["errors"],
+        attempts[0]["checks"][0]["errors"],
         "error: the answer is wrong"
     );
-    assert!(events[1]["commit"].is_null());
+    assert!(attempts[0]["commit"].is_null());
 
-    assert_eq!(events[2]["checks"][0]["passed"], true);
+    assert_eq!(attempts[1]["checks"][0]["passed"], true);
     assert_eq!(
-        events[2]["commit"],
+        attempts[1]["commit"],
         summary.commit.clone().unwrap().as_str()
     );
 
-    assert_eq!(events[5]["status"], "passed");
-    assert_eq!(events[5]["attempts"], 2);
-    assert_eq!(events[5]["tools"]["Edit"], 2);
+    let end = &named(&summary, "run_end")[0];
+    assert_eq!(end["status"], "passed");
+    assert_eq!(end["attempts"], 2);
+    assert_eq!(end["tools"]["Edit"], 2);
 }
 
 #[test]

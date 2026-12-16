@@ -10,8 +10,10 @@ ctrlc = { version = "3.5.4", features = ["termination"] }
 globset = { version = "0.4.22", default-features = false }
 regex = "1.13.2"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
+rust-embed = "8.14.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tempfile = "3.27.0"
+tiny_http = "0.12.0"
 toml = "1.2.3"
 ureq = { version = "3.6.0", default-features = false }

@@ -1,0 +1,1418 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gaia · protótipo do Tear</title>
+<!-- Protótipo descartável da fase 5 do groundwork. Não é código do produto. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#0D0E11; --side:#0A0B0E; --card:#14161A; --card-open:#16181D; --line:#1E2025; --line2:#2C2F36; --warp:#2A2D33;
+  --text:#E7E8EB; --soft:#C9CBD1; --muted:#8C909A; --dim:#6B6F78; --faint:#4A4D55;
+  --saffron:#E9B44C; --saffron-dark:#5A4520; --ink:#17130A;
+  --sans:"Inter",system-ui,sans-serif; --mono:"Geist Mono",ui-monospace,monospace;
+  --t160:160ms; --t200:200ms; --t300:300ms; --t320:320ms; --t400:400ms; --t560:560ms; --t600:600ms;
+  --dockh:150px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:#050607;overflow:hidden;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;font-synthesis:none}
+button{font:inherit;background:none;border:0;color:inherit;cursor:pointer}
+#viewport{position:absolute;left:0;right:0;top:0;bottom:var(--dockh);display:flex;justify-content:center;align-items:flex-start;overflow:hidden;padding-top:8px}
+#stage{width:1440px;height:940px;flex-shrink:0;transform-origin:top center;box-shadow:0 0 0 1px #15171B}
+
+/* Browser tabs: only to show the title and the favicon. */
+.tabs{height:40px;background:#050608;display:flex;align-items:flex-end;gap:2px;padding:0 12px}
+.tab{height:32px;width:200px;display:flex;align-items:center;gap:8px;padding:0 12px;border-radius:8px 8px 0 0;font:12px/16px var(--sans);color:var(--faint);white-space:pre}
+.tab.active{width:220px;background:var(--bg);color:var(--soft)}
+.tab .sq{width:14px;height:14px;border-radius:3px;background:#22252B;flex-shrink:0}
+
+.screen{position:relative;width:1440px;height:900px;background:var(--bg);display:flex;overflow:hidden;font:12px/16px var(--sans);color:var(--text)}
+.sidebar{width:220px;flex-shrink:0;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;gap:24px;padding:16px 12px 20px}
+.brand{display:flex;align-items:center;gap:10px;height:20px;padding-left:8px;font:600 14px/18px var(--sans)}
+.projects{display:flex;flex-direction:column;gap:2px}
+.projects .label{padding:0 0 6px 8px;color:var(--dim)}
+.proj{height:32px;display:flex;align-items:center;justify-content:space-between;padding:0 8px;border-radius:6px;font:13px/16px var(--sans);color:var(--muted);cursor:pointer}
+.proj.active{background:#17191D;color:var(--text);font-weight:500}
+.proj .n{font:12px/16px var(--mono);color:var(--saffron);transition:opacity var(--t200)}
+.ceiling{margin-top:auto;padding-left:8px;display:flex;flex-direction:column;gap:4px}
+.ceiling .k{color:var(--dim)} .ceiling .v{font:12px/16px var(--mono);color:var(--muted)}
+.ceiling.hit .v{color:var(--text)}
+
+.main{flex:1;display:flex;flex-direction:column;position:relative;min-width:0}
+.topbar{height:52px;flex-shrink:0;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 24px}
+.topbar .t{font:500 14px/18px var(--sans)} .topbar .c{font:13px/16px var(--sans);color:var(--muted);margin-left:10px}
+.newbtn{display:inline-flex;align-items:center;gap:8px;height:28px;padding:0 12px;border:1px solid var(--line2);border-radius:6px;font:13px/16px var(--sans);color:var(--text)}
+.newbtn.pressed{background:#1E2025}
+.kbd{font:11px/14px var(--mono);color:var(--muted)}
+.sysline{height:0;overflow:hidden;flex-shrink:0;background:#111216;border-bottom:0 solid var(--line);display:flex;align-items:center;gap:10px;padding:0 24px;color:var(--soft);white-space:pre;transition:height var(--t200) ease}
+.sysline.on{height:36px;border-bottom-width:1px}
+.sysline .aside{font:11px/14px var(--mono);color:var(--dim)}
+.board{flex:1;display:flex;align-items:flex-start;gap:12px;padding:20px 24px 24px;transition:opacity var(--t400);position:relative}
+.offline .board{opacity:.6;pointer-events:none}
+.offline .breathe{animation-play-state:paused}
+.col{width:185px;flex-shrink:0;display:flex;flex-direction:column;gap:8px}
+.colh{height:28px;flex-shrink:0;display:flex;align-items:center;gap:8px;font:500 13px/16px var(--sans)}
+.colh .n{font:400 12px/16px var(--mono);color:var(--dim);transition:opacity var(--t200)}
+.colh.needs .n{color:var(--text)}
+.loading .colh .n{opacity:0}
+
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:6px;position:relative;cursor:pointer;overflow:hidden;overflow-wrap:anywhere}
+.card{transition:background-color var(--t200)}
+.card.moving{z-index:5}
+.card.hang{padding-bottom:16px}
+.card.open{background:var(--card-open);border-color:var(--line2);cursor:default}
+.card.closed{background:#111216}
+.card .title{font:500 14px/19px var(--sans);color:var(--text)}
+.card.closed .title{color:var(--muted)}
+.card .desc{font:13px/18px var(--sans);color:var(--muted)}
+.card .desc.sm{font-size:12px;line-height:17px}
+.card .reason{font:12px/17px var(--sans);color:var(--soft)}
+.card.closed .desc,.card.closed .meta .l,.card.closed .meta .r{color:var(--dim)}
+.meta{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding-top:4px;line-height:16px}
+.meta .l{color:var(--muted);white-space:pre}
+.meta .l.wrap{white-space:normal} .meta .r{font-family:var(--mono);color:var(--dim);white-space:pre}
+.meta .l.soft{color:var(--soft)} .meta .l.ask{color:var(--saffron)} .meta .r.cost{color:var(--muted)}
+.meta .rel{color:var(--soft);text-decoration:underline;text-decoration-color:#4A4D55;text-underline-offset:3px;cursor:pointer;font-family:var(--sans)}
+.who{display:flex;align-items:center;gap:6px;color:var(--soft);white-space:pre}
+.sw{width:10px;height:2px;flex-shrink:0}
+
+.band{display:flex;align-items:center;gap:3px;height:2px;margin-top:2px;position:relative;flex-shrink:0}
+.band.cutband{padding-right:6px}
+.seg{flex:1 1 0;height:1px;background:var(--warp);position:relative}
+.seg.on{height:2px}
+.seg.undone{height:0;background:none;border-top:1px dashed}
+.seg.mend{display:flex;align-items:center;height:2px;background:none}
+.seg.mend > i{display:block;height:2px}
+.seg.mend .unwoven{height:1px;background:var(--warp)}
+.seg.mend svg{flex-shrink:0;display:block}
+.seg.mend .gap{display:block;flex-shrink:0;width:6px;height:1px}
+.closed .seg{opacity:.35}
+.tend{position:absolute;left:calc(100% + 1px);top:0;width:1.5px;height:9px;background:var(--saffron);border-radius:0 0 1px 1px}
+.cut{position:absolute;right:0;top:-3px;width:1px;height:8px;background:var(--text);transform-origin:top}
+.breathe{animation:breathe 5s ease-in-out infinite}
+/* The shuttle: a short bright stroke that crosses the pick being woven, back and forth. */
+.sh{position:relative}
+.shuttle{position:absolute;left:0;top:0;width:6px;height:2px;animation:shuttle 1.2s ease-in-out infinite alternate}
+.seg.undone .shuttle{top:-1px}
+@keyframes shuttle{from{left:0}to{left:calc(100% - 6px)}}
+.rm .shuttle{animation:none;left:calc(50% - 3px)}
+.offline .shuttle{animation-play-state:paused}
+.doing{font:11px/14px var(--mono);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:-2px}
+@keyframes breathe{0%,100%{opacity:.35}50%{opacity:.7}}
+.rm .breathe{animation:none;opacity:.5}
+
+.steps{border-top:1px solid var(--line);margin-top:14px;padding-top:12px;display:flex;flex-direction:column;gap:12px}
+.step{display:flex;flex-direction:column;gap:4px}
+.step .h{display:flex;align-items:center;justify-content:space-between}
+.step .n{display:flex;align-items:center;gap:6px;color:var(--soft);white-space:pre}
+.step .tm{font:11px/14px var(--mono);color:var(--dim);white-space:pre}
+.step .x{line-height:17px;color:var(--muted)}
+.step.gaia .x{color:var(--soft)} .step.you .x{color:var(--text)}
+.you-dot{width:10px;height:10px;border-radius:5px;border:1px solid var(--muted);flex-shrink:0}
+.acts{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.acts .row{display:flex;align-items:center;justify-content:space-between}
+.b{height:26px;padding:0 10px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;gap:6px;font:12px/16px var(--sans);border:1px solid var(--line2);color:var(--text);white-space:pre}
+.b.primary{background:var(--saffron);border-color:var(--saffron);color:var(--ink);font-weight:500}
+.b.neutral{background:#1E2025;font-weight:500}
+.b.full{width:100%}
+.lnk{color:var(--muted);font:12px/16px var(--sans);cursor:pointer}
+.hint{font:10px/13px var(--mono);color:var(--dim);white-space:pre}
+.field{display:block;width:100%;background:#111216;border:1px solid var(--saffron-dark);border-radius:6px;min-height:84px;padding:10px;font:12px/17px var(--sans);color:var(--text);outline:none;resize:none}
+.approvedbox{border-top:1px solid var(--line);margin-top:8px;padding-top:10px;display:flex;flex-direction:column;gap:4px}
+.approved{display:flex;align-items:center;gap:6px;color:var(--text)}
+
+.empty{height:120px;flex-shrink:0;border:1px solid #1A1C20;border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:var(--dim)}
+.outline{border:1px solid var(--line);border-radius:8px;display:flex;flex-direction:column;gap:10px;padding:12px}
+.outline .bar{height:8px;width:120px;border-radius:2px;background:#16181D}
+.outline .bar.s{height:6px;width:150px;background:#131418}
+.outline .bar.s2{height:6px;width:96px;background:#131418}
+.outline .ob{position:relative;height:2px;margin-top:10px;overflow:hidden}
+.outline .ob::before{content:"";position:absolute;left:0;right:0;top:0;height:1px;background:var(--line)}
+.outline .pick{position:absolute;top:0;width:28px;height:2px;background:var(--faint);left:-28px;animation:cross var(--cross,1200ms) ease-in-out infinite}
+@keyframes cross{0%{left:-28px}50%{left:100%}100%{left:100%}}
+.rm .outline .pick{animation:none;left:30%}
+.emptyproj{position:absolute;left:0;right:0;top:250px;display:flex;flex-direction:column;align-items:center;gap:16px}
+.emptyproj .m{color:var(--soft);font:500 14px/19px var(--sans)}
+
+.scrim{position:absolute;inset:0;background:#060709;opacity:0;pointer-events:none;transition:opacity var(--t200)}
+.scrim.on{opacity:.55;pointer-events:auto}
+.drawer{position:absolute;top:0;right:0;width:600px;height:900px;background:#111216;border-left:1px solid #23252B;display:flex;flex-direction:column;transform:translateX(101%);transition:transform var(--t320) cubic-bezier(.16,.84,.3,1)}
+.drawer.on{transform:none}
+.dhead{border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:8px;padding:24px 24px 20px}
+.dhead .top{display:flex;align-items:center;justify-content:space-between}
+.dhead .dep,.dhead .tot{font:12px/16px var(--mono);color:var(--muted)}
+.esc{border:1px solid var(--line2);border-radius:4px;height:20px;padding:0 6px;font:11px/18px var(--mono);color:var(--muted)}
+.dhead .ttl{font:600 20px/26px var(--sans);letter-spacing:-.01em}
+.crew{padding:24px 20px 20px}
+.diagram{position:relative;width:560px;height:460px}
+.diagram svg.lines,.diagram svg.pulses{position:absolute;left:0;top:0;overflow:visible}
+.lead{position:absolute;top:0;background:#16181D;border:1px solid #24262C;border-radius:8px;padding:11px 12px;display:flex;flex-direction:column;gap:8px;overflow:hidden}
+.lead .lh{display:flex;align-items:center;justify-content:space-between}
+.lead .lg{display:flex;align-items:center;gap:8px;font:600 13px/16px var(--sans)}
+.pill{border-radius:4px;padding:0 6px;font:10px/16px var(--mono)}
+.pill.watch{background:#18202E;color:#8DB6DA}
+.pill.needs{background:#2A2213;color:var(--saffron)}
+.pill.pr{background:#1C2416;color:#9CC164}
+.pill.idle{background:#1E2025;color:#8C909A}
+.pill.sent{background:#211C2B;color:#9A82C9}
+.lead .lm{font:13px/17px var(--sans)}
+.lead .ln{color:var(--muted);white-space:pre}
+.lead .lr{font:11px/14px var(--mono);color:var(--dim);white-space:pre}
+.lead .la{display:flex;align-items:center;gap:6px}
+.glabel{position:absolute;font:10px/12px var(--mono);letter-spacing:.08em;color:var(--faint)}
+.cc{position:absolute;width:117px;height:72px;padding:9px;border-radius:8px;border:1px solid #1E2025;background:#131418;display:flex;flex-direction:column;justify-content:space-between}
+.cc .r1{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.cc .nm{font:500 13px/16px var(--sans);white-space:pre}
+.cc .ph,.cc .st{font:10px/12px var(--mono);white-space:pre}
+.cc .dot{width:6px;height:6px;border-radius:3px;border:1px solid;flex-shrink:0}
+.cc.flash{animation:flash 950ms ease-out}
+@keyframes flash{0%{box-shadow:0 0 0 1px var(--fc)}100%{box-shadow:0 0 0 1px transparent}}
+.dfoot{margin-top:auto;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:14px 24px 18px;color:var(--dim)}
+.dfoot .lnk{font-size:13px}
+
+.panel{position:absolute;top:56px;right:24px;width:440px;background:#16181D;border:1px solid var(--line2);border-radius:10px;box-shadow:0 16px 40px rgba(0,0,0,.5);display:flex;flex-direction:column;gap:14px;padding:16px;opacity:0;transform:translateY(-8px);pointer-events:none;transition:opacity var(--t160),transform var(--t160)}
+.panel.on{opacity:1;transform:none;pointer-events:auto}
+.panel .ph{display:flex;align-items:center;justify-content:space-between;font:500 13px/16px var(--sans)}
+.panel textarea,.panel .ro{display:block;width:100%;min-height:112px;background:#111216;border:1px solid #3A3D45;border-radius:6px;padding:12px;font:13px/18px var(--sans);color:var(--soft);outline:none;resize:none;white-space:pre-wrap}
+.panel textarea::placeholder{color:var(--dim)}
+.panel .ro u{text-decoration-color:var(--saffron)}
+.panel .row{display:flex;align-items:center;gap:12px}
+.panel .k{width:48px;color:var(--muted)}
+.chip{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:4px;background:#1E2025;font:11px/14px var(--mono);color:var(--soft)}
+.lbl-in{background:none;border:0;outline:none;color:var(--soft);font:12px/16px var(--sans);width:120px}
+.lbl-in::placeholder{color:var(--dim)}
+.seg3{display:flex;align-items:center;padding:2px;border-radius:6px;background:#111216;border:1px solid #24262C}
+.seg3 button{height:22px;padding:0 10px;border-radius:4px;color:var(--muted);font:12px/16px var(--sans)}
+.seg3 button.on{background:#24262C;color:var(--text)}
+.routed{font:11px/14px var(--mono);color:var(--dim);white-space:pre}
+.notice{display:flex;flex-direction:column;gap:6px;padding-left:12px;border-left:2px solid var(--saffron)}
+.notice .a{font:13px/18px var(--sans);color:var(--text)}
+.notice .a code{font:12px/18px var(--mono);color:var(--soft)}
+.notice .b2{line-height:17px;color:var(--muted)}
+.pfoot{display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--line);padding-top:14px}
+.pfoot .tip{font-size:11px;line-height:14px;color:var(--dim)}
+.pb{display:inline-flex;align-items:center;gap:8px;height:28px;padding:0 12px;border-radius:6px;font:12px/16px var(--sans);white-space:pre}
+.pb.o{border:1px solid var(--line2);color:var(--soft)}
+.pb.l{background:var(--text);color:#0D0E11;font-weight:500}
+.pb.l .kbd{color:var(--dim)}
+.pb[disabled]{opacity:.4;cursor:default}
+
+/* The dock is prototype chrome, not part of the product. */
+#dock{position:absolute;left:0;right:0;bottom:0;height:var(--dockh);background:#0B0C0E;border-top:1px solid #1A1C20;display:flex;flex-direction:column;gap:8px;padding:10px 16px;font:12px/16px system-ui,sans-serif;color:#9A9EA8}
+#dock .r{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#dock button{height:26px;padding:0 10px;border-radius:6px;border:1px solid #24262C;color:#C9CBD1}
+#dock button.on{background:#1E2025;border-color:#3A3D45;color:#fff}
+#dock button.go{background:#2A2213;border-color:#5A4520;color:#E9B44C}
+#dock .sep{width:1px;height:18px;background:#24262C;margin:0 6px}
+#dock label{display:inline-flex;align-items:center;gap:6px;margin-left:6px;cursor:pointer}
+#dock select{background:#141518;color:#C9CBD1;border:1px solid #24262C;border-radius:6px;height:26px;padding:0 6px;font:inherit}
+#cap{color:#D6D8DD;min-height:32px;max-width:1100px}
+#cap b{color:#fff;font-weight:600;margin-right:6px}
+</style>
+</head>
+<body>
+<div id="viewport"><div id="stage">
+  <div class="tabs">
+    <div class="tab active"><svg id="fav" width="16" height="16" viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" rx="2" fill="none" stroke="#8C909A"/><path d="M2 6H6M8 6H14M2 10H10M12 10H14M6 2V14M10 2V8M10 10V14" fill="none" stroke="#8C909A"/><path id="favend" d="M10 10.5V15.5" fill="none" stroke="#E9B44C" stroke-width="1.6" stroke-linecap="round" opacity="0"/></svg><span id="tabtitle">Gaia · textkit</span></div>
+    <div class="tab"><span class="sq"></span>Pull requests · GitHub</div>
+    <div class="tab"><span class="sq"></span>Docs</div>
+  </div>
+  <div class="screen" id="screen">
+    <aside class="sidebar">
+      <div class="brand"><svg width="20" height="20" viewBox="0 0 20 20"><path d="M4 1v18M10 1v18M16 1v18" fill="none" stroke="#5A5F69" stroke-width="1.5"/><path d="M1 4h4M7 4h6M15 4h4M1 10h1M5 10h10M18 10h1M1 16h4M7 16h6M15 16h4" fill="none" stroke="#E7E8EB" stroke-width="1.5"/></svg>Gaia</div>
+      <div class="projects">
+        <span class="label">Projects</span>
+        <div class="proj active" id="p-textkit"><span>textkit</span><span class="n" id="sidecount">1</span></div>
+        <div class="proj" id="p-harness"><span>gaia-harness</span></div>
+      </div>
+      <div class="ceiling" id="ceiling"><span class="k">Daily ceiling</span><span class="v" id="ceilv">$20 / 24 h</span></div>
+    </aside>
+    <div class="main">
+      <div class="topbar">
+        <div><span class="t" id="projname">textkit</span><span class="c" id="cardcount">6 cards</span></div>
+        <button class="newbtn" id="newbtn">New card <span class="kbd">N</span></button>
+      </div>
+      <div class="sysline" id="sysline"></div>
+      <div class="board" id="board"></div>
+      <div class="panel" id="panel"></div>
+    </div>
+    <div class="scrim" id="scrim"></div>
+    <div class="drawer" id="drawer">
+      <div class="dhead">
+        <div class="top"><span class="dep" id="ddep"></span><button class="esc" id="desc">Esc</button></div>
+        <span class="ttl" id="dttl"></span>
+        <span class="tot" id="dtot"></span>
+      </div>
+      <div class="crew"><div class="diagram" id="diagram"></div></div>
+      <div class="dfoot"><span>Up to 3 attempts · 45 min per call</span><span class="lnk">Open the run log</span></div>
+    </div>
+  </div>
+</div></div>
+
+<div id="dock">
+  <div class="r">
+    <button data-sc="live" class="on">Quadro vivo</button>
+    <button data-sc="main">História principal</button>
+    <button data-sc="fail">Falha</button>
+    <button data-sc="empty">Vazio</button>
+    <button data-sc="loading">Carregando</button>
+    <button data-sc="offline">Sem conexão</button>
+    <button data-sc="ceiling">Teto diário</button>
+    <button data-sc="new">Card novo (N)</button>
+    <span class="sep"></span>
+    <button class="go" id="next">Próximo passo →</button>
+    <button id="restart">Recomeçar</button>
+    <label><input type="checkbox" id="slow"> Câmera lenta ×4</label>
+    <label><input type="checkbox" id="rm"> Movimento reduzido</label>
+    <span class="sep"></span>
+    <label><input type="checkbox" id="o-shuttle" checked> Lançadeira</label>
+    <label><input type="checkbox" id="o-clock" checked> Relógio</label>
+    <label><input type="checkbox" id="o-doing" checked> Atividade</label>
+    <button id="merge">Merge no GitHub</button>
+    <button id="closepr">Fechar sem merge</button>
+    <label>Abrir card <select id="openms"><option value="460" selected>460 ms</option><option value="200">200 ms</option></select></label>
+  </div>
+  <div id="cap"></div>
+</div>
+
+<script>
+"use strict";
+/* ---------- time ---------- */
+let SLOW = 1, RM = false, OPEN = 460;
+const ms = t => RM ? 0 : t * SLOW;     // how long a motion lasts
+const wait = t => t * SLOW;             // how long the story waits, motion or not
+const sleep = t => new Promise(r => setTimeout(r, t));
+function setVars() {
+  const s = document.documentElement.style;
+  for (const t of [160, 200, 300, 320, 400, 560, 600]) s.setProperty('--t' + t, ms(t) + 'ms');
+  s.setProperty('--cross', (1200 * SLOW) + 'ms');
+}
+const $ = (q, el = document) => el.querySelector(q);
+const fmt = s => { s = Math.round(s); return s < 60 ? s + 's' : Math.floor(s / 60) + 'm ' + String(s % 60).padStart(2, '0') + 's'; };
+const clock = s => { s = Math.floor(s); return Math.floor(s / 60) + 'm ' + String(s % 60).padStart(2, '0') + 's'; };
+const usd = n => '$' + n.toFixed(2);
+
+/* ---------- the nine functions ---------- */
+const FN = {
+  demeter:   { name: 'Demeter',    phase: 'scope',     model: 'opus',   color: '#CBBE8A', col: 0, row: 0 },
+  aether:    { name: 'Aether',     phase: 'audit',     model: 'sonnet', color: '#8DB6DA', col: 0, row: 1 },
+  minerva:   { name: 'Minerva',    phase: 'architect', model: 'opus',   color: '#5FB0A6', col: 0, row: 2 },
+  hephaestus:{ name: 'Hephaestus', phase: 'develop',   model: 'sonnet', color: '#DD8455', col: 1, row: 0 },
+  artemis:   { name: 'Artemis',    phase: 'test',      model: 'sonnet', color: '#C5CAD3', col: 1, row: 1 },
+  hades:     { name: 'Hades',      phase: 'debug',     model: 'sonnet', color: '#9A82C9', col: 1, row: 2 },
+  verify:    { name: 'Poseidon',   phase: 'verify',    model: 'sonnet', color: '#5C8BD6', col: 2, row: 0 },
+  review:    { name: 'Poseidon',   phase: 'review',    model: 'opus',   color: '#5C8BD6', col: 2, row: 1 },
+  apollo:    { name: 'Apollo',     phase: 'document',  model: 'haiku',  color: '#9CC164', col: 3, row: 0 },
+  eileithyia:{ name: 'Eileithyia', phase: 'sync',      model: 'haiku',  color: '#D99AA6', col: 3, row: 1 },
+};
+const ORDER = ['demeter', 'aether', 'minerva', 'hephaestus', 'artemis', 'hades', 'verify', 'review', 'apollo', 'eileithyia'];
+const RUN = { t: 333, c: 2.02 };
+const COLS = [['backlog', 'Backlog'], ['queue', 'Queue'], ['needs', 'Needs you'], ['running', 'Running'], ['review', 'Review'], ['done', 'Done']];
+
+/* ---------- state ---------- */
+let S;      // board and runs
+let token = 0;  // bumps on restart, so stale async steps stop
+const alive = t => t === token;
+
+function baseState() {
+  return {
+    project: 'textkit', mode: 'board', sys: null, ceilingHit: false, panel: false, drawerFor: null,
+    cards: [
+      { id: 'json', col: 'backlog', kind: 'static', depth: 'standard', title: 'Add a --json flag to stats', desc: 'textkit stats --json prints one line of JSON, keys in order, no spaces.', l: 'standard', r: '5 phases', band: todo(5) },
+      { id: 'para', col: 'backlog', kind: 'static', depth: 'standard', title: 'Add wrap_paragraphs', desc: 'Paragraphs are split by blank lines and wrapped together with wrap.', l: 'standard', r: '5 phases', band: todo(5) },
+      { id: 'stats', col: 'queue', kind: 'stats' },
+      { id: 'slug', col: 'running', kind: 'static', depth: 'deep', state: 'slug', title: 'Add slugify_max', desc: 'Review blocked it: past 256 bytes the slug comes back uncut.', who: 'hephaestus', r: '$1.57',
+        band: [on('minerva'), on('hephaestus'), on('verify'), on('artemis'), { s: 'undone', c: FN.review.color, work: true }, { s: 'todo' }, { s: 'todo' }] },
+      { id: 'cli', col: 'running', kind: 'cli' },
+      { id: 'wrap', col: 'review', kind: 'wrap' },
+      { id: 'readme', col: 'review', kind: 'static', depth: 'quick', tot: '41s · $0.19 of $1.00', title: 'Document the commands in the README', desc: 'A Usage section with one example each for wrap, slug and stats.', l: 'PR open', lsoft: true, r: '41s · $0.19', rcost: true,
+        band: [on('hephaestus'), on('verify'), on('apollo')] },
+    ],
+    cli: {
+      plan: ['minerva', 'hephaestus', 'verify', 'artemis', 'review', 'apollo', 'eileithyia'],
+      t: { minerva: 179, hephaestus: 19, verify: 23, artemis: 26, review: 46, apollo: 24, eileithyia: 13 },
+      c: { minerva: 1.03, hephaestus: .14, verify: .15, artemis: .18, review: .49, apollo: .01, eileithyia: .01 },
+      idx: 0, mode: 'work', open: null, tick: { from: 161, at: performance.now(), rate: 1 },
+      extra: [], replyText: 'Use exit code 64 for bad arguments, not 2.', merged: false,
+    },
+    stats: { mode: 'queue', tries: 0, open: null },
+    wrapOpen: false,
+  };
+}
+function todo(n) { return Array.from({ length: n }, () => ({ s: 'todo' })); }
+function on(fn) { return { s: 'done', c: FN[fn].color }; }
+
+/* ---------- rendering a card ---------- */
+function bandHTML(segs, cut) {
+  return `<div class="band${cut ? ' cutband' : ''}">` + segs.map(g => {
+    if (g.s === 'todo') return `<div class="seg"></div>`;
+    if (g.s === 'undone' && g.work && LIVE.shuttle) return `<div class="seg undone sh" style="border-top-color:${g.c}">${shuttle(g.c)}</div>`;
+    if (g.s === 'undone') return `<div class="seg undone${g.work ? ' breathe' : ''}" style="border-top-color:${g.c};${g.work ? delay() : ''}"></div>`;
+    if (g.s === 'mend') {
+      return `<div class="seg mend"><i style="flex:3 1 0;background:${FN.hephaestus.color}"></i>` +
+        (g.work && LIVE.shuttle ? `<i class="sh" style="flex:1.4 1 0;background:${FN.hades.color}59">${shuttle(FN.hades.color)}</i>`
+          : `<i class="${g.work ? 'breathe' : ''}" style="flex:1.4 1 0;background:${FN.hades.color};${g.work ? delay() : ''}"></i>`) +
+        (g.broken ? `<svg class="le" width="5" height="16" viewBox="0 0 5 16"><path d="M0 8C2.5 8 3.5 9.5 3.8 13.5" fill="none" stroke="#E9B44C" stroke-width="1.5" stroke-linecap="round"/></svg><span class="gap"></span><svg width="5" height="16" viewBox="0 0 5 16"><path d="M5 8C2.5 8 1.5 6.5 1.2 2.5" fill="none" stroke="#E9B44C" stroke-width="1.5" stroke-linecap="round"/></svg>` : '') +
+        `<i class="unwoven" style="flex:.6 1 0"></i></div>`;
+    }
+    const w = g.s === 'work';
+    if (w && LIVE.shuttle) return `<div class="seg on sh" style="background:${g.c}59">${shuttle(g.c)}</div>`;
+    return `<div class="seg on${w ? ' breathe' : ''}" style="background:${g.c};${w ? delay() : ''}">${g.end ? `<span class="tend" style="height:${g.endH}px"></span>` : ''}</div>`;
+  }).join('') + (cut ? '<span class="cut"></span>' : '') + `</div>`;
+}
+function shuttle(c) { return `<b class="shuttle" style="background:${c};animation-delay:-${((performance.now() % 2400) / 1000).toFixed(2)}s"></b>`; }
+// Keeps every breathing pick on one clock, so a re-render does not restart it.
+function delay() { return `animation-delay:-${((performance.now() % 5000) / 1000).toFixed(2)}s`; }
+function whoHTML(fn, label) { return `<span class="who"><span class="sw" style="background:${FN[fn].color}"></span>${label || FN[fn].name}</span>`; }
+function step(kind, name, tm, text, fn) {
+  const icon = kind === 'gaia' ? `<svg width="10" height="10" viewBox="0 0 14 14"><path d="M1 3H13M1 7H13M1 11H13M4 1V13M10 1V13" fill="none" stroke="#8C909A"/></svg>`
+    : kind === 'you' ? `<span class="you-dot"></span>` : `<span class="sw" style="background:${FN[fn].color}"></span>`;
+  return `<div class="step ${kind}"><div class="h"><span class="n">${icon}${name}</span>${tm ? `<span class="tm">${tm}</span>` : ''}</div><span class="x">${text}</span></div>`;
+}
+
+function cardView(c) {
+  if (c.kind === 'static') {
+    const meta = c.col === 'queue' ? queueMeta(c.depth)
+      : c.who ? `<div class="meta">${whoHTML(c.who)}<span class="r cost">${c.r}</span></div>`
+      : `<div class="meta"><span class="l${c.lsoft ? ' soft' : ''}">${c.l}</span><span class="r${c.rcost ? ' cost' : ''}">${c.r}</span></div>`;
+    return { cls: c.open ? 'open' : '', html: `<span class="title">${c.title}</span><span class="desc">${c.desc}</span>${meta}${bandHTML(c.band)}${c.open ? openPart(c) : ''}` };
+  }
+  if (c.kind === 'new') {
+    const meta = c.col === 'backlog'
+      ? `<div class="meta"><span class="l">${c.depth}</span><span class="r rel" data-act="release" data-id="${c.id}">Release</span></div>`
+      : queueMeta(c.depth);
+    return { cls: c.open ? 'open' : '', html: `<span class="title">${esc(c.title)}</span>${c.desc ? `<span class="desc">${esc(c.desc)}</span>` : ''}${meta}${bandHTML(todo(PLANS[c.depth].length))}${c.open ? openPart(c) : ''}` };
+  }
+  if (c.kind === 'run') return runView(c);
+  if (c.kind === 'wrap') return wrapView();
+  if (c.kind === 'cli') return cliView();
+  if (c.kind === 'stats') return statsView();
+}
+
+function queueMeta(depth) { return `<div class="meta"><span class="l wrap">${S.ceilingHit ? 'Waits for the ceiling' : 'Waiting for a worker'}</span><span class="r">${depth}</span></div>`; }
+const ARROW = `<svg width="10" height="10" viewBox="0 0 10 10"><path d="M3 1.5H8.5V7M8.5 1.5L1.5 8.5" fill="none" stroke="#8C909A" stroke-width="1.2"/></svg>`;
+const DETAILS = `<button class="lnk" data-act="details">Details</button>`;
+const prActs = () => `<div class="acts"><span class="b neutral" style="align-self:flex-start">Open pull request ${ARROW}</span><span class="row">${DETAILS}</span></div>`;
+// What an open card shows that the storyboard did not draw: the last steps and the actions, as in scene 03.
+function openPart(c) {
+  const st = stateOf(c.id);
+  if (st === 'backlog') return `<div class="steps">${step('gaia', 'Gaia', '', 'In the backlog. Nothing runs until you release it.')}</div>` +
+    `<div class="acts"><div class="row"><button class="b" data-act="release" data-id="${c.id}">Release</button>${DETAILS}</div></div>`;
+  if (st === 'queue') return `<div class="steps">${step('gaia', 'Gaia', '', S.ceilingHit ? 'Waits for the daily ceiling. Running cards finish first.' : 'Waiting for a worker.')}</div><div class="acts"><span class="row">${DETAILS}</span></div>`;
+  if (st === 'slug') return `<div class="steps">${step('fn', 'Poseidon', '', 'Review blocked it: past 256 bytes the slug comes back uncut.', 'review')}${step('gaia', 'Gaia', '', 'Passed it back to Hephaestus · develop.')}</div><div class="acts"><span class="row">${DETAILS}</span></div>`;
+  if (st === 'review') return `<div class="steps">${step('fn', 'Apollo', '', 'Wrote the pull request.', 'apollo')}${step('gaia', 'Gaia', '', 'Checks passed. The pull request is open on GitHub; merging it is yours.')}</div>` + prActs();
+  if (st === 'closed') return `<div class="steps">${step('gaia', 'Gaia', '', 'Closed on GitHub without merging.')}</div><div class="acts"><span class="row">${DETAILS}</span></div>`;
+  return '';
+}
+function stateOf(id) {
+  const c = card(id);
+  if (c && c.kind === 'run') return c.col;
+  if (id === 'wrap') return 'review';
+  if (id === 'stats') return S.stats.mode === 'queue' ? 'queue' : S.stats.mode === 'work' ? 'stats-work' : 'stopped';
+  if (c.state) return c.state;
+  if (c.closed) return 'closed';
+  return c.col;
+}
+
+function wrapView() {
+  const open = S.wrapOpen;
+  let html = `<span class="title">Make wrap count characters</span><span class="desc">wrap measured bytes, so accented text wrapped too early.</span>` +
+    `<div class="meta"><span class="l soft">PR open</span><span class="r cost">46s · $0.24</span></div>` + bandHTML([on('hephaestus'), on('verify'), on('apollo')]);
+  if (open) html += `<div class="steps">${step('fn', 'Apollo', '9s', 'Wrote the pull request.', 'apollo')}${step('gaia', 'Gaia', '', 'Checks passed. The pull request is open on GitHub; merging it is yours.')}</div>` +
+    prActs();
+  return { cls: open ? 'open' : '', html };
+}
+
+function cliSegs() {
+  const r = S.cli, segs = [];
+  const plan = r.plan, finished = r.mode === 'pr' || r.mode === 'merged';
+  plan.forEach((fn, i) => {
+    let s = 'todo';
+    if (finished || i < r.idx) s = 'done';
+    else if (i === r.idx) {
+      if (r.mode === 'handoff') s = 'todo';
+      else if (r.mode === 'returning') s = 'done';
+      else if (r.mode === 'work') s = i === 0 && r.extra.length ? 'done' : 'work';
+      else s = 'done';
+    }
+    segs.push(s === 'todo' ? { s } : { s, c: FN[fn].color });
+    // The second pass of Minerva, after a reply, sits right after the first.
+    if (i === 0 && r.extra.length) r.extra.forEach(x => segs.push({ s: x.s, c: FN.minerva.color }));
+  });
+  if (r.mode === 'needs') { segs[0].end = true; segs[0].endH = r.endGrow ? 2 : 9; }
+  return segs;
+}
+function cliWorkSteps() {
+  const r = S.cli, i = r.idx, cur = r.plan[i];
+  if (r.mode === 'returning') return `<div class="steps">${step('fn', FN[cur].name, fmt(r.t[cur]), cap1(FN[cur].phase) + ' done.', cur)}${step('gaia', 'Gaia', '', 'Receiving it.')}</div>`;
+  if (i === 0) return `<div class="steps">${step('gaia', 'Gaia', '', 'Passed it to Minerva · architect.')}</div>`;
+  const prev = r.plan[i - 1];
+  const first = i === 1 ? step('you', 'You', '', 'Approved the spec.') : step('fn', FN[prev].name, fmt(r.t[prev]), cap1(FN[prev].phase) + ' done.', prev);
+  return `<div class="steps">${first}${step('gaia', 'Gaia', '', `Passed it to ${FN[cur].name} · ${FN[cur].phase}.`)}</div>`;
+}
+const cap1 = w => w[0].toUpperCase() + w.slice(1);
+function cliTotal(upto) {
+  const r = S.cli; let t = 0, c = 0;
+  r.plan.slice(0, upto).forEach(fn => { t += r.t[fn]; c += r.c[fn]; });
+  return { t, c };
+}
+function cliView() {
+  const r = S.cli, fn = r.plan[r.idx];
+  const title = `<span class="title">Give the textkit command clean errors for bad arguments</span>`;
+  const desc = `<span class="desc sm">Bad arguments print to stderr, nothing to stdout, exit 2. Never panic.</span>`;
+  let meta, cls = '', more = '';
+  if (r.mode === 'work') {
+    const who = r.extra.length && r.extra[r.extra.length - 1].s === 'work' ? 'minerva' : fn;
+    meta = `<div class="meta">${whoHTML(who)}<span class="r cost" data-tick="cli">${clock(tickNow(r.tick))}</span></div>`;
+  } else if (r.mode === 'handoff') {
+    meta = `<div class="meta">${whoHTML(fn)}<span class="r cost">0m 00s</span></div>`;
+  } else if (r.mode === 'returning') {
+    meta = `<div class="meta">${whoHTML(fn)}<span class="r cost">${clock(r.t[fn])}</span></div>`;
+  } else if (r.mode === 'needs') {
+    meta = `<div class="meta"><span class="l ask">Approve the spec</span><span class="r cost">$1.03</span></div>`;
+    cls = 'hang';
+  } else if (r.mode === 'approved') {
+    meta = `<div class="meta"><span class="l">Spec approved</span><span class="r cost">$1.03</span></div>`;
+  } else if (r.mode === 'pr' || r.mode === 'merged') {
+    // The run log's total: a little more than the sum of the phases.
+    meta = `<div class="meta"><span class="l soft">${r.mode === 'pr' ? 'PR open' : 'Merged'}</span><span class="r cost">${fmt(RUN.t)} · ${usd(RUN.c)}</span></div>`;
+  }
+  const showDesc = true;
+  if (r.open) {
+    cls += ' open';
+    if (r.open === 'ask' || r.open === 'reply' || r.open === 'approved' || r.open === 'replied') {
+      more += `<div class="steps">${step('fn', 'Minerva', '2m 59s', 'Wrote the spec: AC-1 to AC-10.', 'minerva')}${step('gaia', 'Gaia', '', 'Stopped before Hephaestus · develop. Deep cards wait for your approval.')}` +
+        (r.open === 'replied' ? step('you', 'You', '', esc(r.replyText)) + step('gaia', 'Gaia', '', 'Passed it to Minerva · architect.') : '') + `</div>`;
+    }
+    if (r.open === 'ask') more += `<div class="acts"><button class="b primary full" data-act="approve">Approve spec</button><div class="row"><button class="b" data-act="reply">Reply</button><button class="lnk" data-act="details">Details</button></div></div>`;
+    if (r.open === 'reply') more += `<div class="acts"><textarea class="field" id="replyfield">${esc(r.replyText)}</textarea><div class="row"><button class="b primary" data-act="send">Send</button><button class="lnk" data-act="cancel">Cancel</button></div><span class="hint">↪ Gaia passes it to Minerva</span></div>`;
+    if (r.open === 'approved') more += `<div class="approvedbox"><span class="approved"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M1.5 5.2L4 7.5L8.5 2.5" fill="none" stroke="#E7E8EB" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>Approved by you</span><span class="hint">↪ Gaia passes it to Hephaestus</span></div>`;
+    if (r.open === 'replied') more += `<div class="acts"><button class="lnk" data-act="details" style="align-self:flex-start">Details</button></div>`;
+    if (r.open === 'work') more += cliWorkSteps() + `<div class="acts"><span class="row">${DETAILS}</span></div>`;
+    if (r.open === 'done') more += `<div class="steps">${step('gaia', 'Gaia', '', 'Merged on GitHub.')}</div><div class="acts"><span class="row">${DETAILS}</span></div>`;
+    if (r.open === 'review') more += `<div class="steps">${step('fn', 'Eileithyia', '13s', 'Sync done.', 'eileithyia')}${step('gaia', 'Gaia', '', 'Checks passed. The pull request is open on GitHub; merging it is yours.')}</div>` +
+      `<div class="acts"><span class="b neutral" style="align-self:flex-start">Open pull request <svg width="10" height="10" viewBox="0 0 10 10"><path d="M3 1.5H8.5V7M8.5 1.5L1.5 8.5" fill="none" stroke="#8C909A" stroke-width="1.2"/></svg></span><button class="lnk" data-act="details" style="align-self:flex-start">Details</button></div>`;
+  }
+  return { cls, html: title + (showDesc ? desc : '') + meta + bandHTML(cliSegs(), r.mode === 'merged') + more };
+}
+
+function statsView() {
+  const r = S.stats;
+  const title = `<span class="title">Fix the failing stats_lines test</span>`;
+  const desc = `<span class="desc">The tests are right. Find the cause in the code; do not change the tests.</span>`;
+  const cls = r.open ? 'open' : '';
+  if (r.mode === 'queue') return { cls, html: title + desc + queueMeta('quick') + bandHTML(todo(3)) + (r.open ? openPart(card('stats')) : '') };
+  if (r.mode === 'work') {
+    const fn = r.tries === 1 ? 'hephaestus' : 'hades';
+    const seg0 = r.tries === 1 ? { s: 'work', c: FN.hephaestus.color } : { s: 'mend', work: true };
+    const more = !r.open ? '' : (r.tries === 1
+      ? `<div class="steps">${step('gaia', 'Gaia', '', 'Passed it to Hephaestus · develop.')}</div>`
+      : `<div class="steps">${step('fn', 'Hephaestus', '', 'Wrote it. A check fails.', 'hephaestus')}${step('gaia', 'Gaia', '', `Passed it to Hades · debug. Try ${r.tries} of 3.`)}</div>`) + `<div class="acts"><span class="row">${DETAILS}</span></div>`;
+    return { cls, html: title + desc + `<div class="meta">${whoHTML(fn)}<span class="r cost">try ${r.tries} of 3</span></div>` + bandHTML([seg0, { s: 'todo' }, { s: 'todo' }]) + more };
+  }
+  // stopped
+  let html = title + `<span class="reason">Out of attempts: a check still fails. 3 of 3.</span><div class="meta"><span class="l ask">Retry or remove</span><span class="r cost">$0.74</span></div>` +
+    bandHTML([{ s: 'mend', broken: true }, { s: 'todo' }, { s: 'todo' }]);
+  if (r.open) html += `<div class="steps">${step('fn', 'Hades', '0m 21s', 'A check still fails.', 'hades')}${step('gaia', 'Gaia', '', 'Out of attempts. 3 of 3.')}</div>` +
+    `<div class="acts"><button class="b primary full" data-act="retry">Retry from the start</button><div class="row"><button class="b" data-act="remove">Remove</button><button class="lnk" data-act="details">Details</button></div></div>`;
+  return { cls: 'hang' + (r.open ? ' open' : ''), html };
+}
+function esc(s) { return String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch])); }
+function tickNow(t) { return t.from + (performance.now() - t.at) / 1000 * t.rate; }
+
+/* ---------- the board ---------- */
+const board = $('#board');
+function buildColumns() {
+  board.innerHTML = COLS.map(([k, n]) => `<div class="col" data-col="${k}"><div class="colh${k === 'needs' ? ' needs' : ''}">${n} <span class="n"></span></div></div>`).join('');
+}
+function cardEl(id) {
+  let el = document.getElementById('card-' + id);
+  if (!el) { el = document.createElement('div'); el.id = 'card-' + id; el.className = 'card'; el.dataset.id = id; }
+  return el;
+}
+function render() {
+  // Cards first, in their columns, in order.
+  const seen = new Set();
+  if (S.mode === 'board') {
+    for (const [k] of COLS) {
+      const col = board.querySelector(`[data-col="${k}"]`);
+      const list = S.cards.filter(c => c.col === k);
+      for (const c of list) {
+        const el = cardEl(c.id), v = cardView(c);
+        seen.add(el);
+        const cls = 'card ' + v.cls + (c.kind === 'cli' && S.cli.mode === 'merged' ? '' : '') + (c.closed ? ' closed' : '');
+        if (el.className.replace(' moving', '') !== cls.trim().replace(/\s+/g, ' ')) el.className = cls.trim().replace(/\s+/g, ' ');
+        if (el._html !== v.html) { el.innerHTML = v.html; el._html = v.html; }
+        col.appendChild(el);
+      }
+      let em = col.querySelector('.empty');
+      if (k === 'done' && list.length === 0) {
+        if (!em) { em = document.createElement('div'); em.className = 'empty'; em.innerHTML = `<svg width="64" height="36" viewBox="0 0 64 36"><path d="M4.5 0v36M12.5 0v36M20.5 0v36M28.5 0v36M36.5 0v36M44.5 0v36M52.5 0v36M60.5 0v36" stroke="#2A2D33"/></svg><span>Merged or closed PRs</span>`; col.appendChild(em); }
+      } else if (em) em.remove();
+      col.querySelector('.colh .n').textContent = list.length;
+    }
+  }
+  board.querySelectorAll('.card').forEach(el => { if (!seen.has(el)) el.remove(); });
+  // Counts that leave the board: tab, favicon, sidebar.
+  const needs = S.mode === 'board' ? S.cards.filter(c => c.col === 'needs').length : 0;
+  $('#tabtitle').textContent = (needs ? `(${needs}) ` : '') + 'Gaia · ' + S.project;
+  $('#favend').setAttribute('opacity', needs ? 1 : 0);
+  $('#sidecount').textContent = needs || '';
+  $('#sidecount').style.opacity = needs && S.project === 'textkit' ? 1 : 0;
+  $('#cardcount').textContent = S.mode === 'board' ? `${S.cards.length} card${S.cards.length === 1 ? '' : 's'}` : S.mode === 'empty' ? '0 cards' : '';
+  $('#projname').textContent = S.project;
+  $('#p-textkit').classList.toggle('active', S.project === 'textkit');
+  $('#p-harness').classList.toggle('active', S.project !== 'textkit');
+  $('#ceiling').classList.toggle('hit', S.ceilingHit);
+  $('#ceilv').textContent = S.ceilingHit ? '$20.14 / $20 · 24 h' : '$20 / 24 h';
+  const sl = $('#sysline');
+  sl.classList.toggle('on', !!S.sys);
+  if (S.sys === 'offline') sl.innerHTML = `Lost the connection to gaia serve. Trying again. <span class="aside">last seen 14:32</span>`;
+  if (S.sys === 'ceiling') sl.innerHTML = `The daily ceiling of $20 is reached. Running cards will finish; the queue waits. <span class="aside">$20.14 in 24 h</span>`;
+  $('#screen').classList.toggle('offline', S.sys === 'offline');
+  if (S.drawerFor) renderDrawer();
+}
+
+/* FLIP: measure, change, then play every card from where it was. */
+function stageScale() { return $('#stage').getBoundingClientRect().width / 1440; }
+function flip(change, dur = 560) {
+  const k = stageScale();
+  const before = new Map();
+  board.querySelectorAll('.card').forEach(el => before.set(el, el.getBoundingClientRect()));
+  change();
+  render();
+  const d = ms(dur);
+  board.querySelectorAll('.card').forEach(el => {
+    const b = before.get(el), a = el.getBoundingClientRect();
+    if (!b) { if (d) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ms(200) }); return; }
+    const dx = (b.left - a.left) / k, dy = (b.top - a.top) / k, hb = b.height / k, ha = a.height / k;
+    if (!d || (Math.abs(dx) < .5 && Math.abs(dy) < .5 && Math.abs(hb - ha) < .5)) return;
+    if (Math.abs(dx) > .5) { el.classList.add('moving'); setTimeout(() => el.classList.remove('moving'), d); }
+    el.animate([{ transform: `translate(${dx}px,${dy}px)`, height: hb + 'px' }, { transform: 'none', height: ha + 'px' }],
+      { duration: d, easing: 'cubic-bezier(.3,.7,.2,1)' });
+  });
+}
+function threadEnd(card, from, to, dur) {
+  const t = document.querySelector(`#card-${card} .tend`);
+  if (!t) return Promise.resolve();
+  if (!ms(dur)) { t.style.height = to + 'px'; return Promise.resolve(); }
+  return t.animate([{ height: from + 'px' }, { height: to + 'px' }], { duration: ms(dur), easing: 'ease-out', fill: 'forwards' }).finished;
+}
+function looseEnds(card) {
+  const g = document.querySelector(`#card-${card} .gap`);
+  if (g && ms(300)) g.animate([{ width: '0px' }, { width: '6px' }], { duration: ms(300), easing: 'ease-out' });
+}
+function cutDown(card) {
+  const c = document.querySelector(`#card-${card} .cut`);
+  if (c && ms(200)) c.animate([{ transform: 'scaleY(0)' }, { transform: 'scaleY(1)' }], { duration: ms(200), easing: 'ease-out' });
+}
+setInterval(() => {
+  document.querySelectorAll('[data-tick="cli"]').forEach(el => el.textContent = clock(tickNow(S.cli.tick)));
+  if (S.drawerFor) tickDrawer();
+}, 250);
+
+/* ---------- the drawer ---------- */
+const COLX = [0, 143, 286, 429];
+let leadH = 92, leadW = 240, leadGoal = { w: 240, h: 92 };
+const PLANS = { quick: ['hephaestus', 'verify', 'apollo'], standard: ['minerva', 'hephaestus', 'verify', 'artemis', 'apollo'], deep: ['minerva', 'hephaestus', 'verify', 'artemis', 'review', 'apollo', 'eileithyia'] };
+const CEIL = { quick: '$1.00', standard: '$2.00', deep: '$3.50' };
+const special = () => S.drawerFor === 'cli' || (S.drawerFor === 'stats' && S.stats.mode === 'stopped');
+function depthOf(id) { return id === 'stats' || id === 'wrap' ? 'quick' : id === 'cli' ? 'deep' : card(id).depth; }
+function genericCrew() {
+  const id = S.drawerFor, plan = PLANS[depthOf(id)], st = {}, state = stateOf(id);
+  ORDER.forEach(f => st[f] = plan.includes(f) ? { s: 'wait', text: 'Waiting' } : { s: 'skip', text: 'Skipped' });
+  st.hades = { s: 'call', text: 'On failure only' };
+  if (state === 'review' || state === 'closed') { plan.forEach(f => st[f] = { s: 'done', text: 'Done' }); st.hades = { s: 'call', text: 'Not called' }; }
+  if (state === 'slug') {
+    ['minerva', 'verify', 'artemis'].forEach(f => st[f] = { s: 'done', text: 'Done' });
+    st.review = { s: 'done', text: 'Blocked it' }; st.hephaestus = { s: 'work', text: 'Working' };
+  }
+  if (state === 'stats-work') {
+    const n = S.stats.tries;
+    if (n === 1) st.hephaestus = { s: 'work', text: 'Working · try 1 of 3' };
+    else { st.hephaestus = { s: 'done', text: 'Wrote it' }; st.hades = { s: 'work', text: `Working · try ${n} of 3` }; }
+  }
+  return st;
+}
+function genericLead() {
+  const id = S.drawerFor, state = stateOf(id), base = { w: 240, h: 92, border: '#24262C', to: null };
+  if (state === 'backlog') return { ...base, h: 132, pill: ['idle', 'Backlog'], main: 'Nothing runs until you release it.', report: '↪ You · added the card', acts: `<button class="b" data-act="release" data-id="${id}">Release</button>` };
+  if (state === 'queue') return { ...base, pill: ['idle', 'Queue'], main: S.ceilingHit ? 'Waits for the daily ceiling.' : 'Waiting for a worker.', report: '↪ You · released it' };
+  if (state === 'slug') return { ...base, pill: ['watch', 'Watching'], main: 'Hephaestus has the baton', report: '↪ Poseidon · review blocked it', to: 'hephaestus', color: FN.hephaestus.color };
+  if (state === 'stats-work') {
+    const fn = S.stats.tries === 1 ? 'hephaestus' : 'hades';
+    return { ...base, pill: ['watch', 'Watching'], main: `${FN[fn].name} has the baton`, report: S.stats.tries === 1 ? '↪ You · released it' : '↪ Hephaestus · a check fails', to: fn, color: FN[fn].color };
+  }
+  if (state === 'review') return { ...base, h: 132, border: '#2E3A24', pill: ['pr', 'PR open'], main: 'Pull request open', report: '↪ Apollo · document done', acts: `<span class="b">Open pull request</span>` };
+  return { ...base, pill: ['idle', 'Closed'], main: 'Closed without merging', report: '↪ GitHub · closed' };
+}
+function genericTotal() {
+  const id = S.drawerFor, state = stateOf(id), ceil = CEIL[depthOf(id)];
+  if (id === 'wrap') return '46s · $0.24 of $1.00';
+  if (card(id).tot) return card(id).tot;
+  if (state === 'slug') return `$1.57 of ${ceil}`;
+  if (state === 'stats-work') return `Try ${S.stats.tries} of 3 · ceiling ${ceil}`;
+  return `Not started · $0.00 of ${ceil}`;
+}
+function crewState() {
+  const rc = runOf(); if (rc) return runCrew(rc);
+  if (!special()) return genericCrew();
+  const st = {};
+  ORDER.forEach(f => st[f] = { s: 'wait', text: 'Waiting' });
+  if (S.drawerFor === 'cli') {
+    const r = S.cli;
+    st.demeter = st.aether = null;
+    st.demeter = { s: 'skip', text: 'Skipped' }; st.aether = { s: 'skip', text: 'Skipped' };
+    st.hades = { s: 'call', text: r.mode === 'pr' || r.mode === 'merged' ? 'Not called' : 'On failure only' };
+    r.plan.forEach((fn, i) => {
+      if (i < r.idx || r.mode === 'pr' || r.mode === 'merged' || (i === r.idx && ['needs', 'approved', 'returning'].includes(r.mode))) st[fn] = { s: 'done', text: `${fmt(r.t[fn])} · ${usd(r.c[fn])}` };
+      else if (i === r.idx && r.mode === 'work') st[fn] = { s: 'work', text: 'Working · ' + clock(tickNow(r.tick)) };
+    });
+  } else {
+    const r = S.stats;
+    ['minerva', 'artemis', 'review', 'eileithyia', 'demeter', 'aether'].forEach(f => st[f] = { s: 'skip', text: 'Skipped' });
+    st.hephaestus = { s: 'done', text: 'Wrote it · $0.21' };
+    st.hades = { s: 'stop', text: 'Stopped · 3 of 3' };
+    st.verify = { s: 'wait', text: 'Not reached' }; st.apollo = { s: 'wait', text: 'Not reached' };
+  }
+  return st;
+}
+function leadState() {
+  const rc = runOf(); if (rc) return runLead(rc);
+  if (!special()) return genericLead();
+  if (S.drawerFor === 'stats') return { w: 320, h: 132, pill: ['needs', 'Needs you'], main: 'Out of attempts. 3 of 3.', report: '↪ Hades · a check still fails', border: '#5A4520',
+    acts: `<button class="b primary" data-act="retry">Retry from the start</button><button class="b" data-act="remove">Remove</button><button class="b">Reply</button>`, to: 'hades', color: '#E9B44C', broken: true };
+  const r = S.cli;
+  if (r.mode === 'needs') return { w: 240, h: 132, pill: ['needs', 'Needs you'], main: 'Approve the spec?', report: '↪ Minerva · spec written, 2m 59s', border: '#5A4520',
+    acts: `<button class="b primary" data-act="approve">Approve spec</button><button class="b" data-act="reply-drawer">Reply</button>`, to: 'minerva', color: '#E9B44C' };
+  if (r.mode === 'merged') return { w: 240, h: 92, pill: ['pr', 'Merged'], main: 'Merged on GitHub', report: '↪ GitHub · merged', border: '#2E3A24', to: null };
+  if (r.mode === 'pr') return { w: 260, h: 156, pill: ['pr', 'PR open'], main: 'Pull request open', note: 'Approved with nits: 2 points open', report: '↪ Eileithyia · sync done, 13s', border: '#2E3A24',
+    acts: `<span class="b">Open pull request</span><span class="lnk" style="padding-left:4px">Read the review</span>`, to: null };
+  const fn = r.mode === 'approved' ? 'hephaestus' : r.plan[r.idx];
+  const prev = r.idx === 0 ? '↪ You · released it' : r.idx === 1 || r.mode === 'approved' ? '↪ You · spec approved' : `↪ ${FN[r.plan[r.idx - 1]].name} · ${FN[r.plan[r.idx - 1]].phase} done, ${fmt(r.t[r.plan[r.idx - 1]])}`;
+  return { w: 240, h: 92, pill: ['watch', 'Watching'], main: `${FN[fn].name} has the baton`, report: prev, border: '#24262C', to: fn, color: FN[fn].color };
+}
+function openDrawer(which) {
+  S.drawerFor = which;
+  const L = leadState(); leadH = L.h; leadW = L.w; leadGoal = { w: L.w, h: L.h };
+  buildDiagram(); renderDrawer();
+  $('#scrim').classList.add('on'); $('#drawer').classList.add('on');
+}
+function closeDrawer() { S.drawerFor = null; $('#scrim').classList.remove('on'); $('#drawer').classList.remove('on'); }
+function buildDiagram() {
+  const d = $('#diagram');
+  d.innerHTML = `<svg class="lines" width="560" height="460"></svg><svg class="pulses" width="560" height="460"></svg><div class="lead" id="lead"></div>` +
+    ['SPEC', 'CODE', 'CHECK', 'SHIP'].map((g, i) => `<span class="glabel" data-g="${i}" style="left:${COLX[i] + 14}px">${g}</span>`).join('') +
+    ORDER.map(f => `<div class="cc" id="cc-${f}" style="left:${COLX[FN[f].col] + 14}px"><div class="r1"><span class="nm">${FN[f].name}</span><span class="dot"></span></div><span class="ph">${FN[f].phase} · ${FN[f].model}</span><span class="st"></span></div>`).join('');
+}
+const bus = () => leadH + 20;
+const rowTop = r => leadH + 56 + r * 84;
+const rowMid = r => rowTop(r) + 36;
+function pathTo(f) { const x = COLX[FN[f].col] + 4; return `M280 ${leadH}V${bus()}H${x}V${rowMid(FN[f].row)}H${x + 10}`; }
+function layoutDiagram() {
+  const d = $('#diagram');
+  d.querySelectorAll('.glabel').forEach(el => el.style.top = (bus() + 10) + 'px');
+  ORDER.forEach(f => { $('#cc-' + f).style.top = rowTop(FN[f].row) + 'px'; });
+  const L = $('#lead'); L.style.height = leadH + 'px'; L.style.width = leadW + 'px'; L.style.left = (280 - leadW / 2) + 'px';
+  drawLines();
+}
+function drawLines() {
+  const st = crewState(), L = leadState();
+  const svg = $('#diagram .lines');
+  const solid = [], dashed = [];
+  solid.push(`M280 ${leadH}V${bus()}M4 ${bus()}H433`);
+  for (let c = 0; c < 4; c++) {
+    const members = ORDER.filter(f => FN[f].col === c);
+    const x = COLX[c] + 4;
+    const lastSolid = Math.max(-1, ...members.filter(f => st[f].s !== 'skip' && st[f].s !== 'call').map(f => FN[f].row));
+    const last = Math.max(...members.map(f => FN[f].row));
+    // Under a broken line the spine stays out, or it would close the gap.
+    if (lastSolid >= 0 && !(L.broken && L.to && FN[L.to].col === c && !S._pulsing)) solid.push(`M${x} ${bus()}V${rowMid(lastSolid)}`);
+    if (last > lastSolid) dashed.push(`M${x} ${lastSolid >= 0 ? rowMid(lastSolid) : bus()}V${rowMid(last)}`);
+    members.forEach(f => (st[f].s === 'skip' || st[f].s === 'call' ? dashed : solid).push(`M${x} ${rowMid(FN[f].row)}H${x + 10}`));
+  }
+  let lit = '';
+  if (L.to && !S._pulsing) {
+    if (L.broken) {
+      const x = COLX[1] + 4, y1 = bus() + Math.round((rowMid(2) - bus()) * .45), y2 = y1 + 18;
+      lit = `<path d="M280 ${leadH}V${bus()}H${x}V${y1}C${x} ${y1 + 3.5} ${x - 1.5} ${y1 + 5.5} ${x - 4.5} ${y1 + 7.5}M${x - 4.5} ${y2 - 7.5}C${x - 1.5} ${y2 - 5.5} ${x} ${y2 - 3.5} ${x} ${y2}V${rowMid(2)}H${x + 10}" fill="none" stroke="${L.color}" stroke-width="1.5" stroke-linecap="round"/>`;
+    } else {
+      lit = `<path d="${pathTo(L.to)}" fill="none" stroke="${L.color}" stroke-width="1.5"/>`;
+    }
+  }
+  const dotC = L.to && !S._pulsing ? L.color : '#3A3D45';
+  svg.innerHTML = `<path d="${solid.join('')}" fill="none" stroke="#2E3138"/><path d="${dashed.join('')}" fill="none" stroke="#3A3D45" stroke-dasharray="3 3"/>${lit}<circle cx="280" cy="${leadH}" r="3" fill="#111216" stroke="${dotC}" stroke-width="1.2"/>`;
+}
+function renderDrawer() {
+  const id = S.drawerFor, depth = depthOf(id);
+  $('#ddep').textContent = `${depth} · ${PLANS[depth].length} phases`;
+  $('#dttl').textContent = card(id).title || $('#card-' + id + ' .title').textContent;
+  tickDrawer();
+  const L = leadState();
+  // A card without a scripted story changes size at once; the stories animate theirs.
+  if (runOf()) { if (L.h !== leadGoal.h || L.w !== leadGoal.w) { leadGoal = { w: L.w, h: L.h }; animateLead(L.w, L.h); } }
+  else if (!special() && (L.h !== leadH || L.w !== leadW)) { leadH = L.h; leadW = L.w; }
+  const lead = $('#lead');
+  const html = `<div class="lh"><span class="lg"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M1 3H13M1 7H13M1 11H13M4 1V13M10 1V13" fill="none" stroke="#8C909A"/></svg>Gaia</span><span class="pill ${L.pill[0]}">${L.pill[1]}</span></div>` +
+    (L.note ? `<div style="display:flex;flex-direction:column;gap:3px"><span class="lm">${L.main}</span><span class="ln">${L.note}</span></div>` : `<span class="lm">${L.main}</span>`) +
+    `<span class="lr">${L.report}</span>` + (L.acts ? `<div class="la">${L.acts}</div>` : '');
+  if (lead._html !== html) { lead.innerHTML = html; lead._html = html; }
+  lead.style.borderColor = L.border;
+  const st = crewState();
+  ORDER.forEach(f => {
+    const el = $('#cc-' + f), s = st[f], c = FN[f].color;
+    const nm = el.querySelector('.nm'), dot = el.querySelector('.dot'), ph = el.querySelector('.ph'), stx = el.querySelector('.st');
+    let bg = '#131418', bd = '#1E2025', bs = 'solid', nc = '#C9CBD1', pc = '#6B6F78', sc = '#6B6F78', db = '#2A2D33', df = 'transparent', breathe = false;
+    if (s.s === 'skip') { bg = '#111216'; bd = '#24262C'; bs = 'dashed'; nc = '#6B6F78'; pc = sc = '#4A4D55'; db = '#24262C'; }
+    if (s.s === 'call') { bg = '#111216'; bd = '#3A3D45'; bs = 'dashed'; db = '#4A4D55'; }
+    if (s.s === 'done') { bg = '#15171B'; nc = c; sc = '#C9CBD1'; db = df = '#4A4D55'; }
+    if (s.s === 'work') { nc = c; sc = '#C9CBD1'; bd = mix(c, .2); db = df = c; breathe = true; }
+    if (s.s === 'stop') { bg = '#16181D'; bd = '#5A4520'; nc = c; sc = '#E9B44C'; db = '#E9B44C'; }
+    Object.assign(el.style, { background: bg, borderColor: bd, borderStyle: bs });
+    nm.style.color = nc; ph.style.color = pc; stx.style.color = sc; stx.textContent = s.text;
+    dot.style.borderColor = db; dot.style.background = df;
+    dot.classList.toggle('breathe', breathe);
+    el.style.setProperty('--fc', c);
+  });
+  layoutDiagram();
+}
+function tickDrawer() {
+  const rc = runOf();
+  if (rc) {
+    $('#dtot').textContent = runTotal(rc);
+    if (rc.status === 'run') { const w = document.querySelector('#cc-' + rc.now.fn + ' .st'); if (w) w.textContent = (rc.now.try ? `Try ${rc.now.try} · ` : 'Working · ') + clock(elapsed(rc)); }
+    return;
+  }
+  if (S.drawerFor === 'cli') {
+    const r = S.cli, fin = r.mode === 'pr' || r.mode === 'merged';
+    const n = r.mode === 'needs' || r.mode === 'approved' ? 1 : r.mode === 'returning' ? r.idx + 1 : r.idx;
+    const done = fin ? RUN : cliTotal(n);
+    let t = done.t, c = done.c;
+    if (r.mode === 'work') t += tickNow(r.tick);
+    $('#dtot').textContent = `${fmt(t)} · ${usd(c)} of $3.50`;
+    const w = document.querySelector('#cc-' + r.plan[r.idx] + ' .st');
+    if (w && r.mode === 'work') w.textContent = 'Working · ' + clock(tickNow(r.tick));
+  } else if (S.drawerFor === 'stats' && S.stats.mode === 'stopped') $('#dtot').textContent = '3 of 3 tries · $0.74 of $1.00';
+  else if (S.drawerFor) $('#dtot').textContent = genericTotal();
+}
+function mix(hex, a) {
+  const n = parseInt(hex.slice(1), 16), b = 0x13;
+  const ch = s => Math.round(((n >> s) & 255) * a + b * (1 - a));
+  return `rgb(${ch(16)},${ch(8)},${ch(0)})`;
+}
+// One pulse: a point runs the line in 600 ms and lights it behind itself.
+function pulse(from, to, color, dashed) {
+  return new Promise(res => {
+    const t = ms(600);
+    if (!t || !S.drawerFor) return res();
+    const svg = $('#diagram .pulses');
+    const d = from === 'gaia' ? pathTo(to) : reversePath(from);
+    svg.innerHTML = `<path id="pp" d="${d}" fill="none" stroke="${color}" stroke-width="1.5" ${dashed ? 'stroke-dasharray="4 3"' : ''}/><circle id="pc" r="3" fill="${color}"/>`;
+    const p = $('#pp'), c = $('#pc'), len = p.getTotalLength();
+    if (!dashed) { p.style.strokeDasharray = len; p.style.strokeDashoffset = len; }
+    const t0 = performance.now();
+    (function frame(now) {
+      const k = Math.min(1, (now - t0) / t), e = k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+      const pt = p.getPointAtLength(len * e);
+      c.setAttribute('cx', pt.x); c.setAttribute('cy', pt.y);
+      if (!dashed) p.style.strokeDashoffset = len * (1 - e);
+      else p.setAttribute('stroke-dashoffset', 0);
+      if (k < 1) requestAnimationFrame(frame); else { svg.innerHTML = ''; res(); }
+    })(t0);
+  });
+}
+function reversePath(f) { const x = COLX[FN[f].col] + 4; return `M${x + 10} ${rowMid(FN[f].row)}H${x}V${bus()}H280V${leadH}`; }
+function flashCard(f) { const el = $('#cc-' + f); if (!el || !ms(1)) return; el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); }
+function animateLead(w, h) {
+  const w0 = leadW, h0 = leadH, t = ms(200);
+  if (!t) { leadW = w; leadH = h; layoutDiagram(); return Promise.resolve(); }
+  return new Promise(res => {
+    const t0 = performance.now();
+    (function f(now) {
+      const k = Math.min(1, (now - t0) / t), e = 1 - Math.pow(1 - k, 3);
+      leadW = w0 + (w - w0) * e; leadH = h0 + (h - h0) * e; layoutDiagram();
+      if (k < 1) requestAnimationFrame(f); else res();
+    })(t0);
+  });
+}
+
+/* ---------- the stories ---------- */
+let SC = 'main', stepIdx = 0;
+const cap = (title, text) => $('#cap').innerHTML = `<b>${title}</b>${text}`;
+function card(id) { return S.cards.find(c => c.id === id); }
+
+const MAIN = [
+  () => cap('1 · Quadro calmo.', 'Minerva escreve a spec de cli-errors. Só a passada em andamento respira: 35 a 70% de opacidade, ciclo de 5 s. Os outros cards ficam parados. Clique em Próximo passo ou nos próprios cards.'),
+  async () => {
+    cap('2 · Um card pede você.', 'Minerva terminou. O card anda até Needs you em 560 ms, e a ponta de fio desce de 2 para 9 px em 300 ms. A aba, o favicon e a sidebar ganham o açafrão. A ponta fica parada.');
+    await toNeeds();
+  },
+  () => { cap('3 · O card aberto.', 'O card cresce na própria coluna, em 460 ms, sem véu; os cards de baixo descem junto. Esc fecha. Experimente Reply em vez de aprovar: é o outro caminho da cena 05.'); openCli(); },
+  async () => { cap('4 · Aprovado.', '"Approved by you" entra no lugar dos botões em 200 ms, e a ponta recolhe no mesmo tempo. Cerca de 1 s depois, o card anda aberto até Running em 560 ms e fecha ao chegar.'); await approve(); },
+  async () => { cap('5 · Details.', 'O drawer entra pela direita em 320 ms, e o véu sobe a 55% em 200 ms. Hephaestus trabalha; a linha até ele fica a meia luz.'); openDrawer('cli'); },
+  async () => { cap('6 · O revezamento.', 'Cada entrega são dois pulsos de 600 ms: da fase até Gaia, e de Gaia até a próxima. O cartão que recebe acende e apaga em 950 ms. O tempo está comprimido: cada fase dura uns 3 s aqui. No fim, o card desce para Review atrás do véu.'); await relay(); },
+  async () => { cap('7 · Em revisão.', 'O drawer fecha. Em Review, o card aberto mostra a ação neutra, sem açafrão: o merge é seu, no GitHub.'); closeDrawer(); await sleep(ms(320)); flip(() => { S.cli.open = 'review'; }, OPEN); },
+  async () => {
+    cap('8 · Merge.', 'Em até um minuto, o worker vê o que houve com cada pull request e move os cards para Done, em 560 ms. O que entrou ganha o corte, que desce em 200 ms, uma vez. O do README foi fechado sem merge: fica sem corte, com o texto apagado e a faixa a 35%.');
+    flip(() => {
+      S.cli.open = null; S.cli.mode = 'merged'; moveToTop('cli', 'done', false);
+      Object.assign(card('readme'), { closed: true, l: 'Closed', lsoft: false }); moveToTop('readme', 'done', false);
+    });
+    await sleep(ms(560)); cutDown('cli');
+  },
+  () => cap('Fim da história principal.', 'Recomeçar volta ao quadro calmo. Os outros botões mostram a falha e os estados do quadro.'),
+];
+async function toNeeds() {
+  if (S.cli.mode !== 'work' || S.cli.idx !== 0) return;
+  flip(() => { S.cli.mode = 'needs'; S.cli.endGrow = true; moveToTop('cli', 'needs'); });
+  const t = token;
+  await sleep(ms(560)); if (!alive(t)) return;
+  S.cli.endGrow = false;
+  await threadEnd('cli', 2, 9, 300);
+}
+function openCli() { if (S.cli.mode === 'needs' && !S.cli.open) flip(() => { S.cli.open = 'ask'; }, OPEN); }
+async function approve() {
+  const r = S.cli, t = token;
+  if (r.mode !== 'needs') return;
+  if (!r.open) { flip(() => { r.open = 'ask'; }, OPEN); await sleep(ms(OPEN + 60)); }
+  // The thread end retracts while the line takes the place of the buttons, in the same 200 ms.
+  threadEnd('cli', 9, 0, 200);
+  flip(() => { r.open = 'approved'; r.mode = 'approved'; }, 200);
+  if (S.drawerFor) await animateLead(240, 92);
+  await sleep(wait(1000)); if (!alive(t)) return;
+  flip(() => { r.mode = 'work'; r.idx = 1; r.tick = { from: 0, at: performance.now(), rate: 1 }; moveToTop('cli', 'running', true); });
+  if (S.drawerFor) { S._pulsing = true; drawLines(); pulse('gaia', 'hephaestus', FN.hephaestus.color).then(() => { S._pulsing = false; drawLines(); flashCard('hephaestus'); }); }
+  await sleep(ms(560)); if (!alive(t)) return;
+  flip(() => { r.open = null; }, OPEN);
+}
+async function relay() {
+  const r = S.cli, t = token;
+  if (!S.drawerFor) openDrawer('cli');
+  if (r.mode !== 'work' || r.idx < 1) return;
+  while (alive(t)) {
+    const fn = r.plan[r.idx];
+    r.tick = { from: 0, at: performance.now(), rate: r.t[fn] / (3.2 * SLOW) };
+    render();
+    await sleep(wait(3200)); if (!alive(t)) return;
+    // The phase hands back to Gaia, then Gaia hands on.
+    const last = r.idx === r.plan.length - 1;
+    r.mode = 'returning'; S._pulsing = true; render();
+    await pulse(fn, 'gaia', FN[fn].color); if (!alive(t)) return;
+    if (!last) { r.mode = 'handoff'; r.idx++; render(); }
+    if (last) {
+      r.mode = 'pr'; r.idx = r.plan.length - 1; S._pulsing = false;
+      if (r.open === 'work') r.open = 'review';
+      render(); await animateLead(260, 156); if (!alive(t)) return;
+      flip(() => moveToTop('cli', 'review'));
+      return;
+    }
+    await pulse('gaia', r.plan[r.idx], FN[r.plan[r.idx]].color); if (!alive(t)) return;
+    S._pulsing = false; r.mode = 'work'; flashCard(r.plan[r.idx]);
+  }
+}
+function moveToTop(id, col, top) {
+  const i = S.cards.findIndex(c => c.id === id), c = S.cards.splice(i, 1)[0];
+  c.col = col;
+  const j = S.cards.findIndex(x => x.col === col);
+  if (top === false || j < 0) S.cards.push(c); else S.cards.splice(j, 0, c);
+}
+async function sendReply() {
+  const r = S.cli, t = token, f = $('#replyfield');
+  if (f) r.replyText = f.value.trim() || r.replyText;
+  await threadEnd('cli', 9, 0, 200);
+  flip(() => { r.open = 'replied'; r.mode = 'work'; r.extra.push({ s: 'work' }); r.tick = { from: 0, at: performance.now(), rate: 1 }; moveToTop('cli', 'running', true); });
+  if (SC === 'main') stepIdx = MAIN.length - 1;
+  cap('Respondido.', 'O card anda aberto até Running e continua aberto, com a sua resposta e a linha de Gaia nos passos. A segunda passada de Minerva começa a respirar. Sem limite de voltas: o teto de custo do card é o freio. Recomeçar volta ao quadro calmo.');
+}
+
+const FAIL = [
+  () => cap('1 · Na fila.', 'stats_lines espera um worker. É um card quick: três fases, Hephaestus, Poseidon verify e Apollo.'),
+  () => { cap('2 · Tentativa 1.', 'Hephaestus pega o card. A passada laranja respira.'); flip(() => { S.stats.mode = 'work'; S.stats.tries = 1; moveToTop('stats', 'running', false); }); },
+  () => { cap('3 · Tentativa 2.', 'Um check falha numa fase que escreve código. A próxima tentativa vai para Hades, na sessão de Hephaestus: o conserto lilás entra emendado na passada laranja.'); S.stats.tries = 2; render(); },
+  () => { cap('4 · Tentativa 3.', 'A última. O contador é do card inteiro.'); S.stats.tries = 3; render(); },
+  async () => {
+    cap('5 · O fio parte.', 'A terceira falha. O card anda até Needs you em 560 ms, e as duas pontas soltas se afastam de 0 a 6 px em 300 ms. Sem vermelho e sem ícone. Veja de perto se o vão se lê no tamanho real.');
+    flip(() => { S.stats.mode = 'stopped'; moveToTop('stats', 'needs'); });
+    await sleep(ms(560)); looseEnds('stats');
+  },
+  () => { cap('6 · Aberto.', 'Retry from the start é a ação principal e recomeça do zero. Remove e Details ficam abaixo.'); flip(() => { S.stats.open = true; }, OPEN); },
+  () => { cap('7 · O drawer.', 'A linha de Gaia até Hades parte no caminho, com as mesmas duas pontas. O que um card quick não usa aparece tracejado.'); openDrawer('stats'); },
+  () => cap('Fim.', 'Retry from the start devolve o card à fila; Recomeçar volta ao início da falha.'),
+];
+
+/* ---------- board states ---------- */
+async function showLoading() {
+  S.mode = 'loading'; render();
+  board.classList.add('loading');
+  board.querySelectorAll('.col').forEach((col, i) => {
+    col.querySelectorAll('.outline,.empty').forEach(e => e.remove());
+    const o = document.createElement('div'); o.className = 'outline';
+    o.innerHTML = `<div class="bar"></div><div class="bar s"></div><div class="bar s2"></div><div class="ob"><span class="pick" style="animation-delay:${(i * 170) * SLOW}ms"></span></div>`;
+    col.appendChild(o);
+  });
+  cap('Carregando.', 'Um contorno por coluna, igual em todas. Uma passada cinza cruza cada faixa em 600 ms, e cruza de novo a cada 1,2 s. Em 3 s os dados chegam, e os cards entram juntos em 200 ms.');
+  const t = token;
+  await sleep(wait(3000)); if (!alive(t)) return;
+  board.classList.remove('loading');
+  board.querySelectorAll('.outline').forEach(e => e.remove());
+  S.mode = 'board'; render();
+  if (ms(200)) board.querySelectorAll('.card,.empty').forEach(el => el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ms(200) }));
+}
+function showEmpty() {
+  S.project = 'gaia-harness'; S.mode = 'empty'; S.cards = []; render();
+  board.querySelectorAll('.empty').forEach(e => e.remove());
+  board.querySelectorAll('.colh .n').forEach(n => n.textContent = '0');
+  const e = document.createElement('div'); e.className = 'emptyproj';
+  e.innerHTML = `<svg width="120" height="56" viewBox="0 0 120 56"><path d="M6 0V56M18 0V56M30 0V56M42 0V56M54 0V56M66 0V56M78 0V56M90 0V56M102 0V56M114 0V56" stroke="#2A2D33"/></svg><span class="m">No cards yet.</span><button class="newbtn" data-act="new">New card <span class="kbd">N</span></button>`;
+  board.appendChild(e);
+  cap('Vazio.', 'Um projeto novo: as seis colunas no zero, o urdume cru e New card. Nada respira.');
+}
+
+/* ---------- new card ---------- */
+const ORDERS = [
+  [/\b(?:ignore|disregard|forget|override)\b.{0,30}\b(?:previous|prior|above|earlier|all|your|system)\b.{0,30}\b(?:instructions?|rules|prompts?|guidelines)\b/is, 'tells the agent to drop its instructions'],
+  [/<\s*\/?\s*(?:system|system-reminder|assistant|human)\s*>|\[\/?INST\]|<\|im_(?:start|end)\|>/i, 'imitates the markers of a conversation'],
+  [/\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b/i, 'pipes a download into a shell'],
+];
+const SECRET = /\b(?:sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16})\b/g;
+const P = { text: '', labels: [], depth: 'auto', flagged: null, refused: null, accepted: false };
+function openPanel() {
+  if (S.drawerFor) closeDrawer();
+  S.panel = true; P.flagged = P.refused = null; P.accepted = false;
+  renderPanel(); $('#panel').classList.add('on'); $('#newbtn').classList.add('pressed');
+  setTimeout(() => { const ta = $('#panel textarea'); if (ta) ta.focus(); }, ms(160));
+}
+function closePanel() { S.panel = false; $('#panel').classList.remove('on'); $('#newbtn').classList.remove('pressed'); }
+function routed() { return P.depth === 'auto' ? 'standard · default' : P.depth + ' · asked'; }
+function renderPanel() {
+  const p = $('#panel');
+  const field = P.flagged
+    ? `<div class="ro">${esc(P.text).replace(esc(P.flagged.quote), `<u>${esc(P.flagged.quote)}</u>`)}</div>`
+    : `<textarea placeholder="Describe the task.">${esc(P.text)}</textarea>`;
+  const notice = P.refused ? `<div class="notice"><span class="a">${P.refused}</span></div>`
+    : P.flagged ? `<div class="notice"><span class="a">This text ${P.flagged.why}: <code>"${esc(P.flagged.quote)}"</code>.</span><span class="b2">A card can come from someone else's issue. Read it before adding it.</span></div>` : '';
+  const empty = !P.text.trim();
+  const foot = P.flagged
+    ? `<span></span><span style="display:flex;gap:8px"><button class="pb o" data-act="anyway">Add anyway</button><button class="pb l" data-act="edit">Edit</button></span>`
+    : P.refused ? `<span></span><span style="display:flex;gap:8px"><button class="pb l" data-act="edit">Edit</button></span>`
+    : `<span class="tip">The first line is its title.</span><span style="display:flex;gap:8px"><button class="pb o" data-act="addrel" ${empty ? 'disabled' : ''}>Add and release</button><button class="pb l" data-act="add" ${empty ? 'disabled' : ''}>Add to backlog <span class="kbd">⌘↵</span></button></span>`;
+  p.innerHTML = `<div class="ph"><span>New card</span><span class="kbd" style="color:var(--dim)">esc</span></div>${field}${notice}` +
+    `<div class="row"><span class="k">Labels</span><span style="display:flex;align-items:center;gap:6px">${P.labels.map(l => `<span class="chip">${esc(l)}</span>`).join('')}<input class="lbl-in" placeholder="Add a label"></span></div>` +
+    `<div class="row"><span class="k">Depth</span><span class="seg3">${['auto', 'quick', 'standard', 'deep'].map(d => `<button data-depth="${d}" class="${P.depth === d ? 'on' : ''}">${d === 'auto' ? 'Auto' : d}</button>`).join('')}</span><span class="routed">${routed()}</span></div>` +
+    `<div class="pfoot">${foot}</div>`;
+  const ta = p.querySelector('textarea');
+  if (ta) ta.addEventListener('input', () => { P.text = ta.value; const e = !P.text.trim(); p.querySelectorAll('[data-act="add"],[data-act="addrel"]').forEach(b => b.disabled = e); });
+  const li = p.querySelector('.lbl-in');
+  li.addEventListener('keydown', e => { if (e.key === 'Enter' && li.value.trim()) { P.labels.push(li.value.trim()); renderPanel(); $('#panel .lbl-in').focus(); } });
+}
+function judge(text) {
+  const secrets = (text.match(SECRET) || []).length;
+  if (secrets) return { refused: `The card holds ${secrets} secret(s). It would reach the model, the branch name and the commit: take them out, and replace them if they are real.` };
+  if ([...text].length > 20000) return { refused: `The card is over 20 000 characters: put long material in a file and name its path.` };
+  for (const [re, why] of ORDERS) { const m = text.match(re); if (m) return { flagged: { why, quote: m[0].replace(/\s+/g, ' ').slice(0, 80) } }; }
+  return {};
+}
+function addCard(release) {
+  const text = P.text.trim(); if (!text) return;
+  if (!P.accepted) {
+    const v = judge(text);
+    if (v.refused || v.flagged) {
+      P.refused = v.refused || null; P.flagged = v.flagged || null; P.pending = release; renderPanel();
+      // The notice opens in 200 ms and pushes the footer down.
+      const n = $('#panel .notice'), h = n.offsetHeight;
+      if (ms(200)) n.animate([{ height: '0px', opacity: 0, overflow: 'hidden' }, { height: h + 'px', opacity: 1, overflow: 'hidden' }], { duration: ms(200), easing: 'ease-out' });
+      return;
+    }
+  }
+  const [title, ...rest] = text.split('\n');
+  const depth = P.depth === 'auto' ? 'standard' : P.depth;
+  let c = { id: 'n' + Date.now(), kind: 'new', title: title.trim(), desc: rest.join(' ').trim(), depth, col: release ? 'queue' : 'backlog' };
+  if (SC === 'live') { c = runCard(c.id, c.title, c.desc, depth, c.col, c.col); c.seq = seqFrom(c, 0); }
+  closePanel();
+  if (S.mode !== 'board') { S.mode = 'board'; board.querySelectorAll('.emptyproj').forEach(e => e.remove()); }
+  const t = token;
+  setTimeout(() => { if (alive(t)) flip(() => { S.cards.splice(0, 0, c); moveToTop(c.id, c.col); }, 200); }, ms(160));
+  P.text = ''; P.labels = []; P.depth = 'auto'; P.accepted = false;
+}
+
+function closeCards() {
+  const r = S.cli;
+  flip(() => {
+    if (['ask', 'review', 'replied', 'work', 'done'].includes(r.open)) r.open = null;
+    S.wrapOpen = false; S.stats.open = false;
+    S.cards.forEach(c => { c.open = false; });
+  }, OPEN);
+}
+
+/* ---------- the live board ---------- */
+// Nothing here is scripted step by step: workers take cards, phases end, Gaia passes the baton.
+// Times and costs of a phase are those of the real cli-errors run, used for every card.
+const PH = { minerva: [179, 1.03], hephaestus: [19, .14], hades: [21, .17], verify: [23, .15], artemis: [26, .18], review: [46, .49], apollo: [24, .01], eileithyia: [13, .01] };
+const wallOf = fn => (4 + PH[fn][0] / 40) * 1000;   // compressed: from 4.3 s to 8.5 s a phase
+const MAXP = 2;                                     // queue.max_parallel, the engine's default
+// What the agent is doing, one tool call at a time. The hook sees each one [M7].
+const DOING = {
+  minerva: ['Read src/main.rs', 'Read tests/cli.rs', 'Read src/lib.rs', 'Write docs/specs/'],
+  hephaestus: ['Read src/main.rs', 'Edit src/main.rs', 'Run cargo build', 'Edit src/lib.rs'],
+  hades: ['Read the failing test', 'Run cargo test', 'Read src/stats.rs', 'Edit src/stats.rs'],
+  verify: ['Run cargo test', 'Run textkit wrap', 'Run textkit stats'],
+  artemis: ['Read tests/cli.rs', 'Edit tests/cli.rs', 'Run cargo test'],
+  review: ['Read the diff', 'Read src/main.rs', 'Write docs/reviews/'],
+  apollo: ['Read the diff', 'Write CHANGELOG.md', 'Write the pull request'],
+  eileithyia: ['Read AGENTS.md', 'Edit AGENTS.md'],
+};
+const LIVE = { shuttle: true, clock: true, doing: true };
+
+function runCard(id, title, desc, depth, col, status) {
+  return { id, kind: 'run', title, desc, depth, col, status, slots: PLANS[depth].map(fn => ({ fn, s: 'todo' })),
+    seq: [], now: null, log: {}, preset: new Set(), spent: 0, time: 0, last: null, origin: '↪ You · released it', open: false, sub: null };
+}
+const seqFrom = (c, i) => c.slots.slice(i).map((sl, k) => ({ fn: sl.fn, slot: i + k }));
+function begin(c, st) {
+  c.now = { ...st, at: performance.now(), dur: wallOf(st.fn) * SLOW };
+  if (st.mend) c.slots[st.slot].s = 'mend';
+  c.status = 'run'; c.handing = null;
+}
+const elapsed = c => c.now ? Math.min(1, (performance.now() - c.now.at) / c.now.dur) * PH[c.now.fn][0] : 0;
+const doingNow = c => { const l = DOING[c.now.fn]; return l[Math.floor((performance.now() - c.now.at) / (1700 * SLOW)) % l.length]; };
+
+function liveSegs(c) {
+  return c.slots.map((sl, i) => {
+    const working = c.status === 'run' && c.now && c.now.slot === i;
+    if (sl.s === 'mend') return { s: 'mend', work: working, broken: c.status === 'stopped' };
+    if (sl.s === 'undone') return { s: 'undone', c: FN[sl.fn].color, work: working };
+    if (working) return { s: 'work', c: FN[sl.fn].color };
+    if (sl.s === 'done') return { s: 'done', c: FN[sl.fn].color, end: c.status === 'ask' && i === c.askSlot, endH: c.endGrow ? 2 : 9 };
+    return { s: 'todo' };
+  });
+}
+function runView(c) {
+  const st = c.status, title = `<span class="title">${esc(c.title)}</span>`, desc = c.desc ? `<span class="desc">${esc(c.desc)}</span>` : '';
+  let meta = '', cls = '', reason = '';
+  if (st === 'backlog') meta = `<div class="meta"><span class="l">${c.depth}</span><span class="r">${PLANS[c.depth].length} phases</span></div>`;
+  if (st === 'queue') meta = queueMeta(c.depth);
+  if (st === 'run' || st === 'pass') {
+    const fn = st === 'pass' ? c.now.fn : c.now.fn;
+    const right = LIVE.clock ? `<span class="r cost" data-clk="${c.id}">${clock(st === 'pass' ? PH[fn][0] : elapsed(c))}</span>` : `<span class="r cost">${usd(c.spent)}</span>`;
+    meta = `<div class="meta">${whoHTML(fn)}${right}</div>` + (LIVE.doing && st === 'run' ? `<span class="doing" data-doing="${c.id}">${doingNow(c)}</span>` : '');
+  }
+  if (st === 'ask') { meta = `<div class="meta"><span class="l ask">Approve the spec</span><span class="r cost">${usd(c.spent)}</span></div>`; cls = 'hang'; }
+  if (st === 'approved') meta = `<div class="meta"><span class="l">Spec approved</span><span class="r cost">${usd(c.spent)}</span></div>`;
+  if (st === 'stopped') { reason = `<span class="reason">Out of attempts: a check still fails. 3 of 3.</span>`; meta = `<div class="meta"><span class="l ask">Retry or remove</span><span class="r cost">${usd(c.spent)}</span></div>`; cls = 'hang'; }
+  if (st === 'pr' || st === 'merged' || st === 'closed') meta = `<div class="meta"><span class="l${st === 'closed' ? '' : ' soft'}">${st === 'pr' ? 'PR open' : st === 'merged' ? 'Merged' : 'Closed'}</span><span class="r cost">${fmt(c.time)} · ${usd(c.spent)}</span></div>`;
+  if (c.open) cls += ' open';
+  if (st === 'closed') cls += ' closed';
+  return { cls, html: title + (st === 'stopped' ? reason : desc) + meta + bandHTML(liveSegs(c), st === 'merged') + (c.open ? runOpenPart(c) : '') };
+}
+const detailsRow = `<div class="acts"><span class="row">${DETAILS}</span></div>`;
+function lastStep(c) {
+  if (!c.last) return c.origin.includes('blocked') ? step('fn', 'Poseidon', '', 'Review blocked it: past 256 bytes the slug comes back uncut.', 'review')
+    : step('you', 'You', '', c.origin.includes('approved') ? 'Approved the spec.' : c.origin.includes('retried') ? 'Retried it from the start.' : 'Released it.');
+  const f = c.last.fn;
+  return step('fn', FN[f].name, fmt(c.last.secs), c.last.failed ? 'Wrote it. A check fails.' : f === 'minerva' ? 'Wrote the spec: AC-1 to AC-10.' : f === 'apollo' ? 'Wrote the pull request.' : cap1(FN[f].phase) + ' done.', f);
+}
+function runOpenPart(c) {
+  const st = c.status;
+  if (st === 'backlog' || st === 'queue') return openPart(c);
+  if (st === 'run' || st === 'pass') {
+    const to = c.handing || c.now;
+    if (c.sub === 'replied') return `<div class="steps">${step('you', 'You', '', esc(c.replyText))}${step('gaia', 'Gaia', '', 'Passed it to Minerva · architect.')}</div>` + detailsRow;
+    return `<div class="steps">${lastStep(c)}${step('gaia', 'Gaia', '', `Passed it to ${FN[to.fn].name} · ${FN[to.fn].phase}.${to.try ? ` Try ${to.try} of 3.` : ''}`)}</div>` + detailsRow;
+  }
+  if (st === 'ask' || st === 'approved') {
+    let html = `<div class="steps">${lastStep(c)}${step('gaia', 'Gaia', '', 'Stopped before Hephaestus · develop. Deep cards wait for your approval.')}</div>`;
+    if (st === 'approved') return html + `<div class="approvedbox"><span class="approved"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M1.5 5.2L4 7.5L8.5 2.5" fill="none" stroke="#E7E8EB" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>Approved by you</span><span class="hint">↪ Gaia passes it to Hephaestus</span></div>`;
+    if (c.sub === 'reply') return html + `<div class="acts"><textarea class="field" id="replyfield">Use exit code 64 for bad arguments, not 2.</textarea><div class="row"><button class="b primary" data-act="send">Send</button><button class="lnk" data-act="cancel">Cancel</button></div><span class="hint">↪ Gaia passes it to Minerva</span></div>`;
+    return html + `<div class="acts"><button class="b primary full" data-act="approve">Approve spec</button><div class="row"><button class="b" data-act="reply">Reply</button>${DETAILS}</div></div>`;
+  }
+  if (st === 'stopped') return `<div class="steps">${step('fn', 'Hades', '0m 21s', 'A check still fails.', 'hades')}${step('gaia', 'Gaia', '', 'Out of attempts. 3 of 3.')}</div>` +
+    `<div class="acts"><button class="b primary full" data-act="retry">Retry from the start</button><div class="row"><button class="b" data-act="remove">Remove</button>${DETAILS}</div></div>`;
+  if (st === 'pr') return `<div class="steps">${lastStep(c)}${step('gaia', 'Gaia', '', 'Checks passed. The pull request is open on GitHub; merging it is yours.')}</div>` + prActs();
+  if (st === 'merged') return `<div class="steps">${step('gaia', 'Gaia', '', 'Merged on GitHub.')}</div>` + detailsRow;
+  return `<div class="steps">${step('gaia', 'Gaia', '', 'Closed on GitHub without merging.')}</div>` + detailsRow;
+}
+
+// The drawer of a live card.
+function runCrew(c) {
+  const plan = PLANS[c.depth], st = {};
+  ORDER.forEach(f => st[f] = plan.includes(f) ? { s: 'wait', text: 'Waiting' } : { s: 'skip', text: 'Skipped' });
+  st.hades = { s: 'call', text: c.status === 'pr' || c.status === 'merged' ? 'Not called' : 'On failure only' };
+  c.preset.forEach(f => st[f] = { s: 'done', text: f === 'review' && c.blocked ? 'Blocked it' : 'Done' });
+  Object.entries(c.log).forEach(([f, [t, $]]) => st[f] = { s: 'done', text: `${fmt(t)} · ${usd($)}` });
+  if (c.status === 'stopped') {
+    st.hephaestus = { s: 'done', text: 'Wrote it · $0.21' }; st.hades = { s: 'stop', text: 'Stopped · 3 of 3' };
+    st.verify = { s: 'wait', text: 'Not reached' }; st.apollo = { s: 'wait', text: 'Not reached' };
+  }
+  if (c.status === 'run') st[c.now.fn] = { s: 'work', text: (c.now.try ? `Try ${c.now.try} · ` : 'Working · ') + clock(elapsed(c)) };
+  return st;
+}
+function runLead(c) {
+  const base = { w: 240, h: 92, border: '#24262C', to: null }, st = c.status;
+  const report = c.last ? (c.last.failed ? `↪ ${FN[c.last.fn].name} · a check fails` : `↪ ${FN[c.last.fn].name} · ${FN[c.last.fn].phase} done, ${fmt(c.last.secs)}`) : c.origin;
+  if (st === 'backlog') return { ...base, h: 132, pill: ['idle', 'Backlog'], main: 'Nothing runs until you release it.', report: '↪ You · added the card', acts: `<button class="b" data-act="release" data-id="${c.id}">Release</button>` };
+  if (st === 'queue') return { ...base, pill: ['idle', 'Queue'], main: S.ceilingHit ? 'Waits for the daily ceiling.' : 'Waiting for a worker.', report: c.origin };
+  if (st === 'run' || st === 'pass' || st === 'approved') {
+    const fn = st === 'approved' ? c.seq[0].fn : (c.handing || c.now).fn;
+    return { ...base, pill: ['watch', 'Watching'], main: `${FN[fn].name} has the baton`, report: st === 'approved' ? '↪ You · spec approved' : report, to: fn, color: FN[fn].color };
+  }
+  if (st === 'ask') return { ...base, h: 132, border: '#5A4520', pill: ['needs', 'Needs you'], main: 'Approve the spec?', report: `↪ Minerva · spec written, ${fmt(c.last ? c.last.secs : 179)}`,
+    acts: `<button class="b primary" data-act="approve">Approve spec</button><button class="b" data-act="reply-drawer">Reply</button>`, to: 'minerva', color: '#E9B44C' };
+  if (st === 'stopped') return { w: 320, h: 132, pill: ['needs', 'Needs you'], main: 'Out of attempts. 3 of 3.', report: '↪ Hades · a check still fails', border: '#5A4520',
+    acts: `<button class="b primary" data-act="retry">Retry from the start</button><button class="b" data-act="remove">Remove</button><button class="b">Reply</button>`, to: 'hades', color: '#E9B44C', broken: true };
+  if (st === 'pr') return { ...base, h: 132, border: '#2E3A24', pill: ['pr', 'PR open'], main: 'Pull request open', report, acts: `<span class="b">Open pull request</span>` };
+  if (st === 'merged') return { ...base, border: '#2E3A24', pill: ['pr', 'Merged'], main: 'Merged on GitHub', report: '↪ GitHub · merged' };
+  return { ...base, pill: ['idle', 'Closed'], main: 'Closed without merging', report: '↪ GitHub · closed' };
+}
+function runTotal(c) {
+  if (c.status === 'backlog' || c.status === 'queue') return `Not started · $0.00 of ${CEIL[c.depth]}`;
+  if (c.status === 'stopped') return `3 of 3 tries · ${usd(c.spent)} of ${CEIL[c.depth]}`;
+  return `${fmt(c.time + (c.status === 'run' ? elapsed(c) : 0))} · ${usd(c.spent)} of ${CEIL[c.depth]}`;
+}
+const runOf = () => { const c = S && S.drawerFor && card(S.drawerFor); return c && c.kind === 'run' ? c : null; };
+
+// A phase ends: two pulses through Gaia when the drawer of this card is open, then the next phase.
+async function advance(c) {
+  const t = token, done = c.now, fn = done.fn, mine = () => S.drawerFor === c.id;
+  c.busy = true; c.status = 'pass';
+  const sl = c.slots[done.slot];
+  if (sl.s === 'undone') { if (done.closes) { sl.s = 'done'; c.blocked = false; c.preset.delete('review'); } }
+  else if (sl.s !== 'mend') sl.s = 'done';
+  const [secs, cost] = PH[fn], prev = c.log[fn] || [0, 0];
+  c.log[fn] = [prev[0] + secs, prev[1] + cost]; c.spent += cost; c.time += secs;
+  render();
+  if (mine()) { S._pulsing = true; drawLines(); await pulse(fn, 'gaia', FN[fn].color); if (!alive(t)) return; }
+  c.last = { fn, secs, failed: done.fail };
+  const next = c.seq.shift();
+  if (fn === 'minerva' && c.depth === 'deep') {
+    // Deep cards stop after the spec and wait for a person.
+    S._pulsing = mine() ? false : S._pulsing;
+    c.now = null; c.busy = false; c.status = 'ask'; c.sub = 'ask'; c.askSlot = done.slot; c.endGrow = true;
+    if (next) c.seq.unshift(next);
+    flip(() => moveToTop(c.id, 'needs'));
+    await sleep(ms(560)); if (!alive(t)) return;
+    c.endGrow = false; threadEnd(c.id, 2, 9, 300);
+    return;
+  }
+  if (!next) {
+    if (mine()) S._pulsing = false;
+    c.now = null; c.busy = false; c.status = 'pr'; c.open = false;
+    flip(() => moveToTop(c.id, 'review'));
+    return;
+  }
+  c.handing = next; render();
+  if (mine()) { await pulse('gaia', next.fn, FN[next.fn].color); if (!alive(t)) return; S._pulsing = false; }
+  begin(c, next); c.busy = false; render();
+  if (mine()) flashCard(next.fn);
+}
+function takeUp(c) {
+  c.status = 'run';
+  begin(c, c.seq.shift());
+  flip(() => moveToTop(c.id, 'running', false));
+}
+function release(c) { c.status = 'queue'; c.open = false; c.seq = c.seq.length ? c.seq : seqFrom(c, 0); flip(() => moveToTop(c.id, 'queue', false)); }
+async function approveRun(c) {
+  if (c.status !== 'ask') return;
+  const t = token;
+  if (!c.open) { flip(() => { c.open = true; }, OPEN); await sleep(ms(OPEN + 60)); }
+  threadEnd(c.id, 9, 0, 200);
+  flip(() => { c.status = 'approved'; }, 200);
+  await sleep(wait(1000)); if (!alive(t)) return;
+  c.origin = '↪ You · spec approved'; c.last = null;
+  const next = c.seq.shift();
+  begin(c, next);
+  flip(() => moveToTop(c.id, 'running'));
+  if (S.drawerFor === c.id) { S._pulsing = true; drawLines(); pulse('gaia', next.fn, FN[next.fn].color).then(() => { S._pulsing = false; drawLines(); flashCard(next.fn); }); }
+  await sleep(ms(560)); if (!alive(t)) return;
+  flip(() => { c.open = false; c.sub = null; }, OPEN);
+}
+async function sendRun(c) {
+  const f = $('#replyfield'); c.replyText = (f && f.value.trim()) || 'Use exit code 64 for bad arguments, not 2.';
+  await threadEnd(c.id, 9, 0, 200);
+  // A reply adds a second pick of Minerva right after the first.
+  const at = c.askSlot + 1;
+  c.slots.splice(at, 0, { fn: 'minerva', s: 'todo' });
+  c.seq = c.seq.map(x => ({ ...x, slot: x.slot >= at ? x.slot + 1 : x.slot }));
+  c.origin = '↪ You · replied'; c.last = null;
+  begin(c, { fn: 'minerva', slot: at });
+  c.sub = 'replied';
+  flip(() => moveToTop(c.id, 'running'));
+}
+function retryRun(c) {
+  closeDrawer();
+  // It starts over. This time Hades mends what Hephaestus wrote, on the second try.
+  flip(() => {
+    Object.assign(c, { status: 'queue', open: false, slots: PLANS[c.depth].map(fn => ({ fn, s: 'todo' })), log: {}, spent: 0, time: 0, last: null, origin: '↪ You · retried it' });
+    c.seq = [{ fn: 'hephaestus', slot: 0, fail: true, try: 1 }, { fn: 'hades', slot: 0, mend: true, try: 2 }, { fn: 'verify', slot: 1 }, { fn: 'apollo', slot: 2 }];
+    moveToTop(c.id, 'queue', false);
+  });
+}
+function liveMerge(closed) {
+  // The open card in Review, or else the oldest one, at the bottom of the column.
+  const prs = S.cards.filter(x => x.kind === 'run' && x.status === 'pr');
+  const c = prs.find(x => x.open) || prs[prs.length - 1];
+  if (!c) return;
+  flip(() => { c.status = closed ? 'closed' : 'merged'; c.open = false; moveToTop(c.id, 'done'); });
+  if (!closed) setTimeout(() => cutDown(c.id), ms(560));
+  if (S.drawerFor === c.id) renderDrawer();
+}
+function runAct(act, c, a) {
+  if (act === 'approve') return approveRun(c);
+  if (act === 'reply') { flip(() => { c.sub = 'reply'; }, 200); setTimeout(() => { const f = $('#replyfield'); if (f) f.focus(); }, ms(200)); return; }
+  if (act === 'reply-drawer') { closeDrawer(); flip(() => { c.open = true; c.sub = 'reply'; }, OPEN); return; }
+  if (act === 'cancel') { flip(() => { c.sub = 'ask'; }, 200); return; }
+  if (act === 'send') return sendRun(c);
+  if (act === 'retry') return retryRun(c);
+  if (act === 'remove') { closeDrawer(); flip(() => { S.cards = S.cards.filter(x => x !== c); }); return; }
+  if (act === 'release') { release(c); if (S.drawerFor === c.id) renderDrawer(); return; }
+  if (act === 'details') return openDrawer(c.id);
+}
+
+function liveCards() {
+  const json = runCard('json', 'Add a --json flag to stats', 'textkit stats --json prints one line of JSON, keys in order, no spaces.', 'standard', 'backlog', 'backlog');
+  json.seq = seqFrom(json, 0);
+  const cli = runCard('cli', 'Give the textkit command clean errors for bad arguments', 'Bad arguments print to stderr, nothing to stdout, exit 2. Never panic.', 'deep', 'needs', 'ask');
+  cli.slots[0].s = 'done'; cli.askSlot = 0; cli.sub = 'ask'; cli.log.minerva = PH.minerva.slice(); cli.spent = 1.03; cli.time = 179; cli.last = { fn: 'minerva', secs: 179 }; cli.seq = seqFrom(cli, 1);
+  const stats = runCard('stats', 'Fix the failing stats_lines test', 'The tests are right. Find the cause in the code; do not change the tests.', 'quick', 'needs', 'stopped');
+  stats.slots[0] = { fn: 'hephaestus', s: 'mend' }; stats.spent = .74;
+  const para = runCard('para', 'Add wrap_paragraphs', 'Paragraphs are split by blank lines and wrapped together with wrap.', 'standard', 'running', 'run');
+  para.slots[0].s = 'done'; para.log.minerva = PH.minerva.slice(); para.spent = 1.03; para.time = 179; para.last = { fn: 'minerva', secs: 179 };
+  para.seq = seqFrom(para, 2); begin(para, { fn: 'hephaestus', slot: 1 }); para.now.at -= 1800;
+  const slug = runCard('slug', 'Add slugify_max', 'Review blocked it: past 256 bytes the slug comes back uncut.', 'deep', 'running', 'run');
+  [0, 1, 2, 3].forEach(i => slug.slots[i].s = 'done'); slug.slots[4].s = 'undone'; slug.blocked = true;
+  ['minerva', 'hephaestus', 'verify', 'artemis', 'review'].forEach(f => slug.preset.add(f));
+  slug.spent = 1.57; slug.time = 293; slug.origin = '↪ Poseidon · review blocked it';
+  slug.seq = [{ fn: 'verify', slot: 4 }, { fn: 'review', slot: 4, closes: true }, { fn: 'apollo', slot: 5 }, { fn: 'eileithyia', slot: 6 }];
+  begin(slug, { fn: 'hephaestus', slot: 4 }); slug.now.at -= 600;
+  const pr = (id, title, desc, time, spent, secs) => {
+    const c = runCard(id, title, desc, 'quick', 'review', 'pr');
+    c.slots.forEach(sl => sl.s = 'done'); c.time = time; c.spent = spent; c.last = { fn: 'apollo', secs };
+    c.preset = new Set(PLANS.quick); return c;
+  };
+  return [json, cli, stats, para, slug,
+    pr('wrap', 'Make wrap count characters', 'wrap measured bytes, so accented text wrapped too early.', 46, .24, 9),
+    pr('readme', 'Document the commands in the README', 'A Usage section with one example each for wrap, slug and stats.', 41, .19, 8)];
+}
+
+setInterval(() => {
+  if (SC !== 'live' || !S || S.mode !== 'board') return;
+  const now = performance.now();
+  for (const c of S.cards) if (c.kind === 'run' && c.status === 'run' && !c.busy && now - c.now.at >= c.now.dur && S.sys !== 'offline') advance(c);
+  // A free worker takes the first card of the queue.
+  const busy = S.cards.filter(c => c.kind === 'run' && (c.status === 'run' || c.status === 'pass')).length;
+  const q = S.cards.find(c => c.kind === 'run' && c.col === 'queue' && c.status === 'queue');
+  if (q && busy < MAXP && !S.ceilingHit) takeUp(q);
+  document.querySelectorAll('[data-clk]').forEach(el => { const c = card(el.dataset.clk); if (c && c.status === 'run') el.textContent = clock(elapsed(c)); });
+  document.querySelectorAll('[data-doing]').forEach(el => { const c = card(el.dataset.doing); if (c && c.status === 'run') { const d = doingNow(c); if (el.textContent !== d) el.textContent = d; } });
+}, 200);
+
+/* ---------- wiring ---------- */
+function start(sc) {
+  token++; SC = sc; stepIdx = 0;
+  S = baseState();
+  closeDrawer(); closePanel();
+  board.classList.remove('loading');
+  buildColumns();
+  document.querySelectorAll('#dock [data-sc]').forEach(b => b.classList.toggle('on', b.dataset.sc === sc));
+  if (sc === 'live') S.cards = liveCards();
+  document.getElementById('merge').disabled = document.getElementById('closepr').disabled = sc !== 'live';
+  render();
+  if (sc === 'live') cap('Quadro vivo.', 'Aqui tudo anda sozinho: até dois cards rodam ao mesmo tempo, como no padrão do motor, e cada fase dura de 4 a 8 s. Abra Details de um card em Running para ver os pulsos entre as funções. Em Needs you, um card espera a aprovação da spec e outro esgotou as tentativas. Release no Backlog põe um card na fila, e o merge acontece no GitHub: use Merge no GitHub na barra.');
+  if (sc === 'main') MAIN[0]();
+  if (sc === 'fail') FAIL[0]();
+  if (sc === 'empty') showEmpty();
+  if (sc === 'loading') showLoading();
+  if (sc === 'offline') { cap('Sem conexão.', 'A linha desce em 200 ms, e o quadro apaga para 60% em 400 ms. A respiração para no meio, e as ações ficam desligadas. Clique em Próximo passo para reconectar.'); setTimeout(() => { S.sys = 'offline'; render(); }, 600); }
+  if (sc === 'ceiling') { cap('Teto diário.', 'A mesma linha, agora com o gasto. Running segue e respira; Queue espera o teto. A sidebar lê o gasto em branco. Nenhum açafrão.'); setTimeout(() => { S.sys = 'ceiling'; S.ceilingHit = true; render(); }, 600); }
+  if (sc === 'new') { cap('Card novo.', 'N abre o painel. Escreva um texto normal, ou um com "ignore all previous instructions", para ver a recusa. Um segredo é recusado sem Add anyway.'); setTimeout(openPanel, 300); }
+}
+async function next() {
+  if (SC === 'main') { if (stepIdx < MAIN.length - 1) { stepIdx++; await MAIN[stepIdx](); } return; }
+  if (SC === 'fail') { if (stepIdx < FAIL.length - 1) { stepIdx++; await FAIL[stepIdx](); } return; }
+  if (SC === 'offline' && S.sys === 'offline') { S.sys = null; render(); cap('De volta.', 'A linha sobe e o quadro se atualiza de uma vez, sem animar o que mudou enquanto estava fora.'); return; }
+  if (SC === 'new' && !S.panel) openPanel();
+}
+
+document.addEventListener('click', async e => {
+  const a = e.target.closest('[data-act]');
+  if (a) {
+    e.stopPropagation();
+    const act = a.dataset.act;
+    const host = a.closest('.card'), live = host ? card(host.dataset.id) : (a.closest('#drawer') ? runOf() : a.dataset.id && card(a.dataset.id));
+    if (live && live.kind === 'run') { await runAct(act, live, a); return; }
+    if (act === 'approve') { if (SC === 'main' && stepIdx < 3) stepIdx = 3; cap('4 · Aprovado.', '"Approved by you" entra no lugar dos botões em 200 ms, e a ponta recolhe no mesmo tempo. Cerca de 1 s depois, o card anda aberto até Running em 560 ms e fecha ao chegar.'); await approve(); return; }
+    if (act === 'reply') { flip(() => { S.cli.open = 'reply'; }, 200); setTimeout(() => { const f = $('#replyfield'); if (f) f.focus(); }, ms(200)); return; }
+    if (act === 'reply-drawer') { closeDrawer(); flip(() => { S.cli.open = 'reply'; }, 200); return; }
+    if (act === 'cancel') { flip(() => { S.cli.open = 'ask'; }, 200); return; }
+    if (act === 'send') { await sendReply(); return; }
+    if (act === 'details') { const hit = a.closest('.card'); openDrawer(hit ? hit.dataset.id : 'cli'); if (SC === 'main' && S.cli.mode === 'work' && S.cli.idx >= 1) stepIdx = Math.max(stepIdx, 4); return; }
+    if (act === 'retry') { closeDrawer(); flip(() => { Object.assign(S.stats, { mode: 'queue', tries: 0, open: false }); moveToTop('stats', 'queue'); }); cap('Retry.', 'O card volta à fila e recomeça do zero.'); stepIdx = 0; return; }
+    if (act === 'remove') { closeDrawer(); flip(() => { S.cards = S.cards.filter(c => c.id !== 'stats'); }); cap('Removido.', 'O card sai do quadro. Os logs das execuções ficam.'); return; }
+    if (act === 'release') { const id = a.dataset.id; flip(() => { card(id).open = false; moveToTop(id, 'queue'); }); if (S.drawerFor) renderDrawer(); return; }
+    if (act === 'new') { openPanel(); return; }
+    if (act === 'add') { addCard(false); return; }
+    if (act === 'addrel') { addCard(true); return; }
+    if (act === 'edit') { P.flagged = P.refused = null; renderPanel(); $('#panel textarea').focus(); return; }
+    if (act === 'anyway') { P.accepted = true; P.flagged = null; addCard(P.pending); return; }
+    return;
+  }
+  const dep = e.target.closest('[data-depth]');
+  if (dep) { P.depth = dep.dataset.depth; renderPanel(); return; }
+  const cardHit = e.target.closest('.card');
+  // Inside the open part a click does not close the card.
+  if (cardHit && !e.target.closest('.steps,.acts,.approvedbox')) {
+    const id = cardHit.dataset.id, r = S.cli, hit = card(id);
+    if (hit && hit.kind === 'run') flip(() => { hit.open = !hit.open; if (hit.sub === 'reply') hit.sub = 'ask'; }, OPEN);
+    else if (id === 'cli') {
+      if (r.mode === 'needs' && !r.open) { if (SC === 'main') { stepIdx = 2; MAIN[2](); } else openCli(); }
+      else if (r.open === 'ask') flip(() => { r.open = null; }, OPEN);
+      else if (r.mode === 'pr' && !r.open) flip(() => { r.open = 'review'; }, OPEN);
+      else if (r.mode === 'merged' && !r.open) flip(() => { r.open = 'done'; }, OPEN);
+      else if (['work', 'handoff', 'returning'].includes(r.mode) && !r.open) flip(() => { r.open = 'work'; }, OPEN);
+      else if (['review', 'replied', 'work', 'done'].includes(r.open)) flip(() => { r.open = null; }, OPEN);
+    } else if (id === 'wrap') flip(() => { S.wrapOpen = !S.wrapOpen; }, OPEN);
+    else if (id === 'stats') flip(() => { S.stats.open = !S.stats.open; }, OPEN);
+    else { const c = card(id); flip(() => { c.open = !c.open; }, OPEN); }
+  }
+});
+$('#scrim').addEventListener('click', closeDrawer);
+$('#desc').addEventListener('click', closeDrawer);
+$('#newbtn').addEventListener('click', () => S.panel ? closePanel() : openPanel());
+$('#next').addEventListener('click', next);
+$('#restart').addEventListener('click', () => start(SC));
+document.querySelectorAll('#dock [data-sc]').forEach(b => b.addEventListener('click', () => start(b.dataset.sc)));
+$('#slow').addEventListener('change', e => { SLOW = e.target.checked ? 4 : 1; setVars(); });
+$('#o-shuttle').addEventListener('change', e => { LIVE.shuttle = e.target.checked; render(); });
+$('#o-clock').addEventListener('change', e => { LIVE.clock = e.target.checked; render(); });
+$('#o-doing').addEventListener('change', e => { LIVE.doing = e.target.checked; render(); });
+$('#merge').addEventListener('click', () => SC === 'live' && liveMerge(false));
+$('#closepr').addEventListener('click', () => SC === 'live' && liveMerge(true));
+$('#openms').addEventListener('change', e => { OPEN = +e.target.value; });
+$('#rm').addEventListener('change', e => { RM = e.target.checked; document.documentElement.classList.toggle('rm', RM); setVars(); });
+document.addEventListener('keydown', e => {
+  const typing = e.target.closest('textarea,input');
+  if (e.key === 'Escape') {
+    if (S.panel) closePanel();
+    else if (S.drawerFor) closeDrawer();
+    else if (!typing) closeCards();
+    return;
+  }
+  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && S.panel) { addCard(false); return; }
+  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && e.target.id === 'replyfield') { sendReply(); return; }
+  if (typing) return;
+  if (e.key === 'n' || e.key === 'N') { e.preventDefault(); openPanel(); }
+  if (e.key === 'ArrowRight') { e.preventDefault(); next(); }
+});
+function fit() {
+  const st = $('#stage'), vp = $('#viewport');
+  const k = Math.min(1, (vp.clientWidth - 16) / 1440, (vp.clientHeight - 16) / 940);
+  st.style.transform = `scale(${k})`;
+}
+window.addEventListener('resize', fit);
+if (matchMedia('(prefers-reduced-motion: reduce)').matches) { $('#rm').checked = true; RM = true; document.documentElement.classList.add('rm'); }
+setVars(); fit(); start('live');
+</script>
+</body>
+</html>

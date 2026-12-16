@@ -80,7 +80,7 @@ pub struct Ledger {
 
 impl Ledger {
     pub fn open(home: &Path) -> Result<Self> {
-        let db = store::open(&home.join("ledger.db"), VERSION, TABLES)?;
+        let db = store::open(&home.join("ledger.db"), VERSION, TABLES, &[])?;
         Ok(Self { db })
     }
 

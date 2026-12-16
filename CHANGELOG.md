@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `gaia serve` shows the board of a repository at http://127.0.0.1:7070/, in the six columns Backlog, Queue, Needs you, Running, Review and Done, and follows it live. A card opens in place with its last steps; Details opens the drawer, with each phase, who holds the card and what it cost. The page is built in `web/` and carried inside the binary.
+- From the panel a card can be written down, released, tried again and removed. Each write carries the token the page was served with, and a browser that names another origin is refused.
+- `gaia serve` runs a worker beside the panel, so a card released there runs. When a `gaia worker` already runs in the repository, the panel only shows what it does.
+- A new card waits in the backlog; `gaia task release` puts it in the queue and `gaia task hold` takes it back while no worker has taken it. `gaia task add --release` skips the backlog.
+- `gaia task remove` only marks a card: it keeps its runs and logs, `gaia task list --removed` shows it and `gaia task restore` brings it back.
 - On a `deep` card, what the reviewer wants changed goes back to the session that wrote the code, up to `review.max_rounds` times. The change is then verified and reviewed again. A blocker that is left ends the card as `review_failed`; requested changes that are left show in the pull request.
 - `gaia task add | list | show | retry | remove | sync` keep a queue of cards in `.gaia/gaia.db`.
 - `gaia worker` takes cards out of the queue, `queue.max_parallel` at a time, each in a worktree of its own from the latest `land.base`, and opens a pull request for each with `gh`. Cards follow their pull requests to `done` or `rejected`. `--until-empty` ends with the queue.
@@ -24,7 +29,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `gaia eval` runs each case at the depth it names, and its report has what each phase cost.
 - The agent and the checks run in a sandbox on macOS: they write only in the worktree, read nothing else of the home but toolchains, see no secret from the environment and reach no network. `[sandbox]` in `gaia.toml` opens folders and hosts. Where there is no sandbox Gaia refuses to run unless `agent.sandbox` is off.
 - Guards. A card with a secret is refused, and one that gives the agent orders waits for `--accept-flagged-task`. Each tool call is decided by `gaia hook`. A change to a protected path is undone and a secret in the diff is never committed. What was barred is in the run log and in the trace.
-- `agent.timeout_minutes` and `agent.idle_minutes` stop a call that takes too long or goes silent; the first also limits each check. Ctrl-C stops the agent and the checks with everything they started.
+- `agent.timeout_minutes` and `agent.idle_minutes` stop a call that takes too long or goes silent; the first also limits each check. Ctrl-C stops the agent and the checks with everything they started. In `gaia worker` and `gaia serve` the first Ctrl-C lets the cards that run end, and the second stops them.
 - `gaia eval <suite>` runs frozen cases with the real runtime and grades them with acceptance tests the agent never saw and the list of protected files. It prints a scorecard, keeps the log and patch of each run in `.gaia/evals/`, and exits with 1 on a regression against the suite's baseline. `--repeat`, `--case`, `--max-cost-usd`, `--max-total-usd` and `--save-baseline` shape the run.
 - `gaia scorecard` sums up the runs recorded in `.gaia/runs/`.
 - Each run can be sent as an OpenTelemetry trace to the collector in `telemetry.otlp_endpoint` or `GAIA_OTLP_ENDPOINT`. `gaia trace <log>` sends a past run.

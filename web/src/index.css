@@ -1,0 +1,145 @@
+@import "tailwindcss";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+
+/* The identity, from docs/decisions.md. Saffron is the person's turn and
+   nothing else; there is no red. */
+@theme {
+  --color-*: initial;
+  --color-bg: #0d0e11;
+  --color-side: #0a0b0e;
+  --color-card: #14161a;
+  --color-card-closed: #111216;
+  --color-line: #1e2025;
+  --color-line2: #2c2f36;
+  --color-warp: #2a2d33;
+  --color-text: #e7e8eb;
+  --color-soft: #c9cbd1;
+  --color-muted: #8c909a;
+  --color-dim: #6b6f78;
+  --color-faint: #4a4d55;
+  --color-outline: #16181d;
+  --color-outline2: #131418;
+  --color-saffron: #e9b44c;
+  --color-strip: #111216;
+  --color-active: #17191d;
+  --color-panel: #16181d;
+  --color-field: #111216;
+  --color-line3: #3a3d45;
+  --color-chip: #1e2025;
+  --color-seg: #24262c;
+  --color-ink: #17130a;
+
+  --font-sans: "Geist Variable", system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, monospace;
+
+  --text-*: initial;
+  --text-12: 12px;
+  --text-12--line-height: 16px;
+  --text-13: 13px;
+  --text-13--line-height: 18px;
+  --text-14: 14px;
+  --text-14--line-height: 19px;
+  --text-20: 20px;
+  --text-20--line-height: 26px;
+  --text-32: 32px;
+  --text-32--line-height: 38px;
+
+  --font-weight-*: initial;
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 16px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-synthesis: none;
+}
+
+/* The loading outline: one grey pick crosses the band in 600 ms, then again
+   every 1.2 s while the data is late. */
+@keyframes cross {
+  0% {
+    left: -28px;
+  }
+  50% {
+    left: 100%;
+  }
+  100% {
+    left: 100%;
+  }
+}
+
+.crossing {
+  animation: cross 1200ms ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .crossing {
+    left: 30%;
+  }
+}
+
+/* Only what works breathes, from 35 to 70%. Under reduced motion it holds
+   at 50%, and with the connection lost it freezes. */
+@keyframes breathe {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.7;
+  }
+}
+
+.breathe {
+  opacity: 0.5;
+  animation: breathe 5000ms ease-in-out infinite;
+}
+
+.lost .breathe {
+  animation-play-state: paused;
+}
+
+/* The cut of a merged card descends once. */
+@keyframes cut {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+/* The loose ends of a broken thread part from 0 to 6 px. */
+@keyframes gap {
+  from {
+    width: 0;
+  }
+  to {
+    width: 6px;
+  }
+}
+
+/* Reduced motion takes the movement away, never the meaning: every state is
+   drawn as it ends. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

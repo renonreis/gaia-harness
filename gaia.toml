@@ -10,7 +10,7 @@ fixes = ["cargo fmt"]
 max_attempts = 3
 
 [budget]
-max_cost_usd = 1.00   # one card, summed over its phases
+max_cost_usd = { quick = 1.00, standard = 2.00, deep = 3.50 }   # one card, summed over its phases
 max_turns = 20        # one call to the runtime (one phase)
 
 [agent]
@@ -50,3 +50,4 @@ stable_rounds = 2
 
 [land]
 mode = "pr"
+language = "pt-br"
