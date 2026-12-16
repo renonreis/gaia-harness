@@ -20,6 +20,7 @@ use crate::store::{Run, State, Store, Task};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Column {
+    Backlog,
     Queue,
     NeedsYou,
     Running,
@@ -30,6 +31,7 @@ pub enum Column {
 impl Column {
     pub fn of(state: State) -> Self {
         match state {
+            State::Backlog => Column::Backlog,
             State::Ready => Column::Queue,
             State::Failed => Column::NeedsYou,
             State::Running => Column::Running,
@@ -300,6 +302,7 @@ mod tests {
 
     #[test]
     fn each_state_of_the_store_has_one_column() {
+        assert_eq!(Column::of(State::Backlog), Column::Backlog);
         assert_eq!(Column::of(State::Ready), Column::Queue);
         assert_eq!(Column::of(State::Failed), Column::NeedsYou);
         assert_eq!(Column::of(State::Running), Column::Running);
@@ -425,6 +428,7 @@ mod tests {
             depth: Depth::Quick,
             routed_by: "asked",
             accept_flagged: false,
+            backlog: false,
         };
         store.add(&new("Fix wrap\nIt counts bytes.")).unwrap();
         store.add(&new("Add a flag")).unwrap();

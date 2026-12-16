@@ -71,6 +71,7 @@ impl Place {
                 depth: Depth::Quick,
                 routed_by: "default",
                 accept_flagged: false,
+                backlog: false,
             };
             place.store().add(&new).unwrap();
         }

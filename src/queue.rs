@@ -30,7 +30,12 @@ pub enum Task {
         /// orders. Read it first
         #[arg(long)]
         accept_flagged_task: bool,
+        /// Keep it in the backlog, out of the queue, until `gaia task release`
+        #[arg(long)]
+        backlog: bool,
     },
+    /// Put a card from the backlog in the queue
+    Release { id: i64 },
     /// List the cards and what was spent in the last 24 hours
     List,
     /// Show a card with its runs
@@ -67,6 +72,7 @@ pub fn task(command: Task) -> Result<ExitCode> {
             labels,
             depth,
             accept_flagged_task,
+            backlog,
         } => {
             let text = text.trim();
             if text.is_empty() {
@@ -83,8 +89,14 @@ pub fn task(command: Task) -> Result<ExitCode> {
                 depth,
                 routed_by: &routed_by,
                 accept_flagged: accept_flagged_task,
+                backlog,
             })?;
-            println!("#{} ready, {} ({routed_by})", task.id, depth.name());
+            let (id, state) = (task.id, task.state.name());
+            println!("#{id} {state}, {} ({routed_by})", depth.name());
+        }
+        Task::Release { id } => {
+            store.release(id)?;
+            println!("#{id} ready");
         }
         Task::List => list(&root, &store)?,
         Task::Show { id } => show(&root, &store, id)?,

@@ -199,3 +199,23 @@ fn a_card_that_gives_orders_is_judged_before_it_enters_the_queue() {
     let (done, _) = bench.gaia(&["task", "remove", "1"]);
     assert!(done);
 }
+
+#[test]
+fn a_card_in_the_backlog_runs_only_after_it_is_released() {
+    let bench = Bench::new();
+    let (done, said) = bench.gaia(&["task", "add", "One", "--label", "small", "--backlog"]);
+    assert!(done, "{said}");
+    assert!(said.contains("#1 backlog"), "{said}");
+
+    let (done, said) = bench.gaia(&["worker", "--until-empty"]);
+    assert!(done, "{said}");
+    assert_eq!(bench.calls(), 0, "the worker took a card from the backlog");
+
+    let (done, said) = bench.gaia(&["task", "release", "1"]);
+    assert!(done, "{said}");
+    let (done, said) = bench.gaia(&["worker", "--until-empty"]);
+    assert!(done, "{said}");
+    assert!(bench.calls() > 0, "{said}");
+    let (_, said) = bench.gaia(&["task", "list"]);
+    assert!(said.contains("#1    review"), "{said}");
+}

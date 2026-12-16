@@ -43,6 +43,13 @@ export function Card({ card, ceilingHit, arrived, ref }: Props) {
 function Meta({ card, ceilingHit }: { card: CardData; ceilingHit: boolean }) {
   const spent = card.secs === null ? usd(card.cost_usd) : `${duration(card.secs)} · ${usd(card.cost_usd)}`
   switch (card.column) {
+    case 'backlog':
+      return (
+        <Row
+          left={<span className="whitespace-pre text-muted">{card.depth}</span>}
+          right={<span className="font-mono whitespace-pre text-dim">{phases(card.picks.length)}</span>}
+        />
+      )
     case 'queue':
       return (
         <Row
@@ -81,6 +88,10 @@ function Meta({ card, ceilingHit }: { card: CardData; ceilingHit: boolean }) {
       )
     }
   }
+}
+
+function phases(count: number): string {
+  return `${count} phase${count === 1 ? '' : 's'}`
 }
 
 function Row({ left, right }: { left: React.ReactNode; right: React.ReactNode }) {

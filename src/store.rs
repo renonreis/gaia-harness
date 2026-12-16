@@ -18,7 +18,12 @@ use crate::workspace::{self, STATE_DIR, slugify};
 
 const FILE: &str = "gaia.db";
 /// Of the tables below. A file from a later Gaia is left alone.
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
+/// From each version to the next, in order: the first takes 1 to 2.
+///
+/// 2 adds the `backlog` state. The tables are the same, but a Gaia that
+/// knows only version 1 cannot read a card in it, so the file says so.
+const MIGRATIONS: &[&str] = &[""];
 const TABLES: &str = "
     CREATE TABLE task (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -49,8 +54,10 @@ const TABLES: &str = "
 /// How long to wait for another process that is writing.
 const PATIENCE: Duration = Duration::from_secs(10);
 
-/// Opens a database, with `tables` in it when it is new.
-pub fn open(path: &Path, version: i64, tables: &str) -> Result<Connection> {
+/// Opens a database, with `tables` in it when it is new. A file from an
+/// earlier version goes through `migrations`, where the one at index `i`
+/// takes version `i + 1` to the next, in the same transaction.
+pub fn open(path: &Path, version: i64, tables: &str, migrations: &[&str]) -> Result<Connection> {
     let open = || -> Result<Connection> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
@@ -68,6 +75,16 @@ pub fn open(path: &Path, version: i64, tables: &str) -> Result<Connection> {
                 change.pragma_update(None, "user_version", version)?;
             }
             found if found == version => {}
+            found if found > 0 && found < version => {
+                let steps = migrations.get(found as usize - 1..version as usize - 1);
+                let Some(steps) = steps else {
+                    bail!("there is no way from version {found} to {version}");
+                };
+                for step in steps {
+                    change.execute_batch(step)?;
+                }
+                change.pragma_update(None, "user_version", version)?;
+            }
             found => bail!("it is from another version of Gaia ({found}, not {version})"),
         }
         change.commit()?;
@@ -79,6 +96,8 @@ pub fn open(path: &Path, version: i64, tables: &str) -> Result<Connection> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
+    /// Written down, and out of the queue until a person releases it.
+    Backlog,
     /// Waiting for a worker.
     Ready,
     Running,
@@ -92,7 +111,8 @@ pub enum State {
 }
 
 impl State {
-    const ALL: [State; 6] = [
+    const ALL: [State; 7] = [
+        State::Backlog,
         State::Ready,
         State::Running,
         State::Review,
@@ -103,6 +123,7 @@ impl State {
 
     pub fn name(self) -> &'static str {
         match self {
+            State::Backlog => "backlog",
             State::Ready => "ready",
             State::Running => "running",
             State::Review => "review",
@@ -157,6 +178,8 @@ pub struct NewTask<'a> {
     pub depth: Depth,
     pub routed_by: &'a str,
     pub accept_flagged: bool,
+    /// Kept out of the queue until it is released.
+    pub backlog: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -184,7 +207,12 @@ impl Store {
     /// The store of the repository at `root`, made when there is none.
     pub fn open(root: &Path) -> Result<Self> {
         workspace::exclude_state_dir(root)?;
-        let db = open(&root.join(STATE_DIR).join(FILE), VERSION, TABLES)?;
+        let db = open(
+            &root.join(STATE_DIR).join(FILE),
+            VERSION,
+            TABLES,
+            MIGRATIONS,
+        )?;
         Ok(Self { db })
     }
 
@@ -199,7 +227,10 @@ impl Store {
                 new.depth.name(),
                 new.routed_by,
                 new.accept_flagged,
-                State::Ready.name(),
+                match new.backlog {
+                    true => State::Backlog.name(),
+                    false => State::Ready.name(),
+                },
                 now
             ],
         )?;
@@ -280,6 +311,27 @@ impl Store {
             params![id, status, redact(reason), cost_usd, unix_ms() as i64],
         )?;
         Ok(())
+    }
+
+    /// Puts a card from the backlog in the queue.
+    pub fn release(&self, id: i64) -> Result<Task> {
+        let released = self.db.execute(
+            "UPDATE task SET state = ?2, updated_ms = ?3 WHERE id = ?1 AND state = ?4",
+            params![
+                id,
+                State::Ready.name(),
+                unix_ms() as i64,
+                State::Backlog.name()
+            ],
+        )?;
+        let task = self.get(id)?;
+        if released == 0 {
+            bail!(
+                "card #{id} is {}; only one in the backlog can be released",
+                task.state.name()
+            );
+        }
+        Ok(task)
     }
 
     /// Puts a card that failed or was turned down back in the queue. One that
@@ -403,6 +455,7 @@ mod tests {
             depth: Depth::Quick,
             routed_by: "default",
             accept_flagged: false,
+            backlog: false,
         };
         store.add(&new).unwrap()
     }
@@ -495,6 +548,118 @@ mod tests {
         store.remove(2).unwrap();
         assert!(store.remove(2).is_err());
         assert_eq!(store.list().unwrap().len(), 1);
+    }
+
+    /// The tables as version 1 made them, kept as they were so that the
+    /// migration is tested against a real file of that version.
+    const V1_TABLES: &str = "
+        CREATE TABLE task (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            text TEXT NOT NULL,
+            labels TEXT NOT NULL,
+            depth TEXT NOT NULL,
+            routed_by TEXT NOT NULL,
+            accept_flagged INTEGER NOT NULL,
+            state TEXT NOT NULL,
+            reason TEXT NOT NULL DEFAULT '',
+            work TEXT,
+            pull_request TEXT,
+            created_ms INTEGER NOT NULL,
+            updated_ms INTEGER NOT NULL
+        );
+        CREATE TABLE run (
+            id TEXT PRIMARY KEY,
+            task INTEGER NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+            status TEXT NOT NULL DEFAULT '',
+            reason TEXT NOT NULL DEFAULT '',
+            cost_usd REAL NOT NULL DEFAULT 0,
+            started_ms INTEGER NOT NULL,
+            ended_ms INTEGER
+        );
+        CREATE INDEX run_of_task ON run(task);
+    ";
+
+    #[test]
+    fn a_file_of_version_1_keeps_its_cards_and_runs() {
+        let repo = repo_with(&[("a.txt", "one\n")]);
+        let path = repo.path().join(STATE_DIR).join(FILE);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(V1_TABLES).unwrap();
+        old.execute_batch(
+            "INSERT INTO task (text, labels, depth, routed_by, accept_flagged, state, \
+             pull_request, created_ms, updated_ms) VALUES \
+             ('Fix wrap', '[]', 'quick', 'asked', 0, 'review', 'https://pr/1', 1, 2), \
+             ('Add a flag', '[]', 'standard', 'default', 0, 'failed', NULL, 3, 4); \
+             INSERT INTO run (id, task, status, cost_usd, started_ms, ended_ms) \
+             VALUES ('r1', 1, 'passed', 0.5, 10, 20);",
+        )
+        .unwrap();
+        old.pragma_update(None, "user_version", 1).unwrap();
+        drop(old);
+
+        let store = Store::open(repo.path()).unwrap();
+
+        let tasks = store.list().unwrap();
+        let states: Vec<State> = tasks.iter().map(|task| task.state).collect();
+        assert_eq!(states, [State::Review, State::Failed]);
+        assert_eq!(tasks[0].pull_request.as_deref(), Some("https://pr/1"));
+        assert_eq!(store.runs(1).unwrap()[0].cost_usd, 0.5);
+        let version: i64 = store
+            .db
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, VERSION);
+    }
+
+    #[test]
+    fn a_card_in_the_backlog_waits_until_it_is_released() {
+        let (_repo, mut store) = store();
+        let held = store
+            .add(&NewTask {
+                text: "Later",
+                labels: &[],
+                depth: Depth::Quick,
+                routed_by: "asked",
+                accept_flagged: false,
+                backlog: true,
+            })
+            .unwrap();
+        assert_eq!(held.state, State::Backlog);
+        assert!(
+            store.claim(held.id).unwrap().is_none(),
+            "no worker takes it"
+        );
+
+        let released = store.release(held.id).unwrap();
+
+        assert_eq!(released.state, State::Ready);
+        assert!(store.claim(held.id).unwrap().is_some());
+    }
+
+    #[test]
+    fn only_a_card_in_the_backlog_can_be_released() {
+        let (_repo, store) = store();
+        let ready = add(&store, "Now");
+        let error = store.release(ready.id).err().unwrap();
+        assert!(format!("{error:#}").contains("is ready"), "{error:#}");
+    }
+
+    #[test]
+    fn a_card_in_the_backlog_can_be_removed() {
+        let (_repo, store) = store();
+        let held = store
+            .add(&NewTask {
+                text: "Never mind",
+                labels: &[],
+                depth: Depth::Quick,
+                routed_by: "asked",
+                accept_flagged: false,
+                backlog: true,
+            })
+            .unwrap();
+        store.remove(held.id).unwrap();
+        assert!(store.list().unwrap().is_empty());
     }
 
     #[test]

@@ -1,7 +1,7 @@
 // What `gaia serve` answers on /api/board. The shapes follow
 // src/serve/board.rs.
 
-export type Column = 'queue' | 'needs_you' | 'running' | 'review' | 'done'
+export type Column = 'backlog' | 'queue' | 'needs_you' | 'running' | 'review' | 'done'
 export type PickState = 'todo' | 'done' | 'undone' | 'broken'
 
 export interface Pick {
@@ -16,7 +16,7 @@ export interface Card {
   description: string
   depth: 'quick' | 'standard' | 'deep'
   column: Column
-  state: 'ready' | 'running' | 'review' | 'done' | 'rejected' | 'failed'
+  state: 'backlog' | 'ready' | 'running' | 'review' | 'done' | 'rejected' | 'failed'
   reason: string
   pull_request: string | null
   picks: Pick[]

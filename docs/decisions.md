@@ -586,7 +586,7 @@ Em 2026-12-15. `gaia serve` escuta só em 127.0.0.1, na porta 7070 por padrão, 
 
 O que o quadro lê, sem mudar o motor:
 
-- **As colunas** saem do estado do card: `ready` em Queue, `failed` em Needs you, `running` em Running, `review` em Review, `done` e `rejected` em Done. Backlog fica vazia até o motor ter esse estado.
+- **As colunas** saem do estado do card: `ready` em Queue, `failed` em Needs you, `running` em Running, `review` em Review, `done` e `rejected` em Done, e `backlog` em Backlog. O estado `backlog` entrou no store na versão 2, com migração da 1: `gaia task add --backlog` guarda o card fora da fila, e `gaia task release` o põe na fila. Sem `--backlog`, o `gaia task add` continua pondo o card direto na fila, como antes [confirmar]. No quadro, o card do Backlog mostra a profundidade e o número de fases.
 - **As passadas** saem do log da última execução: o plano vem do `run_start`, e uma fase está feita quando terminou num commit ou quando uma fase depois dela rodou. O que o revisor mandou refazer fica tracejado. O card parado parte o fio na primeira fase que não ficou feita, com o conserto de Hades emendado quando houve.
 - **O que o motor ainda não diz:** a fase em andamento. Por isso nada respira nesta fatia, e o card em Running mostra a profundidade no lugar de quem trabalha. A fase verify não faz commit, então só aparece feita quando a fase seguinte roda.
 

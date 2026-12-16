@@ -6,7 +6,7 @@ import type { Board as BoardData, Card as CardData, Column } from './api'
 import { Card } from './Card'
 import { ENTER_MS, WALK_MS, reducedMotion } from './motion'
 
-export const COLUMNS: { key: Column | 'backlog'; name: string }[] = [
+export const COLUMNS: { key: Column; name: string }[] = [
   { key: 'backlog', name: 'Backlog' },
   { key: 'queue', name: 'Queue' },
   { key: 'needs_you', name: 'Needs you' },
