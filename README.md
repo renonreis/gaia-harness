@@ -63,8 +63,10 @@ gaia task release 3             # do backlog para a fila
 gaia task hold 3                # da fila de volta ao backlog, se ainda não começou
 gaia task add "título" --release   # direto na fila
 gaia task list                  # estado de cada card e gasto das últimas 24 horas
-gaia task show 3                # o texto, os runs, o custo e o PR
-gaia task retry 3               # de volta à fila, se falhou ou foi rejeitado
+gaia task show 3                # o texto, os runs, onde parou, o que você respondeu, o custo e o PR
+gaia task approve 3             # aprova a spec de um card deep que espera
+gaia task reply 3 "use o nome antigo"   # responde a um card parado, que continua de onde parou
+gaia task retry 3               # de volta à fila, do zero, se falhou ou foi rejeitado
 gaia task remove 3              # sai do quadro e da fila, mas fica guardado com os runs
 gaia task list --removed        # os cards removidos
 gaia task restore 3             # volta ao quadro, no estado em que estava
@@ -75,8 +77,9 @@ gaia worker --until-empty       # termina quando a fila esvazia
 
 ```text
 ready → running → review → done         o PR foi mesclado
-   ↑        │         └──→ rejected     o PR foi fechado sem merge
-   └────────┴→ failed                   gaia task retry devolve à fila
+   ↑        │  │      └──→ rejected     o PR foi fechado sem merge
+   │        │  └──→ waiting             um card deep espera a aprovação da spec
+   └────────┴→ failed                   gaia task reply continua; gaia task retry recomeça
 ```
 
 - **Paralelismo.** Até `queue.max_parallel` cards ao mesmo tempo, cada um na sua worktree, a partir do último commit de `land.base` no remoto. Cards que mexem no mesmo trecho geram PRs em conflito; resolver é com você. Tudo roda com prioridade baixa, para a máquina continuar utilizável.
@@ -87,7 +90,8 @@ ready → running → review → done         o PR foi mesclado
   max_daily_usd = 20.0
   ```
 
-- **Limite de uso da sua conta.** O card volta à fila, sem contar como falha, e o worker espera o limite voltar. O que o card já tinha feito se perde.
+- **Limite de uso da sua conta.** O card volta à fila, sem contar como falha, e o worker espera o limite voltar. Depois ele continua de onde parou, na mesma worktree.
+- **Parar e responder.** Um card `deep` para depois de escrever a spec, em `waiting`, sem ocupar vaga: `approve` manda seguir para o código, e `reply` pede ao `/architect` que revise. Um card que falhou guarda a worktree e as sessões, e `reply` passa a sua resposta a quem estava trabalhando quando ele parou: o autor do código, se foram os checks, o verify ou o review; a própria fase, se foi o teto ou o tempo. As fases já feitas não rodam de novo, e cada continuação ganha o teto e as tentativas de novo. Um card em Review também aceita `reply`, e o push atualiza o mesmo PR. A resposta passa pelo mesmo guard do texto de um card. Se a sessão não pode ser retomada, a fase continua numa sessão nova. `retry` descarta tudo isso e recomeça do zero.
 - **Interrupções.** O primeiro Ctrl-C deixa terminar os cards que estão rodando, com os PRs deles, e não começa nenhum outro; o segundo para tudo na hora. Um card cortado no meio recomeça do zero, por isso o primeiro espera. Se o worker para no meio, o próximo devolve à fila os cards que estavam rodando. Dois cards seguidos que falham por um motivo que não é deles, como login expirado, param o worker.
 
 ### O painel
@@ -97,7 +101,7 @@ gaia serve                      # o quadro em http://127.0.0.1:7070/
 gaia serve --port 7071
 ```
 
-O painel mostra o quadro do repositório e deixa anotar um card, liberar do backlog, tentar de novo e remover. Ao lado dele roda um worker: liberar um card é mandar rodar, e isso custa dinheiro. Um card anotado fica no backlog até você liberar. Se um `gaia worker` já está rodando no repositório, é ele quem pega a fila, e o painel só mostra o que ele faz. O Ctrl-C funciona como no worker: o primeiro deixa terminar o que está rodando e o segundo para na hora.
+O painel mostra o quadro do repositório e deixa anotar um card, liberar do backlog, aprovar uma spec, responder a um card parado, tentar de novo e remover. A spec, o review e o run log de um card abrem numa aba nova. Ao lado dele roda um worker: liberar um card é mandar rodar, e isso custa dinheiro. Um card anotado fica no backlog até você liberar. Se um `gaia worker` já está rodando no repositório, é ele quem pega a fila, e o painel só mostra o que ele faz. O Ctrl-C funciona como no worker: o primeiro deixa terminar o que está rodando e o segundo para na hora.
 
 ### Regras de profundidade
 

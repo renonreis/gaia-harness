@@ -724,3 +724,23 @@ Não são escolhas novas, e sim o que as de cima pedem:
 - **Uma continuação é uma execução nova,** com o seu run log e a sua linha em `run`. O painel soma tempo e custo de todas elas.
 - **Reply é a ação principal de um card parado,** e "Retry from the start" fica como secundária, como diz "O refino adiado". No card em `waiting`, a ação principal é Approve, com Reply ao lado.
 - **Os cards `quick` e `standard` não param para aprovar a spec.** O que a fase assumiu aparece na conversa, como hoje.
+
+### O painel do M7b, feito
+
+Propostos por esta thread e aceitos pelo usuário em 2026-12-16, de uma vez, como escolhas do M7b. Valem até o uso dizer outra coisa:
+
+- **O resumo do card parado diz "Reply or retry"** quando ele aceita resposta, "Approve the spec" quando espera a aprovação e "Goes on where it stopped" quando já foi respondido e espera um worker na Queue.
+- **No card `failed` que aceita resposta, Reply é o botão em açafrão,** e "Retry from the start" e Remove ficam na linha de baixo, ao lado de Details. No card em `waiting`, Approve spec é o principal, e Reply fica na linha de baixo.
+- **No drawer, a ordem é Reply, Retry, Remove.**
+- **O campo de resposta diz "What should change? Gaia passes it on as you write it."** Ele toma o lugar das ações, com a borda de açafrão escuro, e embaixo diz a quem o Gaia passa a resposta: "↪ Gaia passes it to {Função}".
+- **No card em Review, Reply é neutro,** porque a ação principal continua sendo abrir o pull request.
+- **Os links de leitura ficam abaixo das ações:** "Read the spec" no card em `waiting`, e no drawer também "Read the review" e "Open the run log", só os que o card tem.
+- **Quando a sessão não volta, a conversa diz "{Função}'s session was gone. A new one took it on."**
+
+O código precisou de alguns textos que ninguém tinha escrito; ficam como estão até alguém pedir outros:
+
+- a linha da pessoa na conversa diz o texto da resposta, ou "Approved the spec." numa aprovação;
+- no relato do drawer, "↪ You · approved the spec" e "↪ You · replied";
+- uma resposta sinalizada pelo guard mostra o motivo no lugar do campo de erro e oferece "Send anyway", como o "Add anyway" do card novo; uma resposta recusada, com segredo, só pode ser editada.
+
+Ficaram de fora, para o uso dizer se fazem falta: uma escolha a mais da Minerva a cada resposta, fechar o card ou o drawer sozinho depois de aprovar ou responder, e trocar as ações por "Approved by you" enquanto o card espera o worker.
