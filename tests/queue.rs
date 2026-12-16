@@ -310,6 +310,20 @@ fn a_card_in_the_backlog_runs_only_after_it_is_released() {
 }
 
 #[test]
+fn a_card_held_back_from_the_queue_waits_in_the_backlog() {
+    let bench = Bench::new();
+    bench.add("One");
+    let (done, said) = bench.gaia(&["task", "hold", "1"]);
+    assert!(done && said.contains("#1 backlog"), "{said}");
+
+    let (done, said) = bench.gaia(&["worker", "--until-empty"]);
+    assert!(done, "{said}");
+    assert_eq!(bench.calls(), 0, "the worker took a card held back");
+    let (done, said) = bench.gaia(&["task", "hold", "1"]);
+    assert!(!done && said.contains("is backlog"), "{said}");
+}
+
+#[test]
 fn a_removed_card_leaves_the_board_and_can_be_brought_back() {
     let bench = Bench::new();
     let (done, said) = bench.gaia(&["task", "add", "One"]);

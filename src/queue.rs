@@ -38,6 +38,8 @@ pub enum Task {
     },
     /// Put a card from the backlog in the queue
     Release { id: i64 },
+    /// Take a card that waits in the queue back to the backlog
+    Hold { id: i64 },
     /// List the cards and what was spent in the last 24 hours
     List {
         /// List the removed cards instead
@@ -103,6 +105,10 @@ pub fn task(command: Task) -> Result<ExitCode> {
         Task::Release { id } => {
             store.release(id)?;
             println!("#{id} ready");
+        }
+        Task::Hold { id } => {
+            store.hold(id)?;
+            println!("#{id} backlog");
         }
         Task::List { removed: false } => list(&root, &store)?,
         Task::List { removed: true } => {

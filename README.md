@@ -60,6 +60,7 @@ gaia config                       # valida o gaia.toml e mostra os padrões
 ```sh
 gaia task add "título e descrição" --label bug   # no backlog; a primeira linha é o título
 gaia task release 3             # do backlog para a fila
+gaia task hold 3                # da fila de volta ao backlog, se ainda não começou
 gaia task add "título" --release   # direto na fila
 gaia task list                  # estado de cada card e gasto das últimas 24 horas
 gaia task show 3                # o texto, os runs, o custo e o PR

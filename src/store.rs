@@ -320,22 +320,32 @@ impl Store {
 
     /// Puts a card from the backlog in the queue.
     pub fn release(&self, id: i64) -> Result<Task> {
-        let released = self.db.execute(
+        self.shift(
+            id,
+            State::Backlog,
+            State::Ready,
+            "only one in the backlog can be released",
+        )
+    }
+
+    /// Takes a card that waits in the queue back to the backlog. One a worker
+    /// took already is running, and stays the worker's.
+    pub fn hold(&self, id: i64) -> Result<Task> {
+        let why = "only one that waits in the queue can be held back";
+        self.shift(id, State::Ready, State::Backlog, why)
+    }
+
+    /// In one statement, so a worker that claims the card at the same moment
+    /// either gets it or finds it gone.
+    fn shift(&self, id: i64, from: State, to: State, why: &str) -> Result<Task> {
+        let shifted = self.db.execute(
             "UPDATE task SET state = ?2, updated_ms = ?3 \
              WHERE id = ?1 AND state = ?4 AND removed_ms IS NULL",
-            params![
-                id,
-                State::Ready.name(),
-                unix_ms() as i64,
-                State::Backlog.name()
-            ],
+            params![id, to.name(), unix_ms() as i64, from.name()],
         )?;
         let task = self.get(id)?;
-        if released == 0 {
-            bail!(
-                "card #{id} is {}; only one in the backlog can be released",
-                task.state.name()
-            );
+        if shifted == 0 {
+            bail!("card #{id} is {}; {why}", task.state.name());
         }
         Ok(task)
     }
@@ -760,6 +770,33 @@ mod tests {
         let ready = add(&store, "Now");
         let error = store.release(ready.id).err().unwrap();
         assert!(format!("{error:#}").contains("is ready"), "{error:#}");
+    }
+
+    #[test]
+    fn a_card_held_back_leaves_the_queue_until_it_is_released_again() {
+        let (_repo, mut store) = store();
+        let ready = add(&store, "Not yet");
+
+        let held = store.hold(ready.id).unwrap();
+
+        assert_eq!(held.state, State::Backlog);
+        assert!(store.claim(ready.id).unwrap().is_none(), "a worker took it");
+        store.release(ready.id).unwrap();
+        assert!(store.claim(ready.id).unwrap().is_some());
+    }
+
+    #[test]
+    fn only_a_card_that_waits_in_the_queue_can_be_held_back() {
+        let (_repo, mut store) = store();
+        let taken = add(&store, "Taken");
+        store.claim(taken.id).unwrap().unwrap();
+        let error = store.hold(taken.id).err().unwrap();
+        assert!(format!("{error:#}").contains("is running"), "{error:#}");
+        assert_eq!(store.get(taken.id).unwrap().state, State::Running);
+
+        let removed = add(&store, "Removed");
+        store.remove(removed.id).unwrap();
+        assert!(store.hold(removed.id).is_err());
     }
 
     #[test]
