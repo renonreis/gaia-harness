@@ -3,7 +3,7 @@
 Fábrica autônoma de software: um card de tarefa entra, um Pull Request verificado sai para aprovação humana.
 Inspirada no [Harnaissance](https://github.com/lucianodiisouza/harnaissance) e disciplinada pelo [JSM Engineering Workflow](https://github.com/JavaScript-Mastery-Pro/skills).
 
-Data: 2026-12-14 · Status: M0 a M6 concluídos; próximo marco: M7
+Data: 2026-12-14 · Status: M0 a M7b concluídos; próximo marco: M7c, sessão única
 
 Os achados do spike do M0 estão em [spikes/m0-headless-runtime.md](spikes/m0-headless-runtime.md) e já foram incorporados aos marcos abaixo, marcados com **(M0)**. Os do M2 estão marcados com **(M2)**. Os do M3, com **(M3)**, e o spike dele está em [spikes/m3-sandbox-and-hook.md](spikes/m3-sandbox-and-hook.md).
 
@@ -64,6 +64,32 @@ Corrigido no M2: **a medição por perfil só é possível no fim do M4.** Sem o
 
 Feito no M4: 21 runs, US$ 16,22. A conta de cada teto está em `docs/spikes/m4-workflow-phases.md`.
 
+Decidido em 2026-12-16, depois do estudo das skills e das fases:
+
+- **Saem as skills JSM, as fases, a troca de modelo por fase e o revisor em outro modelo.** Um card é uma sessão do Claude Code, num modelo só. Isto substitui, no M7c, as linhas "JSM Skills", "Routing por fase" e "Multiagente" da seção 1 e o ajuste A2.
+- **A correção fica na mesma sessão.** Quando os checks falham, só os erros voltam, com `--resume`. O contexto continua no cache e não se paga de novo.
+- **A spec vira uma lista de critérios de aceite** que o agente escreve no começo da sessão, com um teste para cada critério. Não há fase nem modelo próprio para ela.
+- **Sai a aprovação da spec antes de codar** (M7b). Fica a parada que espera a resposta da pessoa a um card que falhou ou a um PR que precisa mudar.
+- **As etapas ficam só como protocolo.** O Gaia deduz se o agente está lendo, codando, escrevendo testes ou verificando pelas chamadas de ferramenta que já recebe (`stream-json` e `gaia hook`). O modelo não gasta token anunciando.
+- **O revisor em outro modelo sai de vez.** Reavaliar depois se ele volta, talvez opcional conforme a complexidade da feature.
+- **Fica o que o Gaia confere por código:** worktree, sandbox, hook, os checks do repositório fora do agente, os tetos de custo, a fila, o painel e o merge pela pessoa.
+
+Os dados que levaram a isso:
+
+- **Suíte `textkit`:** 21 de 21 casos resolvidos sem fases (US$ 1,86) e com fases (US$ 16,22). A suíte é fácil e não separa os dois, mas mostra o custo.
+- **Piloto do estudo, num caso difícil deste repositório** (`task-backlog`, um card `standard`, uma execução de cada forma). As quatro resolveram na primeira tentativa:
+
+  | Forma | Custo | Tempo |
+  |---|---|---|
+  | Sessão única, Sonnet | US$ 0,60 | 3 min 39 s |
+  | Fases + skills JSM | US$ 1,88 | 6 min 45 s |
+  | Fases + contrato curto no lugar das skills | US$ 1,58 | 5 min 56 s |
+  | Fases sem skill | US$ 1,54 | 9 min 19 s |
+
+- **Revisão cega das quatro soluções:** nenhum defeito em nenhuma. As fases sem skill e com contrato curto ficaram empatadas em primeiro, pelos testes mais amplos; as skills JSM, em terceiro; a sessão única, em quarto, com testes mais rasos e uma refatoração sem teste. As fases compraram profundidade de teste, não acerto, e o texto das skills não comprou nada.
+- **Onde vai o custo das fases:** cerca de 64% é gravar contexto no cache. Cada fase abre uma sessão nova, e o cache não passa de uma sessão para outra nem de um modelo para outro.
+- **Limite do dado:** é um caso, uma execução por forma. O estudo completo e a regra de decisão estão no branch `study/skills-ablation`, que não foi mesclado. A rodada completa, de US$ 80 a 160, não foi feita.
+
 ## 3. O que o Harnaissance faz hoje e o que o Gaia acrescenta
 
 | Componente | Harnaissance (README) | Gaia |
@@ -84,6 +110,8 @@ Feito no M4: 21 runs, US$ 16,22. A conta de cada teto está em `docs/spikes/m4-w
 | Routing de modelo | Manual, por perfil | Regras por tipo de tarefa e por fase |
 
 ## 4. Arquitetura
+
+**(M7c)** As fases, os perfis de profundidade e o routing por fase desta seção descrevem o Gaia até o M7b. O M7c os troca por uma sessão única (seção 2, "Decidido em 2026-12-16").
 
 ### Camadas
 
@@ -408,10 +436,20 @@ Cada marco termina com algo que roda. Evals entram cedo (M2) para que tudo depoi
 - **Estado:** feito, em 2026-12-16. O store foi para a versão 4; um card parado guarda onde parou e continua dali com `gaia task approve`, `gaia task reply` ou o painel; o `limited` continua sozinho; e o painel tem Approve, Reply e os links da spec, do review e do run log (`docs/decisions.md`, "O painel do M7b, feito"). A prova foi neste repositório, com o Claude Code de verdade, num card `deep` (#3, `gaia eval --list`): o `/architect` escreveu a spec por US$ 1,19 e o card parou em `waiting`, e o worker terminou com a fila vazia, sem vaga ocupada. Aprovado, ele continuou pelo `/develop`; para provocar uma falha, o teto do `deep` foi baixado para US$ 1,00 só no `gaia.toml` local, e o card parou em `budget_exceeded` no review, com spec, código e testes já commitados (US$ 1,23). Com o teto de volta e uma resposta, a terceira execução retomou a mesma sessão do review, sem refazer as fases anteriores, seguiu pela documentação e abriu o PR #12 (US$ 0,96). Ao todo, US$ 3,38.
 - **(M7)** No painel: Reply como ação principal do card parado, "Read the review" e "Open the run log" no drawer, e tempo e custo somados em todas as execuções do card (`docs/decisions.md`, "O refino adiado").
 
+### M7c — Sessão única
+- Um card roda numa sessão só do Claude Code, num modelo só, configurado em uma chave do `gaia.toml`. Começa com o Sonnet, que foi o medido.
+- O prompt leva a tarefa, o mapa do repositório, os comandos de verificação e um contrato curto: escrever os critérios de aceite primeiro e um teste para cada um. Sem skills.
+- Quando o agente termina, o Gaia roda os checks no sandbox. Se falham, só os erros voltam para a mesma sessão, com `--resume`, até `max_attempts`.
+- **Conferência do Gaia:** se o diff não tocou em nenhum teste, o card volta uma vez para a mesma sessão, pedindo os testes. A sessão única do piloto fez testes mais rasos; isto responde a esse ponto sem skill.
+- O painel e o log mostram a etapa deduzida das chamadas de ferramenta: lendo, codando, escrevendo testes, verificando.
+- Saem do motor: as fases de `src/phase.rs`, o embutir das skills (`src/skills.rs`, `build.rs`), a troca de modelo por fase, o revisor, a aprovação da spec e o dono de arquivo por fase. Os perfis `quick`, `standard` e `deep` passam a ser só tetos de custo e de turnos, recalibrados com a suíte.
+- O store e o ledger têm versão: um card que espera aprovação de spec num store antigo precisa de destino na migração.
+- **Pronto quando:** a suíte `textkit` resolve o mesmo número de casos que hoje, perto do custo da sessão única (US$ 1,86); e um card real neste repositório abre um PR com testes para cada critério, mostrando as etapas no painel.
+
 ### M8 — Meta-loop de melhoria
 - **Pré-requisito:** suíte congelada com pelo menos 20 casos reais (meta de 30), colhidos do dogfooding desde M5: PRs rejeitados, falhas de CI, bugs reais.
 - LLM-as-a-Judge com rubrica sobre os traces de treino: falhas recorrentes, tokens desperdiçados, erros de convenção.
-- `gaia hillclimb`: clona uma worktree do próprio Gaia, propõe mudança em `AGENTS.md`, `.claude/skills/` ou `gaia.toml`, itera até o resultado estabilizar por 2 rodadas e abre PR com o antes e depois.
+- `gaia hillclimb`: clona uma worktree do próprio Gaia, propõe mudança em `AGENTS.md`, no prompt da sessão **(M7c)** ou em `gaia.toml`, itera até o resultado estabilizar por 2 rodadas e abre PR com o antes e depois.
 - Disparo a cada 20 tarefas concluídas ou antes de release.
 - Isolamento dos retidos: o agente de melhoria lê só os traces de treino; `evals/heldout/` e os traces dos retidos ficam fora do alcance dele (sandbox nega leitura), e ele recebe apenas a nota agregada. Não pode colar exemplos de falha nos prompts nem editar `evals/` ou os graders.
 - Critério de aceite: ganho nos retidos acima do ruído medido (3 repetições). Subiu no treino e estagnou nos retidos: descartado.
@@ -426,7 +464,7 @@ Cada marco termina com algo que roda. Evals entram cedo (M2) para que tudo depoi
 
 ```text
 M0 → M1 → M2 → M3 → M4 → M5 → M6 → M8
-                          └────→ M7 (paralelo a M6) → M7b
+                          └────→ M7 (paralelo a M6) → M7b → M7c
 M9 depende de M2 (precisa dos evals para comparar)
 M8 depende também do volume de casos reais acumulado desde M5
 ```
@@ -435,7 +473,7 @@ M8 depende também do volume de casos reais acumulado desde M5
 
 | Risco | Mitigação |
 |---|---|
-| Skills do JSM pressupõem um humano respondendo | **(M0)** Preâmbulo de fábrica + pós-condição por fase. **(M4)** As nove skills rodaram sem ninguém respondendo |
+| Skills do JSM pressupõem um humano respondendo | **(M0)** Preâmbulo de fábrica + pós-condição por fase. **(M4)** As nove skills rodaram sem ninguém respondendo. **(M7c)** Sai com as skills |
 | Flags do runtime mudarem entre versões (`--max-turns` já saiu do `--help`) | Teste de contrato do adapter contra a versão instalada; versão do Claude Code registrada em cada run |
 | Tetos medidos num fixture de quatro arquivos serem baixos num repositório real | **(M4)** Teto por perfil, com folga para as correções; `budget_exceeded` separado no scorecard; rever com os primeiros cards do M5 |
 | 9 casos retidos darem sinal fraco | 3 repetições por rodada; aceitar só ganho acima do ruído; ampliar a suíte conforme o dogfooding gera casos |
@@ -444,7 +482,9 @@ M8 depende também do volume de casos reais acumulado desde M5
 | Segredo vazar para trace ou log | Redação na origem (Gaia) e no Collector; teste com segredo plantado em M2 |
 | Langfuse self-hosted pesar na máquina local | É opcional: sem ele o Gaia grava só o JSONL |
 | Limite de uso do plano do Claude interromper a fila | Card volta à fila sem contar como falha; worker espera o reset. **(M5)** O que o card já tinha feito se perde; retomar a sessão fica para quando isso custar caro |
-| Skills vendorizadas divergirem do upstream | Commit de origem registrado; diff contra upstream antes de cada atualização |
+| Skills vendorizadas divergirem do upstream | Commit de origem registrado; diff contra upstream antes de cada atualização. **(M7c)** Sai com as skills |
+| A sessão única fazer testes mais rasos que as fases | **(M7c)** Contrato curto no prompt e conferência do Gaia: sem teste no diff, o card volta para a mesma sessão |
+| O `claude -p` passar a usar `--bare` por padrão, como diz a documentação | O Gaia perderia hooks, `CLAUDE.md` e MCP sem aviso. Fixar as opções na chamada e cobrir com o teste de contrato do adapter |
 
 ## 7. Painel: três conceitos a prototipar
 
@@ -476,7 +516,10 @@ Tela principal é o scorecard e a lista de runs: taxa de sucesso, custo contra o
 Nenhuma decisão bloqueia o início de M0. Ficam para o momento certo, por dependerem de dados ou de protótipos:
 
 1. Escolher o conceito do painel, depois dos protótipos no Paper (M7).
-2. Rever a matriz de modelos. O `/architect` no Opus é metade do custo de um card; trocar por Sonnet só depois de ter tarefas em que a spec faça diferença.
+2. ~~Rever a matriz de modelos. O `/architect` no Opus é metade do custo de um card; trocar por Sonnet só depois de ter tarefas em que a spec faça diferença.~~ **(M7c)** Resolvido: um modelo só, sem fases.
 3. Rodar o eval real no CI ou só localmente: depende de pagar uma chave de API para isso.
-4. Tarefas mais difíceis para a suíte, sem as quais não dá para medir se as fases melhoram o código.
+4. Tarefas mais difíceis para a suíte, sem as quais não dá para medir se as fases melhoram o código. **(M7c)** Continua valendo: são elas que diriam se a sessão única perde em algum tipo de tarefa.
 5. Dar o planejamento ao Gaia, com `docs/scope/`. Hoje ele só mantém um escopo que já existe: num card `deep`, o `/scope` registra a funcionalidade do card e o `/sync` atualiza o escopo no fim; ele não cria o escopo nem transforma a próxima fatia em cards. Para isso seria preciso criar o `docs/scope/` uma vez, com a pessoa no teclado; decidir se o `docs/plan.md` vira histórico ou convive com o escopo; e, para o Gaia planejar de fato, um comando que roda o `/scope` no modo "o que vem depois" e anota os itens no backlog, com o Release ainda com a pessoa. Decidido em 2026-12-16 deixar para depois: o `docs/plan.md` cumpre esse papel, e cada card `deep` pagaria uma fase a mais no Opus. Reconsiderar quando o quadro tiver volume e fizer falta saber o que vem depois sem abrir o plano.
+
+   **(M7c)** Sai com as skills: o `/scope` e o `/sync` deixam de existir no Gaia. Se o planejamento voltar, volta como outra coisa.
+6. **(M7c)** Se a cópia vendorizada das skills fica no repositório para quem trabalha no teclado ou sai junto com o resto. O Gaia deixa de embuti-las de qualquer jeito.
