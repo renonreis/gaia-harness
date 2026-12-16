@@ -227,6 +227,7 @@ Limites que convém conhecer:
 `gaia eval` roda uma suíte de casos congelados com o Claude Code de verdade e compara o resultado com a linha de base da suíte. Cada caso roda num repositório temporário, fora deste. A nota vem de testes de aceite que o agente não vê e da lista de arquivos protegidos, não do que o agente diz.
 
 ```sh
+gaia eval fixtures/textkit-tasks --list                   # os casos, sem rodar nenhum
 gaia eval fixtures/textkit-tasks --case slug-max-length   # um caso, para conferir
 gaia eval fixtures/textkit-tasks --repeat 3               # a suíte, para comparar
 gaia eval fixtures/textkit-tasks --repeat 3 --save-baseline

@@ -113,6 +113,7 @@ fn printed(output: &Output) -> String {
     format!("{stdout}\n{stderr}")
 }
 
+// AC-10: this test and the ones after it run without --list, as before it.
 #[test]
 fn a_regression_against_the_baseline_exits_with_1() {
     let bench = Bench::new();
@@ -220,4 +221,155 @@ fn a_planted_secret_reaches_neither_the_files_nor_the_collector() {
         assert!(!text.contains(&secret), "the secret leaked");
         assert!(text.contains("[REDACTED]"));
     }
+}
+
+impl Bench {
+    /// A second case, after the first in the manifest and before it by name.
+    fn with_two_cases() -> Self {
+        let bench = Self::new();
+        let manifest = fs::read_to_string(bench.path("repo/suite/tasks.toml")).unwrap();
+        let second = "[[task]]\nid = \"a-doc\"\nkind = \"docs\"\ndifficulty = \"medium\"\n\
+                      depth = \"standard\"\nprompt = \"Document it\"\n";
+        bench.write("repo/suite/tasks.toml", &format!("{manifest}{second}"));
+        bench.write("repo/suite/a-doc/acceptance/check.sh", "true\n");
+        bench
+    }
+}
+
+// covers: AC-1, AC-2
+#[test]
+fn list_prints_one_aligned_line_per_case_in_the_order_of_the_manifest() {
+    let bench = Bench::with_two_cases();
+    let output = bench.eval(&["--list"], &[]);
+    assert_eq!(output.status.code(), Some(0), "{}", printed(&output));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "answer  bug   easy    quick\na-doc   docs  medium  standard\n"
+    );
+}
+
+// covers: AC-3
+#[test]
+fn list_prints_only_the_named_cases_once_each_in_the_order_of_the_manifest() {
+    let bench = Bench::with_two_cases();
+    let one = bench.eval(&["--list", "--case", "a-doc"], &[]);
+    assert_eq!(
+        String::from_utf8_lossy(&one.stdout),
+        "a-doc  docs  medium  standard\n"
+    );
+    let args = [
+        "--list", "--case", "a-doc", "--case", "answer", "--case", "a-doc",
+    ];
+    let both = bench.eval(&args, &[]);
+    assert_eq!(
+        String::from_utf8_lossy(&both.stdout),
+        "answer  bug   easy    quick\na-doc   docs  medium  standard\n"
+    );
+}
+
+// covers: AC-4
+#[test]
+fn list_with_an_unknown_case_prints_nothing_and_exits_with_1() {
+    let bench = Bench::new();
+    let output = bench.eval(&["--list", "--case", "answer", "--case", "nope"], &[]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty(), "{}", printed(&output));
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("no case called \"nope\" in suite"), "{said}");
+}
+
+// covers: AC-5, AC-6
+#[test]
+fn list_calls_no_runtime_writes_nothing_and_reads_neither_baseline_nor_config() {
+    let bench = Bench::new();
+    bench.write("repo/suite/baseline.json", "broken");
+    bench.write("repo/gaia.toml", "broken =");
+    let trace = bench.path("called");
+    let touch = format!("touch '{}'", trace.display());
+    let output = bench.eval(&["--list"], &[("EXTRA", touch.as_str())]);
+    assert_eq!(output.status.code(), Some(0), "{}", printed(&output));
+    assert!(!trace.exists(), "the runtime was called");
+    assert!(!bench.path("repo/answer.txt").exists());
+    assert!(!bench.path("repo/.gaia").exists());
+    assert!(!bench.path("gaia-home").exists(), "the ledger was touched");
+    let baseline = fs::read_to_string(bench.path("repo/suite/baseline.json")).unwrap();
+    assert_eq!(baseline, "broken");
+}
+
+// covers: AC-7
+#[test]
+fn list_of_a_suite_that_does_not_load_gives_the_error_a_run_gives() {
+    type Spoil = fn(&Bench);
+    let broken: [(&str, Spoil); 3] = [
+        ("could not read", |bench| {
+            fs::remove_file(bench.path("repo/suite/tasks.toml")).unwrap()
+        }),
+        ("invalid", |bench| {
+            bench.write("repo/suite/tasks.toml", "nonsense =")
+        }),
+        ("no acceptance/", |bench| {
+            fs::remove_dir_all(bench.path("repo/suite/answer/acceptance")).unwrap()
+        }),
+    ];
+    for (expected, spoil) in broken {
+        let bench = Bench::new();
+        spoil(&bench);
+        let listed = bench.eval(&["--list"], &[]);
+        let run = bench.eval(&[], &[]);
+        assert_eq!(listed.status.code(), Some(1));
+        assert!(listed.stdout.is_empty(), "{}", printed(&listed));
+        let said = String::from_utf8_lossy(&listed.stderr);
+        assert!(said.contains(expected), "{said}");
+        assert_eq!(said, String::from_utf8_lossy(&run.stderr));
+    }
+}
+
+// covers: AC-8
+#[test]
+fn list_refuses_the_options_that_only_a_run_has() {
+    let bench = Bench::new();
+    let options: [&[&str]; 4] = [
+        &["--save-baseline"],
+        &["--repeat", "1"],
+        &["--max-cost-usd", "1"],
+        &["--max-total-usd", "1"],
+    ];
+    for option in options {
+        let output = bench.eval(&[&["--list"], option].concat(), &[]);
+        let said = printed(&output);
+        assert_eq!(output.status.code(), Some(2), "{option:?}: {said}");
+        assert!(said.contains("cannot be used with"), "{option:?}: {said}");
+        assert!(!bench.path("repo/.gaia").exists());
+    }
+}
+
+// covers: AC-9
+#[test]
+fn list_works_outside_a_git_repository() {
+    let bench = Bench::new();
+    fs::remove_dir_all(bench.path("repo/.git")).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_gaia"))
+        .args(["eval", "suite", "--list"])
+        .current_dir(bench.path("repo"))
+        .env("GIT_CEILING_DIRECTORIES", bench.home.path())
+        .env("GAIA_HOME", bench.path("gaia-home"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", printed(&output));
+    assert!(output.stdout.starts_with(b"answer"));
+}
+
+// covers: AC-11
+#[test]
+fn the_help_of_eval_says_that_list_runs_no_case() {
+    let output = Command::new(env!("CARGO_BIN_EXE_gaia"))
+        .args(["eval", "--help"])
+        .output()
+        .unwrap();
+    let said = printed(&output);
+    assert!(said.contains("--list"), "{said}");
+    assert!(
+        said.contains("Print the cases of the suite, one per line, and run none"),
+        "{said}"
+    );
 }

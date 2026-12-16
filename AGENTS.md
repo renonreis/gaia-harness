@@ -15,6 +15,7 @@ The plan, with every decision and milestone, is `docs/plan.md`. Read the milesto
 | Test, with the slow fixture proof | `cargo test -- --include-ignored` |
 | Validate the config | `cargo run -- config` |
 | Eval one task, with the real runtime | `cargo run -- eval fixtures/textkit-tasks --case <task id>` |
+| List the cases of a suite, running none | `cargo run -- eval fixtures/textkit-tasks --list` |
 | Eval the suite against its baseline | `cargo run -- eval fixtures/textkit-tasks --repeat 3 --max-total-usd 22` |
 | Build the panel's page | `cd web && pnpm install --frozen-lockfile && pnpm build` |
 | Check and test the page | `cd web && pnpm check && pnpm test` |
