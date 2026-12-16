@@ -10,7 +10,7 @@ use anyhow::Result;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::config::Config;
+use crate::config::{Ceilings, Config, Models};
 use crate::factory::{Ledger, Settings};
 use crate::phase;
 use crate::runlog;
@@ -95,6 +95,8 @@ pub struct Card {
     /// Whether it holds work that passed, so that a retry only publishes it
     /// and does not start over.
     pub has_work: bool,
+    /// When its last run started.
+    pub started_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -106,6 +108,21 @@ pub struct Board {
     pub ceiling_usd: f64,
     /// In the order each column shows them.
     pub cards: Vec<Card>,
+    pub limits: Limits,
+}
+
+/// What the configuration promises a card: what the drawer says it may take.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Limits {
+    pub max_attempts: u32,
+    /// How long one call of the agent may take.
+    pub timeout_minutes: u32,
+    /// The rounds a reviewer may ask for.
+    pub review_rounds: u32,
+    /// What one card may cost, by depth.
+    pub ceilings: Ceilings,
+    /// The model of each phase, by the phase's name in the log.
+    pub models: Models,
 }
 
 /// Reads the board of the repository at `root`. `home` holds the ledger and
@@ -126,6 +143,13 @@ pub fn read(root: &Path, home: &Path, config: &Config, store: &Store) -> Result<
         spent_usd: Ledger::open(home)?.last_day_usd()?,
         ceiling_usd: Settings::load(home)?.max_daily_usd,
         cards,
+        limits: Limits {
+            max_attempts: config.max_attempts,
+            timeout_minutes: config.agent.timeout_minutes,
+            review_rounds: config.review.max_rounds,
+            ceilings: config.budget.max_cost_usd,
+            models: config.routing.models.clone(),
+        },
     })
 }
 
@@ -208,6 +232,7 @@ fn card(root: &Path, config: &Config, task: &Task, run: Option<&Run>) -> Result<
             .filter(|status| !status.is_empty()),
         max_attempts: config.max_attempts + rounds,
         has_work: task.work.is_some(),
+        started_ms: run.map(|run| run.started_ms),
         steps,
     })
 }
@@ -253,6 +278,8 @@ pub struct Step {
     pub verdict: Option<String>,
     /// The agent is still at work on it.
     pub open: bool,
+    /// When the call started.
+    pub started_ms: Option<u64>,
 }
 
 fn steps(events: &[Value]) -> Vec<Step> {
@@ -267,6 +294,7 @@ fn steps(events: &[Value]) -> Vec<Step> {
                 phase: phase.to_string(),
                 attempt,
                 open: true,
+                started_ms: event["ts_ms"].as_u64(),
                 ..Step::default()
             });
         } else if event["event"] == "attempt" {
@@ -289,6 +317,7 @@ fn steps(events: &[Value]) -> Vec<Step> {
                     .filter(|_| judges)
                     .and_then(phase::verdict),
                 open: false,
+                started_ms: agent["started_ms"].as_u64(),
             };
             match steps.last_mut() {
                 Some(last) if last.open && last.phase == phase => *last = ended,
@@ -563,6 +592,7 @@ mod tests {
             status: None,
             max_attempts: 3,
             has_work: false,
+            started_ms: None,
         };
         let mut cards = vec![
             card(1, Column::Queue, 30),
@@ -636,6 +666,13 @@ mod tests {
         assert!(running.steps[1].open);
         assert_eq!(running.status, None);
         assert_eq!(running.max_attempts, 3);
+        assert!(
+            running.steps[1].started_ms.is_some(),
+            "the clock of the open call"
+        );
+        assert!(running.started_ms.is_some());
+        assert_eq!(board.limits.timeout_minutes, 45);
+        assert_eq!(board.limits.ceilings.quick, 1.0);
         let queued = board.cards.iter().find(|card| card.id == 2).unwrap();
         assert_eq!(queued.column, Column::Queue);
         assert_eq!(queued.working, None);
