@@ -556,3 +556,46 @@ O protótipo ganhou o cenário **Quadro vivo**, que agora abre primeiro. Nele na
 - os botões "Merge no GitHub" e "Fechar sem merge" são do protótipo; o primeiro age no card aberto em Review ou, sem card aberto, no mais antigo.
 
 Aceito pelo usuário em 2026-12-15 como referência: "acho que temos uma boa referencia, depois refino os detalhes do kanban, animações e comportamentos". O protótipo fica como está. Os itens [confirmar] desta seção e as contradições do storyboard seguem em aberto, para o refinamento que o usuário fará depois. Os quadros do storyboard não foram atualizados a partir do protótipo; isso fica para depois do refinamento.
+
+## Regras de construção
+
+Fase 6 do groundwork, em 2026-12-15. São as regras que saíram das decisões acima e que o código do painel tem de seguir. Cada uma diz o porquê e, quando dá, o teste que a garante. Nada marcado [confirmar] entra no código: o usuário confirma, troca ou tira.
+
+- **Açafrão é só a vez da pessoa.** Ele aparece na ponta de fio, nas pontas soltas, no botão principal de uma parada (Approve spec, Retry from the start), no número de cards que esperam na sidebar e na aba, na borda e na pílula de Gaia numa parada e na linha partida até Hades. Não serve para hover, foco, marca nem destaque. É o único sinal de "é com você"; usado em outro lugar, perde a força. Teste: o token de açafrão só aparece nos componentes dessa lista.
+- **Sem vermelho e sem ícone de erro.** A falha é o fio partido e uma frase com o motivo. Teste: a paleta não tem vermelho.
+- **Só respira o que trabalha.** A passada em andamento e o ponto e a borda do cartão que trabalha vão de 35 a 70% de opacidade, num ciclo de 5 s, ease-in-out. O que espera a pessoa fica parado. Todas as respirações seguem um relógio só, para não recomeçarem quando o card é desenhado de novo. A lançadeira, o relógio e a linha de atividade do Quadro vivo seguem em aberto [confirmar].
+- **Movimento reduzido tira o movimento, não a informação.** A respiração fica em 50% fixo, os pulsos não correm (a linha já aparece acesa) e as transições viram troca direta. Nenhum estado depende de uma animação para ser lido. Teste: com `prefers-reduced-motion`, nenhum elemento anima.
+- **O fio nunca sai do card.** A faixa, a ponta de fio, as pontas soltas e o corte ficam dentro dos limites do card; o card com fio pendurado ganha 16 px embaixo para caber a ponta.
+- **Uma passada por fase que roda.** A fase pulada não ganha passada no card; ela só aparece, tracejada, no drawer. Uma resposta da pessoa acrescenta uma passada da mesma função. A passada desfeita pelo revisor fica tracejada até ser refeita. Teste: o número de passadas é o número de fases do plano do card, mais as voltas.
+- **A cor diz quem, a forma diz como está.** Cada função tem um fio, e a mesma cor vale no card, no drawer e no pulso; Poseidon tem uma cor só para verify e review. O estado é dito pela forma: 1 px cinza é a fazer, 2 px cheio é feito, tracejado é desfeito, respirando é em curso.
+- **Traço de 1 px.** Linhas, bordas, urdume e corte têm 1 px; só a passada feita tem 2 px. Uma falha de 1 px se nota: conferir com zoom.
+- **Geist no texto, Geist Mono nos números.** Tempo, custo, contagens, tentativas e ACs vão em Geist Mono; todo o resto, em Geist. A escala é 12, 13, 14, 20 e 32, com pesos 400, 500 e 600. Decidido pelo usuário em 2026-12-15, entre Geist, que a prancha de specs e o registro diziam, e Inter, que os quadros do Paper e o protótipo usavam. Os quadros e o protótipo não foram trocados.
+- **Uma mudança de coluna é um movimento só, de 560 ms.** O card anda, os outros abrem espaço, e nada pisca para confirmar.
+- **Uma entrega passa por Gaia.** São dois pulsos de 600 ms, da função até Gaia e de Gaia até a próxima, e nunca de uma função direto para outra: Gaia é a barra do tear.
+- **O card aberto fica na coluna.** Ele cresce no lugar, com 185 px, e o resto do andamento vai para o drawer. Não há modal.
+- **Sem som e sem notificação do sistema.** Fora do quadro, o sinal de que algo espera você é só o número na aba e a ponta açafrão no favicon.
+- **As fontes vêm com o executável.** O painel é servido pelo binário do Gaia e tem de abrir sem internet; nada de CDN, ao contrário do protótipo.
+
+### Começo do código
+
+Decidido pelo usuário em 2026-12-15: o código do painel começa por uma fatia vertical. `gaia serve` serve o quadro só de leitura, com os cards reais do store e a identidade aplicada. O estado Backlog e a etapa atual de cada card ficam para o passo seguinte, porque pedem mudança no motor. Ficaram de fora começar pela fundação do `web/` com dados de exemplo e começar pelo motor.
+
+### A fatia vertical, feita
+
+Em 2026-12-15. `gaia serve` escuta só em 127.0.0.1, na porta 7070 por padrão, e recusa pedidos que não chamem o servidor de 127.0.0.1 ou localhost: uma página de fora que aponte um nome para 127.0.0.1 não lê o quadro. A página é feita em `web/` e vai dentro do binário com `rust-embed`; o servidor HTTP é o `tiny_http`, síncrono como o resto do Gaia. As fontes Geist e Geist Mono vêm do pacote `@fontsource-variable`, e a página não carrega nada de fora. Os pacotes da página são geridos com pnpm, pedido do usuário.
+
+O que o quadro lê, sem mudar o motor:
+
+- **As colunas** saem do estado do card: `ready` em Queue, `failed` em Needs you, `running` em Running, `review` em Review, `done` e `rejected` em Done. Backlog fica vazia até o motor ter esse estado.
+- **As passadas** saem do log da última execução: o plano vem do `run_start`, e uma fase está feita quando terminou num commit ou quando uma fase depois dela rodou. O que o revisor mandou refazer fica tracejado. O card parado parte o fio na primeira fase que não ficou feita, com o conserto de Hades emendado quando houve.
+- **O que o motor ainda não diz:** a fase em andamento. Por isso nada respira nesta fatia, e o card em Running mostra a profundidade no lugar de quem trabalha. A fase verify não faz commit, então só aparece feita quando a fase seguinte roda.
+
+Escolhas minhas nesta fatia, que o usuário ainda não viu [confirmar]. Estão no código porque o quadro precisa de alguma resposta para mostrar os dados, e trocar qualquer uma é uma mudança pequena:
+
+- o card em Running mostra a profundidade à esquerda e o custo até ali à direita, até o motor dizer quem trabalha;
+- a descrição do card corta em três linhas;
+- em Queue, o próximo a rodar fica em cima; nas outras colunas, o que chegou por último;
+- tempo e custo são os da última execução, não a soma das tentativas;
+- o quadro pergunta ao `gaia serve` a cada 2 s.
+
+O shadcn/ui, que o plano cita, entra quando o painel tiver o primeiro controle; o quadro só de leitura não usa nenhum.

@@ -2,7 +2,7 @@
 
 An orchestrator that turns a task card into a verified pull request. It runs a coding agent headless in an isolated git worktree, one workflow phase per call, checks the result with the repository's own commands and opens a pull request for a person to approve.
 
-The plan, with every decision and milestone, is `docs/plan.md`. Read the milestone you are working on before changing code. Current state: M6 is done. `gaia run` takes one task from a fresh worktree to a verified branch, through the workflow phases of its depth, each a session and a commit of its own, inside a sandbox and behind guards, and on a `deep` card a reviewer on another model can send it back; `gaia worker` does that for a queue of cards, several at a time, and opens a pull request for each; `gaia eval` measures it against a baseline. The panel comes next.
+The plan, with every decision and milestone, is `docs/plan.md`. Read the milestone you are working on before changing code. Current state: M6 is done. `gaia run` takes one task from a fresh worktree to a verified branch, through the workflow phases of its depth, each a session and a commit of its own, inside a sandbox and behind guards, and on a `deep` card a reviewer on another model can send it back; `gaia worker` does that for a queue of cards, several at a time, and opens a pull request for each; `gaia eval` measures it against a baseline. M7 has begun: `gaia serve` shows the board of a repository, read-only, in a browser on this machine.
 
 ## Commands
 
@@ -16,6 +16,10 @@ The plan, with every decision and milestone, is `docs/plan.md`. Read the milesto
 | Validate the config | `cargo run -- config` |
 | Eval one task, with the real runtime | `cargo run -- eval fixtures/textkit-tasks --case <task id>` |
 | Eval the suite against its baseline | `cargo run -- eval fixtures/textkit-tasks --repeat 3 --max-total-usd 22` |
+| Build the panel's page | `cd web && pnpm install --frozen-lockfile && pnpm build` |
+| Check and test the page | `cd web && pnpm check && pnpm test` |
+| Serve the panel | `cargo run -- serve`, then open http://127.0.0.1:7070/ |
+| Work on the page with hot reload | `cargo run -- serve` and, beside it, `cd web && pnpm dev` |
 
 A change is done when format, build, lint and test all pass. These are the `checks` in `gaia.toml`.
 
@@ -42,6 +46,8 @@ An eval calls Claude Code: it costs money (about $0.20 for a `quick` case, $1 fo
 | `src/process.rs` | Child processes that stop with everything they started |
 | `src/eval/`, `src/scorecard.rs` | The suite format, the graders, the report and its comparison, the totals |
 | `src/trace.rs` | OpenTelemetry spans, built from a run log |
+| `src/serve/` | `gaia serve`: the loopback server of the panel and the board it reads from the store and the run logs |
+| `web/` | The panel's page: React, TypeScript, Tailwind. `pnpm build` leaves it in `web/dist/`, which the binary carries |
 | `tests/` | Integration tests. None calls the real runtime |
 | `.gaia/` | Gaia's state for a repository: the queue, worktrees, run logs, eval results, the map. Never committed |
 | `gaia.toml` | Gaia's configuration for this repository |
@@ -75,6 +81,9 @@ An eval calls Claude Code: it costs money (about $0.20 for a `quick` case, $1 fo
 - What a run starts has low priority, which `process::yield_to_others` sets once for all of it.
 - A made-up secret in a test is built at run time (`testing::fake_secret`), or secret scanners flag it.
 - New dependencies need a reason in the commit message. The fixture takes none.
+- The page's packages are managed with pnpm, never npm: `web/pnpm-lock.yaml` is the only lockfile. A package newer than pnpm's minimum release age waits; it gets no exception.
+- The panel follows the identity in `docs/decisions.md`, "Regras de construção". What it still marks [confirmar] from the storyboard and the prototype stays out of `web/`; the few choices the code had to make are listed there under "A fatia vertical, feita". The page loads nothing from another host: its fonts come with it.
+- `gaia serve` listens on 127.0.0.1 alone and answers only requests addressed to 127.0.0.1 or localhost. It has no login, so a change that lets it write needs a defence against other pages first.
 - Code, comments, commit messages and this file are in English. `README.md` and the documents under `docs/` are in Portuguese.
 - Commits are small: one logical change, building and passing the checks.
 
