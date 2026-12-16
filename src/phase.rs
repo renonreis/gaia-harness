@@ -407,6 +407,33 @@ pub fn answer_review(slug: &str) -> String {
     )
 }
 
+/// What the session that takes a card on from where it stopped is told.
+/// `status` and `reason` are how the run before ended; `reply`, what a
+/// person answered, if anything.
+pub fn go_on(status: &str, reason: &str, reply: Option<&str>) -> String {
+    let said = |text: &str| format!("The person who reads this card answered:\n\n{text}\n\n");
+    match (status, reply) {
+        ("limited", _) => "The usage limit of the account cut you off, and it is open again. Go \
+             on with your part from where you stopped."
+            .to_string(),
+        ("waiting", Some(text)) => format!(
+            "{}Revise the spec with that. Keep its `**Status**: Proposed`, and say in your final \
+             message what changed.",
+            said(text)
+        ),
+        ("passed", Some(text)) => format!(
+            "The change passed and its pull request is open. {}Make that change in the code, \
+             with a test where a test can show it, and nothing else.",
+            said(text)
+        ),
+        (_, Some(text)) => format!(
+            "The card stopped: {reason}. {}Go on with your part with that in mind.",
+            said(text)
+        ),
+        (_, None) => format!("The card stopped: {reason}. Go on with your part."),
+    }
+}
+
 /// The last line `VERDICT: ...` of a message, in lower case.
 pub fn verdict(message: &str) -> Option<String> {
     let line = message.lines().rev().find_map(|line| {

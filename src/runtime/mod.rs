@@ -61,6 +61,9 @@ pub enum Stop {
     },
     /// Gaia stopped it: it took too long or went silent. The text says which.
     TimedOut(String),
+    /// The session to resume is not there: it expired, or was made where the
+    /// runtime does not look now. Nothing ran.
+    Lost,
     /// The runtime failed; the text says how.
     Error(String),
 }
@@ -73,6 +76,7 @@ impl Stop {
             Stop::Budget => "budget",
             Stop::Limited { .. } => "limited",
             Stop::TimedOut(_) => "timed_out",
+            Stop::Lost => "lost",
             Stop::Error(_) => "error",
         }
     }
@@ -295,6 +299,7 @@ fn read_result(event: &Value, outcome: &mut Outcome) {
         "success" if event["is_error"] != true => Stop::Completed,
         "error_max_turns" => Stop::MaxTurns,
         "error_max_budget_usd" => Stop::Budget,
+        _ if event["startup_failure_reason"] == "resume_target_not_found" => Stop::Lost,
         _ => {
             let errors: Vec<String> = event["errors"]
                 .as_array()
@@ -497,6 +502,13 @@ not json at all
         assert_eq!(outcome.stop, Stop::Budget);
         assert_eq!(outcome.session_id, "s-3");
         assert_eq!(outcome.cost_usd, 0.005);
+    }
+
+    #[test]
+    fn a_session_that_is_not_there_is_told_apart_from_a_failure() {
+        // As Claude Code 2.1 answers `--resume` with an unknown session.
+        let lost = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0,"total_cost_usd":0,"session_id":"s-9","errors":["No conversation found with session ID: s-9"],"startup_failure_reason":"resume_target_not_found"}"#;
+        assert_eq!(parse_stream(lines(lost)).stop, Stop::Lost);
     }
 
     #[test]

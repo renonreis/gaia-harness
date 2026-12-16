@@ -212,6 +212,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 max_cost_usd,
                 accept_flagged: accept_flagged_task,
                 id: None,
+                wait_for_approval: false,
+                resume: None,
             };
             let here = std::env::current_dir()?;
             let progress = |line: &str| eprintln!("gaia: {line}");

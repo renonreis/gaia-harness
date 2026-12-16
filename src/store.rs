@@ -422,6 +422,14 @@ impl Store {
         Ok(task)
     }
 
+    /// Hands the answers given to a run that was lost to the next run of its
+    /// card.
+    pub fn give_back_replies(&self, run: &str) -> Result<()> {
+        self.db
+            .execute("UPDATE reply SET run = NULL WHERE run = ?1", [run])?;
+        Ok(())
+    }
+
     /// The runs of a card, the oldest first.
     pub fn runs(&self, task: i64) -> Result<Vec<Run>> {
         let query = format!("SELECT {RUN} FROM run WHERE task = ?1 ORDER BY started_ms, id");

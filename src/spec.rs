@@ -62,6 +62,20 @@ impl Spec {
         Err(why)
     }
 
+    /// The spec at `path` in `dir`, which a run before this one found.
+    pub fn read(dir: &Path, path: &str) -> Result<Self> {
+        let text = fs::read_to_string(dir.join(path))
+            .with_context(|| format!("could not read the spec {path}"))?;
+        let criteria = criteria(&text);
+        if criteria.is_empty() {
+            bail!("the spec {path} lost its criteria");
+        }
+        Ok(Self {
+            path: path.to_string(),
+            criteria,
+        })
+    }
+
     /// Rewrites the status line of the spec in `dir`.
     pub fn set_status(&self, dir: &Path, status: &str) -> Result<()> {
         let path = dir.join(&self.path);

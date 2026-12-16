@@ -20,7 +20,7 @@ use anyhow::{Context, Error, Result, anyhow, bail};
 use crate::config::{Config, Language};
 use crate::factory::{Ledger, Settings};
 use crate::land::{self, Forge, PullState};
-use crate::run::{self, Status, Summary};
+use crate::run::{self, Resume, Status, Summary};
 use crate::runlog::{self, unix_ms};
 use crate::runtime::AgentRuntime;
 use crate::store::{State, Store, Task, Work};
@@ -80,7 +80,12 @@ pub struct Worker<'a> {
 
 /// Work for a thread.
 enum Job {
-    Run { id: String, base: String },
+    Run {
+        id: String,
+        base: String,
+        /// Where an earlier run stopped, to go on from.
+        resume: Option<Resume>,
+    },
     Publish(Work),
 }
 
@@ -160,12 +165,20 @@ impl Worker<'_> {
     /// take the others with it.
     fn perform(&self, task: &Task, job: Job) -> Done {
         match job {
-            Job::Run { id, base } => Done::Ran(Box::new(caught(|| self.run_card(task, id, base)))),
+            Job::Run { id, base, resume } => {
+                Done::Ran(Box::new(caught(|| self.run_card(task, id, base, resume))))
+            }
             Job::Publish(work) => Done::Published(caught(|| self.publish(task.id, &work))),
         }
     }
 
-    fn run_card(&self, task: &Task, id: String, base: String) -> Result<Summary> {
+    fn run_card(
+        &self,
+        task: &Task,
+        id: String,
+        base: String,
+        resume: Option<Resume>,
+    ) -> Result<Summary> {
         let options = run::Options {
             task: task.text.clone(),
             base,
@@ -174,6 +187,9 @@ impl Worker<'_> {
             max_cost_usd: None,
             accept_flagged: task.accept_flagged,
             id: Some(id),
+            // A person answers it on the board.
+            wait_for_approval: true,
+            resume,
         };
         let progress = |line: &str| self.say(task.id, line);
         run::run(self.root, &options, self.runtime, &progress)
@@ -234,7 +250,11 @@ impl Floor<'_> {
                 let cost = self.note(&log)?;
                 self.store
                     .end_run(&run.id, "lost", "the worker stopped", cost)?;
-                if let Some((dir, branch)) = runlog::place_of(&log) {
+                if task.stop.is_some() {
+                    // It went on from where it stopped, and goes on from
+                    // there again, with what a person answered it.
+                    self.store.give_back_replies(&run.id)?;
+                } else if let Some((dir, branch)) = runlog::place_of(&log) {
                     self.discard(&dir, &branch);
                 }
             }
@@ -310,7 +330,7 @@ impl Floor<'_> {
         }
         loop {
             let may_run = !self.paused && self.hold.is_none();
-            let mut ready = self.store.in_state(State::Ready)?.into_iter();
+            let mut ready = self.store.queue()?.into_iter();
             // Opening a pull request takes no agent.
             let Some(found) = ready.find(|task| may_run || task.work.is_some()) else {
                 return Ok(None);
@@ -318,6 +338,8 @@ impl Floor<'_> {
             // Before the card is taken: without a base it could not start.
             let base = match found.work {
                 Some(_) => String::new(),
+                // It goes on in the worktree it has.
+                None if found.stop.is_some() => String::new(),
                 None => match land::fetch_base(self.worker.root, &self.worker.config.land) {
                     Ok(base) => base,
                     Err(error) => {
@@ -334,11 +356,16 @@ impl Floor<'_> {
                 (Some(id), _) => Job::Run {
                     id: id.clone(),
                     base,
+                    resume: self.resume_of(&task, id)?,
                 },
                 (None, Some(work)) => Job::Publish(work.clone()),
                 (None, None) => bail!("card #{} has nothing to be done", task.id),
             };
-            let what = match job {
+            let what = match &job {
+                Job::Run {
+                    resume: Some(resume),
+                    ..
+                } => format!("goes on from {}", resume.stop.status),
                 Job::Run { .. } => format!("{} ({})", task.depth.name(), task.routed_by),
                 Job::Publish(_) => "only its pull request is missing".to_string(),
             };
@@ -347,6 +374,22 @@ impl Floor<'_> {
             self.busy.insert(task.id, (task.clone(), run));
             return Ok(Some((task, job)));
         }
+    }
+
+    /// What a run of a card that stopped goes on with: where it stopped and
+    /// what a person answered, given to this run when it was claimed.
+    fn resume_of(&self, task: &Task, run: &str) -> Result<Option<Resume>> {
+        let Some(stop) = &task.stop else {
+            return Ok(None);
+        };
+        let replies = self.store.replies(task.id)?;
+        let answer = replies
+            .into_iter()
+            .rfind(|reply| reply.run.as_deref() == Some(run));
+        Ok(Some(Resume {
+            stop: stop.clone(),
+            answer: answer.map(|reply| reply.answer),
+        }))
     }
 
     fn remote_is_down(&mut self, error: Error) {
@@ -413,13 +456,27 @@ impl Floor<'_> {
         let status = summary.status;
         self.store
             .end_run(run, status.name(), &summary.reason, cost)?;
+        task.stop = summary.stop.clone();
         match status {
             Status::Passed => {
                 self.worker.say(task.id, &format!("passed, ${cost:.2}"));
                 task.work = Some(work_of(task, &summary, self.worker.config.land.language)?);
             }
+            Status::Waiting => {
+                self.trouble = 0;
+                self.worker.say(
+                    task.id,
+                    &format!("waits for its spec to be approved, ${cost:.2}"),
+                );
+                task.state = State::Waiting;
+                task.reason = summary.reason;
+            }
             Status::Limited => {
-                self.discard(&summary.worktree, &summary.branch);
+                // It goes on from there once the limit opens. With nothing
+                // done yet, there is nothing to keep.
+                if task.stop.is_none() {
+                    self.discard(&summary.worktree, &summary.branch);
+                }
                 self.wait_for_limit(summary.resets_ms);
                 task.state = State::Ready;
                 task.reason = summary.reason;

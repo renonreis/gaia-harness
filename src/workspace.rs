@@ -131,6 +131,26 @@ pub fn create(root: &Path, task: &str, base: &str) -> Result<Workspace> {
     })
 }
 
+/// Puts the worktree of a card that goes on back where it was, from its
+/// branch, when it was removed once its work was published. The same path
+/// matters: the runtime finds a session by the folder it ran in.
+pub fn reopen(root: &Path, workspace: &Workspace) -> Result<()> {
+    if workspace.dir.exists() {
+        return Ok(());
+    }
+    let worktrees = root.join(STATE_DIR).join("worktrees");
+    let branch = &workspace.branch;
+    if workspace.dir.parent() != Some(&worktrees) || !branch.starts_with(BRANCH_PREFIX) {
+        bail!("{} on {branch:?} is not of a task", workspace.dir.display());
+    }
+    let _alone = changing();
+    git(root, &["worktree", "prune"])?;
+    let dir = workspace.dir.to_string_lossy();
+    git(root, &["worktree", "add", "--quiet", &dir, branch])
+        .with_context(|| format!("could not put the worktree of {branch} back"))?;
+    Ok(())
+}
+
 /// Removes a worktree whose work is safe in its branch. Git refuses when it
 /// holds anything that is in no commit.
 pub fn remove(root: &Path, dir: &Path) -> Result<()> {
@@ -266,6 +286,28 @@ mod tests {
         remove(repo.path(), &workspace.dir).unwrap();
         assert!(!workspace.dir.exists());
         git(repo.path(), &["rev-parse", "--verify", "gaia/task"]).unwrap();
+    }
+
+    #[test]
+    fn a_worktree_removed_after_publishing_comes_back_where_it_was() {
+        let repo = repo_with(&[("a.txt", "one\n")]);
+        let workspace = create(repo.path(), "Task", "HEAD").unwrap();
+        crate::testing::write(&workspace.dir, "b.txt", "two\n");
+        git(&workspace.dir, &["add", "b.txt"]).unwrap();
+        git(&workspace.dir, &["commit", "--quiet", "-m", "b"]).unwrap();
+        remove(repo.path(), &workspace.dir).unwrap();
+
+        reopen(repo.path(), &workspace).unwrap();
+        reopen(repo.path(), &workspace).unwrap();
+
+        assert!(workspace.dir.join("b.txt").is_file());
+        let branch = git(&workspace.dir, &["branch", "--show-current"]).unwrap();
+        assert_eq!(branch, workspace.branch);
+        let elsewhere = Workspace {
+            dir: repo.path().join("elsewhere"),
+            ..workspace
+        };
+        assert!(reopen(repo.path(), &elsewhere).is_err());
     }
 
     #[test]

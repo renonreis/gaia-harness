@@ -23,7 +23,8 @@ use crate::redact::redact;
 use crate::routing;
 use crate::runlog::{RunLog, unix_ms};
 use crate::runtime::{AgentRuntime, Tokens};
-use crate::workspace;
+use crate::store::{Answer, Stop};
+use crate::workspace::{self, Workspace};
 use card::{Card, Job};
 
 pub struct Options {
@@ -42,6 +43,21 @@ pub struct Options {
     /// The name of the run and of its log, when whoever started it has to know
     /// before it ends.
     pub id: Option<String>,
+    /// Stop a `deep` card once its spec is written, for a person to approve.
+    /// Only where a person can answer: the queue, not `gaia run` or an eval.
+    pub wait_for_approval: bool,
+    /// Go on from where an earlier run of the card stopped, in its worktree,
+    /// instead of starting a new one.
+    pub resume: Option<Resume>,
+}
+
+/// A card that goes on from where it stopped.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Resume {
+    pub stop: Stop,
+    /// What a person answered; `None` when the card goes on by itself, as
+    /// after a usage limit.
+    pub answer: Option<Answer>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,6 +87,8 @@ pub enum Status {
     Limited,
     /// The runtime itself failed.
     AgentError,
+    /// The spec is written and waits for a person to approve it.
+    Waiting,
 }
 
 impl Status {
@@ -86,6 +104,7 @@ impl Status {
             Status::TimedOut => "timed_out",
             Status::Limited => "limited",
             Status::AgentError => "agent_error",
+            Status::Waiting => "waiting",
         }
     }
 }
@@ -145,6 +164,8 @@ pub struct Summary {
     /// it.
     pub model: String,
     pub runtime_version: String,
+    /// Where the card goes on from, when it has a worktree to go on in.
+    pub stop: Option<Stop>,
 }
 
 /// Runs one task in the repository that holds `start`. `progress` receives a
@@ -181,7 +202,20 @@ pub fn run(
         return refuse(&root, &id, task, depth, &barred, started);
     }
 
-    let workspace = workspace::create(&root, task, &options.base)?;
+    let workspace = match &options.resume {
+        Some(resume) => {
+            let stop = &resume.stop;
+            let workspace = Workspace {
+                slug: stop.slug.clone(),
+                branch: stop.branch.clone(),
+                dir: PathBuf::from(&stop.worktree),
+                base: stop.base.clone(),
+            };
+            workspace::reopen(&root, &workspace)?;
+            workspace
+        }
+        None => workspace::create(&root, task, &options.base)?,
+    };
     let dir = &workspace.dir;
     progress(&format!(
         "worktree {} on {}",
@@ -201,7 +235,11 @@ pub fn run(
         root: &root,
         id: &id,
         task,
-        phases: phase::plan(depth, &config, dir),
+        phases: match &options.resume {
+            Some(resume) => resume.stop.plan.clone(),
+            None => phase::plan(depth, &config, dir),
+        },
+        wait_for_approval: options.wait_for_approval && depth == Depth::Deep,
         ceiling: options
             .max_cost_usd
             .unwrap_or_else(|| config.budget.max_cost_usd.of(depth)),
@@ -211,7 +249,8 @@ pub fn run(
         runtime,
         progress,
     };
-    let (mut summary, mut log) = Card::new(job, summary, log)?.run(&verdict.suspicious)?;
+    let card = Card::new(job, summary, log)?;
+    let (mut summary, mut log) = card.run(&verdict.suspicious, options.resume.as_ref())?;
     summary.finish(started, &mut log)?;
     Ok(summary)
 }
@@ -248,6 +287,7 @@ impl Summary {
             resets_ms: None,
             model: String::new(),
             runtime_version: String::new(),
+            stop: None,
         }
     }
 
