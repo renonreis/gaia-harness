@@ -1,10 +1,12 @@
 // The panel: the board of one repository, read from `gaia serve` every few
-// seconds. It only reads; what to do with a card is still done in the
-// terminal.
+// seconds and at once after the page writes. A card is written down here and
+// released from the backlog; the rest of what to do with one is still done in
+// the terminal.
 
 import { useEffect, useRef, useState } from 'react'
-import { type Board as BoardData, fetchBoard } from './api'
+import { type Board as BoardData, fetchBoard, release } from './api'
 import { Board } from './Board'
+import { NewCard } from './NewCard'
 import { Sidebar } from './Sidebar'
 import { Empty, Loading } from './States'
 import { useTabSignal } from './tab'
@@ -23,12 +25,17 @@ export function App() {
   const lostNow = useRef(false)
   // After a loss, the first data updates the board without moving it.
   const back = useRef(false)
+  const refresh = useRef(() => {})
+  const [writing, setWriting] = useState(false)
 
   useEffect(() => {
     let stopped = false
     let timer = 0
+    let reading = false
+    let again = false
     const controller = new AbortController()
     const read = async () => {
+      reading = true
       try {
         const board = await fetchBoard(controller.signal)
         if (stopped) return
@@ -41,15 +48,49 @@ export function App() {
         lostNow.current = true
         setLost(true)
       }
-      if (!stopped) timer = window.setTimeout(read, EVERY_MS)
+      reading = false
+      if (stopped) return
+      if (again) {
+        again = false
+        void read()
+      } else {
+        timer = window.setTimeout(read, EVERY_MS)
+      }
     }
-    read()
+    // After a write, the board is read at once instead of at the next tick.
+    refresh.current = () => {
+      if (reading) {
+        again = true
+        return
+      }
+      window.clearTimeout(timer)
+      void read()
+    }
+    void read()
     return () => {
       stopped = true
       controller.abort()
       window.clearTimeout(timer)
     }
   }, [])
+
+  // N opens the panel, unless the person is typing somewhere.
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== 'n' || event.metaKey || event.ctrlKey || event.altKey) return
+      const target = event.target
+      if (target instanceof Element && target.closest('input, textarea, select, [contenteditable="true"]')) return
+      event.preventDefault()
+      setWriting(true)
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [])
+
+  const releaseCard = async (id: number) => {
+    await release(id).catch(() => null)
+    refresh.current()
+  }
 
   const board = seen?.board ?? null
   const needs = board ? board.cards.filter((card) => card.column === 'needs_you').length : 0
@@ -76,14 +117,17 @@ export function App() {
   return (
     <div className="flex h-full min-w-0 overflow-hidden">
       <Sidebar project={board?.project ?? null} needs={needs} spent={board?.spent_usd ?? null} limit={board?.ceiling_usd ?? null} />
-      <main className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-[52px] shrink-0 items-center border-b border-line px-6">
-          <span className="text-14 leading-[18px] font-medium">{board?.project ?? ''}</span>
-          {board && (
-            <span className="ml-2.5 text-13 leading-4 text-muted">
-              {board.cards.length} card{board.cards.length === 1 ? '' : 's'}
-            </span>
-          )}
+      <main className="relative flex min-w-0 flex-1 flex-col">
+        <header className="flex h-[52px] shrink-0 items-center justify-between border-b border-line px-6">
+          <span>
+            <span className="text-14 leading-[18px] font-medium">{board?.project ?? ''}</span>
+            {board && (
+              <span className="ml-2.5 text-13 leading-4 text-muted">
+                {board.cards.length} card{board.cards.length === 1 ? '' : 's'}
+              </span>
+            )}
+          </span>
+          <NewCardButton pressed={writing} onClick={() => setWriting(!writing)} />
         </header>
         <div
           role="status"
@@ -97,12 +141,30 @@ export function App() {
           {board === null ? (
             <Loading />
           ) : board.cards.length === 0 ? (
-            <Empty />
+            <Empty>
+              <NewCardButton pressed={writing} onClick={() => setWriting(true)} />
+            </Empty>
           ) : (
-            <Board board={board} animate={!lost && !back.current} />
+            <Board board={board} animate={!lost && !back.current} onRelease={releaseCard} />
           )}
         </div>
+        <NewCard open={writing} onClose={() => setWriting(false)} onAdded={() => refresh.current()} />
       </main>
     </div>
+  )
+}
+
+function NewCardButton({ pressed, onClick }: { pressed: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-expanded={pressed}
+      onClick={onClick}
+      className={`inline-flex h-7 items-center gap-2 rounded-md border border-line2 px-3 text-13 leading-4 text-text ${
+        pressed ? 'bg-chip' : ''
+      }`}
+    >
+      New card <span className="font-mono text-12 text-muted">N</span>
+    </button>
   )
 }

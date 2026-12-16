@@ -11,10 +11,12 @@ interface Props {
   /** The daily ceiling is reached, so the queue waits for it. */
   ceilingHit: boolean
   arrived: boolean
+  /** Puts a backlog card in the queue. */
+  onRelease?: (id: number) => void
   ref?: React.Ref<HTMLDivElement>
 }
 
-export function Card({ card, ceilingHit, arrived, ref }: Props) {
+export function Card({ card, ceilingHit, arrived, onRelease, ref }: Props) {
   const closed = card.state === 'rejected'
   const stopped = card.column === 'needs_you'
   return (
@@ -35,20 +37,40 @@ export function Card({ card, ceilingHit, arrived, ref }: Props) {
           <span className={`line-clamp-3 text-13 ${closed ? 'text-dim' : 'text-muted'}`}>{card.description}</span>
         )
       )}
-      <Meta card={card} ceilingHit={ceilingHit} />
+      <Meta card={card} ceilingHit={ceilingHit} onRelease={onRelease} />
       <Band picks={card.picks} cut={card.state === 'done'} arrived={arrived} faded={closed} />
     </div>
   )
 }
 
-function Meta({ card, ceilingHit }: { card: CardData; ceilingHit: boolean }) {
+function Meta({
+  card,
+  ceilingHit,
+  onRelease,
+}: {
+  card: CardData
+  ceilingHit: boolean
+  onRelease?: (id: number) => void
+}) {
   const spent = card.secs === null ? usd(card.cost_usd) : `${duration(card.secs)} · ${usd(card.cost_usd)}`
   switch (card.column) {
     case 'backlog':
       return (
         <Row
           left={<span className="whitespace-pre text-muted">{card.depth}</span>}
-          right={<span className="font-mono whitespace-pre text-dim">{phases(card.picks.length)}</span>}
+          right={
+            onRelease ? (
+              <button
+                type="button"
+                onClick={() => onRelease(card.id)}
+                className="whitespace-pre text-soft underline decoration-faint underline-offset-3"
+              >
+                Release
+              </button>
+            ) : (
+              <span className="font-mono whitespace-pre text-dim">{phases(card.picks.length)}</span>
+            )
+          }
         />
       )
     case 'queue':

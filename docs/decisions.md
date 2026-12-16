@@ -561,7 +561,7 @@ Aceito pelo usuário em 2026-12-15 como referência: "acho que temos uma boa ref
 
 Fase 6 do groundwork, em 2026-12-15. São as regras que saíram das decisões acima e que o código do painel tem de seguir. Cada uma diz o porquê e, quando dá, o teste que a garante. Nada marcado [confirmar] entra no código: o usuário confirma, troca ou tira.
 
-- **Açafrão é só a vez da pessoa.** Ele aparece na ponta de fio, nas pontas soltas, no botão principal de uma parada (Approve spec, Retry from the start), no número de cards que esperam na sidebar e na aba, na borda e na pílula de Gaia numa parada e na linha partida até Hades. Não serve para hover, foco, marca nem destaque. É o único sinal de "é com você"; usado em outro lugar, perde a força. Teste: o token de açafrão só aparece nos componentes dessa lista.
+- **Açafrão é só a vez da pessoa.** Ele aparece na ponta de fio, nas pontas soltas, no botão principal de uma parada (Approve spec, Retry from the start), no número de cards que esperam na sidebar e na aba, na borda e na pílula de Gaia numa parada, na linha partida até Hades e no aviso e no sublinhado do card novo que dá ordens. Não serve para hover, foco, marca nem destaque. É o único sinal de "é com você"; usado em outro lugar, perde a força. Teste: o token de açafrão só aparece nos componentes dessa lista.
 - **Sem vermelho e sem ícone de erro.** A falha é o fio partido e uma frase com o motivo. Teste: a paleta não tem vermelho.
 - **Só respira o que trabalha.** A passada em andamento e o ponto e a borda do cartão que trabalha vão de 35 a 70% de opacidade, num ciclo de 5 s, ease-in-out. O que espera a pessoa fica parado. Todas as respirações seguem um relógio só, para não recomeçarem quando o card é desenhado de novo. A lançadeira, o relógio e a linha de atividade do Quadro vivo seguem em aberto [confirmar].
 - **Movimento reduzido tira o movimento, não a informação.** A respiração fica em 50% fixo, os pulsos não correm (a linha já aparece acesa) e as transições viram troca direta. Nenhum estado depende de uma animação para ser lido. Teste: com `prefers-reduced-motion`, nenhum elemento anima.
@@ -599,3 +599,32 @@ Escolhas minhas nesta fatia, que o usuário ainda não viu [confirmar]. Estão n
 - o quadro pergunta ao `gaia serve` a cada 2 s.
 
 O shadcn/ui, que o plano cita, entra quando o painel tiver o primeiro controle; o quadro só de leitura não usa nenhum.
+
+### A escrita do painel, feita
+
+Em 2026-12-15. O `gaia serve` passou a escrever, com a defesa da regra em `AGENTS.md`: cada escrita leva o token com que a página foi servida, e um navegador que diga outra origem é recusado. Ele recebe o card por `intake`, o mesmo caminho do `gaia task add`, e responde à página o que as regras escolheriam (`POST /api/route`) sem guardar nada.
+
+A página faz o que a cena 09 confirmou:
+
+- **New card**, no topo e no vazio, com a tecla N, abre o painel de 440 px. Ele desce em 160 ms.
+- **"Add to backlog"**, com ⌘↵, é a ação principal, e "Add and release" é a secundária. Esc fecha o painel e guarda o rascunho.
+- **Em Auto**, o painel mostra a profundidade e o porquê que o `gaia serve` responde. Com uma profundidade escolhida, mostra "deep · asked".
+- **A recusa** vem do guard de entrada, não de uma cópia dele na página:
+  - o card que dá ordens ganha o aviso com borda açafrão, o trecho sublinhado em açafrão, Edit e "Add anyway";
+  - o segredo e o tamanho só têm Edit, e o segredo nunca volta na resposta.
+- **Release** aparece como link no card do Backlog, no lugar do número de fases.
+- **Depois de uma escrita**, o quadro é lido na hora, sem esperar os 2 s.
+
+A regra do açafrão ganhou o aviso e o sublinhado do card que dá ordens, que a cena 09 confirmou: é a vez da pessoa ler o card.
+
+Escolhas minhas na escrita, que o usuário ainda não viu [confirmar]:
+
+- o campo usa o texto do storyboard, "What to do, in plain words. The first line is its title.", e o rodapé não repete a dica, como fazia o protótipo;
+- a página pergunta às regras 300 ms depois que a pessoa para de digitar, e com o campo vazio não mostra nada;
+- clicar num rótulo o tira;
+- N não abre o painel enquanto a pessoa digita num campo, e o botão New card abre e fecha;
+- se a escrita não chega ao `gaia serve`, o painel diz "Lost the connection to gaia serve." e guarda o rascunho;
+- um Release que o store recusa, porque o card já saiu do Backlog, não diz nada: o quadro relido mostra onde o card está;
+- os controles são feitos à mão, com os tokens da identidade, e o shadcn/ui ainda não entrou. São poucos, e o shadcn traria o visual dele para tirar.
+
+Ficam para depois, porque têm textos ou lugares ainda marcados [confirmar]: Retry e Remove no card, o card aberto e o drawer.

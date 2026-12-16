@@ -34,8 +34,9 @@ describe('the identity', () => {
   })
 
   it('keeps saffron for the turn of the person', () => {
-    // The thread ends, the stop's call to act, the count that waits, the tab.
-    const allowed = ['index.css', 'Band.tsx', 'Card.tsx', 'Sidebar.tsx', 'tab.ts']
+    // The thread ends, the stop's call to act, the count that waits, the tab,
+    // and the notice of a card that gives orders, with the excerpt it quotes.
+    const allowed = ['index.css', 'Band.tsx', 'Card.tsx', 'NewCard.tsx', 'Sidebar.tsx', 'tab.ts']
     const using = sources
       .filter(({ text }) => /saffron|#e9b44c/i.test(text))
       .map(({ name }) => name)

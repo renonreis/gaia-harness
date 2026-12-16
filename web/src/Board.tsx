@@ -20,9 +20,10 @@ interface Props {
   /** Whether what changed since the last data should move. Not after the
    *  connection comes back: then the board just updates. */
   animate: boolean
+  onRelease?: (id: number) => void
 }
 
-export function Board({ board, animate }: Props) {
+export function Board({ board, animate, onRelease }: Props) {
   const nodes = useRef(new Map<number, HTMLDivElement>())
   const places = useRef(new Map<number, { x: number; y: number }>())
   const columns = useRef<Map<number, Column> | null>(null)
@@ -79,6 +80,7 @@ export function Board({ board, animate }: Props) {
                 card={card}
                 ceilingHit={ceilingHit}
                 arrived={arrived.has(card.id)}
+                onRelease={onRelease}
                 ref={(node) => {
                   if (node) nodes.current.set(card.id, node)
                   else nodes.current.delete(card.id)

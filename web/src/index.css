@@ -23,6 +23,11 @@
   --color-saffron: #e9b44c;
   --color-strip: #111216;
   --color-active: #17191d;
+  --color-panel: #16181d;
+  --color-field: #111216;
+  --color-line3: #3a3d45;
+  --color-chip: #1e2025;
+  --color-seg: #24262c;
 
   --font-sans: "Geist Variable", system-ui, sans-serif;
   --font-mono: "Geist Mono Variable", ui-monospace, monospace;

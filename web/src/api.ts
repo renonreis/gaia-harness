@@ -39,3 +39,60 @@ export async function fetchBoard(signal: AbortSignal): Promise<Board> {
   if (!response.ok) throw new Error(`gaia serve answered ${response.status}`)
   return (await response.json()) as Board
 }
+
+/** The token gaia serve put in the page. Only this page can read it, and a
+ *  write without it is refused. */
+function token(): string {
+  return document.querySelector<HTMLMetaElement>('meta[name="gaia-token"]')?.content ?? ''
+}
+
+export interface Answer<T> {
+  ok: boolean
+  status: number
+  data: T & { error?: string }
+}
+
+async function send<T>(method: string, path: string, body?: unknown): Promise<Answer<T>> {
+  const headers: Record<string, string> = { 'X-Gaia-Token': token() }
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  const response = await fetch(path, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+    cache: 'no-store',
+  })
+  const data = (await response.json().catch(() => ({}))) as T & { error?: string }
+  return { ok: response.ok, status: response.status, data }
+}
+
+export type Depth = Card['depth']
+
+export interface NewCard {
+  text: string
+  labels: string[]
+  depth?: Depth
+  release: boolean
+  accept_flagged: boolean
+}
+
+export type Refusal = 'empty' | 'refused' | 'flagged'
+
+export function addCard(card: NewCard) {
+  return send<{ id: number; state: string; refusal?: Refusal }>('POST', '/api/cards', card)
+}
+
+export function route(text: string, labels: string[]) {
+  return send<{ depth: Depth; routed_by: string }>('POST', '/api/route', { text, labels })
+}
+
+export function release(id: number) {
+  return send<{ id: number }>('POST', `/api/cards/${id}/release`)
+}
+
+export function retry(id: number) {
+  return send<{ id: number }>('POST', `/api/cards/${id}/retry`)
+}
+
+export function remove(id: number) {
+  return send<{ id: number }>('DELETE', `/api/cards/${id}`)
+}

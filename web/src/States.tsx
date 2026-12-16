@@ -26,7 +26,7 @@ export function Loading() {
   )
 }
 
-export function Empty() {
+export function Empty({ children }: { children?: React.ReactNode }) {
   return (
     <div className="relative flex-1">
       <div className="flex items-start gap-3 px-6 pt-5 pb-6">
@@ -44,6 +44,7 @@ export function Empty() {
           />
         </svg>
         <span className="text-14 font-medium text-soft">No cards yet.</span>
+        {children}
       </div>
     </div>
   )
