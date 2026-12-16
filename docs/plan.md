@@ -404,6 +404,7 @@ Cada marco termina com algo que roda. Evals entram cedo (M2) para que tudo depoi
 - Duas paradas usam isso: a aprovação da spec nos cards `deep`, depois do `/architect`, e a resposta a um card que falhou ou cujo PR precisa mudar.
 - Os cards `quick` e `standard` não param para aprovar spec; o que a fase assumiu aparece na conversa.
 - **Pronto quando:** um card `deep` espera a aprovação da spec sem ocupar vaga na fila, e um card que falhou continua a partir da resposta, sem pagar de novo pelas fases já feitas.
+- **(M7b)** O desenho foi decidido em 2026-12-16 e está em `docs/decisions.md`, "M7b · Parar e esperar a pessoa": o estado `waiting`, o Reply só de texto, quem o recebe, o teto novo a cada continuação, a sessão nova quando a antiga não volta, o Reply em Review, o store na versão 4 e o `limited` que continua sozinho.
 - **(M7)** No painel: Reply como ação principal do card parado, "Read the review" e "Open the run log" no drawer, e tempo e custo somados em todas as execuções do card (`docs/decisions.md`, "O refino adiado").
 
 ### M8 — Meta-loop de melhoria
