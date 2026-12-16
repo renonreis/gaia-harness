@@ -86,6 +86,27 @@ body {
   }
 }
 
+/* Only what works breathes, from 35 to 70%. Under reduced motion it holds
+   at 50%, and with the connection lost it freezes. */
+@keyframes breathe {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.7;
+  }
+}
+
+.breathe {
+  opacity: 0.5;
+  animation: breathe 5000ms ease-in-out infinite;
+}
+
+.lost .breathe {
+  animation-play-state: paused;
+}
+
 /* The cut of a merged card descends once. */
 @keyframes cut {
   from {

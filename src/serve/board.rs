@@ -50,6 +50,8 @@ pub enum PickState {
     Undone,
     /// Where a card stopped without passing.
     Broken,
+    /// An agent is at work on it now.
+    Working,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -73,6 +75,10 @@ pub struct Card {
     pub reason: String,
     pub pull_request: Option<String>,
     pub picks: Vec<Pick>,
+    /// The phase an agent is at work on now, as the log names it; `debug`
+    /// when it is fixing what failed. `None` between calls and when the
+    /// card is not running.
+    pub working: Option<String>,
     /// What its last run cost, so far when it is running.
     pub cost_usd: f64,
     /// How long its last run took; `None` while it runs or before it ran.
@@ -138,12 +144,18 @@ fn card(root: &Path, config: &Config, task: &Task, run: Option<&Run>) -> Result<
     };
     let passed = run.is_some_and(|run| run.status == "passed")
         || matches!(task.state, State::Review | State::Done | State::Rejected);
+    let steps = steps(&events);
+    let running = task.state == State::Running && !passed;
     let picks = if passed {
         plan.iter()
             .map(|name| pick(name, PickState::Done))
             .collect()
     } else {
-        picks(&plan, &attempts(&events), task.state == State::Failed)
+        picks(&plan, &steps, task.state == State::Failed, running)
+    };
+    let working = match steps.last() {
+        Some(step) if running && step.open => Some(step.phase.clone()),
+        _ => None,
     };
     let (cost_usd, secs) = match run {
         Some(run) => match run.ended_ms {
@@ -172,6 +184,7 @@ fn card(root: &Path, config: &Config, task: &Task, run: Option<&Run>) -> Result<
         reason: task.reason.clone(),
         pull_request: task.pull_request.clone(),
         picks,
+        working,
         cost_usd,
         secs,
         updated_ms: task.updated_ms,
@@ -200,22 +213,43 @@ fn planned(events: &[Value]) -> Option<Vec<String>> {
     )
 }
 
-struct Attempt {
+/// One call of the agent: open from its `call_start` until its `attempt`
+/// is written.
+struct Step {
     phase: String,
     committed: bool,
+    open: bool,
 }
 
-fn attempts(events: &[Value]) -> Vec<Attempt> {
-    events
-        .iter()
-        .filter(|event| event["event"] == "attempt")
-        .filter_map(|event| {
-            Some(Attempt {
-                phase: event["phase"].as_str()?.to_string(),
-                committed: event["commit"].is_string(),
-            })
-        })
-        .collect()
+fn steps(events: &[Value]) -> Vec<Step> {
+    let mut steps: Vec<Step> = Vec::new();
+    for event in events {
+        let Some(phase) = event["phase"].as_str() else {
+            continue;
+        };
+        if event["event"] == "call_start" {
+            steps.push(Step {
+                phase: phase.to_string(),
+                committed: false,
+                open: true,
+            });
+        } else if event["event"] == "attempt" {
+            let committed = event["commit"].is_string();
+            match steps.last_mut() {
+                Some(last) if last.open && last.phase == phase => {
+                    last.open = false;
+                    last.committed = committed;
+                }
+                // A log written before calls said when they start.
+                _ => steps.push(Step {
+                    phase: phase.to_string(),
+                    committed,
+                    open: false,
+                }),
+            }
+        }
+    }
+    steps
 }
 
 fn pick(phase: &str, state: PickState) -> Pick {
@@ -227,24 +261,26 @@ fn pick(phase: &str, state: PickState) -> Pick {
 }
 
 /// The picks of a card that has not passed. A phase is done when it ended in
-/// a commit or a later phase ran after it. When a later phase sends the card
-/// back, what it had reached is undone until it runs again. A failed card breaks at the
-/// first phase that is not done.
-fn picks(plan: &[String], attempts: &[Attempt], failed: bool) -> Vec<Pick> {
+/// a commit or a later phase started after it. When a later phase sends the
+/// card back, what it had reached is undone until it runs again. A failed
+/// card breaks at the first phase that is not done. On a running card, the
+/// pick of the call that is open is at work; a debug call works inside the
+/// pick it fixes.
+fn picks(plan: &[String], steps: &[Step], failed: bool, running: bool) -> Vec<Pick> {
     let mut picks: Vec<Pick> = plan
         .iter()
         .map(|name| pick(name, PickState::Todo))
         .collect();
     let mut current: Option<(usize, bool)> = None;
     let mut furthest: Option<usize> = None;
-    for attempt in attempts {
-        match plan.iter().position(|name| *name == attempt.phase) {
+    for step in steps {
+        match plan.iter().position(|name| *name == step.phase) {
             Some(index) => {
-                current = Some((index, attempt.committed));
+                current = Some((index, step.committed));
                 furthest = furthest.max(Some(index));
                 picks[index].debugged = false;
             }
-            None if attempt.phase == "debug" => {
+            None if step.phase == "debug" => {
                 if let Some((index, _)) = current {
                     picks[index].debugged = true;
                 }
@@ -272,6 +308,11 @@ fn picks(plan: &[String], attempts: &[Attempt], failed: bool) -> Vec<Pick> {
     if failed && let Some(stopped) = picks.get_mut(done) {
         stopped.state = PickState::Broken;
     }
+    let open = steps.last().filter(|step| step.open);
+    let known = |phase: &str| phase == "debug" || plan.iter().any(|name| name == phase);
+    if running && open.is_some_and(|step| known(&step.phase)) {
+        picks[index].state = PickState::Working;
+    }
     picks
 }
 
@@ -289,10 +330,19 @@ mod tests {
         names.iter().map(|name| name.to_string()).collect()
     }
 
-    fn tried(phase: &str, committed: bool) -> Attempt {
-        Attempt {
+    fn tried(phase: &str, committed: bool) -> Step {
+        Step {
             phase: phase.to_string(),
             committed,
+            open: false,
+        }
+    }
+
+    fn started(phase: &str) -> Step {
+        Step {
+            phase: phase.to_string(),
+            committed: false,
+            open: true,
         }
     }
 
@@ -313,7 +363,7 @@ mod tests {
 
     #[test]
     fn a_card_that_never_ran_has_every_pick_to_do() {
-        let picks = picks(&plan(&QUICK), &[], false);
+        let picks = picks(&plan(&QUICK), &[], false, false);
         assert_eq!(states(&picks), [PickState::Todo; 3]);
     }
 
@@ -325,7 +375,7 @@ mod tests {
             tried("check_verify", false),
             tried("document", false),
         ];
-        let picks = picks(&plan(&QUICK), &attempts, false);
+        let picks = picks(&plan(&QUICK), &attempts, false, false);
         use PickState::*;
         assert_eq!(states(&picks), [Done, Done, Todo]);
     }
@@ -333,7 +383,7 @@ mod tests {
     #[test]
     fn a_failed_card_breaks_where_it_stopped() {
         let attempts = [tried("develop", false), tried("debug", false)];
-        let picks = picks(&plan(&QUICK), &attempts, true);
+        let picks = picks(&plan(&QUICK), &attempts, true, false);
         use PickState::*;
         assert_eq!(states(&picks), [Broken, Todo, Todo]);
         assert!(picks[0].debugged);
@@ -341,7 +391,7 @@ mod tests {
 
     #[test]
     fn a_card_that_failed_before_its_first_phase_breaks_at_the_start() {
-        let picks = picks(&plan(&QUICK), &[], true);
+        let picks = picks(&plan(&QUICK), &[], true, false);
         use PickState::*;
         assert_eq!(states(&picks), [Broken, Todo, Todo]);
     }
@@ -355,7 +405,7 @@ mod tests {
             tried("check_review", false),
             tried("develop", false),
         ];
-        let picks = picks(&plan, &attempts, false);
+        let picks = picks(&plan, &attempts, false, false);
         use PickState::*;
         assert_eq!(states(&picks), [Undone, Undone, Undone, Todo]);
     }
@@ -367,9 +417,60 @@ mod tests {
             tried("debug", true),
             tried("develop", true),
         ];
-        let picks = picks(&plan(&QUICK), &attempts, false);
+        let picks = picks(&plan(&QUICK), &attempts, false, false);
         assert!(!picks[0].debugged, "develop ran again after the fix");
         assert_eq!(picks[0].state, PickState::Done);
+    }
+
+    #[test]
+    fn the_pick_of_the_call_that_is_open_is_at_work() {
+        let steps = [tried("develop", true), started("check_verify")];
+        let picks = picks(&plan(&QUICK), &steps, false, true);
+        use PickState::*;
+        assert_eq!(states(&picks), [Done, Working, Todo]);
+    }
+
+    #[test]
+    fn a_phase_that_changed_nothing_is_done_once_the_next_one_starts() {
+        let steps = [
+            tried("develop", true),
+            tried("check_verify", false),
+            started("document"),
+        ];
+        let picks = picks(&plan(&QUICK), &steps, false, true);
+        use PickState::*;
+        assert_eq!(states(&picks), [Done, Done, Working]);
+    }
+
+    #[test]
+    fn a_debug_call_works_inside_the_pick_it_fixes() {
+        let steps = [tried("develop", false), started("debug")];
+        let picks = picks(&plan(&QUICK), &steps, false, true);
+        assert_eq!(picks[0].state, PickState::Working);
+        assert!(picks[0].debugged);
+    }
+
+    #[test]
+    fn nothing_is_at_work_between_calls_or_on_a_card_that_stopped() {
+        let between = [tried("develop", true)];
+        let picks_between = picks(&plan(&QUICK), &between, false, true);
+        assert!(!states(&picks_between).contains(&PickState::Working));
+        let cut = [started("develop")];
+        let stopped = picks(&plan(&QUICK), &cut, true, false);
+        assert_eq!(states(&stopped)[0], PickState::Broken);
+    }
+
+    #[test]
+    fn a_call_and_its_attempt_are_one_step() {
+        let events = [
+            json!({"event": "call_start", "phase": "develop"}),
+            json!({"event": "attempt", "phase": "develop", "commit": "abc"}),
+            json!({"event": "call_start", "phase": "check_verify"}),
+        ];
+        let steps = steps(&events);
+        assert_eq!(steps.len(), 2);
+        assert!(steps[0].committed && !steps[0].open);
+        assert!(steps[1].open);
     }
 
     #[test]
@@ -384,6 +485,7 @@ mod tests {
             reason: String::new(),
             pull_request: None,
             picks: Vec::new(),
+            working: None,
             cost_usd: 0.0,
             secs: None,
             updated_ms,
@@ -441,6 +543,8 @@ mod tests {
             json!({"phase": "develop", "commit": "abc", "agent": {"cost_usd": 0.25}}),
         )
         .unwrap();
+        log.write("call_start", json!({"phase": "check_verify"}))
+            .unwrap();
 
         let board = read(repo.path(), home.path(), &config, &store).unwrap();
 
@@ -451,9 +555,12 @@ mod tests {
         assert_eq!(running.column, Column::Running);
         assert_eq!(states(&running.picks)[0], PickState::Done);
         assert_eq!(running.cost_usd, 0.25);
+        assert_eq!(running.working.as_deref(), Some("check_verify"));
+        assert_eq!(states(&running.picks)[1], PickState::Working);
         assert_eq!(running.secs, None);
         let queued = board.cards.iter().find(|card| card.id == 2).unwrap();
         assert_eq!(queued.column, Column::Queue);
+        assert_eq!(queued.working, None);
         assert_eq!(
             queued.picks.len(),
             3,

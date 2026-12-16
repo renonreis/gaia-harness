@@ -28,6 +28,7 @@ function card(id: number, column: Card['column'], state: Card['state']): Card {
       { phase: 'develop', state: state === 'failed' ? 'broken' : 'done', debugged: false },
       { phase: 'check_verify', state: 'todo', debugged: false },
     ],
+    working: null,
     cost_usd: 0,
     secs: null,
     updated_ms: 0,
@@ -115,5 +116,40 @@ describe('a change of column', () => {
     expect(walks).toEqual([])
     const cut = host.querySelector('[data-card="3"] [data-testid="cut"]') as HTMLElement
     expect(cut.style.animation).toBe('')
+  })
+})
+
+describe('breathing', () => {
+  function working(debugged: boolean): BoardData {
+    const running = card(1, 'running', 'running')
+    running.working = debugged ? 'debug' : 'check_verify'
+    running.picks = [
+      { phase: 'develop', state: debugged ? 'working' : 'done', debugged },
+      { phase: 'check_verify', state: debugged ? 'todo' : 'working', debugged: false },
+    ]
+    return board([running, card(2, 'needs_you', 'failed'), card(3, 'review', 'review')])
+  }
+
+  it('is only for the pick at work', () => {
+    show(working(false))
+    const breathing = host.querySelectorAll('.breathe')
+    expect(breathing).toHaveLength(1)
+    expect(breathing[0].closest('[data-card]')?.getAttribute('data-card')).toBe('1')
+    expect(host.querySelector('[data-card="1"]')?.textContent).toContain('Poseidon')
+  })
+
+  it('is the fix of Hades inside the pick it mends', () => {
+    show(working(true))
+    const breathing = host.querySelectorAll('.breathe')
+    expect(breathing).toHaveLength(1)
+    expect((breathing[0] as HTMLElement).style.background).toContain('154, 130, 201')
+    expect(host.querySelector('[data-card="1"]')?.textContent).toContain('Hades')
+  })
+
+  it('keeps its clock when the board is drawn again', () => {
+    show(working(false))
+    const before = (host.querySelector('.breathe') as HTMLElement).style.animationDelay
+    show(working(false))
+    expect((host.querySelector('.breathe') as HTMLElement).style.animationDelay).toBe(before)
   })
 })

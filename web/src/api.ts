@@ -2,7 +2,7 @@
 // src/serve/board.rs.
 
 export type Column = 'backlog' | 'queue' | 'needs_you' | 'running' | 'review' | 'done'
-export type PickState = 'todo' | 'done' | 'undone' | 'broken'
+export type PickState = 'todo' | 'done' | 'undone' | 'broken' | 'working'
 
 export interface Pick {
   phase: string
@@ -20,6 +20,8 @@ export interface Card {
   reason: string
   pull_request: string | null
   picks: Pick[]
+  /** The phase an agent works on now; `debug` while it fixes a failure. */
+  working: string | null
   cost_usd: number
   secs: number | null
   updated_ms: number

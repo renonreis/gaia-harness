@@ -4,6 +4,7 @@
 import type { Card as CardData } from './api'
 import { Band } from './Band'
 import { duration, usd } from './format'
+import { fnOf } from './functions'
 
 interface Props {
   card: CardData
@@ -67,7 +68,7 @@ function Meta({ card, ceilingHit }: { card: CardData; ceilingHit: boolean }) {
     case 'running':
       return (
         <Row
-          left={<span className="whitespace-pre text-muted">{card.depth}</span>}
+          left={card.working ? <Who phase={card.working} /> : <span className="whitespace-pre text-muted">{card.depth}</span>}
           right={<span className="font-mono whitespace-pre text-muted">{usd(card.cost_usd)}</span>}
         />
       )
@@ -88,6 +89,17 @@ function Meta({ card, ceilingHit }: { card: CardData; ceilingHit: boolean }) {
       )
     }
   }
+}
+
+/** Who is at work: the thread of their function and their name. */
+function Who({ phase }: { phase: string }) {
+  const fn = fnOf(phase)
+  return (
+    <span className="flex items-center gap-1.5 whitespace-pre text-soft">
+      <span className="h-0.5 w-2.5 shrink-0" style={{ background: fn.color }} />
+      {fn.name}
+    </span>
+  )
 }
 
 function phases(count: number): string {

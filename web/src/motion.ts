@@ -7,6 +7,7 @@ export const WALK_MS = 560
 export const ENTER_MS = 200
 export const CUT_MS = 200
 export const LOOSE_MS = 300
+export const BREATH_MS = 5000
 
 const QUERY = '(prefers-reduced-motion: reduce)'
 

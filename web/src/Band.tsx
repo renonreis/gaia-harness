@@ -1,11 +1,12 @@
 // The band of a card: one pick per phase of its plan, in the colour of the
 // function that does it. The colour says who, the shape says how it is: 1 px
-// grey to do, 2 px full done, dashed undone, and a broken thread with two
-// loose saffron ends where the card stopped.
+// grey to do, 2 px full done, dashed undone, breathing at work, and a broken
+// thread with two loose saffron ends where the card stopped.
 
+import { useState } from 'react'
 import type { Pick } from './api'
 import { fnOf } from './functions'
-import { CUT_MS, LOOSE_MS, WALK_MS } from './motion'
+import { BREATH_MS, CUT_MS, LOOSE_MS, WALK_MS } from './motion'
 
 interface Props {
   picks: Pick[]
@@ -49,7 +50,25 @@ function Segment({ pick, arrived, faded }: { pick: Pick; arrived: boolean; faded
       return <div className={`h-0 flex-1 border-t border-dashed ${opacity}`} style={{ borderTopColor: color }} />
     case 'broken':
       return <Broken color={color} debugged={pick.debugged} arrived={arrived} />
+    case 'working':
+      return pick.debugged ? (
+        <div className="flex h-0.5 flex-1 items-center" data-testid="working">
+          <i className="block h-0.5" style={{ flex: '3 1 0', background: color }} />
+          <Breath className="block h-0.5" style={{ flex: '1.4 1 0', background: HADES }} />
+          <i className="block h-px bg-warp" style={{ flex: '.6 1 0' }} />
+        </div>
+      ) : (
+        <Breath className="h-0.5 flex-1" testid="working" style={{ background: color }} />
+      )
   }
+}
+
+/** Every breathing pick follows one clock: its delay is taken once, when it
+ *  appears, so it is in step with the others and a new render does not
+ *  shift it. */
+function Breath({ className, style, testid }: { className: string; style: React.CSSProperties; testid?: string }) {
+  const [delay] = useState(() => `-${Math.round(performance.now() % BREATH_MS)}ms`)
+  return <i className={`breathe ${className}`} data-testid={testid} style={{ ...style, animationDelay: delay }} />
 }
 
 const HADES = fnOf('debug').color

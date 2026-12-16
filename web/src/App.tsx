@@ -93,7 +93,7 @@ export function App() {
         >
           {line}
         </div>
-        <div className={`flex min-h-0 flex-1 flex-col transition-opacity duration-[400ms] ${lost && board ? 'pointer-events-none opacity-60' : ''}`}>
+        <div className={`flex min-h-0 flex-1 flex-col transition-opacity duration-[400ms] ${lost && board ? 'lost pointer-events-none opacity-60' : ''}`}>
           {board === null ? (
             <Loading />
           ) : board.cards.length === 0 ? (

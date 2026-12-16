@@ -588,11 +588,11 @@ O que o quadro lê, sem mudar o motor:
 
 - **As colunas** saem do estado do card: `ready` em Queue, `failed` em Needs you, `running` em Running, `review` em Review, `done` e `rejected` em Done, e `backlog` em Backlog. O estado `backlog` entrou no store na versão 2, com migração da 1: `gaia task add --backlog` guarda o card fora da fila, e `gaia task release` o põe na fila. Sem `--backlog`, o `gaia task add` continua pondo o card direto na fila, como antes [confirmar]. No quadro, o card do Backlog mostra a profundidade e o número de fases.
 - **As passadas** saem do log da última execução: o plano vem do `run_start`, e uma fase está feita quando terminou num commit ou quando uma fase depois dela rodou. O que o revisor mandou refazer fica tracejado. O card parado parte o fio na primeira fase que não ficou feita, com o conserto de Hades emendado quando houve.
-- **O que o motor ainda não diz:** a fase em andamento. Por isso nada respira nesta fatia, e o card em Running mostra a profundidade no lugar de quem trabalha. A fase verify não faz commit, então só aparece feita quando a fase seguinte roda.
+- **A fase em andamento:** o log de cada execução ganhou o evento `call_start`, escrito antes de cada sessão do agente, com a fase. A sessão aberta é a que tem `call_start` e ainda não tem `attempt`. A passada dela respira, de 35 a 70% num ciclo de 5 s, e o card em Running mostra o fio e o nome de quem trabalha. Quando a sessão é de debug, Hades respira emendado na passada que conserta. Entre uma sessão e outra, enquanto Gaia roda os checks e faz o commit, nada respira e o card mostra a profundidade. Uma fase que não muda arquivo, como verify, fica feita quando a seguinte começa.
 
 Escolhas minhas nesta fatia, que o usuário ainda não viu [confirmar]. Estão no código porque o quadro precisa de alguma resposta para mostrar os dados, e trocar qualquer uma é uma mudança pequena:
 
-- o card em Running mostra a profundidade à esquerda e o custo até ali à direita, até o motor dizer quem trabalha;
+- entre duas sessões, o card em Running mostra a profundidade no lugar de quem trabalha, e o custo até ali à direita;
 - a descrição do card corta em três linhas;
 - em Queue, o próximo a rodar fica em cima; nas outras colunas, o que chegou por último;
 - tempo e custo são os da última execução, não a soma das tentativas;
