@@ -243,6 +243,10 @@ function backlogCard(): Card {
     cost_usd: 0,
     secs: null,
     updated_ms: 0,
+    steps: [],
+    status: null,
+    max_attempts: 3,
+    has_work: false,
   }
 }
 

@@ -25,6 +25,27 @@ export interface Card {
   cost_usd: number
   secs: number | null
   updated_ms: number
+  /** The calls of its last run, in order. */
+  steps: Step[]
+  /** How its last run ended, such as `checks_failed`; null while it runs. */
+  status: string | null
+  /** The attempts its last run may take, with the rounds a reviewer asked for. */
+  max_attempts: number
+  /** It holds work that passed, so a retry only publishes it. */
+  has_work: boolean
+}
+
+export interface Step {
+  /** The phase's name in the log; `debug` for a fix. */
+  phase: string
+  attempt: number
+  secs: number | null
+  cost_usd: number
+  committed: boolean
+  checks_failed: boolean
+  /** What a verify or a review concluded, in lower case. */
+  verdict: string | null
+  open: boolean
 }
 
 export interface Board {

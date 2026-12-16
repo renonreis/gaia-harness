@@ -637,3 +637,26 @@ Decidido pelo usuário em 2026-12-15:
 - **Remove é sempre um soft-delete.** O card sai do quadro e da fila, mas fica no store com os runs e os logs, porque pode ter custado dinheiro e a pessoa pode querer de volta. Isso vale para o painel e para o `gaia task remove`. O store foi para a versão 3, com a coluna `removed_ms` e migração da 2. `gaia task list --removed` mostra os removidos e `gaia task restore` traz um de volta, no estado que tinha. O painel ainda não mostra os removidos nem traz um de volta: o lugar disso não foi desenhado.
 - **Os textos do card aberto por coluna, o jeito de fechar e o Retry no card fechado sem merge,** como estão em "Todos os cards abrem", acima, valem. O card fechado sem merge ganha Retry no card aberto, num botão neutro, sem açafrão.
 - **Os tempos do drawer:** ele entra em 320 ms, o véu em 200 ms, cada entrega são dois pulsos de 600 ms, e o tempo dentro de uma fase é um relógio que corre.
+
+### O card aberto, feito
+
+Em 2026-12-15. Um clique no card o abre na própria coluna, em 200 ms, e os cards de baixo descem junto. Um clique nos passos e nas ações não fecha o card, e Esc fecha os abertos. Abaixo da faixa vêm os últimos passos, cada um dito por quem o fez, e as ações:
+
+- **Backlog:** Release.
+- **Needs you:** "Retry from the start", em açafrão, e Remove, que agora só tira o card do quadro.
+- **Review:** "Open pull request", que abre o pull request no GitHub.
+- **Done:** Retry, num botão neutro, no card fechado sem merge.
+
+Os passos saem do log da última execução: o `gaia serve` manda, por card, cada chamada com a fase, a tentativa, o tempo, o custo, se Gaia fez commit, se um check falhou e o que um verify ou um review concluiu. As frases são as decididas: "Verify done.", "Passed it to Artemis · test.", "Wrote it. A check fails.", "Passed it to Hades · debug. Try 2 of 3.", "Passed it back to Hephaestus · develop.", "Out of attempts. 3 of 3.", "Wrote the pull request." e as de Backlog, Queue, Review e Done. O "of 3" conta as tentativas da configuração mais uma por rodada de review, como o motor faz.
+
+Escolhas minhas no card aberto, que o usuário ainda não viu [confirmar]:
+
+- um passo sem frase decidida fica de fora, em vez de ganhar uma inventada: um verify que reprovou, um review que pediu mudanças e as paradas que não são `checks_failed` mostram só o que têm;
+- "Review blocked it." sai sem o motivo, porque o motor guarda o motivo do review num arquivo, e não numa linha;
+- Minerva diz "Architect done.", e não "Wrote the spec: AC-1 to AC-10.", porque o número dos critérios pede ler a spec;
+- o card que tem trabalho aprovado e só espera o pull request diz "Retry", e não "Retry from the start", porque não recomeça;
+- vários cards podem ficar abertos ao mesmo tempo, como no protótipo, e Esc fecha todos; com o painel de card novo aberto, Esc fecha só o painel;
+- o card do Backlog aberto mostra Release duas vezes, no link e no botão, como no protótipo;
+- Remove aparece só em Needs you, onde foi desenhado, embora o store também deixe remover em Backlog, Queue e Done.
+
+Details fica para quando o drawer existir.

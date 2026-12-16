@@ -1,10 +1,12 @@
 // The six columns. A card that changes column walks to it in one movement of
-// 560 ms while the others make room; nothing flashes to confirm it.
+// 560 ms while the others make room; nothing flashes to confirm it. A card
+// opens in place in 200 ms, and Esc closes the open ones.
 
-import { useLayoutEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Board as BoardData, Card as CardData, Column } from './api'
 import { Card } from './Card'
-import { ENTER_MS, WALK_MS, reducedMotion } from './motion'
+import { ENTER_MS, OPEN_MS, WALK_MS, reducedMotion } from './motion'
+import type { Action } from './steps'
 
 export const COLUMNS: { key: Column; name: string }[] = [
   { key: 'backlog', name: 'Backlog' },
@@ -20,12 +22,46 @@ interface Props {
   /** Whether what changed since the last data should move. Not after the
    *  connection comes back: then the board just updates. */
   animate: boolean
-  onRelease?: (id: number) => void
+  onAct?: (id: number, action: Action) => void
+  /** Whether Esc is the board's: not while the New card panel is open. */
+  keys?: boolean
 }
 
-export function Board({ board, animate, onRelease }: Props) {
+interface Place {
+  x: number
+  y: number
+  h: number
+}
+
+export function Board({ board, animate, onAct, keys = true }: Props) {
   const nodes = useRef(new Map<number, HTMLDivElement>())
-  const places = useRef(new Map<number, { x: number; y: number }>())
+  const places = useRef(new Map<number, Place>())
+  const [open, setOpen] = useState<Set<number>>(() => new Set())
+  // Set when a card opens or closes, so the next layout resizes in 200 ms.
+  const resizing = useRef(false)
+  const toggle = (id: number) => {
+    resizing.current = true
+    setOpen((was) => {
+      const now = new Set(was)
+      if (now.has(id)) now.delete(id)
+      else now.add(id)
+      return now
+    })
+  }
+
+  useEffect(() => {
+    if (!keys) return
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      setOpen((was) => {
+        if (was.size === 0) return was
+        resizing.current = true
+        return new Set()
+      })
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [keys])
   const columns = useRef<Map<number, Column> | null>(null)
   const area = useRef<HTMLDivElement>(null)
 
@@ -42,9 +78,15 @@ export function Board({ board, animate, onRelease }: Props) {
     const origin = area.current?.getBoundingClientRect()
     const scroll = { x: area.current?.scrollLeft ?? 0, y: area.current?.scrollTop ?? 0 }
     const still = reducedMotion()
+    const resized = resizing.current
+    resizing.current = false
     for (const [id, node] of nodes.current) {
       const rect = node.getBoundingClientRect()
-      const now = { x: rect.left - (origin?.left ?? 0) + scroll.x, y: rect.top - (origin?.top ?? 0) + scroll.y }
+      const now = {
+        x: rect.left - (origin?.left ?? 0) + scroll.x,
+        y: rect.top - (origin?.top ?? 0) + scroll.y,
+        h: rect.height,
+      }
       const before = places.current.get(id)
       places.current.set(id, now)
       if (still) continue
@@ -52,12 +94,19 @@ export function Board({ board, animate, onRelease }: Props) {
         node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ENTER_MS, easing: 'ease-out' })
         continue
       }
-      if (!animate || !before) continue
+      if (!before || (!animate && !resized)) continue
       const dx = before.x - now.x
       const dy = before.y - now.y
-      if (dx === 0 && dy === 0) continue
-      node.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], {
-        duration: WALK_MS,
+      const grew = before.h !== now.h
+      if (dx === 0 && dy === 0 && !(resized && grew)) continue
+      const from: Keyframe = { transform: `translate(${dx}px, ${dy}px)` }
+      const to: Keyframe = { transform: 'none' }
+      if (resized && grew) {
+        from.height = `${before.h}px`
+        to.height = `${now.h}px`
+      }
+      node.animate([from, to], {
+        duration: resized ? OPEN_MS : WALK_MS,
         easing: 'cubic-bezier(.3,.7,.2,1)',
       })
       if (arrived.has(id)) node.style.zIndex = '5'
@@ -80,7 +129,9 @@ export function Board({ board, animate, onRelease }: Props) {
                 card={card}
                 ceilingHit={ceilingHit}
                 arrived={arrived.has(card.id)}
-                onRelease={onRelease}
+                open={open.has(card.id)}
+                onToggle={toggle}
+                onAct={onAct}
                 ref={(node) => {
                   if (node) nodes.current.set(card.id, node)
                   else nodes.current.delete(card.id)

@@ -8,6 +8,8 @@ export const ENTER_MS = 200
 export const CUT_MS = 200
 export const LOOSE_MS = 300
 export const BREATH_MS = 5000
+/** A card opens or closes in place, and the cards below make room. */
+export const OPEN_MS = 200
 
 const QUERY = '(prefers-reduced-motion: reduce)'
 

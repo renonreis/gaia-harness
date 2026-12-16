@@ -1,12 +1,12 @@
 // The panel: the board of one repository, read from `gaia serve` every few
-// seconds and at once after the page writes. A card is written down here and
-// released from the backlog; the rest of what to do with one is still done in
-// the terminal.
+// seconds and at once after the page writes. A card is written down here,
+// released from the backlog, retried and removed.
 
 import { useEffect, useRef, useState } from 'react'
-import { type Board as BoardData, fetchBoard, release } from './api'
+import { type Board as BoardData, fetchBoard, release, remove, retry } from './api'
 import { Board } from './Board'
 import { NewCard } from './NewCard'
+import type { Action } from './steps'
 import { Sidebar } from './Sidebar'
 import { Empty, Loading } from './States'
 import { useTabSignal } from './tab'
@@ -87,8 +87,12 @@ export function App() {
     return () => window.removeEventListener('keydown', key)
   }, [])
 
-  const releaseCard = async (id: number) => {
-    await release(id).catch(() => null)
+  // A refusal of the store needs no word: the board read again shows where
+  // the card is.
+  const act = async (id: number, action: Action) => {
+    const write = { release, retry, remove }[action as 'release' | 'retry' | 'remove']
+    if (!write) return
+    await write(id).catch(() => null)
     refresh.current()
   }
 
@@ -145,7 +149,7 @@ export function App() {
               <NewCardButton pressed={writing} onClick={() => setWriting(true)} />
             </Empty>
           ) : (
-            <Board board={board} animate={!lost && !back.current} onRelease={releaseCard} />
+            <Board board={board} animate={!lost && !back.current} onAct={act} keys={!writing} />
           )}
         </div>
         <NewCard open={writing} onClose={() => setWriting(false)} onAdded={() => refresh.current()} />
