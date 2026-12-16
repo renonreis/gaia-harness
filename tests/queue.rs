@@ -219,3 +219,24 @@ fn a_card_in_the_backlog_runs_only_after_it_is_released() {
     let (_, said) = bench.gaia(&["task", "list"]);
     assert!(said.contains("#1    review"), "{said}");
 }
+
+#[test]
+fn a_removed_card_leaves_the_board_and_can_be_brought_back() {
+    let bench = Bench::new();
+    let (done, said) = bench.gaia(&["task", "add", "One"]);
+    assert!(done, "{said}");
+
+    let (done, said) = bench.gaia(&["task", "remove", "1"]);
+    assert!(done, "{said}");
+    assert!(said.contains("gaia task restore 1"), "{said}");
+    let (_, said) = bench.gaia(&["task", "list"]);
+    assert!(said.contains("no cards"), "{said}");
+    let (_, said) = bench.gaia(&["task", "list", "--removed"]);
+    assert!(said.contains("#1") && said.contains("One"), "{said}");
+
+    let (done, said) = bench.gaia(&["task", "restore", "1"]);
+    assert!(done, "{said}");
+    assert!(said.contains("#1 backlog"), "{said}");
+    let (_, said) = bench.gaia(&["task", "list"]);
+    assert!(said.contains("One"), "{said}");
+}

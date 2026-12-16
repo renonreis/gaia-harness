@@ -18,12 +18,14 @@ use crate::workspace::{self, STATE_DIR, slugify};
 
 const FILE: &str = "gaia.db";
 /// Of the tables below. A file from a later Gaia is left alone.
-const VERSION: i64 = 2;
+const VERSION: i64 = 3;
 /// From each version to the next, in order: the first takes 1 to 2.
 ///
 /// 2 adds the `backlog` state. The tables are the same, but a Gaia that
 /// knows only version 1 cannot read a card in it, so the file says so.
-const MIGRATIONS: &[&str] = &[""];
+/// 3 keeps a removed card, with when it was removed: it may have cost money,
+/// and a person may want it back.
+const MIGRATIONS: &[&str] = &["", "ALTER TABLE task ADD COLUMN removed_ms INTEGER;"];
 const TABLES: &str = "
     CREATE TABLE task (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -37,7 +39,8 @@ const TABLES: &str = "
         work TEXT,
         pull_request TEXT,
         created_ms INTEGER NOT NULL,
-        updated_ms INTEGER NOT NULL
+        updated_ms INTEGER NOT NULL,
+        removed_ms INTEGER
     );
     CREATE TABLE run (
         id TEXT PRIMARY KEY,
@@ -237,15 +240,16 @@ impl Store {
         self.get(self.db.last_insert_rowid())
     }
 
+    /// A card that was not removed.
     pub fn get(&self, id: i64) -> Result<Task> {
-        let query = format!("SELECT {TASK} FROM task WHERE id = ?1");
+        let query = format!("SELECT {TASK} FROM task WHERE id = ?1 AND removed_ms IS NULL");
         let found = self.db.query_row(&query, [id], read_task).optional()?;
         found.with_context(|| format!("there is no card #{id}"))
     }
 
-    /// Every card, the oldest first.
+    /// Every card that was not removed, the oldest first.
     pub fn list(&self) -> Result<Vec<Task>> {
-        let query = format!("SELECT {TASK} FROM task ORDER BY id");
+        let query = format!("SELECT {TASK} FROM task WHERE removed_ms IS NULL ORDER BY id");
         let mut query = self.db.prepare(&query)?;
         let tasks = query.query_map([], read_task)?;
         Ok(tasks.collect::<rusqlite::Result<_>>()?)
@@ -272,7 +276,8 @@ impl Store {
         let change = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let query = format!("SELECT {TASK} FROM task WHERE id = ?1 AND state = ?2");
+        let query =
+            format!("SELECT {TASK} FROM task WHERE id = ?1 AND state = ?2 AND removed_ms IS NULL");
         let found = change
             .query_row(&query, params![id, State::Ready.name()], read_task)
             .optional()?;
@@ -316,7 +321,8 @@ impl Store {
     /// Puts a card from the backlog in the queue.
     pub fn release(&self, id: i64) -> Result<Task> {
         let released = self.db.execute(
-            "UPDATE task SET state = ?2, updated_ms = ?3 WHERE id = ?1 AND state = ?4",
+            "UPDATE task SET state = ?2, updated_ms = ?3 \
+             WHERE id = ?1 AND state = ?4 AND removed_ms IS NULL",
             params![
                 id,
                 State::Ready.name(),
@@ -340,7 +346,7 @@ impl Store {
         let change = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let query = format!("SELECT {TASK} FROM task WHERE id = ?1");
+        let query = format!("SELECT {TASK} FROM task WHERE id = ?1 AND removed_ms IS NULL");
         let found = change.query_row(&query, [id], read_task).optional()?;
         let mut task = found.with_context(|| format!("there is no card #{id}"))?;
         if !matches!(task.state, State::Failed | State::Rejected) {
@@ -359,18 +365,48 @@ impl Store {
         Ok(task)
     }
 
-    /// Takes a card out of the queue, with the record of its runs. Their logs
-    /// stay.
+    /// Takes a card off the board and out of the queue. It is only marked:
+    /// the card, its runs and their logs stay, and `restore` brings it back.
     pub fn remove(&self, id: i64) -> Result<()> {
         let removed = self.db.execute(
-            "DELETE FROM task WHERE id = ?1 AND state NOT IN (?2, ?3)",
-            params![id, State::Running.name(), State::Review.name()],
+            "UPDATE task SET removed_ms = ?4 \
+             WHERE id = ?1 AND state NOT IN (?2, ?3) AND removed_ms IS NULL",
+            params![
+                id,
+                State::Running.name(),
+                State::Review.name(),
+                unix_ms() as i64
+            ],
         )?;
         if removed == 0 {
             let state = self.get(id)?.state.name();
             bail!("card #{id} is {state} and cannot be removed now");
         }
         Ok(())
+    }
+
+    /// Cards that were removed, the last removed first.
+    pub fn removed(&self) -> Result<Vec<Task>> {
+        let query = format!(
+            "SELECT {TASK} FROM task WHERE removed_ms IS NOT NULL ORDER BY removed_ms DESC, id DESC"
+        );
+        let mut query = self.db.prepare(&query)?;
+        let tasks = query.query_map([], read_task)?;
+        Ok(tasks.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Puts a removed card back where it was. It keeps its state, so one that
+    /// was ready goes back to the queue.
+    pub fn restore(&self, id: i64) -> Result<Task> {
+        let restored = self.db.execute(
+            "UPDATE task SET removed_ms = NULL WHERE id = ?1 AND removed_ms IS NOT NULL",
+            [id],
+        )?;
+        if restored == 0 {
+            self.get(id)?;
+            bail!("card #{id} was not removed");
+        }
+        self.get(id)
     }
 }
 
@@ -550,6 +586,62 @@ mod tests {
         assert_eq!(store.list().unwrap().len(), 1);
     }
 
+    #[test]
+    fn a_removed_card_keeps_its_runs_and_can_be_brought_back() {
+        let (_repo, mut store) = store();
+        let card = add(&store, "Fix wrap");
+        let (_, run) = store.claim(card.id).unwrap().unwrap();
+        store
+            .end_run(&run.unwrap(), "failed", "a check fails", 0.4)
+            .unwrap();
+        let mut failed = store.get(card.id).unwrap();
+        failed.state = State::Failed;
+        store.save(&failed).unwrap();
+
+        store.remove(card.id).unwrap();
+
+        assert!(store.list().unwrap().is_empty());
+        assert!(store.get(card.id).is_err());
+        assert!(store.retry(card.id).is_err(), "it is off the board");
+        let removed = store.removed().unwrap();
+        assert_eq!(removed.len(), 1);
+        assert_eq!(store.runs(card.id).unwrap()[0].cost_usd, 0.4);
+
+        let back = store.restore(card.id).unwrap();
+
+        assert_eq!(back.state, State::Failed);
+        assert_eq!(store.list().unwrap().len(), 1);
+        assert!(store.restore(card.id).is_err(), "it is not removed");
+    }
+
+    #[test]
+    fn a_removed_card_is_neither_taken_nor_released() {
+        let (_repo, mut store) = store();
+        let ready = add(&store, "Now");
+        let held = store
+            .add(&NewTask {
+                text: "Later",
+                labels: &[],
+                depth: Depth::Quick,
+                routed_by: "asked",
+                accept_flagged: false,
+                backlog: true,
+            })
+            .unwrap();
+        store.remove(ready.id).unwrap();
+        store.remove(held.id).unwrap();
+
+        assert!(store.claim(ready.id).unwrap().is_none());
+        assert!(store.release(held.id).is_err());
+        assert!(store.in_state(State::Ready).unwrap().is_empty());
+
+        store.restore(ready.id).unwrap();
+        assert!(
+            store.claim(ready.id).unwrap().is_some(),
+            "back in the queue"
+        );
+    }
+
     /// The tables as version 1 made them, kept as they were so that the
     /// migration is tested against a real file of that version.
     const V1_TABLES: &str = "
@@ -610,6 +702,31 @@ mod tests {
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
         assert_eq!(version, VERSION);
+    }
+
+    #[test]
+    fn a_file_of_version_2_keeps_its_cards_and_can_remove_them() {
+        let repo = repo_with(&[("a.txt", "one\n")]);
+        let path = repo.path().join(STATE_DIR).join(FILE);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let old = Connection::open(&path).unwrap();
+        // Version 2 had the tables of version 1.
+        old.execute_batch(V1_TABLES).unwrap();
+        old.execute_batch(
+            "INSERT INTO task (text, labels, depth, routed_by, accept_flagged, state, \
+             created_ms, updated_ms) VALUES \
+             ('Later', '[]', 'quick', 'asked', 0, 'backlog', 1, 2);",
+        )
+        .unwrap();
+        old.pragma_update(None, "user_version", 2).unwrap();
+        drop(old);
+
+        let store = Store::open(repo.path()).unwrap();
+
+        assert_eq!(store.list().unwrap()[0].state, State::Backlog);
+        store.remove(1).unwrap();
+        assert!(store.list().unwrap().is_empty());
+        assert_eq!(store.removed().unwrap().len(), 1);
     }
 
     #[test]

@@ -628,3 +628,12 @@ Escolhas minhas na escrita, confirmadas pelo usuário em 2026-12-15, menos a do 
 - os controles são feitos à mão, com os tokens da identidade, e o shadcn/ui ainda não entrou. São poucos, e o shadcn traria o visual dele para tirar.
 
 Ficam para depois, porque têm textos ou lugares ainda marcados [confirmar]: Retry e Remove no card, o card aberto e o drawer.
+
+### O card aberto, o Remove e o drawer, decididos
+
+Decidido pelo usuário em 2026-12-15:
+
+- **O card abre em 200 ms,** e não em 460 ms. Resolve a contradição entre a cena 03 e a cena 08.
+- **Remove é sempre um soft-delete.** O card sai do quadro e da fila, mas fica no store com os runs e os logs, porque pode ter custado dinheiro e a pessoa pode querer de volta. Isso vale para o painel e para o `gaia task remove`. O store foi para a versão 3, com a coluna `removed_ms` e migração da 2. `gaia task list --removed` mostra os removidos e `gaia task restore` traz um de volta, no estado que tinha. O painel ainda não mostra os removidos nem traz um de volta: o lugar disso não foi desenhado.
+- **Os textos do card aberto por coluna, o jeito de fechar e o Retry no card fechado sem merge,** como estão em "Todos os cards abrem", acima, valem. O card fechado sem merge ganha Retry no card aberto, num botão neutro, sem açafrão.
+- **Os tempos do drawer:** ele entra em 320 ms, o véu em 200 ms, cada entrega são dois pulsos de 600 ms, e o tempo dentro de uma fase é um relógio que corre.

@@ -64,7 +64,9 @@ gaia task add "título" --release   # direto na fila
 gaia task list                  # estado de cada card e gasto das últimas 24 horas
 gaia task show 3                # o texto, os runs, o custo e o PR
 gaia task retry 3               # de volta à fila, se falhou ou foi rejeitado
-gaia task remove 3
+gaia task remove 3              # sai do quadro e da fila, mas fica guardado com os runs
+gaia task list --removed        # os cards removidos
+gaia task restore 3             # volta ao quadro, no estado em que estava
 gaia task sync                  # consulta os PRs agora; o worker faz isso a cada minuto
 gaia worker                     # trabalha até você parar com Ctrl-C
 gaia worker --until-empty       # termina quando a fila esvazia

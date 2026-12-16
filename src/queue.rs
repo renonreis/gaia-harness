@@ -37,15 +37,22 @@ pub enum Task {
     /// Put a card from the backlog in the queue
     Release { id: i64 },
     /// List the cards and what was spent in the last 24 hours
-    List,
+    List {
+        /// List the removed cards instead
+        #[arg(long)]
+        removed: bool,
+    },
     /// Show a card with its runs
     Show { id: i64 },
     /// Put a card that failed or was rejected back in the queue
     ///
     /// One that passed and only lacks its pull request does not run again.
     Retry { id: i64 },
-    /// Take a card out of the queue. The logs of its runs stay
+    /// Take a card off the board and out of the queue. It is kept, with its
+    /// runs and their logs, and `restore` brings it back
     Remove { id: i64 },
+    /// Bring back a card that was removed, in the state it had
+    Restore { id: i64 },
     /// Look at the open pull requests now, as the worker does every minute
     Sync,
 }
@@ -95,7 +102,14 @@ pub fn task(command: Task) -> Result<ExitCode> {
             store.release(id)?;
             println!("#{id} ready");
         }
-        Task::List => list(&root, &store)?,
+        Task::List { removed: false } => list(&root, &store)?,
+        Task::List { removed: true } => {
+            let tasks = store.removed()?;
+            tasks.iter().for_each(|task| println!("{}", line(task)));
+            if tasks.is_empty() {
+                println!("no card was removed");
+            }
+        }
         Task::Show { id } => show(&root, &store, id)?,
         Task::Retry { id } => {
             let task = store.retry(id)?;
@@ -107,7 +121,11 @@ pub fn task(command: Task) -> Result<ExitCode> {
         }
         Task::Remove { id } => {
             store.remove(id)?;
-            println!("#{id} removed");
+            println!("#{id} removed; `gaia task restore {id}` brings it back");
+        }
+        Task::Restore { id } => {
+            let task = store.restore(id)?;
+            println!("#{id} {}", task.state.name());
         }
         Task::Sync => {
             let news = worker::follow(&store, &Gh::new(&root, &config.land)?)?;
@@ -122,19 +140,7 @@ pub fn task(command: Task) -> Result<ExitCode> {
 
 fn list(root: &Path, store: &Store) -> Result<()> {
     let tasks = store.list()?;
-    for task in &tasks {
-        let note = match (&task.pull_request, task.reason.lines().next()) {
-            (Some(url), _) => format!("  {url}"),
-            (None, Some(reason)) => format!("  ({reason})"),
-            (None, None) => String::new(),
-        };
-        let (state, depth) = (task.state.name(), task.depth.name());
-        println!(
-            "#{:<4} {state:<9} {depth:<9} {}{note}",
-            task.id,
-            task.title()
-        );
-    }
+    tasks.iter().for_each(|task| println!("{}", line(task)));
     if tasks.is_empty() {
         println!("no cards; add one with `gaia task add`");
     }
@@ -148,6 +154,21 @@ fn list(root: &Path, store: &Store) -> Result<()> {
     };
     println!("\nspent in 24 hours: ${spent:.2} of ${ceiling:.2}{paused}; {worker}");
     Ok(())
+}
+
+/// A card in one line: its number, state, depth, title and what to know.
+fn line(task: &store::Task) -> String {
+    let note = match (&task.pull_request, task.reason.lines().next()) {
+        (Some(url), _) => format!("  {url}"),
+        (None, Some(reason)) => format!("  ({reason})"),
+        (None, None) => String::new(),
+    };
+    let (state, depth) = (task.state.name(), task.depth.name());
+    format!(
+        "#{:<4} {state:<9} {depth:<9} {}{note}",
+        task.id,
+        task.title()
+    )
 }
 
 fn show(root: &Path, store: &Store, id: i64) -> Result<()> {
