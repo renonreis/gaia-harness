@@ -16,14 +16,19 @@ use gaia::git::{self, git};
 
 /// Leaves a file named after its worktree, which says how many calls there
 /// were. Each call costs 10 cents, and a card takes two: its session and
-/// its pull request. While there is a file `hang` it does not end.
+/// its pull request. As Claude Code does, it reports what the session cost
+/// so far. While there is a file `hang` it does not end.
 const FAKE_CLAUDE: &str = r#"#!/bin/sh
 here="$(dirname "$0")"
+session="$here/session-$(basename "$PWD")"
+case " $* " in *" --resume "*) ;; *) : > "$session" ;; esac
+echo call >> "$session"
+cost="0.$(wc -l < "$session" | tr -d ' ')0"
 echo call >> "$here/calls"
 while [ -e "$here/hang" ]; do sleep 0.05; done
 name="$(basename "$PWD")"
 wc -l < "$here/calls" > "$name.txt"
-printf '%s\n' '{"type":"result","subtype":"success","total_cost_usd":0.10,"session_id":"s","result":"Text of '"$name"'\n\nVERDICT: PASS"}'
+printf '%s\n' '{"type":"result","subtype":"success","total_cost_usd":'"$cost"',"session_id":"s","result":"Text of '"$name"'\n\nVERDICT: PASS"}'
 "#;
 
 /// Keeps one file for each pull request: its state, then how it was asked for.

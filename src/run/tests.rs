@@ -54,10 +54,14 @@ type Step = Box<dyn Fn(&Path) -> Result<Outcome>>;
 /// request, taken in order by the calls for each, each free to change files
 /// in the worktree as an agent would. The pull request is written as it
 /// should be unless a step says otherwise; the change has to be scripted.
+///
+/// A step says what its call cost. As Claude Code does, the runtime reports
+/// what the session cost so far.
 #[derive(Default)]
 struct Scripted {
     steps: RefCell<HashMap<String, VecDeque<Step>>>,
     seen: RefCell<Vec<Seen>>,
+    totals: RefCell<HashMap<String, f64>>,
 }
 
 impl Scripted {
@@ -78,6 +82,14 @@ impl Scripted {
             write(dir, "answer.txt", answer);
             Ok(outcome(Stop::Completed, cost_usd))
         })
+    }
+
+    /// Goes on with the sessions of a run that stopped, which have cost what
+    /// it says they did.
+    fn after(self, summary: &Summary) -> Self {
+        let stop = summary.stop.as_ref().expect("it stopped somewhere");
+        self.totals.borrow_mut().extend(stop.spent.clone());
+        self
     }
 
     fn says(self, phase: &str, message: &'static str) -> Self {
@@ -120,7 +132,15 @@ impl AgentRuntime for Scripted {
             None if asks_for_text => saying("Set the answer\n\nIt is 42."),
             None => panic!("the change was asked for more often than scripted"),
         };
-        outcome.session_id = call.resume.unwrap_or("session-develop").to_string();
+        let session = call.resume.unwrap_or("session-develop").to_string();
+        let mut totals = self.totals.borrow_mut();
+        let before = match call.resume {
+            Some(_) => totals.get(&session).copied().unwrap_or_default(),
+            None => 0.0,
+        };
+        outcome.cost_usd += before;
+        totals.insert(session.clone(), outcome.cost_usd);
+        outcome.session_id = session;
         Ok(outcome)
     }
 }
@@ -220,6 +240,25 @@ fn a_failed_check_goes_back_to_the_same_session_with_its_errors() {
     // What is left of the card's ceiling, less a margin, is the limit of
     // the next call.
     assert!((second.max_cost_usd - 0.8 * BUDGET_MARGIN).abs() < 1e-9);
+}
+
+#[test]
+fn a_call_that_resumes_a_session_counts_only_what_it_added() {
+    let repo = repo(1.0);
+    let runtime = Scripted::default().writes("41\n", 0.2).writes("42\n", 0.3);
+
+    let summary = run_in(&repo, &options(None), &runtime);
+
+    let costs: Vec<f64> = named(&summary, "attempt")
+        .iter()
+        .map(|attempt| attempt["agent"]["cost_usd"].as_f64().unwrap())
+        .collect();
+    assert_eq!(costs.len(), 3);
+    assert!((costs[0] - 0.2).abs() < 1e-9, "{costs:?}");
+    assert!((costs[1] - 0.3).abs() < 1e-9, "{costs:?}");
+    assert!(costs[2].abs() < 1e-9, "{costs:?}");
+    let stop = summary.stop.unwrap();
+    assert!((stop.spent["session-develop"] - 0.5).abs() < 1e-9);
 }
 
 #[test]
@@ -856,7 +895,7 @@ fn a_reply_to_a_failed_card_goes_on_where_it_stopped_with_new_attempts() {
         &options(Some(2)),
         &Scripted::default().writes("40\n", 0.1).writes("41\n", 0.1),
     );
-    let runtime = Scripted::default().writes("42\n", 0.2);
+    let runtime = Scripted::default().after(&failed).writes("42\n", 0.2);
 
     let summary = run_in(
         &repo,

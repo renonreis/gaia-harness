@@ -4,6 +4,7 @@
 //! worker reads, and a panel will too. Only the worker moves a card that is
 //! running; a command may touch the others.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -180,7 +181,7 @@ pub struct Work {
 
 /// Where a card that stopped goes on from. Kept with the card from the end
 /// of a run until the next one starts, with its worktree on the disk.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Stop {
     /// How the run ended, as the run log names it: `waiting` for a spec to
     /// be approved, `passed`, or why it failed, such as `checks_failed`.
@@ -208,6 +209,11 @@ pub struct Stop {
     pub slug: String,
     /// The commit the card started from.
     pub base: String,
+    /// The cost each session of the card reported last, in dollars. The
+    /// runtime reports what a session cost since it began, so the call that
+    /// resumes one cost only what it adds to this.
+    #[serde(default)]
+    pub spent: BTreeMap<String, f64>,
 }
 
 impl Stop {

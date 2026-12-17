@@ -83,8 +83,9 @@ enum Job {
     Run {
         id: String,
         base: String,
-        /// Where an earlier run stopped, to go on from.
-        resume: Option<Resume>,
+        /// Where an earlier run stopped, to go on from. Boxed, as it is far
+        /// larger than the other jobs.
+        resume: Option<Box<Resume>>,
     },
     Publish(Work),
 }
@@ -165,9 +166,9 @@ impl Worker<'_> {
     /// take the others with it.
     fn perform(&self, task: &Task, job: Job) -> Done {
         match job {
-            Job::Run { id, base, resume } => {
-                Done::Ran(Box::new(caught(|| self.run_card(task, id, base, resume))))
-            }
+            Job::Run { id, base, resume } => Done::Ran(Box::new(caught(|| {
+                self.run_card(task, id, base, resume.map(|resume| *resume))
+            }))),
             Job::Publish(work) => Done::Published(caught(|| self.publish(task.id, &work))),
         }
     }
@@ -355,7 +356,7 @@ impl Floor<'_> {
                 (Some(id), _) => Job::Run {
                     id: id.clone(),
                     base,
-                    resume: self.resume_of(&task, id)?,
+                    resume: self.resume_of(&task, id)?.map(Box::new),
                 },
                 (None, Some(work)) => Job::Publish(work.clone()),
                 (None, None) => bail!("card #{} has nothing to be done", task.id),

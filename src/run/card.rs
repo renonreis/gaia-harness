@@ -7,6 +7,7 @@
 //! the whole card, and together with the cost ceiling they are what ends a
 //! card that goes nowhere.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -66,6 +67,8 @@ pub(super) struct Card<'a> {
     /// and what to say of it.
     author: Option<String>,
     calls: u32,
+    /// The cost each session reported last. See `Stopped::spent`.
+    spent: BTreeMap<String, f64>,
     /// What the card is at, and the call and session that would take what
     /// comes next: where it goes on from if it stops now.
     at: Option<Phase>,
@@ -124,6 +127,7 @@ impl<'a> Card<'a> {
             spec: None,
             author: None,
             calls: 0,
+            spent: BTreeMap::new(),
             at: None,
             by: Phase::Develop,
             session: None,
@@ -208,6 +212,7 @@ impl<'a> Card<'a> {
         self.spec = stop.spec.clone();
         self.summary.spec = stop.spec.clone();
         self.author = stop.author.clone();
+        self.spent = stop.spent.clone();
         Ok(())
     }
 
@@ -321,6 +326,7 @@ impl<'a> Card<'a> {
             worktree: workspace.dir.to_string_lossy().into_owned(),
             slug: workspace.slug.clone(),
             base: workspace.base.clone(),
+            spent: self.spent.clone(),
         })
     }
 
@@ -467,12 +473,13 @@ impl<'a> Card<'a> {
                 "attempt": self.summary.attempts,
             }),
         )?;
-        let outcome = match self.job.runtime.run(&call) {
+        let mut outcome = match self.job.runtime.run(&call) {
             Ok(outcome) => outcome,
             Err(error) => {
                 return Err(Halt::Because(Status::AgentError, format!("{error:#}")));
             }
         };
+        self.own_cost(ask.resume.as_deref(), &mut outcome);
         self.calls += 1;
         self.count(ask.phase, &outcome);
         if !outcome.session_id.is_empty() {
@@ -518,6 +525,29 @@ impl<'a> Card<'a> {
             return Err(Halt::Because(status, why));
         }
         Ok(outcome)
+    }
+
+    /// Makes the cost of `outcome` that of the call alone. A call that
+    /// resumes a session reports what the whole session cost, the calls
+    /// before it included. A total below the last one means the runtime
+    /// counted again from zero, so it is this call's own.
+    fn own_cost(&mut self, resumed: Option<&str>, outcome: &mut Outcome) {
+        let before = resumed.and_then(|session| self.spent.get(session).copied());
+        let reported = outcome.cost_usd;
+        if let Some(before) = before
+            && reported >= before
+        {
+            outcome.cost_usd = reported - before;
+        }
+        let session = match outcome.session_id.as_str() {
+            "" => resumed,
+            id => Some(id),
+        };
+        if let Some(session) = session
+            && outcome.cost_known
+        {
+            self.spent.insert(session.to_string(), reported);
+        }
     }
 
     fn count(&mut self, phase: Phase, outcome: &Outcome) {
