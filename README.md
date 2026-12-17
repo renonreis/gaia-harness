@@ -8,7 +8,7 @@ Inspirado no [Harnaissance](https://github.com/lucianodiisouza/harnaissance) e d
 
 ## Estado
 
-**M6 concluído: você enfileira cards, o worker roda vários em paralelo e abre um PR para cada um. Nos cards `deep`, outro modelo revisa a mudança e a devolve para correção antes do PR.** O merge é sempre seu. O plano completo, com decisões e marcos, está em [docs/plan.md](docs/plan.md).
+**Você enfileira cards, o worker roda vários em paralelo e abre um PR para cada um. Cada card é uma sessão só do Claude Code, num modelo só, que escreve os critérios de aceite, a mudança e um teste para cada critério, até os checks do repositório passarem.** O merge é sempre seu. O M7c, em andamento, trocou as fases e as skills por essa sessão única. O plano completo, com decisões e marcos, está em [docs/plan.md](docs/plan.md).
 
 O que ainda não existe: painel e ciclo de melhoria. O sandbox só existe no macOS; em outro sistema o Gaia se recusa a rodar, a menos que você o desligue com `agent.sandbox = false`.
 
@@ -34,15 +34,15 @@ O que `gaia run` faz:
 1. Lê o texto da tarefa. Se houver um segredo nele, ou ordens ao agente ("ignore as instruções anteriores"), para antes de criar qualquer coisa.
 2. Cria uma worktree em `.gaia/worktrees/<slug>`, numa branch nova `gaia/<slug>`. O seu checkout não é tocado.
 3. Monta o contexto: o `AGENTS.md` do repositório, um mapa dos arquivos com os nomes que cada um define, e os arquivos citados na tarefa.
-4. Passa a tarefa pelas [fases](#fases) da profundidade dela. Cada fase é uma skill do JSM numa sessão nova do Claude Code headless, na worktree, dentro do sandbox e isolada dos plugins, servidores MCP e hooks da sua máquina.
-5. Depois de cada fase, confere o que mudou. Mudança em arquivo protegido ou de outra fase é desfeita, e um segredo no diff volta ao agente.
-6. Se a fase escreveu código, roda os `fixes` e os `checks` do `gaia.toml`, parando no primeiro que falha. Também no sandbox, porque eles executam o código que o agente escreveu.
-7. Confere se a fase deixou o que a próxima precisa: uma spec com critérios numerados, um diff, um veredito. O "terminei" do agente não conta.
-8. Se algo falha, devolve o motivo à mesma sessão, até `max_attempts` tentativas no card inteiro. Um check que falha ou uma verificação reprovada volta a quem escreveu o código, com a skill `/debug`.
-9. Commita o que a fase mudou na branch da tarefa, sem rodar os hooks de git do repositório. Se o card não passa, as últimas mudanças ficam na worktree, sem commit.
-10. Grava o run em `.gaia/runs/<id>.jsonl`: fases, tentativas, turnos, custo, tokens, cada tool call, o que foi barrado e o resultado de cada check, com segredos removidos. O texto do PR fica ao lado, em `<id>.pr.md`.
+4. Abre uma sessão do Claude Code headless, na worktree, dentro do sandbox e isolada dos plugins, servidores MCP e hooks da sua máquina. O agente recebe a tarefa e um contrato curto: listar os critérios de aceite (`AC-1`, `AC-2`...), fazer a mudança inteira e prender cada critério num teste que o cite.
+5. Quando o agente termina, confere o que mudou. Mudança em arquivo protegido é desfeita, e um segredo no diff volta ao agente. Os documentos do projeto, como `AGENTS.md`, `docs/specs/` e `CHANGELOG.md`, só mudam se a tarefa os cita.
+6. Roda os `fixes` e os `checks` do `gaia.toml`, parando no primeiro que falha. Também no sandbox, porque eles executam o código que o agente escreveu. O "terminei" do agente não conta.
+7. Se algo falha, devolve só os erros à mesma sessão, com o contexto ainda em cache, até `max_attempts` tentativas no card inteiro.
+8. Commita a mudança na branch da tarefa, sem rodar os hooks de git do repositório. Se o card não passa, as últimas mudanças ficam na worktree, sem commit.
+9. Pede à mesma sessão o texto do PR, com os critérios e o teste de cada um. Essa chamada não muda arquivos.
+10. Grava o run em `.gaia/runs/<id>.jsonl`: cada chamada, tentativas, turnos, custo, tokens, cada tool call, o que foi barrado e o resultado de cada check, com segredos removidos. O texto do PR fica ao lado, em `<id>.pr.md`.
 
-O comando termina com código 0 só quando todas as fases terminaram e os checks passaram. Ctrl-C para o agente e os checks, e o custo até ali fica no log.
+O comando termina com código 0 só quando os checks passaram e o texto do PR foi escrito. Ctrl-C para o agente e os checks, e o custo até ali fica no log.
 
 ```sh
 gaia run --depth quick "..."      # quick, standard ou deep; sobrepõe as regras de routing
@@ -64,7 +64,7 @@ gaia task hold 3                # da fila de volta ao backlog, se ainda não com
 gaia task add "título" --release   # direto na fila
 gaia task list                  # estado de cada card e gasto das últimas 24 horas
 gaia task show 3                # o texto, os runs, onde parou, o que você respondeu, o custo e o PR
-gaia task approve 3             # aprova a spec de um card deep que espera
+gaia task approve 3             # aprova a spec de um card que espera desde antes do M7c
 gaia task reply 3 "use o nome antigo"   # responde a um card parado, que continua de onde parou
 gaia task retry 3               # de volta à fila, do zero, se falhou ou foi rejeitado
 gaia task remove 3              # sai do quadro e da fila, mas fica guardado com os runs
@@ -78,12 +78,12 @@ gaia worker --until-empty       # termina quando a fila esvazia
 ```text
 ready → running → review → done         o PR foi mesclado
    ↑        │  │      └──→ rejected     o PR foi fechado sem merge
-   │        │  └──→ waiting             um card deep espera a aprovação da spec
+   │        │  └──→ waiting             espera a aprovação da spec; só cards de antes do M7c
    └────────┴→ failed                   gaia task reply continua; gaia task retry recomeça
 ```
 
 - **Paralelismo.** Até `queue.max_parallel` cards ao mesmo tempo, cada um na sua worktree, a partir do último commit de `land.base` no remoto. Cards que mexem no mesmo trecho geram PRs em conflito; resolver é com você. Tudo roda com prioridade baixa, para a máquina continuar utilizável.
-- **Publicação.** O Gaia envia o commit que passou e abre o PR. O texto é o da fase `/document`, com uma linha do que o Gaia conferiu, incluindo critérios que nenhum teste cita. A worktree é removida e a branch fica; a de um card que falhou continua lá para você olhar. Se o PR não abre, o `retry` só publica, sem rodar o card de novo.
+- **Publicação.** O Gaia envia o commit que passou e abre o PR. O texto é o que a sessão do card escreveu no fim, com uma linha do que o Gaia conferiu. A worktree é removida e a branch fica; a de um card que falhou continua lá para você olhar. Se o PR não abre, o `retry` só publica, sem rodar o card de novo.
 - **Teto diário.** Quando o gasto das últimas 24 horas chega a US$ 20, nenhum card novo começa; os que estão rodando terminam. `gaia run` e `gaia eval` contam para o teto, mas não param nele. O valor é da máquina inteira, em `~/.gaia/config.toml`:
 
   ```toml
@@ -91,7 +91,7 @@ ready → running → review → done         o PR foi mesclado
   ```
 
 - **Limite de uso da sua conta.** O card volta à fila, sem contar como falha, e o worker espera o limite voltar. Depois ele continua de onde parou, na mesma worktree.
-- **Parar e responder.** Um card `deep` para depois de escrever a spec, em `waiting`, sem ocupar vaga: `approve` manda seguir para o código, e `reply` pede ao `/architect` que revise. Um card que falhou guarda a worktree e as sessões, e `reply` passa a sua resposta a quem estava trabalhando quando ele parou: o autor do código, se foram os checks, o verify ou o review; a própria fase, se foi o teto ou o tempo. As fases já feitas não rodam de novo, e cada continuação ganha o teto e as tentativas de novo. Um card em Review também aceita `reply`, e o push atualiza o mesmo PR. A resposta passa pelo mesmo guard do texto de um card. Se a sessão não pode ser retomada, a fase continua numa sessão nova. `retry` descarta tudo isso e recomeça do zero.
+- **Parar e responder.** Um card que falhou guarda a worktree e a sessão, e `reply` passa a sua resposta para a mesma sessão, junto com o motivo da parada. Cada continuação ganha o teto e as tentativas de novo. Um card em Review também aceita `reply`, e o push atualiza o mesmo PR. A resposta passa pelo mesmo guard do texto de um card. Se a sessão não pode ser retomada, o card continua numa sessão nova, com a tarefa inteira. `retry` descarta tudo isso e recomeça do zero. Um card que, antes do M7c, parou esperando a aprovação da spec continua numa sessão nova que constrói a spec aprovada.
 - **Interrupções.** O primeiro Ctrl-C deixa terminar os cards que estão rodando, com os PRs deles, e não começa nenhum outro; o segundo para tudo na hora. Um card cortado no meio recomeça do zero, por isso o primeiro espera. Se o worker para no meio, o próximo devolve à fila os cards que estavam rodando. Dois cards seguidos que falham por um motivo que não é deles, como login expirado, param o worker.
 
 ### O painel
@@ -124,27 +124,11 @@ max_words = 80                 # há também min_words
 
 Só contam como arquivos os caminhos que existem no repositório.
 
-## Fases
+## Profundidade
 
-| | `quick` | `standard` (padrão) | `deep` |
-|---|---|---|---|
-| Para | ajuste pequeno, docs | funcionalidade comum | mudança de arquitetura ou crítica |
-| `/scope`, `/audit` | | | só se já existe `docs/scope/`; só se falta o `AGENTS.md` |
-| `/architect` | | spec com critérios `AC-1`, `AC-2`... | idem, conferida por outro modelo |
-| `/develop` | código e testes | código | código |
-| `/check verify` | roda o programa e dá um veredito | idem, critério por critério | idem |
-| `/test` | | um teste por critério | idem |
-| `/check review` | | | revisão por outro modelo em `docs/reviews/` |
-| `/document` | texto do PR e `CHANGELOG.md`, se existir | idem | idem |
-| `/sync` | | | acerta `AGENTS.md` e escopo |
-| Custo medido (mediana · máximo) | US$ 0,19 · 0,22 | US$ 0,98 · 1,46 | US$ 1,82 · 2,02 |
-| Teto padrão | US$ 1,00 | US$ 2,00 | US$ 3,50 |
+A profundidade de um card, `quick`, `standard` ou `deep`, escolhe só o teto de custo dele. O trabalho é o mesmo: uma sessão que faz a mudança e os testes, e depois o texto do PR. Os tetos padrão são US$ 1,00, US$ 2,00 e US$ 3,50; o M7c os recalibra com a suíte.
 
-- O custo é o de tarefas pequenas no fixture: 9 runs `quick`, 9 `standard` e só 3 `deep`, todos da mesma tarefa. Num repositório maior será outro.
-- Cada fase só altera os arquivos dela: a spec é do `/architect`, o review é do `/check review`. Um arquivo que você cita na tarefa pode ser alterado por quem escreve o código.
-- O próprio Gaia move o status da spec: `In Progress` quando o código passa nos checks, `Accepted` quando os testes passam.
-- Critérios que nenhum teste cita aparecem no resumo como `untested`. Isso não reprova o card: alguns não dá para testar.
-- Quando o review pede mudanças ou aponta um bloqueador, a mudança volta à sessão que escreveu o código, é verificada de novo e passa por outra leitura. Isso acontece até `review.max_rounds` vezes e custa cerca de US$ 0,65 por rodada. Se ainda houver um bloqueador, o card falha como `review_failed`; se restarem só mudanças pedidas, o PR abre com o veredito em destaque.
+Até o M7b, cada profundidade passava por fases diferentes, cada uma com uma skill do JSM e um modelo. O estudo que levou à sessão única está em [docs/plan.md](docs/plan.md), seção 2, "Decidido em 2026-12-16".
 
 ## `gaia.toml`
 
@@ -156,9 +140,9 @@ fixes = ["cargo fmt"]   # rodam antes dos checks; falha é ignorada
 max_attempts = 3
 
 [budget]
-# teto do card, somando as fases; um número só vale para as três profundidades
+# teto do card, somando as chamadas; um número só vale para as três profundidades
 max_cost_usd = { quick = 1.00, standard = 2.00, deep = 3.50 }
-max_turns = 20          # teto de cada fase
+max_turns = 60          # teto de cada chamada; a primeira faz a mudança inteira
 
 [agent]
 sandbox = true
@@ -168,15 +152,8 @@ idle_minutes = 10       # teto de silêncio de uma chamada ao agente
 [routing]
 default_depth = "standard"
 
-[routing.models]        # um por fase; estes são alguns dos padrões
-architect = "opus"
-develop = "sonnet"
-check_review = "opus"   # precisa ser diferente do develop
-document = "haiku"
-
-[review]                # só nos cards deep
-enabled = true
-max_rounds = 1          # quantas vezes o revisor pode devolver o card
+[routing.models]
+develop = "sonnet"      # o modelo da sessão; as outras chaves daqui e [review] não são mais usadas
 
 [queue]
 max_parallel = 2        # cards ao mesmo tempo, de 1 a 16
@@ -279,7 +256,7 @@ As convenções do repositório estão em [AGENTS.md](AGENTS.md).
 
 ## Skills de terceiros
 
-As skills em `.claude/skills/` e os agentes em `.claude/agents/` vêm de [JavaScript-Mastery-Pro/skills](https://github.com/JavaScript-Mastery-Pro/skills), licença MIT, no commit registrado em `third_party/jsm-skills/COMMIT`. A licença está em `third_party/jsm-skills/LICENSE`. Elas vão dentro do binário, e o `gaia run` as entrega ao Claude Code como o plugin `jsm`: o seu repositório não precisa tê-las.
+As skills em `.claude/skills/` e os agentes em `.claude/agents/` vêm de [JavaScript-Mastery-Pro/skills](https://github.com/JavaScript-Mastery-Pro/skills), licença MIT, no commit registrado em `third_party/jsm-skills/COMMIT`. A licença está em `third_party/jsm-skills/LICENSE`. Desde o M7c o Gaia não as usa nem as leva no binário. Elas ficam aqui para quem trabalha no teclado, até se decidir se saem (item 6 da seção 8 do plano).
 
 ```sh
 scripts/vendor-skills.sh --check   # mostra o que difere do commit fixado

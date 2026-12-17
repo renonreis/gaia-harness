@@ -1,8 +1,8 @@
 # Gaia
 
-An orchestrator that turns a task card into a verified pull request. It runs a coding agent headless in an isolated git worktree, one workflow phase per call, checks the result with the repository's own commands and opens a pull request for a person to approve.
+An orchestrator that turns a task card into a verified pull request. It runs a coding agent headless in an isolated git worktree, one session per card, checks the result with the repository's own commands and opens a pull request for a person to approve.
 
-The plan, with every decision and milestone, is `docs/plan.md`. Read the milestone you are working on before changing code. Current state: M6 is done. `gaia run` takes one task from a fresh worktree to a verified branch, through the workflow phases of its depth, each a session and a commit of its own, inside a sandbox and behind guards, and on a `deep` card a reviewer on another model can send it back; `gaia worker` does that for a queue of cards, several at a time, and opens a pull request for each; `gaia eval` measures it against a baseline. M7 is done: `gaia serve` shows the board of a repository in a browser on this machine, where a card can be written down, released from the backlog and followed to its pull request, and runs a worker beside it, so a card released there runs. M7b is done: a card that stops keeps its worktree, its sessions and where it stopped, and goes on from there when a person approves its spec or replies, from `gaia task approve`, `gaia task reply` or the panel; a `deep` card waits for its spec to be approved without holding a slot. M7c comes next: one session on one model per card, in place of the phases, the skills and the reviewer, as decided in `docs/plan.md` after the skills study. M8, the improvement loop, follows once enough real cases are collected.
+The plan, with every decision and milestone, is `docs/plan.md`. Read the milestone you are working on before changing code. Current state: M6 is done. `gaia run` takes one task from a fresh worktree to a verified branch, inside a sandbox and behind guards; `gaia worker` does that for a queue of cards, several at a time, and opens a pull request for each; `gaia eval` measures it against a baseline. M7 is done: `gaia serve` shows the board of a repository in a browser on this machine, where a card can be written down, released from the backlog and followed to its pull request, and runs a worker beside it, so a card released there runs. M7b is done: a card that stops keeps its worktree, its session and where it stopped, and goes on from there when a person replies, from `gaia task reply` or the panel. M7c is under way: a card is one session on one model, which writes the acceptance criteria, the change and a test for each criterion, is told only the errors until the checks pass, and then writes the text of the pull request; the skills are no longer embedded. The phases, the reviewer and spec approval are gone from new cards; their names stay in the store and the panel for cards that stopped before, until the panel shows the inferred stages. M8, the improvement loop, follows once enough real cases are collected.
 
 ## Commands
 
@@ -31,14 +31,12 @@ An eval calls Claude Code: it costs money (about $0.20 for a `quick` case, $1 fo
 | Path | What lives there |
 |---|---|
 | `src/` | The `gaia` crate. `lib.rs` exports the modules, `main.rs` is the command line |
-| `src/run/` | One task: `mod.rs` starts and sums it up, `card.rs` takes it through the phases: agent, guards, checks, correction, commit |
-| `src/phase.rs` | The phases: which ones for each depth, the model, the files and the prompt of each |
-| `src/skills.rs`, `build.rs` | The vendored skills, embedded in the binary and unpacked as the plugin `jsm` |
+| `src/run/` | One task: `mod.rs` starts and sums it up, `card.rs` takes it through its session: agent, guards, checks, correction, commit, pull request text |
+| `src/phase.rs` | What the session is told, what each call may change, and the names of the calls, kept for cards stored before the single session |
 | `src/worker/` | The loop that takes cards out of the queue, runs them in threads and publishes them |
 | `src/store.rs`, `src/factory.rs` | The queue of a repository; the daily ceiling and the ledger of the machine, in `~/.gaia/` |
 | `src/routing.rs`, `src/land.rs` | The rules that choose a depth; the push and the pull request, behind the `Forge` trait |
 | `src/queue.rs`, `src/intake.rs` | The commands `gaia task` and `gaia worker`, part of the command line; what the command line and the panel share to write a card or a reply |
-| `src/spec.rs` | The spec of a card: its criteria, its status and which criteria a test names |
 | `src/runtime/` | The `AgentRuntime` trait and the adapter for headless Claude Code |
 | `src/workspace.rs`, `src/index.rs`, `src/context.rs` | Worktree, repository map and what the agent is told up front |
 | `src/verify.rs`, `src/runlog.rs`, `src/redact.rs` | Checks and error compression, the JSONL run log, secret removal |
@@ -55,23 +53,23 @@ An eval calls Claude Code: it costs money (about $0.20 for a `quick` case, $1 fo
 | `fixtures/textkit/` | A small Rust project the factory is tested on. Not part of the `gaia` crate |
 | `fixtures/textkit-tasks/` | Tasks of known difficulty for the fixture, with acceptance tests, reference solutions and the baseline |
 | `packaging/observability/` | Docker Compose for the collector and Langfuse. Optional |
-| `.claude/skills/`, `.claude/agents/` | The JSM workflow skills, vendored. See "Vendored skills" |
+| `.claude/skills/`, `.claude/agents/` | The JSM workflow skills, vendored for people at the keyboard; Gaia no longer uses them. See "Vendored skills" |
 | `third_party/jsm-skills/` | License and pinned commit of the vendored skills |
 | `docs/plan.md` | The build plan |
 | `docs/spikes/` | Experiments and what they found |
-| `docs/specs/`, `docs/reviews/` | Written by the workflow skills. See "File ownership" |
+| `docs/specs/`, `docs/reviews/` | Written by the workflow skills before M7c. See "File ownership" |
 
 ## Conventions
 
 - Rust, stable toolchain, edition 2024. Errors with `anyhow` at the edges; no `unwrap` outside tests.
 - A module starts with a `//!` comment that says what it is for. Comments explain why, not what.
-- Test names are sentences that state the behavior: `the_reviewer_cannot_share_the_developer_model`.
+- Test names are sentences that state the behavior: `a_failed_check_goes_back_to_the_same_session_with_its_errors`.
 - Config structs reject unknown keys (`deny_unknown_fields`). A new key gets a default, a validation rule when it has a limit, and a test.
 - No placeholder commands or stub modules. A command exists when it works.
 - Code that needs the runtime takes `&dyn AgentRuntime`, so its tests script a fake one. No unit test starts `claude`.
 - Whatever is written to a log goes through `redact`. What the agent reads is never redacted. The collector in `packaging/observability/` looks for the same shapes of secret: change both together.
 - Code the agent wrote runs only through `sandbox::Shell`. Gaia's own git runs outside the sandbox, so it goes through `git::git`, which runs no hooks.
-- What a phase must leave behind is checked by Gaia, never taken from the agent's word or from the runtime's success. A new phase needs that check in `src/run/card.rs`.
+- What a call must leave behind is checked by Gaia, never taken from the agent's word or from the runtime's success. A new kind of call needs that check in `src/run/card.rs`.
 - Only the loop in `src/worker/` changes a card that is running. What its threads find out comes back through the channel.
 - What GitHub is asked goes through `land::Forge`, so tests use a list in memory. A test that starts the `gaia` program sets `GAIA_HOME`, or it would write to the real ledger.
 - The tables in `src/store.rs` and `src/factory.rs` have a version. A change to them needs a migration from the version before: the files of users hold work that was paid for.
@@ -90,16 +88,13 @@ An eval calls Claude Code: it costs money (about $0.20 for a `quick` case, $1 fo
 
 ## File ownership
 
-Each workflow skill writes only its own files. Gaia enforces this in the hook and again on the diff of each phase; the lists are in `src/phase.rs`, and this table follows them. A file the task itself names may be changed by the phases that write code.
+The session of a card changes source and tests. The project's documents change only when the card names them; Gaia enforces this in the hook and again on the diff, with the list in `src/phase.rs`. The call that writes the pull request text changes no file.
 
-| Path | Owner |
+| Path | Who changes it |
 |---|---|
-| `docs/scope/` | `/scope`, kept current by `/sync` |
-| `docs/specs/` | `/architect` writes the content. In a `gaia run`, Gaia moves the status when the checks pass: `In Progress` after `/develop`, `Accepted` after `/test` |
-| `AGENTS.md`, `CLAUDE.md` | `/audit`, kept current by `/sync` |
-| `docs/reviews/` | `/check` |
-| Source and tests | `/develop`, `/test`, `/debug` |
-| `CHANGELOG.md`, pull request text | `/document` |
+| `docs/scope/`, `docs/specs/`, `docs/reviews/`, `docs/releases/`, `docs/postmortems/` | A person, or a card that names the file |
+| `AGENTS.md`, `CLAUDE.md`, `CHANGELOG.md` | A person, or a card that names the file |
+| Source and tests | The session of a card |
 
 ## Protected paths
 
@@ -116,7 +111,5 @@ No agent changes these inside a task; a person does, in a commit of their own:
 
 ## Vendored skills
 
-- `.claude/skills/` and `.claude/agents/` are copied from `JavaScript-Mastery-Pro/skills` (MIT) at the commit in `third_party/jsm-skills/COMMIT`.
+- `.claude/skills/` and `.claude/agents/` are copied from `JavaScript-Mastery-Pro/skills` (MIT) at the commit in `third_party/jsm-skills/COMMIT`. Since M7c Gaia does not embed or call them; whether they stay is open in `docs/plan.md`, section 8, item 6.
 - `scripts/vendor-skills.sh --check` shows how the copy differs from that commit. Run it before and after editing a skill, and say in the commit what changed and why.
-- The skills were written for a person at the keyboard. Run headless they need the factory preamble in `src/phase.rs`, or they stop to ask.
-- They are part of the binary: after editing one, build Gaia and run an eval.

@@ -188,7 +188,6 @@ impl Worker<'_> {
             accept_flagged: task.accept_flagged,
             id: Some(id),
             // A person answers it on the board.
-            wait_for_approval: true,
             resume,
         };
         let progress = |line: &str| self.say(task.id, line);

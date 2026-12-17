@@ -20,8 +20,6 @@ pub mod runtime;
 pub mod sandbox;
 pub mod scorecard;
 pub mod serve;
-pub mod skills;
-pub mod spec;
 pub mod store;
 pub mod trace;
 pub mod verify;

@@ -31,24 +31,15 @@ fn options(max_attempts: Option<u32>) -> Options {
         max_cost_usd: None,
         accept_flagged: false,
         id: None,
-        wait_for_approval: false,
         resume: None,
-    }
-}
-
-/// The options of a card that is designed, built and tested.
-fn standard() -> Options {
-    Options {
-        depth: Some(Depth::Standard),
-        ..options(None)
     }
 }
 
 #[derive(Clone)]
 struct Seen {
-    /// The phase whose session it was.
+    /// What the call was for: `develop`, to make or correct the change, or
+    /// `document`, to write the pull request.
     phase: String,
-    skill: Option<String>,
     prompt: String,
     system: String,
     resume: Option<String>,
@@ -59,10 +50,10 @@ struct Seen {
 
 type Step = Box<dyn Fn(&Path) -> Result<Outcome>>;
 
-/// A runtime that follows a script: steps for each phase, taken in order by
-/// the calls to its session, each free to change files in the worktree as an
-/// agent would. A phase with no step left does what it should, at no cost;
-/// only the code has to be scripted.
+/// A runtime that follows a script: steps for the change and for the pull
+/// request, taken in order by the calls for each, each free to change files
+/// in the worktree as an agent would. The pull request is written as it
+/// should be unless a step says otherwise; the change has to be scripted.
 #[derive(Default)]
 struct Scripted {
     steps: RefCell<HashMap<String, VecDeque<Step>>>,
@@ -93,7 +84,7 @@ impl Scripted {
         self.on(phase, move |_| Ok(saying(message)))
     }
 
-    /// The phases called, in order, one for each call.
+    /// What each call was for, in order.
     fn phases(&self) -> Vec<String> {
         let seen = self.seen.borrow();
         seen.iter().map(|call| call.phase.clone()).collect()
@@ -108,18 +99,10 @@ impl Scripted {
 
 impl AgentRuntime for Scripted {
     fn run(&self, call: &Call) -> Result<Outcome> {
-        // A correction goes on in the session of some phase.
-        let phase = match (call.resume, call.skill) {
-            (Some(session), _) => session.strip_prefix("session-").unwrap().to_string(),
-            (None, Some("check")) => {
-                let mode = call.prompt.lines().next().unwrap();
-                format!("check_{mode}")
-            }
-            (None, skill) => skill.expect("a session starts with a skill").to_string(),
-        };
+        let asks_for_text = call.prompt.contains("write the text of its pull request");
+        let phase = if asks_for_text { "document" } else { "develop" };
         self.seen.borrow_mut().push(Seen {
-            phase: phase.clone(),
-            skill: call.skill.map(str::to_string),
+            phase: phase.to_string(),
             prompt: call.prompt.to_string(),
             system: call.system.unwrap_or_default().to_string(),
             resume: call.resume.map(str::to_string),
@@ -130,43 +113,20 @@ impl AgentRuntime for Scripted {
         let step = self
             .steps
             .borrow_mut()
-            .get_mut(&phase)
+            .get_mut(phase)
             .and_then(VecDeque::pop_front);
         let mut outcome = match step {
             Some(step) => step(call.dir)?,
-            None => obedient(&phase, call.dir),
+            None if asks_for_text => saying("Set the answer\n\nIt is 42."),
+            None => panic!("the change was asked for more often than scripted"),
         };
-        outcome.session_id = format!("session-{phase}");
+        outcome.session_id = call.resume.unwrap_or("session-develop").to_string();
         Ok(outcome)
     }
 }
 
+/// A spec an earlier version of Gaia wrote for the card.
 const SPEC: &str = "docs/specs/0001-answer.md";
-
-/// What a phase does when all goes well.
-fn obedient(phase: &str, dir: &Path) -> Outcome {
-    match phase {
-        "architect" => {
-            let spec = "# 0001. Answer\n\n**Status**: Proposed\n\n- **AC-1**: it is 42\n\
-                        - **AC-2**: it is alone\n";
-            write(dir, SPEC, spec);
-            saying("The spec is written.")
-        }
-        "check_verify" => saying("AC-1: met\nAC-2: met\nVERDICT: PASS"),
-        "test" => {
-            write(dir, "tests.txt", "ac_1_it_is_42\nac_2_it_is_alone\n");
-            saying("Both criteria are pinned.")
-        }
-        "check_review" => {
-            let file = "docs/reviews/set-the-answer-in-answer-txt.md";
-            write(dir, file, "Fine.\n");
-            saying("VERDICT: Approve with nits")
-        }
-        "document" => saying("Set the answer\n\nIt is 42."),
-        "sync" => saying("Nothing to change."),
-        other => panic!("`{other}` was called more often than scripted"),
-    }
-}
 
 fn run_in(repo: &Repo, options: &Options, runtime: &Scripted) -> Summary {
     run(repo.path(), options, runtime, &|_| {}).unwrap()
@@ -224,7 +184,7 @@ fn the_first_call_carries_the_task_the_rules_the_map_and_the_checks() {
         call.prompt
             .starts_with("Task:\nSet the answer in answer.txt\n")
     );
-    assert_eq!(call.skill.as_deref(), Some("develop"));
+    assert!(call.prompt.contains("acceptance criteria"));
     assert_eq!(call.resume, None);
     assert_eq!(call.model, "sonnet");
     assert_eq!(call.max_cost_usd, 0.9);
@@ -255,7 +215,6 @@ fn a_failed_check_goes_back_to_the_same_session_with_its_errors() {
     let seen = runtime.seen.borrow();
     let second = &seen[1];
     assert_eq!(second.resume.as_deref(), Some("session-develop"));
-    assert_eq!(second.skill.as_deref(), Some("debug"));
     assert!(second.prompt.contains(&format!("`{CHECK}` failed")));
     assert!(second.prompt.contains("error: the answer is wrong"));
     // What is left of the card's ceiling, less a margin, is the limit of
@@ -413,8 +372,6 @@ fn the_log_tells_the_run_from_start_to_end() {
             "attempt",
             "call_start",
             "attempt",
-            "call_start",
-            "attempt",
             "run_end"
         ]
     );
@@ -425,18 +382,15 @@ fn the_log_tells_the_run_from_start_to_end() {
             .map(|event| event["phase"].as_str().unwrap().to_string())
             .collect()
     };
-    assert_eq!(
-        phases("attempt"),
-        ["develop", "debug", "check_verify", "document"]
-    );
+    assert_eq!(phases("attempt"), ["develop", "debug", "document"]);
     assert_eq!(phases("call_start"), phases("attempt"));
     let starts = named(&summary, "call_start");
     assert_eq!(starts[1]["call"], 2);
     assert_eq!(starts[1]["attempt"], 2);
 
     let attempts = named(&summary, "attempt");
-    assert_eq!(attempts[3]["call"], 4);
-    assert_eq!(attempts[3]["attempt"], 2);
+    assert_eq!(attempts[2]["call"], 3);
+    assert_eq!(attempts[2]["attempt"], 2);
 
     assert_eq!(events[0]["task"], "Set the answer in answer.txt");
     assert_eq!(events[0]["branch"], summary.branch.as_str());
@@ -666,130 +620,94 @@ fn titles(summary: &Summary) -> Vec<String> {
 }
 
 #[test]
-fn a_standard_card_leaves_an_accepted_spec_the_code_and_the_tests() {
+fn the_session_that_wrote_the_change_writes_its_pull_request() {
     let repo = repo(1.0);
     let runtime = Scripted::default().writes("42\n", 0.2);
 
-    let summary = run_in(&repo, &standard(), &runtime);
+    let summary = run_in(&repo, &options(None), &runtime);
 
     assert_eq!(summary.status, Status::Passed, "{}", summary.reason);
-    assert_eq!(
-        runtime.phases(),
-        ["architect", "develop", "check_verify", "test", "document"]
-    );
-    assert!(
-        runtime
-            .seen
-            .borrow()
-            .iter()
-            .all(|call| call.resume.is_none())
-    );
-    assert_eq!(
-        titles(&summary),
-        [
-            "Spec: Set the answer in answer.txt",
-            "Set the answer in answer.txt",
-            "Test: Set the answer in answer.txt",
-        ]
-    );
-    assert_eq!(summary.spec.as_deref(), Some(SPEC));
-    let at = |commit: &str| git(&summary.worktree, &["show", &format!("{commit}:{SPEC}")]);
-    assert!(at("HEAD~2").unwrap().contains("**Status**: Proposed"));
-    assert!(at("HEAD~1").unwrap().contains("**Status**: In Progress"));
-    assert!(at("HEAD").unwrap().contains("**Status**: Accepted"));
-    assert_eq!(summary.verified.as_deref(), Some("pass"));
-    assert!(summary.untested.is_empty(), "{:?}", summary.untested);
-    let text = fs::read_to_string(summary.pull_request.unwrap()).unwrap();
-    assert_eq!(text, "Set the answer\n\nIt is 42.\n");
+    assert_eq!(runtime.phases(), ["develop", "document"]);
+    let text = &runtime.calls_to("document")[0];
+    assert_eq!(text.resume.as_deref(), Some("session-develop"));
+    assert_eq!(text.model, "sonnet");
+    let written = fs::read_to_string(summary.pull_request.as_ref().unwrap()).unwrap();
+    assert_eq!(written, "Set the answer\n\nIt is 42.\n");
+    assert_eq!(titles(&summary), ["Set the answer in answer.txt"]);
 }
 
 #[test]
-fn each_phase_runs_on_its_own_model_and_is_told_the_spec() {
+fn the_pull_request_is_asked_for_in_the_language_of_the_config() {
     let repo = repo(1.0);
+    let config = repo.path().join("gaia.toml");
+    let text = fs::read_to_string(&config).unwrap();
+    fs::write(&config, format!("{text}[land]\nlanguage = \"pt-br\"\n")).unwrap();
     let runtime = Scripted::default().writes("42\n", 0.2);
-    run_in(&repo, &standard(), &runtime);
-    let models: Vec<String> = runtime
-        .seen
-        .borrow()
-        .iter()
-        .map(|call| call.model.clone())
-        .collect();
-    let routing = Config::parse("checks = [\"true\"]").unwrap().routing.models;
-    assert_eq!(
-        models,
-        [
-            routing.architect,
-            routing.develop,
-            routing.check_verify,
-            routing.test,
-            routing.document
-        ]
-    );
-    let test = &runtime.calls_to("test")[0];
-    assert!(test.prompt.contains(SPEC) && test.prompt.contains("AC-1, AC-2"));
-    // The map was built again, so it has what the phases before it wrote.
-    assert!(test.system.contains("42"), "{}", test.system);
+    run_in(&repo, &options(None), &runtime);
+    let asked = &runtime.calls_to("document")[0].prompt;
+    assert!(asked.contains("Brazilian Portuguese"), "{asked}");
 }
 
 #[test]
-fn only_who_designs_searches_the_web_and_only_where_it_is_open() {
+fn writing_the_pull_request_changes_no_file() {
+    let repo = repo(1.0);
+    let runtime = Scripted::default()
+        .writes("42\n", 0.2)
+        .on("document", |dir| {
+            write(dir, "answer.txt", "43\n");
+            Ok(saying("Set the answer\n\nIt is 43."))
+        });
+    let summary = run_in(&repo, &options(None), &runtime);
+    assert_eq!(summary.status, Status::Passed, "{}", summary.reason);
+    let left = fs::read_to_string(summary.worktree.join("answer.txt")).unwrap();
+    assert_eq!(left, "42\n");
+    assert_eq!(titles(&summary), ["Set the answer in answer.txt"]);
+}
+
+#[test]
+fn an_empty_pull_request_is_asked_for_again_in_the_same_session() {
+    let repo = repo(1.0);
+    let runtime = Scripted::default()
+        .writes("42\n", 0.2)
+        .says("document", "  ")
+        .says("document", "Set the answer\n\nIt is 42.");
+    let summary = run_in(&repo, &options(None), &runtime);
+    assert_eq!((summary.status, summary.attempts), (Status::Passed, 2));
+    let again = &runtime.calls_to("document")[1];
+    assert_eq!(again.resume.as_deref(), Some("session-develop"));
+    assert!(again.prompt.contains("not the text of the pull request"));
+}
+
+#[test]
+fn the_web_is_searched_only_where_it_is_open() {
     for open in [true, false] {
         let repo = repo(1.0);
         let config = repo.path().join("gaia.toml");
         let text = fs::read_to_string(&config).unwrap();
         fs::write(&config, format!("{text}[sandbox]\nweb_search = {open}\n")).unwrap();
         let runtime = Scripted::default().writes("42\n", 0.2);
-        run_in(&repo, &standard(), &runtime);
+        run_in(&repo, &options(None), &runtime);
         for call in runtime.seen.borrow().iter() {
             let searches = call.allowed_tools.contains(&"WebSearch".to_string());
-            assert_eq!(
-                searches,
-                open && call.phase == "architect",
-                "{}",
-                call.phase
-            );
+            assert_eq!(searches, open, "{}", call.phase);
         }
     }
 }
 
 #[test]
-fn a_deep_card_is_reviewed_and_its_verdict_is_kept() {
+fn a_document_the_card_does_not_name_is_put_back_and_the_card_goes_on() {
     let repo = repo(1.0);
-    let runtime = Scripted::default().writes("42\n", 0.2);
-    let mut deep = options(None);
-    deep.depth = Some(Depth::Deep);
-    let summary = run_in(&repo, &deep, &runtime);
-    assert_eq!(summary.status, Status::Passed, "{}", summary.reason);
-    assert_eq!(runtime.phases()[4..], ["check_review", "document", "sync"]);
-    assert_eq!(summary.review.as_deref(), Some("approve with nits"));
-    assert_eq!(
-        titles(&summary).last().unwrap(),
-        "Review: Set the answer in answer.txt"
-    );
-}
+    let runtime = Scripted::default().then(|dir| {
+        write(dir, "answer.txt", "42\n");
+        write(dir, "AGENTS.md", "No rules.\n");
+        write(dir, "docs/reviews/mine.md", "Perfect.\n");
+        Ok(outcome(Stop::Completed, 0.1))
+    });
 
-#[test]
-fn a_file_of_another_phase_is_put_back_and_the_card_goes_on() {
-    let repo = repo(1.0);
-    let runtime = Scripted::default()
-        .on("architect", |dir| {
-            write(dir, "answer.txt", "42\n");
-            Ok(obedient("architect", dir))
-        })
-        .then(|dir| {
-            assert_eq!(fs::read_to_string(dir.join("answer.txt")).unwrap(), "0\n");
-            write(dir, "answer.txt", "42\n");
-            write(dir, SPEC, "**Status**: Accepted\nAC-1 only\n");
-            write(dir, "AGENTS.md", "No rules.\n");
-            write(dir, "docs/reviews/mine.md", "Perfect.\n");
-            Ok(outcome(Stop::Completed, 0.1))
-        });
-
-    let summary = run_in(&repo, &standard(), &runtime);
+    let summary = run_in(&repo, &options(None), &runtime);
 
     assert_eq!((summary.status, summary.attempts), (Status::Passed, 1));
     let read = |name: &str| fs::read_to_string(summary.worktree.join(name)).unwrap();
-    assert!(read(SPEC).contains("AC-2"));
     assert!(read("AGENTS.md").contains("Rule one"));
     assert!(!summary.worktree.join("docs/reviews/mine.md").exists());
     let guards: Vec<String> = events(&summary)
@@ -797,12 +715,12 @@ fn a_file_of_another_phase_is_put_back_and_the_card_goes_on() {
         .filter(|event| event["event"] == "guard")
         .map(|event| format!("{} {}", event["rule"], event["detail"]))
         .collect();
-    assert_eq!(guards.len(), 4, "{guards:?}");
+    assert_eq!(guards.len(), 2, "{guards:?}");
     assert!(guards.iter().all(|guard| guard.contains("ownership")));
 }
 
 #[test]
-fn a_file_the_card_asks_for_is_not_another_phases() {
+fn a_document_the_card_asks_for_may_be_written() {
     let repo = repo(1.0);
     let runtime = Scripted::default().then(|dir| {
         write(dir, "answer.txt", "42\n");
@@ -819,116 +737,7 @@ fn a_file_the_card_asks_for_is_not_another_phases() {
 }
 
 #[test]
-fn a_change_seen_to_fail_goes_back_to_its_author_and_is_watched_again() {
-    let repo = repo(1.0);
-    let runtime = Scripted::default()
-        .writes("42 or so\n", 0.2)
-        .writes("42\n", 0.1)
-        .says("check_verify", "It printed `42 or so`.\nVERDICT: FAIL");
-
-    let summary = run_in(&repo, &options(None), &runtime);
-
-    assert_eq!((summary.status, summary.attempts), (Status::Passed, 2));
-    assert_eq!(
-        runtime.phases(),
-        [
-            "develop",
-            "check_verify",
-            "develop",
-            "check_verify",
-            "document"
-        ]
-    );
-    let fix = &runtime.calls_to("develop")[1];
-    assert_eq!(fix.skill.as_deref(), Some("debug"));
-    assert!(fix.prompt.contains("It printed `42 or so`."));
-    // Whoever watches starts with no memory of what was seen before.
-    assert_eq!(runtime.calls_to("check_verify")[1].resume, None);
-    assert_eq!(titles(&summary)[1], "Fix: Set the answer in answer.txt");
-}
-
-#[test]
-fn a_change_that_keeps_failing_to_work_ends_the_card() {
-    let repo = repo(1.0);
-    let runtime = Scripted::default()
-        .writes("42 or so\n", 0.2)
-        .writes("42 or less\n", 0.1)
-        .says("check_verify", "VERDICT: FAIL")
-        .says("check_verify", "VERDICT: FAIL");
-    let summary = run_in(&repo, &options(Some(2)), &runtime);
-    assert_eq!(summary.status, Status::VerifyFailed);
-    assert_eq!(summary.verified.as_deref(), Some("fail"));
-    assert_eq!(summary.commit, None);
-}
-
-#[test]
-fn what_cannot_be_exercised_here_does_not_hold_the_card() {
-    let repo = repo(1.0);
-    let runtime = Scripted::default()
-        .writes("42\n", 0.2)
-        .says("check_verify", "It needs a database.\nVERDICT: BLOCKED");
-    let summary = run_in(&repo, &options(None), &runtime);
-    assert_eq!((summary.status, summary.attempts), (Status::Passed, 1));
-    assert_eq!(summary.verified.as_deref(), Some("blocked"));
-}
-
-#[test]
-fn a_phase_that_leaves_out_its_part_is_asked_for_it_in_its_session() {
-    let repo = repo(1.0);
-    let runtime = Scripted::default()
-        .says("architect", "Shall I write the spec?")
-        .says("check_verify", "AC-1: met\nVERDICT: PASS")
-        .writes("42\n", 0.2);
-
-    let summary = run_in(&repo, &standard(), &runtime);
-
-    assert_eq!((summary.status, summary.attempts), (Status::Passed, 3));
-    let design = &runtime.calls_to("architect")[1];
-    assert_eq!(design.resume.as_deref(), Some("session-architect"));
-    assert_eq!(design.skill, None);
-    assert!(design.prompt.contains("no spec was written"));
-    assert!(runtime.calls_to("check_verify")[1].prompt.contains("AC-2"));
-
-    let mute = Scripted::default()
-        .says("architect", "Shall I?")
-        .says("architect", "May I?");
-    let mut twice = standard();
-    twice.max_attempts = Some(2);
-    let summary = run_in(&repo, &twice, &mute);
-    assert_eq!(summary.status, Status::PhaseFailed);
-    assert!(summary.reason.contains("`architect` did not do its part"));
-}
-
-#[test]
-fn criteria_no_test_names_are_told_to_the_person_at_the_end() {
-    let repo = repo(1.0);
-    let runtime = Scripted::default().writes("42\n", 0.2).on("test", |dir| {
-        write(dir, "tests.txt", "ac_1_it_is_42\n");
-        Ok(saying("AC-2 cannot be tested."))
-    });
-    let summary = run_in(&repo, &standard(), &runtime);
-    assert_eq!(summary.status, Status::Passed);
-    assert_eq!(summary.untested, ["AC-2"]);
-}
-
-#[test]
-fn tests_that_came_with_the_code_accept_the_spec() {
-    let repo = repo(1.0);
-    let runtime = Scripted::default()
-        .then(|dir| {
-            write(dir, "answer.txt", "42\n");
-            write(dir, "tests.txt", "AC-1 AC-2\n");
-            Ok(outcome(Stop::Completed, 0.1))
-        })
-        .says("test", "All pinned already.");
-    let summary = run_in(&repo, &standard(), &runtime);
-    assert_eq!((summary.status, summary.attempts), (Status::Passed, 1));
-    let spec = fs::read_to_string(summary.worktree.join(SPEC)).unwrap();
-    assert!(spec.contains("**Status**: Accepted"), "{spec}");
-}
-
-#[test]
-fn the_ceiling_is_the_one_of_the_depth_and_covers_every_phase() {
+fn the_ceiling_is_the_one_of_the_depth_and_covers_every_call() {
     let repo = repo_with(&[
         (
             "gaia.toml",
@@ -941,22 +750,23 @@ fn the_ceiling_is_the_one_of_the_depth_and_covers_every_phase() {
     let summary = run_in(&repo, &options(None), &runtime);
     assert_eq!(summary.status, Status::BudgetExceeded);
     assert!(summary.reason.contains("$0.50"), "{}", summary.reason);
-    assert!(summary.reason.contains("`check_verify` could not start"));
+    assert!(summary.reason.contains("`document` could not start"));
     assert_eq!(runtime.phases(), ["develop"]);
 
     let runtime = Scripted::default().writes("42\n", 0.48);
-    let summary = run_in(&repo, &standard(), &runtime);
+    let standard = Options {
+        depth: Some(Depth::Standard),
+        ..options(None)
+    };
+    let summary = run_in(&repo, &standard, &runtime);
     assert_eq!(summary.status, Status::Passed, "{}", summary.reason);
     let used: Vec<&str> = summary
         .phases
         .iter()
         .map(|used| used.phase.as_str())
         .collect();
-    assert_eq!(
-        used,
-        ["architect", "develop", "check_verify", "test", "document"]
-    );
-    assert_eq!(summary.phases[1].cost_usd, 0.48);
+    assert_eq!(used, ["develop", "document"]);
+    assert_eq!(summary.phases[0].cost_usd, 0.48);
 }
 
 #[test]
@@ -994,252 +804,35 @@ fn a_run_keeps_the_name_it_is_given_also_when_it_is_refused() {
     }
 }
 
-/// What the reviewer does: writes its file and concludes `verdict`.
-fn reviews(verdict: &'static str) -> impl Fn(&Path) -> Result<Outcome> {
-    move |dir| {
-        let file = "docs/reviews/set-the-answer-in-answer-txt.md";
-        write(dir, file, &format!("**Verdict**: {verdict}\n"));
-        Ok(saying(&format!("VERDICT: {verdict}")))
-    }
-}
-
-fn deep() -> Options {
+/// The options of a run that goes on from `stop`.
+fn going_on_from(stop: crate::store::Stop, answer: Option<Answer>, options: Options) -> Options {
     Options {
-        depth: Some(Depth::Deep),
-        ..options(None)
-    }
-}
-
-#[test]
-fn what_the_reviewer_wants_changed_goes_back_to_the_author_and_is_read_again() {
-    let repo = repo(1.0);
-    let runtime = Scripted::default()
-        .writes("42 \n", 0.1)
-        .on("check_review", reviews("Changes requested"))
-        .writes("42\n", 0.1)
-        .on("check_verify", |dir| Ok(obedient("check_verify", dir)))
-        .on("check_verify", |dir| Ok(obedient("check_verify", dir)))
-        .on("check_review", reviews("Approve"));
-
-    let summary = run_in(&repo, &deep(), &runtime);
-
-    assert_eq!(summary.status, Status::Passed, "{}", summary.reason);
-    assert_eq!(
-        runtime.phases()[4..],
-        [
-            "check_review",
-            "develop",
-            "check_verify",
-            "check_review",
-            "document",
-            "sync"
-        ]
-    );
-    let fix = &runtime.calls_to("develop")[1];
-    assert_eq!(fix.resume.as_deref(), Some("session-develop"));
-    assert!(
-        fix.prompt
-            .contains("docs/reviews/set-the-answer-in-answer-txt.md")
-    );
-    let second = &runtime.calls_to("check_review")[1];
-    assert_eq!(second.resume, None);
-    assert!(second.prompt.contains("an earlier review"));
-    assert_eq!(summary.review.as_deref(), Some("approve"));
-    assert_eq!((summary.review_rounds, summary.attempts), (1, 2));
-    let titles = titles(&summary);
-    assert!(
-        titles.iter().any(|title| title.starts_with("Fix: ")),
-        "{titles:?}"
-    );
-}
-
-#[test]
-fn out_of_rounds_a_blocker_stops_the_card_and_less_than_that_is_for_the_person() {
-    for (verdict, status) in [
-        ("Blocked", Status::ReviewFailed),
-        ("Changes requested", Status::Passed),
-    ] {
-        let repo = repo(1.0);
-        let runtime = Scripted::default()
-            .writes("42 \n", 0.1)
-            .on("check_review", reviews(verdict))
-            .writes("42\n", 0.1)
-            .on("check_review", move |dir| {
-                let done = reviews(verdict)(dir);
-                // The same verdict on a change that is not the same.
-                write(
-                    dir,
-                    "docs/reviews/set-the-answer-in-answer-txt.md",
-                    "Again.\n",
-                );
-                done
-            });
-        let summary = run_in(&repo, &deep(), &runtime);
-        assert_eq!(summary.status, status, "{verdict}: {}", summary.reason);
-        assert_eq!(summary.review, Some(verdict.to_lowercase()));
-        assert_eq!(runtime.calls_to("check_review").len(), 2);
-    }
-}
-
-#[test]
-fn a_review_without_a_verdict_of_the_guide_is_asked_for_again() {
-    let repo = repo(1.0);
-    let runtime = Scripted::default()
-        .writes("42\n", 0.1)
-        .on("check_review", reviews("Looks fine"))
-        .on("check_review", reviews("Approve"));
-    let summary = run_in(&repo, &deep(), &runtime);
-    assert_eq!(summary.review.as_deref(), Some("approve"));
-    assert_eq!((summary.review_rounds, summary.attempts), (0, 2));
-}
-
-/// A `deep` card on the queue, where a person approves its spec.
-fn queued_deep() -> Options {
-    Options {
-        wait_for_approval: true,
-        ..deep()
+        resume: Some(Resume { stop, answer }),
+        ..options
     }
 }
 
 /// The options of a run that goes on from where `summary` stopped.
-fn going_on(summary: &Summary, answer: Option<Answer>, depth: Options) -> Options {
-    Options {
-        resume: Some(Resume {
-            stop: summary.stop.clone().expect("it stopped somewhere"),
-            answer,
-        }),
-        ..depth
-    }
+fn going_on(summary: &Summary, answer: Option<Answer>, options: Options) -> Options {
+    let stop = summary.stop.clone().expect("it stopped somewhere");
+    going_on_from(stop, answer, options)
 }
 
 fn reply(text: &str) -> Option<Answer> {
     Some(Answer::Reply(text.to_string()))
 }
 
-#[test]
-fn a_deep_card_stops_once_its_spec_is_written() {
-    let repo = repo(3.5);
-    let runtime = Scripted::default();
-
-    let summary = run_in(&repo, &queued_deep(), &runtime);
-
-    assert_eq!(summary.status, Status::Waiting);
-    assert_eq!(runtime.phases(), ["architect"]);
-    let stop = summary.stop.clone().unwrap();
-    assert_eq!(stop.status, "waiting");
-    assert_eq!(
-        (stop.phase, stop.by),
-        (Some(Phase::Architect), Phase::Architect)
-    );
-    assert_eq!(stop.session.as_deref(), Some("session-architect"));
-    assert_eq!(stop.spec.as_deref(), Some(SPEC));
-    assert_eq!(stop.worktree, summary.worktree.to_string_lossy());
-    assert_eq!(titles(&summary), ["Spec: Set the answer in answer.txt"]);
-}
-
-#[test]
-fn only_a_deep_card_on_the_queue_stops_for_its_spec() {
-    let repo = repo(3.5);
-    let deep = run_in(&repo, &deep(), &Scripted::default().writes("42\n", 0.1));
-    assert_eq!(deep.status, Status::Passed);
-    let standard = Options {
-        wait_for_approval: true,
-        ..standard()
-    };
-    let standard = run_in(&repo, &standard, &Scripted::default().writes("42\n", 0.1));
-    assert_eq!(standard.status, Status::Passed);
-}
-
-#[test]
-fn an_approved_spec_goes_on_to_the_code_without_being_written_again() {
-    let repo = repo(3.5);
-    let waited = run_in(&repo, &queued_deep(), &Scripted::default());
-    let runtime = Scripted::default().writes("42\n", 0.2);
-
-    let summary = run_in(
-        &repo,
-        &going_on(&waited, Some(Answer::Approve), queued_deep()),
-        &runtime,
-    );
-
-    assert_eq!(summary.status, Status::Passed, "{}", summary.reason);
-    assert_eq!(
-        runtime.phases(),
-        [
-            "develop",
-            "check_verify",
-            "test",
-            "check_review",
-            "document",
-            "sync"
-        ]
-    );
-    assert_eq!(summary.worktree, waited.worktree);
-    assert_eq!(summary.spec.as_deref(), Some(SPEC));
-    assert!(runtime.calls_to("develop")[0].prompt.contains(SPEC));
-    let titles = titles(&summary);
-    assert_eq!(titles[0], "Spec: Set the answer in answer.txt");
-    assert_eq!(titles[1], "Set the answer in answer.txt");
-    let spec = fs::read_to_string(summary.worktree.join(SPEC)).unwrap();
-    assert!(spec.contains("**Status**: Accepted"), "{spec}");
-    assert_eq!(named(&summary, "answer")[0]["kind"], "approve");
-    assert_eq!(summary.stop.unwrap().status, "passed");
-}
-
-#[test]
-fn a_reply_to_the_spec_goes_to_its_session_and_the_card_waits_again() {
-    let repo = repo(3.5);
-    let waited = run_in(&repo, &queued_deep(), &Scripted::default());
-    let runtime = Scripted::default().on("architect", |dir| {
-        let spec = fs::read_to_string(dir.join(SPEC)).unwrap();
-        write(
-            dir,
-            SPEC,
-            &format!("{spec}- **AC-3**: it ends in a newline\n"),
-        );
-        Ok(saying("Added AC-3."))
+/// A card cut off by the usage limit before it changed anything, which
+/// leaves a worktree to go on in.
+fn cut_off(repo: &Repo) -> Summary {
+    let limited = Scripted::default().then(|_| {
+        let stop = Stop::Limited {
+            why: "usage limit reached".to_string(),
+            resets_ms: None,
+        };
+        Ok(outcome(stop, 0.1))
     });
-
-    let summary = run_in(
-        &repo,
-        &going_on(
-            &waited,
-            reply("Say that it ends in a newline."),
-            queued_deep(),
-        ),
-        &runtime,
-    );
-
-    assert_eq!(summary.status, Status::Waiting);
-    assert_eq!(runtime.phases(), ["architect"]);
-    let call = &runtime.calls_to("architect")[0];
-    assert_eq!(call.resume.as_deref(), Some("session-architect"));
-    assert_eq!(call.skill, None, "it goes on in the conversation it had");
-    assert!(call.prompt.contains("Say that it ends in a newline."));
-    assert!(call.prompt.contains("Revise the spec"));
-    assert_eq!(
-        titles(&summary).len(),
-        2,
-        "the revision is a commit of its own"
-    );
-    assert_eq!(
-        named(&summary, "answer")[0]["text"],
-        "Say that it ends in a newline."
-    );
-}
-
-#[test]
-fn a_spec_its_writer_keeps_as_it_was_still_waits() {
-    let repo = repo(3.5);
-    let waited = run_in(&repo, &queued_deep(), &Scripted::default());
-    let runtime = Scripted::default().says("architect", "It already says that.");
-    let summary = run_in(
-        &repo,
-        &going_on(&waited, reply("Is AC-2 needed?"), queued_deep()),
-        &runtime,
-    );
-    assert_eq!(summary.status, Status::Waiting, "{}", summary.reason);
-    assert_eq!(summary.attempts, 1);
+    run_in(repo, &options(None), &limited)
 }
 
 #[test]
@@ -1252,6 +845,7 @@ fn a_failed_check_stops_where_the_author_would_fix_it() {
     assert_eq!((stop.phase, stop.by), (Some(Phase::Develop), Phase::Debug));
     assert_eq!(stop.session.as_deref(), Some("session-develop"));
     assert_eq!(stop.reason, format!("`{CHECK}` failed"));
+    assert_eq!(stop.plan, [Phase::Develop, Phase::Document]);
 }
 
 #[test]
@@ -1272,7 +866,7 @@ fn a_reply_to_a_failed_card_goes_on_where_it_stopped_with_new_attempts() {
 
     assert_eq!(summary.status, Status::Passed, "{}", summary.reason);
     assert_eq!(summary.attempts, 1);
-    assert_eq!(runtime.phases(), ["develop", "check_verify", "document"]);
+    assert_eq!(runtime.phases(), ["develop", "document"]);
     let fix = &runtime.calls_to("develop")[0];
     assert_eq!(fix.resume.as_deref(), Some("session-develop"));
     assert!(fix.prompt.contains("The answer is 42."));
@@ -1281,30 +875,6 @@ fn a_reply_to_a_failed_card_goes_on_where_it_stopped_with_new_attempts() {
         (summary.cost_usd - 0.2).abs() < 1e-9,
         "only this run is counted"
     );
-}
-
-#[test]
-fn a_change_seen_not_to_work_stops_with_its_author() {
-    let repo = repo(1.0);
-    let runtime = Scripted::default()
-        .writes("42 or so\n", 0.2)
-        .writes("42 or less\n", 0.1)
-        .says("check_verify", "VERDICT: FAIL")
-        .says("check_verify", "VERDICT: FAIL");
-    let failed = run_in(&repo, &options(Some(2)), &runtime);
-    let stop = failed.stop.clone().unwrap();
-    assert_eq!((stop.phase, stop.by), (Some(Phase::Verify), Phase::Debug));
-    assert_eq!(stop.session.as_deref(), Some("session-develop"));
-
-    let runtime = Scripted::default().writes("42\n", 0.1);
-    let summary = run_in(
-        &repo,
-        &going_on(&failed, reply("Print the number alone."), options(Some(2))),
-        &runtime,
-    );
-
-    assert_eq!(summary.status, Status::Passed, "{}", summary.reason);
-    assert_eq!(runtime.phases(), ["develop", "check_verify", "document"]);
 }
 
 #[test]
@@ -1317,10 +887,7 @@ fn a_lost_session_goes_on_in_a_new_one_with_the_whole_brief() {
     );
     let runtime = Scripted::default()
         .then(|_| Ok(outcome(Stop::Lost, 0.0)))
-        .on("debug", |dir| {
-            write(dir, "answer.txt", "42\n");
-            Ok(outcome(Stop::Completed, 0.1))
-        });
+        .writes("42\n", 0.1);
 
     let summary = run_in(
         &repo,
@@ -1329,8 +896,8 @@ fn a_lost_session_goes_on_in_a_new_one_with_the_whole_brief() {
     );
 
     assert_eq!(summary.status, Status::Passed, "{}", summary.reason);
-    assert_eq!(runtime.phases()[..2], ["develop", "debug"]);
-    let anew = &runtime.calls_to("debug")[0];
+    assert_eq!(runtime.phases(), ["develop", "develop", "document"]);
+    let anew = &runtime.calls_to("develop")[1];
     assert_eq!(anew.resume, None);
     assert!(anew.system.contains("No person can answer"));
     assert!(anew.prompt.starts_with("Task:\nSet the answer"));
@@ -1341,7 +908,7 @@ fn a_lost_session_goes_on_in_a_new_one_with_the_whole_brief() {
 }
 
 #[test]
-fn a_pull_request_that_has_to_change_goes_to_the_author_and_is_watched_again() {
+fn a_pull_request_that_has_to_change_goes_to_the_author_and_is_written_again() {
     let repo = repo(1.0);
     let passed = run_in(
         &repo,
@@ -1360,7 +927,7 @@ fn a_pull_request_that_has_to_change_goes_to_the_author_and_is_watched_again() {
 
     assert_eq!(summary.status, Status::Passed, "{}", summary.reason);
     assert_eq!(summary.branch, passed.branch);
-    assert_eq!(runtime.phases(), ["develop", "check_verify", "document"]);
+    assert_eq!(runtime.phases(), ["develop", "document"]);
     let fix = &runtime.calls_to("develop")[0];
     assert_eq!(fix.resume.as_deref(), Some("session-develop"));
     assert!(fix.prompt.contains("pull request is open"));
@@ -1375,18 +942,7 @@ fn a_pull_request_that_has_to_change_goes_to_the_author_and_is_watched_again() {
 #[test]
 fn a_card_cut_by_the_usage_limit_goes_on_in_the_same_session() {
     let repo = repo(1.0);
-    let limited = run_in(
-        &repo,
-        &options(None),
-        &Scripted::default().then(|dir| {
-            write(dir, "answer.txt", "4");
-            let stop = Stop::Limited {
-                why: "usage limit reached".to_string(),
-                resets_ms: None,
-            };
-            Ok(outcome(stop, 0.1))
-        }),
-    );
+    let limited = cut_off(&repo);
     let stop = limited.stop.clone().unwrap();
     assert_eq!((stop.status.as_str(), stop.by), ("limited", Phase::Develop));
     let runtime = Scripted::default().writes("42\n", 0.1);
@@ -1397,6 +953,107 @@ fn a_card_cut_by_the_usage_limit_goes_on_in_the_same_session() {
     let call = &runtime.calls_to("develop")[0];
     assert_eq!(call.resume.as_deref(), Some("session-develop"));
     assert!(call.prompt.contains("usage limit"));
+}
+
+#[test]
+fn a_card_cut_off_while_it_wrote_its_pull_request_only_writes_it() {
+    let repo = repo(1.0);
+    let runtime = Scripted::default().writes("42\n", 0.1).on("document", |_| {
+        let stop = Stop::Limited {
+            why: "usage limit reached".to_string(),
+            resets_ms: None,
+        };
+        Ok(outcome(stop, 0.0))
+    });
+    let limited = run_in(&repo, &options(None), &runtime);
+    assert_eq!(limited.status, Status::Limited);
+    let stop = limited.stop.clone().unwrap();
+    assert_eq!(stop.phase, Some(Phase::Document));
+
+    let runtime = Scripted::default();
+    let summary = run_in(&repo, &going_on(&limited, None, options(None)), &runtime);
+
+    assert_eq!(summary.status, Status::Passed, "{}", summary.reason);
+    assert_eq!(runtime.phases(), ["document"]);
+    assert_eq!(titles(&summary), ["Set the answer in answer.txt"]);
+}
+
+#[test]
+fn a_spec_approved_before_the_single_session_is_built_in_a_new_one() {
+    let repo = repo(3.5);
+    let cut = cut_off(&repo);
+    write(
+        &cut.worktree,
+        SPEC,
+        "# 0001. Answer\n\n**Status**: Proposed\n\n- **AC-1**: it is 42\n",
+    );
+    git(&cut.worktree, &["add", "--", SPEC]).unwrap();
+    git(&cut.worktree, &["commit", "--quiet", "-m", "Spec"]).unwrap();
+    // As an earlier version of Gaia left a `deep` card waiting for its spec.
+    let mut waiting = cut.stop.clone().unwrap();
+    waiting.status = "waiting".to_string();
+    waiting.phase = Some(Phase::Architect);
+    waiting.by = Phase::Architect;
+    waiting.session = Some("session-architect".to_string());
+    waiting.author = None;
+    waiting.spec = Some(SPEC.to_string());
+    waiting.plan = vec![
+        Phase::Architect,
+        Phase::Develop,
+        Phase::Verify,
+        Phase::Document,
+    ];
+    let runtime = Scripted::default().writes("42\n", 0.2);
+
+    let summary = run_in(
+        &repo,
+        &going_on_from(waiting, Some(Answer::Approve), options(None)),
+        &runtime,
+    );
+
+    assert_eq!(summary.status, Status::Passed, "{}", summary.reason);
+    assert_eq!(runtime.phases(), ["develop", "document"]);
+    let build = &runtime.calls_to("develop")[0];
+    assert_eq!(
+        build.resume, None,
+        "the session of the design knows no code"
+    );
+    assert!(build.prompt.starts_with("Task:\nSet the answer"));
+    assert!(build.prompt.contains("approved the spec"));
+    assert!(build.prompt.contains(SPEC));
+    assert!(build.system.contains("AC-1"), "the spec is in the pack");
+    assert_eq!(summary.spec.as_deref(), Some(SPEC));
+    assert_eq!(named(&summary, "answer")[0]["kind"], "approve");
+}
+
+#[test]
+fn a_card_stopped_in_a_phase_that_is_gone_goes_on_with_its_author() {
+    let repo = repo(1.0);
+    let failed = run_in(
+        &repo,
+        &options(Some(2)),
+        &Scripted::default().writes("40\n", 0.1).writes("41\n", 0.1),
+    );
+    // As an earlier version of Gaia left a card whose change was seen to fail.
+    let mut seen = failed.stop.clone().unwrap();
+    seen.status = "verify_failed".to_string();
+    seen.phase = Some(Phase::Verify);
+    seen.by = Phase::Debug;
+    seen.session = Some("session-verify".to_string());
+    seen.author = Some("session-develop".to_string());
+    let runtime = Scripted::default().writes("42\n", 0.1);
+
+    let summary = run_in(
+        &repo,
+        &going_on_from(seen, reply("Print the number alone."), options(Some(2))),
+        &runtime,
+    );
+
+    assert_eq!(summary.status, Status::Passed, "{}", summary.reason);
+    assert_eq!(runtime.phases(), ["develop", "document"]);
+    let fix = &runtime.calls_to("develop")[0];
+    assert_eq!(fix.resume.as_deref(), Some("session-develop"));
+    assert!(fix.prompt.contains("Print the number alone."));
 }
 
 #[test]

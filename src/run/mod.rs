@@ -1,7 +1,7 @@
 //! `gaia run`: one task, from a fresh worktree to a verified branch.
 //!
-//! The card goes through the phases of its depth, each a commit of its own.
-//! The agent works; the repository's own checks decide whether it is done.
+//! The card is one session of the agent, which works until the repository's
+//! own checks pass, and then writes the text of its pull request.
 
 mod card;
 
@@ -18,7 +18,6 @@ use serde_json::json;
 use crate::config::{self, Config, Depth};
 use crate::git;
 use crate::guard::{Finding, input};
-use crate::phase;
 use crate::redact::redact;
 use crate::routing;
 use crate::runlog::{RunLog, unix_ms};
@@ -43,9 +42,6 @@ pub struct Options {
     /// The name of the run and of its log, when whoever started it has to know
     /// before it ends.
     pub id: Option<String>,
-    /// Stop a `deep` card once its spec is written, for a person to approve.
-    /// Only where a person can answer: the queue, not `gaia run` or an eval.
-    pub wait_for_approval: bool,
     /// Go on from where an earlier run of the card stopped, in its worktree,
     /// instead of starting a new one.
     pub resume: Option<Resume>,
@@ -63,18 +59,19 @@ pub struct Resume {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
-    /// Every phase ended, and the change that passed the checks is committed
-    /// on the task branch.
+    /// The change passed the checks and is committed on the task branch, and
+    /// its pull request is written.
     Passed,
     /// Out of attempts with a check still failing or nothing changed.
     ChecksFailed,
     /// Out of attempts with the checks passing, but the program was seen not
-    /// to do what the task asks.
+    /// to do what the task asks. Only cards run before the single session.
     VerifyFailed,
-    /// Out of rounds with the reviewer still seeing a blocker.
+    /// Out of rounds with the reviewer still seeing a blocker. Only cards run
+    /// before the single session.
     ReviewFailed,
-    /// Out of attempts in a phase that did not leave what the next one needs,
-    /// such as a spec.
+    /// Out of attempts in a part that did not leave what comes next needs,
+    /// such as the text of the pull request.
     PhaseFailed,
     /// A guard stopped it: the card was refused before it ran, or the change
     /// held something that may not be committed.
@@ -87,7 +84,8 @@ pub enum Status {
     Limited,
     /// The runtime itself failed.
     AgentError,
-    /// The spec is written and waits for a person to approve it.
+    /// The spec is written and waits for a person to approve it. Only cards
+    /// run before the single session.
     Waiting,
 }
 
@@ -127,8 +125,8 @@ pub struct Summary {
     /// Why the run did not pass; empty when it did.
     pub reason: String,
     pub depth: Depth,
-    /// Tries at the card: one, and one more for each time a phase had to
-    /// correct something.
+    /// Tries at the card: one, and one more for each time the session had
+    /// to correct something.
     pub attempts: u32,
     pub turns: u32,
     pub cost_usd: f64,
@@ -137,14 +135,14 @@ pub struct Summary {
     pub tokens: Tokens,
     /// Tool calls by name.
     pub tools: BTreeMap<String, u32>,
-    /// In the order they first ran.
+    /// What each kind of call used, in the order they first ran.
     pub phases: Vec<PhaseUse>,
     pub secs: f64,
     /// Empty, as the worktree, when the card was refused.
     pub branch: String,
     pub worktree: PathBuf,
     pub log: PathBuf,
-    /// The last commit of the branch, once every phase passed.
+    /// The last commit of the branch, once the card passed.
     pub commit: Option<String>,
     /// The spec the card was built to, relative to the worktree.
     pub spec: Option<String>,
@@ -235,11 +233,6 @@ pub fn run(
         root: &root,
         id: &id,
         task,
-        phases: match &options.resume {
-            Some(resume) => resume.stop.plan.clone(),
-            None => phase::plan(depth, &config, dir),
-        },
-        wait_for_approval: options.wait_for_approval && depth == Depth::Deep,
         ceiling: options
             .max_cost_usd
             .unwrap_or_else(|| config.budget.max_cost_usd.of(depth)),

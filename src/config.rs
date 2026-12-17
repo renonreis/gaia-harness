@@ -56,9 +56,10 @@ fn default_max_attempts() -> u32 {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Budget {
-    /// Ceiling for one card, summed over all its phases.
+    /// Ceiling for one card, summed over all its calls.
     pub max_cost_usd: Ceilings,
-    /// Ceiling for one call to the runtime (one phase).
+    /// Ceiling for one call to the runtime. The first call of a card makes
+    /// the whole change, so it takes most of the turns.
     pub max_turns: u32,
 }
 
@@ -66,7 +67,7 @@ impl Default for Budget {
     fn default() -> Self {
         Self {
             max_cost_usd: Ceilings::default(),
-            max_turns: 20,
+            max_turns: 60,
         }
     }
 }

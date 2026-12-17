@@ -1,10 +1,11 @@
-//! One card on its way through the phases.
+//! One card: a session that makes the change, and then writes its pull
+//! request.
 //!
-//! A phase is a new session, and ends in a commit once what it left behind
-//! was inspected and holds what the next phase needs. When it does not, the
-//! same session gets the reason and tries again. Those corrections are
-//! counted for the whole card, and together with the cost ceiling they are
-//! what ends a card that goes nowhere.
+//! What the session leaves is inspected and checked by Gaia, never taken from
+//! its word. When it does not hold, the same session is told why and tries
+//! again, with its context still cached. Those corrections are counted for
+//! the whole card, and together with the cost ceiling they are what ends a
+//! card that goes nowhere.
 
 use std::fs;
 use std::path::Path;
@@ -18,13 +19,11 @@ use crate::context;
 use crate::git::{self, git};
 use crate::guard::{Finding, output, tool};
 use crate::index::Index;
-use crate::phase::{self, Brief, Phase};
+use crate::phase::{self, Phase};
 use crate::redact::redact;
 use crate::runlog::RunLog;
 use crate::runtime::{AgentRuntime, Call, Outcome, Stop, ToolCall};
 use crate::sandbox::{Access, Shell};
-use crate::skills::Skills;
-use crate::spec::Spec;
 use crate::store::{Answer, Stop as Stopped};
 use crate::verify::{self, CheckResult};
 use crate::workspace::{STATE_DIR, Workspace};
@@ -41,10 +40,7 @@ pub(super) struct Job<'a> {
     pub root: &'a Path,
     pub id: &'a str,
     pub task: &'a str,
-    pub phases: Vec<Phase>,
-    /// Stop once the spec is written, for a person to approve it.
-    pub wait_for_approval: bool,
-    /// In dollars, over all the phases.
+    /// In dollars, over every call.
     pub ceiling: f64,
     pub max_attempts: u32,
     pub config: &'a Config,
@@ -59,47 +55,42 @@ pub(super) struct Card<'a> {
     log: RunLog,
     access: Access,
     shell: Shell,
-    skills: Skills,
     allowed: Vec<String>,
     /// What the card names and could be a file, there already or not.
     named: Vec<&'a str>,
-    /// The last commit: what a phase changed is what differs from it.
+    /// The last commit: what a call changed is what differs from it.
     head: String,
-    spec: Option<Spec>,
-    /// The session that wrote the code, which knows best how to correct it.
+    /// The spec an earlier version of Gaia wrote for the card, if it did.
+    spec: Option<String>,
+    /// The session that wrote the code, which knows best how to correct it
+    /// and what to say of it.
     author: Option<String>,
     calls: u32,
-    /// The phase of the plan at work, and the call and session that would
-    /// take what comes next: where the card goes on from if it stops now.
+    /// What the card is at, and the call and session that would take what
+    /// comes next: where it goes on from if it stops now.
     at: Option<Phase>,
     by: Phase,
     session: Option<String>,
-    /// Whether a run before this one left a review the next reviewer reads.
-    reviewed: bool,
 }
 
 /// What the runtime is asked for next.
 struct Ask {
+    /// What the call is named in the log.
     phase: Phase,
-    /// Whether to start the skill of the phase, or only to say something to
-    /// its session.
-    with_skill: bool,
     prompt: String,
     resume: Option<String>,
 }
 
-/// Why a phase is not over.
+/// Why a call did not finish its part.
 struct Problem {
     /// What the run ends as when there is no correcting it.
     status: Status,
     reason: String,
-    /// What the agent is told.
+    /// What the session is told.
     prompt: String,
-    /// Whether it takes the debug skill to find the cause.
-    debug: bool,
 }
 
-/// A phase that is over.
+/// A part that is over.
 struct Done {
     message: String,
     session: Option<String>,
@@ -120,17 +111,13 @@ impl From<anyhow::Error> for Halt {
 
 impl<'a> Card<'a> {
     pub fn new(job: Job<'a>, summary: Summary, log: RunLog) -> Result<Self> {
-        let skills = Skills::unpack()?;
-        let mut access = Access::new(job.config, &job.workspace.dir)?;
+        let access = Access::new(job.config, &job.workspace.dir)?;
         let shell = Shell::new(job.config, &access)?;
-        // For the agent only: the checks have no use for the skills.
-        access.read.push(skills.path().to_path_buf());
         Ok(Self {
             summary,
             log,
             access,
             shell,
-            skills,
             allowed: allowed_tools(job.config),
             named: context::paths(job.task),
             head: job.workspace.base.clone(),
@@ -140,12 +127,11 @@ impl<'a> Card<'a> {
             at: None,
             by: Phase::Develop,
             session: None,
-            reviewed: false,
             job,
         })
     }
 
-    /// Takes the card through its phases, or on from where it stopped.
+    /// Takes the card through its session, or on from where it stopped.
     /// `accepted` is what a guard found in it and a person let pass.
     pub fn run(
         mut self,
@@ -156,7 +142,7 @@ impl<'a> Card<'a> {
             self.take_up(&resume.stop)?;
         }
         let index = self.index()?;
-        let phases: Vec<&str> = self.job.phases.iter().map(|phase| phase.name()).collect();
+        let phases: Vec<&str> = phase::plan().into_iter().map(Phase::name).collect();
         self.log.write(
             "run_start",
             json!({
@@ -167,7 +153,7 @@ impl<'a> Card<'a> {
                 "base": self.job.workspace.base,
                 "branch": self.job.workspace.branch,
                 "worktree": self.job.workspace.dir,
-                "model": self.job.config.routing.models.develop,
+                "model": self.model(),
                 "max_attempts": self.job.max_attempts,
                 "max_cost_usd": self.job.ceiling,
                 "max_turns": self.job.config.budget.max_turns,
@@ -196,12 +182,7 @@ impl<'a> Card<'a> {
         }
 
         self.summary.attempts = 1;
-        let started = match resume {
-            Some(resume) => self.continuation(resume),
-            None => Ok((0, None)),
-        };
-        let ended = started.and_then(|(from, first)| self.phases(from, first));
-        match ended {
+        match self.card(resume) {
             Ok(()) => {
                 self.summary.status = Status::Passed;
                 self.summary.commit = Some(self.head.clone());
@@ -216,72 +197,100 @@ impl<'a> Card<'a> {
         Ok((self.summary, self.log))
     }
 
+    /// The model of every call.
+    fn model(&self) -> &'a str {
+        &self.job.config.routing.models.develop
+    }
+
     /// Picks up what an earlier run of the card left in its worktree.
     fn take_up(&mut self, stop: &Stopped) -> Result<()> {
-        let dir = &self.job.workspace.dir;
-        self.head = git::head(dir)?;
-        if let Some(path) = &stop.spec {
-            self.spec = Some(Spec::read(dir, path)?);
-            self.summary.spec = Some(path.clone());
-        }
+        self.head = git::head(&self.job.workspace.dir)?;
+        self.spec = stop.spec.clone();
+        self.summary.spec = stop.spec.clone();
         self.author = stop.author.clone();
-        self.reviewed = stop.reviewed;
         Ok(())
     }
 
-    /// Where in the plan a card that stopped goes on, and the first call
-    /// there: to the session that stopped, with what the person answered.
-    fn continuation(&self, resume: &Resume) -> Result<(usize, Option<Ask>), Halt> {
-        let stop = &resume.stop;
-        let index = |phase: Phase| {
-            let found = self.job.phases.iter().position(|planned| *planned == phase);
-            found.ok_or_else(|| {
-                let why = format!("the plan of the card has no `{}`", phase.name());
-                Halt::Broken(anyhow::anyhow!(why))
-            })
+    /// The change, unless it is made already, and then its pull request.
+    fn card(&mut self, resume: Option<&Resume>) -> Result<(), Halt> {
+        let first = match resume {
+            // Only the text of the pull request was left to write.
+            Some(resume) if resume.stop.phase == Some(Phase::Document) => None,
+            Some(resume) => Some(self.continuation(resume)),
+            None => Some(self.fresh()),
         };
+        if let Some(ask) = first {
+            self.at = Some(Phase::Develop);
+            // On top of a change that passed, a fix is a commit of its own.
+            let phase = match resume {
+                Some(resume) if resume.stop.phase.is_none() => Phase::Debug,
+                _ => Phase::Develop,
+            };
+            let done = self.work(phase, ask)?;
+            if done.session.is_some() {
+                self.author = done.session;
+            }
+        }
+        self.at = Some(Phase::Document);
+        let ask = match &self.author {
+            Some(session) => Ask {
+                phase: Phase::Document,
+                prompt: phase::pull_request(self.job.config.land.language),
+                resume: Some(session.clone()),
+            },
+            None => self.anew(Phase::Document, ""),
+        };
+        let done = self.work(Phase::Document, ask)?;
+        self.keep_pull_request(&done.message)?;
+        Ok(())
+    }
+
+    /// The first call of a card that stopped: to the session that knows the
+    /// code, with what the person answered. A card that stopped before any
+    /// code was written, as one waiting for its spec, starts a session.
+    fn continuation(&self, resume: &Resume) -> Ask {
+        let stop = &resume.stop;
         let reply = match &resume.answer {
             Some(Answer::Reply(text)) => Some(text.as_str()),
             _ => None,
         };
-        let text = phase::go_on(&stop.status, &stop.reason, reply);
-        match (stop.phase, &resume.answer) {
-            (Some(Phase::Architect), Some(Answer::Approve)) => {
-                Ok((index(Phase::Architect)? + 1, None))
-            }
-            // It passed, and its pull request has to change: the session
-            // that wrote the code makes the change, which is then watched.
-            (None, _) => Ok((
-                index(Phase::Develop)? + 1,
-                Some(self.go_on(Phase::Debug, stop.author.clone(), text)),
-            )),
-            (Some(phase), _) => Ok((
-                index(phase)?,
-                Some(self.go_on(stop.by, stop.session.clone(), text)),
-            )),
-        }
-    }
-
-    /// A call that goes on in `session`, or in a new one with the whole
-    /// brief when there is none.
-    fn go_on(&self, phase: Phase, session: Option<String>, text: String) -> Ask {
+        let text = phase::go_on(&stop.status, &stop.reason, reply, stop.spec.as_deref());
+        let designing = stop.phase.is_some_and(Phase::designs);
+        let session = match designing {
+            true => None,
+            false => stop.author.clone().or_else(|| stop.session.clone()),
+        };
         match session {
             Some(session) => Ask {
-                phase,
-                with_skill: false,
+                phase: match stop.by {
+                    Phase::Develop => Phase::Develop,
+                    _ => Phase::Debug,
+                },
                 prompt: text,
                 resume: Some(session),
             },
-            None => self.anew(phase, &text),
+            None => self.anew(Phase::Develop, &text),
         }
     }
 
-    /// The phase in a new session, told what its lost one was asked.
+    /// A call in a new session, told what its lost one was asked.
     fn anew(&self, phase: Phase, text: &str) -> Ask {
-        let mut ask = self.fresh(phase);
+        if phase == Phase::Document {
+            return Ask {
+                phase,
+                prompt: phase::pull_request_anew(
+                    self.job.task,
+                    &self.job.workspace.base,
+                    self.job.config.land.language,
+                ),
+                resume: None,
+            };
+        }
+        let mut ask = self.fresh();
+        ask.phase = phase;
         ask.prompt = format!(
-            "{}\n\nThis phase ran before, in a conversation that is lost; what it did is in the \
-             files and the commits.\n\n{text}",
+            "{}\n\nThis task was worked on before, in a conversation that is lost; what was done \
+             is in the files and the commits.\n\n{text}",
             ask.prompt
         );
         ask
@@ -305,149 +314,14 @@ impl<'a> Card<'a> {
                 self.session.clone()
             },
             author: self.author.clone(),
-            spec: self.spec.as_ref().map(|spec| spec.path.clone()),
-            reviewed: self.reviewed || self.summary.review.is_some(),
-            plan: self.job.phases.clone(),
+            spec: self.spec.clone(),
+            reviewed: false,
+            plan: phase::plan(),
             branch: workspace.branch.clone(),
             worktree: workspace.dir.to_string_lossy().into_owned(),
             slug: workspace.slug.clone(),
             base: workspace.base.clone(),
         })
-    }
-
-    /// The phases from the one at `from`. `first` is the call to begin it
-    /// with, instead of a new session.
-    fn phases(&mut self, from: usize, mut first: Option<Ask>) -> Result<(), Halt> {
-        for phase in self.job.phases.clone().into_iter().skip(from) {
-            self.at = Some(phase);
-            let ask = first.take();
-            match phase {
-                Phase::Verify => {
-                    self.verify(ask)?;
-                    continue;
-                }
-                Phase::Review => {
-                    self.review(ask)?;
-                    continue;
-                }
-                _ => {}
-            }
-            let ask = ask.unwrap_or_else(|| self.fresh(phase));
-            let done = self.work(phase, ask)?;
-            match phase {
-                Phase::Develop => self.author = done.session,
-                Phase::Test => self.trace_criteria()?,
-                Phase::Document => self.keep_pull_request(&done.message)?,
-                Phase::Architect if self.job.wait_for_approval => {
-                    self.by = Phase::Architect;
-                    self.session = done.session;
-                    return Err(Halt::Because(
-                        Status::Waiting,
-                        "the spec waits for a person to approve it".to_string(),
-                    ));
-                }
-                _ => {}
-            }
-        }
-        Ok(())
-    }
-
-    /// Has someone who did not write the change watch it work. What fails
-    /// goes back to who did, and is watched again. `first` begins it: a fix
-    /// by the author, or the watcher's own session.
-    fn verify(&mut self, mut first: Option<Ask>) -> Result<(), Halt> {
-        if let Some(fix) = first.take_if(|ask| ask.phase == Phase::Debug) {
-            self.work(Phase::Debug, fix)?;
-        }
-        loop {
-            let ask = first.take().unwrap_or_else(|| self.fresh(Phase::Verify));
-            let done = self.work(Phase::Verify, ask)?;
-            let verdict = phase::verdict(&done.message).unwrap_or_default();
-            (self.job.progress)(&format!("check_verify: {verdict}"));
-            self.summary.verified = Some(verdict.clone());
-            if verdict != "fail" {
-                return Ok(());
-            }
-            let problem = Problem {
-                status: Status::VerifyFailed,
-                reason: "the checks pass, but the change was seen not to do what the task asks"
-                    .to_string(),
-                prompt: format!(
-                    "The commands pass, but someone who ran the program saw it fail. Their \
-                     report:\n\n{}\n\nFix the cause in the code.",
-                    done.message
-                ),
-                debug: true,
-            };
-            // The person's answer, if it stops here, goes to the author too.
-            self.by = Phase::Debug;
-            self.session = self.author.clone();
-            self.retry(&problem)?;
-            let ask = Ask {
-                phase: Phase::Debug,
-                with_skill: true,
-                prompt: problem.prompt,
-                resume: self.author.clone(),
-            };
-            self.work(Phase::Debug, ask)?;
-        }
-    }
-
-    /// Has another model read the change. What it wants changed goes back to
-    /// who wrote the code, up to `review.max_rounds` times, and is then
-    /// watched at work and read again. `first` begins it, as in `verify`.
-    fn review(&mut self, mut first: Option<Ask>) -> Result<(), Halt> {
-        if let Some(fix) = first.take_if(|ask| ask.phase == Phase::Debug) {
-            self.work(Phase::Debug, fix)?;
-            self.verify(None)?;
-            self.trace_criteria()?;
-            self.at = Some(Phase::Review);
-        }
-        loop {
-            let ask = first.take().unwrap_or_else(|| self.fresh(Phase::Review));
-            let done = self.work(Phase::Review, ask)?;
-            let verdict = phase::verdict(&done.message).unwrap_or_default();
-            (self.job.progress)(&format!("check_review: {verdict}"));
-            self.summary.review = Some(verdict.clone());
-            if phase::approves(&verdict) {
-                return Ok(());
-            }
-            self.by = Phase::Debug;
-            self.session = self.author.clone();
-            if self.summary.review_rounds >= self.job.config.review.max_rounds {
-                if verdict != phase::BLOCKED {
-                    // The person who reads the pull request is told.
-                    return Ok(());
-                }
-                return Err(Halt::Because(
-                    Status::ReviewFailed,
-                    format!(
-                        "the reviewer still sees a blocker, described in `{}`",
-                        phase::review_path(&self.job.workspace.slug)
-                    ),
-                ));
-            }
-            self.summary.review_rounds += 1;
-            // A round is asked for by the reviewer, so it brings its own try.
-            self.job.max_attempts += 1;
-            self.retry(&Problem {
-                status: Status::ReviewFailed,
-                reason: format!("the reviewer concluded: {verdict}"),
-                prompt: String::new(),
-                debug: false,
-            })?;
-            let ask = Ask {
-                phase: Phase::Debug,
-                with_skill: false,
-                prompt: phase::answer_review(&self.job.workspace.slug),
-                resume: self.author.clone(),
-            };
-            self.work(Phase::Debug, ask)?;
-            // It was seen to work before this.
-            self.verify(None)?;
-            self.trace_criteria()?;
-            self.at = Some(Phase::Review);
-        }
     }
 
     /// Runs `phase` until what it must leave behind is there and committed.
@@ -458,6 +332,10 @@ impl<'a> Card<'a> {
                 "" => ask.resume,
                 id => Some(id.to_string()),
             };
+            if phase.writes_code() && session.is_some() {
+                // A correction goes to it, and so does a person's answer.
+                self.author = session.clone();
+            }
             let Some(problem) = self.settle(phase, ask.phase, &outcome)? else {
                 return Ok(Done {
                     message: outcome.message,
@@ -476,7 +354,6 @@ impl<'a> Card<'a> {
             self.retry(&problem)?;
             ask = Ask {
                 phase: next,
-                with_skill: problem.debug,
                 prompt: problem.prompt,
                 resume: session,
             };
@@ -514,24 +391,11 @@ impl<'a> Card<'a> {
         )
     }
 
-    /// A phase from its beginning, in a new session.
-    fn fresh(&self, phase: Phase) -> Ask {
-        let brief = Brief {
-            task: self.job.task,
-            depth: self.summary.depth,
-            base: &self.job.workspace.base,
-            slug: &self.job.workspace.slug,
-            spec: self.spec.as_ref(),
-            web_search: self.job.config.sandbox.web_search,
-            changelog: self.job.workspace.dir.join("CHANGELOG.md").is_file(),
-            author: &self.job.config.routing.models.develop,
-            reviewed: self.summary.review_rounds > 0 || self.reviewed,
-            language: self.job.config.land.language,
-        };
+    /// The session from its beginning.
+    fn fresh(&self) -> Ask {
         Ask {
-            phase,
-            with_skill: true,
-            prompt: brief.prompt(phase),
+            phase: Phase::Develop,
+            prompt: phase::session(self.job.task),
             resume: None,
         }
     }
@@ -543,17 +407,17 @@ impl<'a> Card<'a> {
     }
 
     /// What a new session is told besides its prompt. Built for each one,
-    /// since the phases before it changed the files.
-    fn context(&self, phase: Phase) -> Result<String> {
+    /// since a run before it may have changed the files.
+    fn context(&self) -> Result<String> {
         let index = self.index()?;
         let mut names = self.job.task.to_string();
         if let Some(spec) = &self.spec {
             names.push('\n');
-            names.push_str(&spec.path);
+            names.push_str(spec);
         }
         Ok(format!(
             "{}\n\n{}",
-            phase::preamble(&self.job.config.checks, self.summary.depth, phase),
+            phase::preamble(&self.job.config.checks),
             context::pack(&self.job.workspace.dir, &names, &index)
         ))
     }
@@ -568,12 +432,12 @@ impl<'a> Card<'a> {
         }
         (self.job.progress)(&format!("{name}: agent working"));
         let system = match ask.resume {
-            None => Some(self.context(ask.phase)?),
+            None => Some(self.context()?),
             Some(_) => None,
         };
         let mut access = self.access.clone();
         access.ownership = ask.phase.ownership(&self.named);
-        access.web_search = config.sandbox.web_search && ask.phase.designs();
+        access.web_search = config.sandbox.web_search;
         let mut allowed = self.allowed.clone();
         if access.web_search {
             // The hook only refuses. The runtime has to be told it may, too.
@@ -581,12 +445,10 @@ impl<'a> Card<'a> {
         }
         let call = Call {
             dir: &self.job.workspace.dir,
-            skills: self.skills.path(),
-            skill: ask.with_skill.then(|| ask.phase.skill()),
             prompt: &ask.prompt,
             system: system.as_deref(),
             resume: ask.resume.as_deref(),
-            model: ask.phase.model(&config.routing.models),
+            model: self.model(),
             max_turns: config.budget.max_turns,
             max_cost_usd: self.remaining() * BUDGET_MARGIN,
             access: &access,
@@ -691,8 +553,8 @@ impl<'a> Card<'a> {
     }
 
     /// Inspects what a call left, runs the checks if it is code, and commits
-    /// it if `phase` is over. `by` is the phase that made the call, which is
-    /// another one when it was a correction.
+    /// it if `phase` is over. `by` is how the call was named, which differs
+    /// from `phase` when it was a correction.
     fn settle(
         &mut self,
         phase: Phase,
@@ -737,7 +599,7 @@ impl<'a> Card<'a> {
                 .write("guard", guard_event("output", "barred", finding))?;
         }
 
-        let mut problem = self.problem(phase, outcome, &diff, &checks)?;
+        let mut problem = self.problem(phase, outcome, &diff, &checks);
         if let Some(problem) = &mut problem
             && !undone.is_empty()
         {
@@ -746,10 +608,8 @@ impl<'a> Card<'a> {
                 lines(&undone)
             ));
         }
-        // Tests that were there already still accept the spec.
-        let accepts = phase == Phase::Test && self.spec.is_some();
         let commit = match problem {
-            None if accepts || !diff.changed.is_empty() => Some(self.commit(phase)?),
+            None if !diff.changed.is_empty() => Some(self.commit(phase)?),
             _ => None,
         };
         let changed = !diff.changed.is_empty();
@@ -770,14 +630,14 @@ impl<'a> Card<'a> {
     /// What keeps `phase` from being over. A success from the runtime proves
     /// nothing: the agent may have ended on a question.
     fn problem(
-        &mut self,
+        &self,
         phase: Phase,
         outcome: &Outcome,
         diff: &output::Diff,
         checks: &[CheckResult],
-    ) -> Result<Option<Problem>> {
+    ) -> Option<Problem> {
         if let Some(first) = diff.findings.first() {
-            return Ok(Some(Problem {
+            return Some(Problem {
                 status: Status::Blocked,
                 reason: format!("the change was barred: {}", first.detail),
                 prompt: format!(
@@ -786,22 +646,19 @@ impl<'a> Card<'a> {
                      environment when the program runs.",
                     lines(&diff.findings)
                 ),
-                debug: false,
-            }));
+            });
         }
-        let tested = phase == Phase::Test && self.spec.is_some() && self.untested()?.is_empty();
-        if phase.writes_code() && diff.changed.is_empty() && !tested {
-            return Ok(Some(Problem {
+        if phase.writes_code() && diff.changed.is_empty() {
+            return Some(Problem {
                 status: Status::ChecksFailed,
                 reason: "the agent changed no file".to_string(),
                 prompt: "You changed no file, so the task is not done. Nobody can answer \
                          questions: decide what the task needs, make the change, then stop."
                     .to_string(),
-                debug: false,
-            }));
+            });
         }
         if let Some(failed) = checks.iter().find(|check| !check.passed) {
-            return Ok(Some(Problem {
+            return Some(Problem {
                 status: Status::ChecksFailed,
                 reason: format!("`{}` failed", failed.command),
                 prompt: format!(
@@ -809,82 +666,26 @@ impl<'a> Card<'a> {
                      Fix the cause in the code. Do not weaken or delete a test to make it pass.",
                     failed.command, failed.errors
                 ),
-                debug: true,
-            }));
+            });
         }
-        let Some(why) = self.missing(phase, outcome, &diff.changed) else {
-            return Ok(None);
-        };
-        Ok(Some(Problem {
-            status: Status::PhaseFailed,
-            reason: format!("`{}` did not do its part: {why}", phase.name()),
-            prompt: format!(
-                "Your part is not over: {why}. Nobody can answer questions: decide, finish it, \
-                 then stop."
-            ),
-            debug: false,
-        }))
-    }
-
-    /// What the next phase, or the person at the end, needs from this one and
-    /// is not there.
-    fn missing(&mut self, phase: Phase, outcome: &Outcome, changed: &[String]) -> Option<String> {
-        let message = &outcome.message;
-        let no_verdict = || {
-            "the final message has no last line `VERDICT: ` with one of the verdicts asked for"
-                .to_string()
-        };
-        match phase {
-            Phase::Architect => match Spec::find(&self.job.workspace.dir, changed) {
-                Ok(spec) => {
-                    self.summary.spec = Some(spec.path.clone());
-                    self.spec = Some(spec);
-                    None
-                }
-                // Asked to revise it, the spec may stand as it is.
-                Err(_) if changed.is_empty() && self.spec.is_some() => None,
-                Err(why) => Some(why),
-            },
-            Phase::Verify => {
-                let verdict = phase::verdict(message).unwrap_or_default();
-                if !["pass", "fail", "blocked"].contains(&verdict.as_str()) {
-                    return Some(no_verdict());
-                }
-                let skipped = match &self.spec {
-                    Some(spec) if verdict == "pass" => spec.missing_from(message),
-                    _ => Vec::new(),
-                };
-                let skipped = (!skipped.is_empty()).then(|| skipped.join(", "));
-                skipped.map(|ids| format!("the final message says nothing of {ids}"))
-            }
-            Phase::Review if changed.is_empty() => Some("no review was written".to_string()),
-            Phase::Review => {
-                let verdict = phase::verdict(message).unwrap_or_default();
-                (!phase::REVIEW_VERDICTS.contains(&verdict.as_str())).then(no_verdict)
-            }
-            Phase::Document if message.trim().is_empty() => {
-                Some("the final message is not the text of the pull request".to_string())
-            }
-            Phase::Scope | Phase::Audit if changed.is_empty() => {
-                Some("no document was written".to_string())
-            }
-            _ => None,
+        if phase == Phase::Document && outcome.message.trim().is_empty() {
+            let why = "the final message is not the text of the pull request";
+            return Some(Problem {
+                status: Status::PhaseFailed,
+                reason: format!("`{}` did not do its part: {why}", phase.name()),
+                prompt: format!(
+                    "Your part is not over: {why}. Reply with nothing else: write the text of \
+                     its pull request as asked."
+                ),
+            });
         }
+        None
     }
 
     /// Commits what the guard staged and inspected, and nothing that came
-    /// after, besides the status of the spec.
+    /// after.
     fn commit(&mut self, phase: Phase) -> Result<String> {
         let dir = &self.job.workspace.dir;
-        let status = match phase {
-            Phase::Develop => Some("In Progress"),
-            Phase::Test => Some("Accepted"),
-            _ => None,
-        };
-        if let (Some(status), Some(spec)) = (status, &self.spec) {
-            spec.set_status(dir, status)?;
-            git(dir, &["add", "--", &spec.path])?;
-        }
         let first_line = self.job.task.lines().next().unwrap_or_default();
         let whole = format!("{}{first_line}", phase.label());
         let title = cut(&whole, TITLE_MAX_CHARS);
@@ -895,29 +696,6 @@ impl<'a> Card<'a> {
         git(dir, &["commit", "--quiet", "-m", &title, "-m", &body])?;
         self.head = git::head(dir)?;
         Ok(self.head.clone())
-    }
-
-    /// The criteria no code or test of the change names.
-    fn untested(&self) -> Result<Vec<String>> {
-        let Some(spec) = &self.spec else {
-            return Ok(Vec::new());
-        };
-        let base = &self.job.workspace.base;
-        let not_docs = ["diff", base, "--", ".", ":(exclude)docs"];
-        Ok(spec.missing_from(&git(&self.job.workspace.dir, &not_docs)?))
-    }
-
-    /// Notes the criteria no test names. Some cannot be pinned by one, so it
-    /// is for the person at the end to judge.
-    fn trace_criteria(&mut self) -> Result<()> {
-        self.summary.untested = self.untested()?;
-        if !self.summary.untested.is_empty() {
-            (self.job.progress)(&format!(
-                "no test names {}",
-                self.summary.untested.join(", ")
-            ));
-        }
-        Ok(())
     }
 
     fn keep_pull_request(&mut self, text: &str) -> Result<()> {
@@ -961,7 +739,7 @@ impl<'a> Card<'a> {
                 "phase": phase.name(),
                 "agent": {
                     "session_id": outcome.session_id,
-                    "requested_model": phase.model(&self.job.config.routing.models),
+                    "requested_model": self.model(),
                     "model": outcome.model,
                     "runtime_version": outcome.runtime_version,
                     "stop": outcome.stop.name(),

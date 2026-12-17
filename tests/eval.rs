@@ -15,7 +15,7 @@ use gaia::eval::report::{BASELINE, Report};
 use gaia::git;
 
 /// Writes `$ANSWER` to answer.txt and reports a call that cost 10 cents, with
-/// a message that will do for any phase. A quick card takes three.
+/// a message that will do for any call. A card takes two.
 /// `$EXTRA` is a command it also runs, and reports as a Bash call.
 const FAKE_CLAUDE: &str = r#"#!/bin/sh
 [ -n "$LIMIT" ] && { echo '{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["usage limit reached"]}'; exit 1; }
