@@ -298,6 +298,142 @@ fn an_agent_that_changes_nothing_is_told_so_and_the_checks_are_not_run() {
     assert_eq!(attempts[0]["checks"].as_array().unwrap().len(), 0);
 }
 
+/// A change to code, which passes the checks and has no test.
+fn untested_code(dir: &Path) -> Result<Outcome> {
+    write(dir, "answer.txt", "42\n");
+    write(dir, "src/answer.rs", "pub const ANSWER: u8 = 42;\n");
+    Ok(outcome(Stop::Completed, 0.2))
+}
+
+#[test]
+fn a_change_to_code_without_a_test_goes_back_once_to_the_session_for_tests() {
+    let repo = repo(1.0);
+    let runtime = Scripted::default().then(untested_code).then(|dir| {
+        write(
+            dir,
+            "tests/answer.rs",
+            "#[test]\nfn ac_1_the_answer_is_42() {}\n",
+        );
+        Ok(outcome(Stop::Completed, 0.1))
+    });
+
+    let summary = run_in(&repo, &options(None), &runtime);
+
+    assert_eq!(summary.status, Status::Passed, "{}", summary.reason);
+    assert_eq!(summary.attempts, 1);
+    assert_eq!(runtime.phases(), ["develop", "develop", "document"]);
+    let asked = &runtime.calls_to("develop")[1];
+    assert_eq!(asked.resume.as_deref(), Some("session-develop"));
+    assert!(
+        asked.prompt.contains("adds and changes no test"),
+        "{}",
+        asked.prompt
+    );
+    assert!(
+        asked.prompt.contains("- `src/answer.rs`"),
+        "{}",
+        asked.prompt
+    );
+    let titles = titles(&summary);
+    assert_eq!(titles, ["Set the answer in answer.txt"; 2]);
+    let message = git(&summary.worktree, &["log", "-1", "--format=%B"]).unwrap();
+    assert!(message.contains("\nPhase: test"), "{message}");
+    assert!(summary.worktree.join("tests/answer.rs").exists());
+    let untested = named(&summary, "untested");
+    assert_eq!(untested.len(), 1);
+    assert_eq!(untested[0]["files"], json!(["src/answer.rs"]));
+    assert_eq!(untested[0]["asked"], true);
+    let phases: Vec<&str> = summary
+        .phases
+        .iter()
+        .map(|used| used.phase.as_str())
+        .collect();
+    assert_eq!(phases, ["develop", "test", "document"]);
+}
+
+#[test]
+fn a_session_that_says_no_test_fits_goes_on_to_its_pull_request() {
+    let repo = repo(1.0);
+    let runtime = Scripted::default()
+        .then(untested_code)
+        .then(|_| Ok(saying("No test can observe a constant.")));
+
+    let summary = run_in(&repo, &options(None), &runtime);
+
+    assert_eq!(summary.status, Status::Passed, "{}", summary.reason);
+    assert_eq!(summary.attempts, 1);
+    assert_eq!(runtime.phases(), ["develop", "develop", "document"]);
+    assert_eq!(titles(&summary), ["Set the answer in answer.txt"]);
+}
+
+#[test]
+fn tests_that_fail_the_checks_go_back_as_any_other_change() {
+    let repo = repo(1.0);
+    let runtime = Scripted::default()
+        .then(untested_code)
+        .then(|dir| {
+            write(dir, "tests/answer.rs", "#[test]\nfn ac_1() {}\n");
+            write(dir, "answer.txt", "41\n");
+            Ok(outcome(Stop::Completed, 0.1))
+        })
+        .writes("42\n", 0.1);
+
+    let summary = run_in(&repo, &options(None), &runtime);
+
+    assert_eq!(summary.status, Status::Passed, "{}", summary.reason);
+    assert_eq!(summary.attempts, 2);
+    assert!(runtime.calls_to("develop")[2].prompt.contains("failed"));
+    // The correction belongs to the tests it was asked for.
+    let message = git(&summary.worktree, &["log", "-1", "--format=%B"]).unwrap();
+    assert!(message.contains("\nPhase: test"), "{message}");
+    assert_eq!(titles(&summary).len(), 2);
+}
+
+#[test]
+fn a_change_that_comes_with_its_test_is_not_asked_for_more() {
+    let repo = repo(1.0);
+    let runtime = Scripted::default().then(|dir| {
+        untested_code(dir)?;
+        write(dir, "tests/answer.rs", "#[test]\nfn ac_1() {}\n");
+        Ok(outcome(Stop::Completed, 0.2))
+    });
+
+    let summary = run_in(&repo, &options(None), &runtime);
+
+    assert_eq!(summary.status, Status::Passed, "{}", summary.reason);
+    assert_eq!(runtime.phases(), ["develop", "document"]);
+    assert!(named(&summary, "untested").is_empty());
+}
+
+#[test]
+fn a_card_stopped_while_asked_for_tests_goes_on_there_and_may_add_none() {
+    let repo = repo(1.0);
+    let limited = Scripted::default().then(untested_code).then(|_| {
+        let stop = Stop::Limited {
+            why: "usage limit reached".to_string(),
+            resets_ms: None,
+        };
+        Ok(outcome(stop, 0.1))
+    });
+    let stopped = run_in(&repo, &options(None), &limited);
+    let stop = stopped.stop.clone().unwrap();
+    assert_eq!(stop.phase, Some(Phase::Test));
+
+    let runtime = Scripted::default()
+        .after(&stopped)
+        .then(|_| Ok(saying("A constant needs no test.")));
+    let summary = run_in(
+        &repo,
+        &going_on(&stopped, reply("go on"), options(None)),
+        &runtime,
+    );
+
+    assert_eq!(summary.status, Status::Passed, "{}", summary.reason);
+    assert_eq!(runtime.phases(), ["develop", "document"]);
+    let first = &runtime.calls_to("develop")[0];
+    assert_eq!(first.resume.as_deref(), Some("session-develop"));
+}
+
 #[test]
 fn the_cost_ceiling_stops_the_run_before_another_attempt() {
     let repo = repo(0.5);

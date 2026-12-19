@@ -146,6 +146,29 @@ pub fn session(task: &str) -> String {
     )
 }
 
+/// How many of the files the change has no test for are named to the session.
+const UNTESTED_SHOWN: usize = 20;
+
+/// What the session is asked, once, when its change passed with no test.
+pub fn tests(untested: &[String]) -> String {
+    let mut files: Vec<String> = untested
+        .iter()
+        .take(UNTESTED_SHOWN)
+        .map(|path| format!("- `{path}`"))
+        .collect();
+    if untested.len() > UNTESTED_SHOWN {
+        files.push(format!("- and {} more", untested.len() - UNTESTED_SHOWN));
+    }
+    format!(
+        "The commands pass and the change is committed, but it adds and changes no test. It \
+         changed this code:\n{}\n\n\
+         Pin each acceptance criterion you listed with a test that names it, where this project \
+         keeps its tests, and run them. If no test can observe this change, say why in one \
+         sentence and change nothing.",
+        files.join("\n")
+    )
+}
+
 /// What the session is asked once the change passed and is committed.
 pub fn pull_request(language: Language) -> String {
     format!(
@@ -259,6 +282,17 @@ mod tests {
     fn a_card_is_one_session_and_then_its_pull_request() {
         let names: Vec<&str> = plan().into_iter().map(Phase::name).collect();
         assert_eq!(names, ["develop", "document"]);
+    }
+
+    #[test]
+    fn the_request_for_tests_names_the_untested_code_up_to_a_limit() {
+        let few = tests(&["src/a.rs".to_string()]);
+        assert!(few.contains("- `src/a.rs`"), "{few}");
+        assert!(few.contains("change nothing"), "{few}");
+        let many: Vec<String> = (0..25).map(|n| format!("src/{n}.rs")).collect();
+        let asked = tests(&many);
+        assert!(asked.contains("- `src/19.rs`") && !asked.contains("src/20.rs"));
+        assert!(asked.contains("- and 5 more"), "{asked}");
     }
 
     #[test]
