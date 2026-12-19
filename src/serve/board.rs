@@ -188,7 +188,7 @@ fn card(root: &Path, config: &Config, task: &Task, runs: &[Run]) -> Result<Card>
     };
     let plan = match planned(&events) {
         Some(plan) => plan,
-        None => phase::plan(task.depth, config, root)
+        None => phase::plan()
             .iter()
             .map(|phase| phase.name().to_string())
             .collect(),
@@ -805,11 +805,7 @@ mod tests {
         let queued = board.cards.iter().find(|card| card.id == 2).unwrap();
         assert_eq!(queued.column, Column::Queue);
         assert_eq!(queued.working, None);
-        assert_eq!(
-            queued.picks.len(),
-            3,
-            "a repository with rules needs no audit"
-        );
+        assert_eq!(queued.picks.len(), 2, "its session and its pull request");
     }
 
     #[test]

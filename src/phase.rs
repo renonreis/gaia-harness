@@ -1,19 +1,19 @@
-//! The phases a card goes through: which ones, on which model, what each may
-//! change and what it is told.
+//! What the session of a card is told, and the names of what it does.
 //!
-//! A phase is one workflow skill in a session of its own. What passes from
-//! one to the next is in files and commits, never in a conversation. The
-//! skills were written for a person at the keyboard, so each gets the answers
-//! that person would give, and ends in something Gaia can check.
-
-use std::path::Path;
+//! A card is one session on one model: it writes the acceptance criteria,
+//! the change and a test for each criterion, and is told what failed until
+//! the repository's checks pass. Then the same session writes the text of the
+//! pull request. Every call to it is named by a [`Phase`] in the log, the
+//! store and the commits.
+//!
+//! Cards used to go through a phase of their own for each workflow skill. The
+//! names of those phases stay, because cards that stopped in one are kept in
+//! the queue and go on in the single session.
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{Config, Depth, Language, Models};
+use crate::config::Language;
 use crate::guard::Ownership;
-use crate::skills::PREFIX;
-use crate::spec::Spec;
 
 /// Written by its name in the log, as `name` gives it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,35 +22,35 @@ pub enum Phase {
     Scope,
     Audit,
     Architect,
+    /// The first call of the session, which makes the change.
     Develop,
     #[serde(rename = "check_verify")]
     Verify,
+    /// A call that corrects the change, in the same session.
     Debug,
     Test,
     #[serde(rename = "check_review")]
     Review,
+    /// The call that writes the text of the pull request.
     Document,
     Sync,
 }
 
-/// The documents of a repository and the phases that write them. A file that
-/// is in no list is source or test.
-const DOCUMENTS: [(&[&str], &[Phase]); 5] = [
-    (&["docs/scope/**"], &[Phase::Scope, Phase::Sync]),
-    (&["docs/specs/**"], &[Phase::Architect]),
-    (&["docs/reviews/**"], &[Phase::Review]),
-    (
-        &["**/AGENTS.md", "**/CLAUDE.md"],
-        &[Phase::Audit, Phase::Sync],
-    ),
-    (
-        &["CHANGELOG.md", "docs/releases/**", "docs/postmortems/**"],
-        &[Phase::Document],
-    ),
+/// The documents of a repository. The session changes one only when the card
+/// names it, so that a card about code leaves the project's record alone.
+const DOCUMENTS: [&str; 8] = [
+    "docs/scope/**",
+    "docs/specs/**",
+    "docs/reviews/**",
+    "**/AGENTS.md",
+    "**/CLAUDE.md",
+    "CHANGELOG.md",
+    "docs/releases/**",
+    "docs/postmortems/**",
 ];
 
 impl Phase {
-    /// Its name in the log, and its key in `routing.models`.
+    /// Its name in the log.
     pub fn name(self) -> &'static str {
         match self {
             Phase::Scope => "scope",
@@ -66,320 +66,145 @@ impl Phase {
         }
     }
 
-    pub fn skill(self) -> &'static str {
-        match self {
-            Phase::Verify | Phase::Review => "check",
-            other => other.name(),
-        }
-    }
-
-    pub fn model(self, models: &Models) -> &str {
-        match self {
-            Phase::Scope => &models.scope,
-            Phase::Audit => &models.audit,
-            Phase::Architect => &models.architect,
-            Phase::Develop => &models.develop,
-            Phase::Verify => &models.check_verify,
-            Phase::Debug => &models.debug,
-            Phase::Test => &models.test,
-            Phase::Review => &models.check_review,
-            Phase::Document => &models.document,
-            Phase::Sync => &models.sync,
-        }
-    }
-
     /// Whether it writes source or tests, so that the checks must pass after it.
     pub fn writes_code(self) -> bool {
         matches!(self, Phase::Develop | Phase::Debug | Phase::Test)
     }
 
-    /// Whether it decides things that facts from the web could change.
+    /// Whether it decided what to build, before any code was written. A card
+    /// that stopped there has no session that knows the code.
     pub fn designs(self) -> bool {
-        matches!(self, Phase::Scope | Phase::Architect)
+        matches!(self, Phase::Scope | Phase::Audit | Phase::Architect)
     }
 
     /// How its commit starts; empty for the change itself.
     pub fn label(self) -> &'static str {
         match self {
-            Phase::Develop => "",
-            Phase::Scope => "Scope: ",
-            Phase::Audit => "Context: ",
-            Phase::Architect => "Spec: ",
-            Phase::Verify => "Verify: ",
             Phase::Debug => "Fix: ",
-            Phase::Test => "Test: ",
-            Phase::Review => "Review: ",
-            Phase::Document => "Document: ",
-            Phase::Sync => "Sync: ",
+            _ => "",
         }
     }
 
     /// What it may change. `named` is what the card names: a person asked for
     /// those files, so whoever writes the code may change or create them.
+    /// What writes no code changes nothing.
     pub fn ownership(self, named: &[&str]) -> Ownership {
-        let globs = |keep: &dyn Fn(&[Phase]) -> bool| -> Vec<String> {
-            let lists = DOCUMENTS.iter().filter(|(_, owners)| keep(owners));
-            lists
-                .flat_map(|(globs, _)| globs.iter().map(|glob| glob.to_string()))
-                .collect()
-        };
-        if self.writes_code() {
+        if !self.writes_code() {
             return Ownership {
-                only: None,
-                except: globs(&|_| true),
-                also: named.iter().map(|path| path.to_string()).collect(),
+                only: Some(Vec::new()),
+                ..Ownership::default()
             };
         }
         Ownership {
-            only: Some(globs(&|owners| owners.contains(&self))),
-            ..Ownership::default()
+            only: None,
+            except: DOCUMENTS.iter().map(|glob| glob.to_string()).collect(),
+            also: named.iter().map(|path| path.to_string()).collect(),
         }
     }
 }
 
-/// The phases of a card, in order. `Debug` is not among them: it runs when
-/// something fails.
-///
-/// A repository that has its rules written down needs no audit, and one that
-/// keeps no scope gets none for a single card.
-pub fn plan(depth: Depth, config: &Config, dir: &Path) -> Vec<Phase> {
-    let mut phases = match depth {
-        Depth::Quick => vec![Phase::Develop, Phase::Verify, Phase::Document],
-        Depth::Standard => vec![
-            Phase::Architect,
-            Phase::Develop,
-            Phase::Verify,
-            Phase::Test,
-            Phase::Document,
-        ],
-        Depth::Deep => vec![
-            Phase::Scope,
-            Phase::Audit,
-            Phase::Architect,
-            Phase::Develop,
-            Phase::Verify,
-            Phase::Test,
-            Phase::Review,
-            Phase::Document,
-            Phase::Sync,
-        ],
-    };
-    phases.retain(|phase| match phase {
-        Phase::Scope => dir.join("docs/scope").is_dir(),
-        Phase::Audit => !dir.join("AGENTS.md").is_file(),
-        Phase::Review => config.review.enabled,
-        _ => true,
-    });
-    phases
+/// What a card goes through: its session, and then the text of its pull
+/// request.
+pub fn plan() -> Vec<Phase> {
+    vec![Phase::Develop, Phase::Document]
 }
 
-/// The name the workflow skills have for a depth. It tells them how much
-/// process a feature deserves.
-fn tier(depth: Depth) -> &'static str {
-    match depth {
-        Depth::Quick => "Alpha",
-        Depth::Standard => "Beta",
-        Depth::Deep => "GA",
-    }
-}
-
-/// What every phase is told ahead of the context pack.
-pub fn preamble(checks: &[String], depth: Depth, phase: Phase) -> String {
+/// What the session is told ahead of the context pack.
+pub fn preamble(checks: &[String]) -> String {
     let commands: Vec<String> = checks.iter().map(|check| format!("- `{check}`")).collect();
-    let about = if phase.writes_code() {
-        "The task is done when every one of these commands passes, in this order:"
-    } else {
-        // Each of them would otherwise build and test what it did not change.
-        "The factory runs these commands after every change to the code, and they pass on what \
-         is here. You change no code, so there is no need to run them again:"
-    };
     format!(
-        "You are one phase of an unattended factory, at work on one task in a git worktree. No \
-         person can answer during this run and the AskUserQuestion tool does not exist.\n\n\
-         - Where a skill tells you to ask, offer, confirm or wait for the engineer, take the \
-         option the skill itself recommends and go on. Never end the run on a question.\n\
-         - Say each decision taken that way in one line under the heading `Assumptions`: in the \
-         file the skill writes, or in your final message if it writes none.\n\
-         - Files have owners. Change only those of your phase: a change to another is undone.\n\
-         - Do not commit, push, fetch or open a pull request. The factory commits for you, and \
-         the worktree is fresh: skip the skill's checks for a remote or for a teammate's work.\n\
+        "You work alone and unattended on one task in a git worktree. No person can answer \
+         during this run and the AskUserQuestion tool does not exist: where you would ask, \
+         decide, and say what you decided in your final message.\n\n\
+         - Do not commit, push, fetch or open a pull request. Gaia commits for you.\n\
          - Do not look for, offer or install skills, MCP servers or packages.\n\
+         - The project's documents ({documents}) are not yours to change unless the task names \
+         them: a change to one is undone.\n\
          - Change only files inside the current folder. Reading outside it, and the network, are \
          closed: a refusal is final, so work without what it refused instead of looking for a \
          way around. Scratch files go in `$TMPDIR`.\n\
          - Nobody types into a program here. Give it its input in the command, or `</dev/null`: \
          one that waits for input hangs until the command times out.\n\
-         - Project documents live under `docs/`. The workflow tier of this task is `{tier}`.\n\
-         - The helper subagents are called `{PREFIX}:scout` and `{PREFIX}:researcher`. This is a \
-         small job for most tasks: read the files yourself unless there are many.\n\
-         - Keep the final message short: what the next phase or a reviewer needs, no more.\n\n\
-         {about}\n{commands}",
-        tier = tier(depth),
+         - Keep the final message short.\n\n\
+         The task is done when every one of these commands passes, in this order:\n{commands}",
+        documents = DOCUMENTS.map(|glob| format!("`{glob}`")).join(", "),
         commands = commands.join("\n")
     )
 }
 
-/// What a phase needs to know about the card.
-pub struct Brief<'a> {
-    pub task: &'a str,
-    pub depth: Depth,
-    /// The commit the card started from.
-    pub base: &'a str,
-    /// Names the files a phase writes for this card.
-    pub slug: &'a str,
-    pub spec: Option<&'a Spec>,
-    /// Whether this design may search the web.
-    pub web_search: bool,
-    /// Whether the repository keeps a changelog.
-    pub changelog: bool,
-    /// The model that wrote the code, for the reviewer.
-    pub author: &'a str,
-    /// Whether an earlier review sent the change back.
-    pub reviewed: bool,
-    /// Of the description of the pull request.
-    pub language: Language,
+/// The first prompt of a session: the task, and the short contract that
+/// takes the place of the workflow skills.
+pub fn session(task: &str) -> String {
+    format!(
+        "Task:\n{task}\n\n\
+         Before you change any code, list the acceptance criteria the task implies as `AC-1`, \
+         `AC-2`..., each one something a test can observe. Where the task leaves something open, \
+         decide it and say so in the list. Then make the complete change, leaving nothing out \
+         and no placeholder behind, and pin each criterion with a test that names it (`AC-1`) in \
+         its name or in a comment. Use the test framework the repository has, and extend a test \
+         that exists rather than repeat it."
+    )
 }
 
-impl Brief<'_> {
-    /// The text that follows the name of the skill.
-    pub fn prompt(&self, phase: Phase) -> String {
-        let task = format!("Task:\n{}", self.task);
-        let diff = format!(
-            "The change is everything since {base}: `git log {base}..HEAD` and `git diff {base}`. \
-             There is no other base branch to compare with.",
-            base = self.base
-        );
-        let spec = match self.spec {
-            Some(spec) => format!(
-                "The spec is `{}`, with the criteria {}.",
-                spec.path,
-                spec.criteria.join(", ")
-            ),
-            None => "No spec governs this task: the text above is all there is.".to_string(),
-        };
-        match phase {
-            Phase::Scope => format!(
-                "{task}\n\nEnroll this one feature in the existing scope. Design and build are \
-                 for other phases."
-            ),
-            Phase::Audit => "Write the root `AGENTS.md`, and the `CLAUDE.md` that points to it, \
-                 from the code that is here. This is an existing codebase."
-                .to_string(),
-            Phase::Architect => format!(
-                "{task}\n\nWrite one spec for it in `docs/specs/`, for another agent to build \
-                 from. Give it a size that fits the task: a small change gets a short single file. \
-                 Number the acceptance criteria `AC-1`, `AC-2`..., each one observable and each \
-                 following from the task; where the task leaves something open, decide it and say \
-                 so. Accept the spec yourself and leave `**Status**: Proposed`: the factory moves \
-                 it. {references} {cross_check} Write no code, and do not enroll the task in the \
-                 scope.",
-                references = if self.web_search {
-                    "Search the web only for a fact that would change the decision."
-                } else {
-                    "There is no web: no landscape check, no tool discovery, no references."
-                },
-                cross_check = if self.depth == Depth::Deep {
-                    "Have the spec cross checked by another model and apply the fixes you would \
-                     recommend."
-                } else {
-                    "Skip the cross check."
-                }
-            ),
-            Phase::Develop => format!(
-                "{task}\n\n{spec} {gate} Make the complete change, leaving nothing out. {tests} Do \
-                 not write a `verify.md`, tick boxes or move a status.",
-                gate = if self.spec.is_some() {
-                    "Build all of it."
-                } else {
-                    "The spec gate is settled: no decision is owed to anyone, so choose what the \
-                     task leaves open and build."
-                },
-                tests = if self.depth == Depth::Quick {
-                    "No other phase writes tests: add those the repository's rules ask for."
-                } else {
-                    "Another phase writes the tests of the new behavior; keep the existing ones \
-                     passing."
-                }
-            ),
-            Phase::Verify => format!(
-                "verify\n{task}\n\n{spec} {diff}\n\nDo not stop at \
-                 reading the code: run the program itself, or call the library from a \
-                 scratch file, and watch what it does. Change no file and tick no box.{tests}\n\n\
-                 End your final message with {criteria}a last line that is exactly `VERDICT: \
-                 PASS`, `VERDICT: FAIL` or `VERDICT: BLOCKED`. FAIL is for what you saw go wrong, \
-                 and then say how to see it again. BLOCKED is for what cannot be exercised here.",
-                tests = if self.depth == Depth::Quick {
-                    ""
-                } else {
-                    " The tests of the new behavior come in the next phase: that they are missing \
-                     is not a failure, even where the spec asks for them."
-                },
-                criteria = if self.spec.is_some() {
-                    "one line for each criterion, such as `AC-1: met` with the evidence, and "
-                } else {
-                    ""
-                }
-            ),
-            Phase::Test => format!(
-                "{task}\n\n{spec} {diff} It is committed already, so take its files as your scope. \
-                 Use the test framework the repository has and write no `test-preferences.json`. \
-                 {trace} Do not repeat a test that exists: extend it. Run the suite, and leave it \
-                 passing unless a test shows a real bug in the change. Move no status.",
-                trace = if self.spec.is_some() {
-                    "Pin every criterion that can be pinned, and name it (`AC-1`) in the title or \
-                     in a comment of its test. Name in the final message the ones that cannot."
-                } else {
-                    "Pin the behavior the task asks for."
-                }
-            ),
-            Phase::Review => format!(
-                "review\n{task}\n\n{spec} {diff}\n\nYou are the reviewer: you run on another model \
-                 than the author ({author}) and have seen none of its work. So skip the choice of \
-                 a model and start no subagent: read `review-agent-prompt.md` and \
-                 `review-guide.md` of the skill and do the review yourself. The test signal is \
-                 `configured`. Write the findings to `{path}`, and nothing \
-                 else.{again}\n\nEnd your final message with a last line that is exactly `VERDICT: ` and \
-                 the verdict of the guide.",
-                author = self.author,
-                path = review_path(self.slug),
-                again = if self.reviewed {
-                    " That file holds an earlier review, which the author has answered in the \
-                     code. Judge for yourself whether each finding is settled, review the whole \
-                     change as it is now, and replace the file with what still holds."
-                } else {
-                    ""
-                }
-            ),
-            Phase::Document => format!(
-                "pr\n{task}\n\n{spec} {diff}{changelog}\n\nWrite the pull request text only: do \
-                 not run `gh`. Say that the commands above pass, as the project's own checks. Who \
-                 reads it knows of no factory: do not mention one, nor a tool, and do not sign. \
-                 Your final message is used as it is, so make it nothing but the \
-                 title on the first line, without a `#`, an empty line and the body.{language}",
-                language = match self.language {
-                    Language::En => "",
-                    Language::Pt =>
-                        " Write the title in English, and the whole body, with its headings, in \
-                         Brazilian Portuguese. Names in the code stay as they are.",
-                },
-                changelog = if self.changelog {
-                    " First run the `changelog` type of this skill and add the entry to \
-                     `CHANGELOG.md`; then this one."
-                } else {
-                    ""
-                }
-            ),
-            Phase::Sync => format!(
-                "{diff} Keep `AGENTS.md` true to it, and the scope if there is one. Changing \
-                 nothing is a good result. The factory moves the status of specs: leave them."
-            ),
-            // Told what failed instead.
-            Phase::Debug => task,
+/// What the session is asked once the change passed and is committed.
+pub fn pull_request(language: Language) -> String {
+    format!(
+        "The change passed every command and is committed. Now write the text of its pull \
+         request: the title on the first line, without a `#`, an empty line, and the body. The \
+         body says what changed and why, lists the acceptance criteria with the test that pins \
+         each, and says that the project's own checks pass. Who reads it knows of no factory: do \
+         not mention one, nor a tool, and do not sign. Change no file. Your reply is used as it \
+         is, so make it nothing but that text.{language}",
+        language = match language {
+            Language::En => "",
+            Language::Pt =>
+                " Write the title in English, and the whole body, with its headings, in \
+                 Brazilian Portuguese. Names in the code stay as they are.",
         }
+    )
+}
+
+/// The same, to a new session that has not seen the change.
+pub fn pull_request_anew(task: &str, base: &str, language: Language) -> String {
+    format!(
+        "Task:\n{task}\n\nThe change for it is everything since {base}: `git log {base}..HEAD` \
+         and `git diff {base}`. Read it first.\n\n{}",
+        pull_request(language)
+    )
+}
+
+/// What the session that takes a card on from where it stopped is told.
+/// `status` and `reason` are how the run before ended; `reply`, what a
+/// person answered, if anything; `spec`, the spec an earlier version of Gaia
+/// wrote for the card.
+pub fn go_on(status: &str, reason: &str, reply: Option<&str>, spec: Option<&str>) -> String {
+    let said = |text: &str| format!("The person who reads this card answered:\n\n{text}\n\n");
+    let mut text = match (status, reply) {
+        ("limited", _) => "The usage limit of the account cut you off, and it is open again. Go \
+             on from where you stopped."
+            .to_string(),
+        ("passed", Some(text)) => format!(
+            "The change passed and its pull request is open. {}Make that change in the code, \
+             with a test where a test can show it, and nothing else.",
+            said(text)
+        ),
+        ("waiting", None) => "A person approved the spec. Build it.".to_string(),
+        (_, Some(text)) => format!(
+            "The card stopped: {reason}. {}Go on with that in mind.",
+            said(text)
+        ),
+        (_, None) => format!("The card stopped: {reason}. Go on."),
+    };
+    if let Some(spec) = spec {
+        text.push_str(&format!(
+            "\n\nThe spec of this task is `{spec}`: its criteria are the acceptance criteria."
+        ));
     }
+    text
 }
 
 /// What a reviewer may conclude, in the words of the guide of the skill.
+/// Cards reviewed before the single session still show it.
 pub const REVIEW_VERDICTS: [&str; 4] =
     ["approve", "approve with nits", "changes requested", BLOCKED];
 /// The change would do harm.
@@ -392,46 +217,6 @@ pub fn approves(verdict: &str) -> bool {
 /// Where the review of a card is.
 pub fn review_path(slug: &str) -> String {
     format!("docs/reviews/{slug}.md")
-}
-
-/// What the session that wrote the code is told when the reviewer sends it
-/// back. The review is read from its file, so nothing of it is lost.
-pub fn answer_review(slug: &str) -> String {
-    format!(
-        "Someone on another model reviewed the change. Read `{}` and settle every blocker and \
-         major finding in the code, with a test for each one that a test can show. Settle a minor \
-         one when that is small and clearly right. Where the reviewer is wrong, keep the behavior \
-         and say why in a comment at that place: the next reviewer reads the code, not this \
-         conversation. Do not change the review, and do nothing it did not ask for.",
-        review_path(slug)
-    )
-}
-
-/// What the session that takes a card on from where it stopped is told.
-/// `status` and `reason` are how the run before ended; `reply`, what a
-/// person answered, if anything.
-pub fn go_on(status: &str, reason: &str, reply: Option<&str>) -> String {
-    let said = |text: &str| format!("The person who reads this card answered:\n\n{text}\n\n");
-    match (status, reply) {
-        ("limited", _) => "The usage limit of the account cut you off, and it is open again. Go \
-             on with your part from where you stopped."
-            .to_string(),
-        ("waiting", Some(text)) => format!(
-            "{}Revise the spec with that. Keep its `**Status**: Proposed`, and say in your final \
-             message what changed.",
-            said(text)
-        ),
-        ("passed", Some(text)) => format!(
-            "The change passed and its pull request is open. {}Make that change in the code, \
-             with a test where a test can show it, and nothing else.",
-            said(text)
-        ),
-        (_, Some(text)) => format!(
-            "The card stopped: {reason}. {}Go on with your part with that in mind.",
-            said(text)
-        ),
-        (_, None) => format!("The card stopped: {reason}. Go on with your part."),
-    }
 }
 
 /// The last line `VERDICT: ...` of a message, in lower case.
@@ -447,7 +232,6 @@ pub fn verdict(message: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::write;
 
     const EVERY: [Phase; 10] = [
         Phase::Scope,
@@ -462,21 +246,6 @@ mod tests {
         Phase::Sync,
     ];
 
-    fn brief<'a>(spec: Option<&'a Spec>) -> Brief<'a> {
-        Brief {
-            task: "Cut slugs",
-            depth: Depth::Standard,
-            base: "abc123",
-            slug: "cut-slugs",
-            spec,
-            web_search: false,
-            changelog: false,
-            author: "sonnet",
-            reviewed: false,
-            language: Language::En,
-        }
-    }
-
     #[test]
     fn a_phase_is_written_down_by_its_name_in_the_log() {
         for phase in EVERY {
@@ -487,140 +256,69 @@ mod tests {
     }
 
     #[test]
-    fn each_depth_adds_phases_to_the_one_before() {
-        let dir = tempfile::tempdir().unwrap();
-        write(dir.path(), "AGENTS.md", "Rules.\n");
-        let mut config = Config::parse("checks = [\"true\"]").unwrap();
-        let names = |depth, config: &Config| -> Vec<&str> {
-            let phases = plan(depth, config, dir.path());
-            phases.into_iter().map(Phase::name).collect()
-        };
-        assert_eq!(
-            names(Depth::Quick, &config),
-            ["develop", "check_verify", "document"]
-        );
-        assert_eq!(
-            names(Depth::Standard, &config),
-            ["architect", "develop", "check_verify", "test", "document"]
-        );
-        let deep = names(Depth::Deep, &config);
-        assert_eq!(
-            deep,
-            [
-                "architect",
-                "develop",
-                "check_verify",
-                "test",
-                "check_review",
-                "document",
-                "sync"
-            ]
-        );
-        config.review.enabled = false;
-        assert!(!names(Depth::Deep, &config).contains(&"check_review"));
+    fn a_card_is_one_session_and_then_its_pull_request() {
+        let names: Vec<&str> = plan().into_iter().map(Phase::name).collect();
+        assert_eq!(names, ["develop", "document"]);
     }
 
     #[test]
-    fn a_deep_card_audits_a_repository_without_rules_and_keeps_a_scope_that_exists() {
-        let dir = tempfile::tempdir().unwrap();
-        write(dir.path(), "docs/scope/scope.md", "# Scope\n");
-        let config = Config::parse("checks = [\"true\"]").unwrap();
-        let phases = plan(Depth::Deep, &config, dir.path());
-        assert_eq!(phases[..2], [Phase::Scope, Phase::Audit]);
-    }
-
-    #[test]
-    fn every_document_has_an_owner_and_the_code_phases_own_the_rest() {
-        let foreign = |phase: Phase, path: &str| {
-            let ownership = phase.ownership(&[]);
-            !ownership.foreign([path]).unwrap().is_empty()
-        };
-        for (path, owners) in [
-            ("src/a.rs", "develop debug test"),
-            ("docs/guide.md", "develop debug test"),
-            ("docs/specs/0001-x/index.md", "architect"),
-            ("docs/reviews/x.md", "check_review"),
-            ("docs/scope/scope.md", "scope sync"),
-            ("AGENTS.md", "audit sync"),
-            ("web/CLAUDE.md", "audit sync"),
-            ("CHANGELOG.md", "document"),
+    fn the_code_leaves_the_documents_alone_unless_the_card_names_one() {
+        let code = Phase::Develop.ownership(&["AGENTS.md"]);
+        for (path, foreign) in [
+            ("src/a.rs", false),
+            ("docs/guide.md", false),
+            ("AGENTS.md", false),
+            ("web/CLAUDE.md", true),
+            ("docs/specs/0001-x.md", true),
+            ("docs/reviews/x.md", true),
+            ("CHANGELOG.md", true),
         ] {
-            let owning: Vec<&str> = EVERY
-                .into_iter()
-                .filter(|phase| !foreign(*phase, path))
-                .map(Phase::name)
-                .collect();
-            assert_eq!(owning.join(" "), owners, "{path}");
+            let found = code.foreign([path]).unwrap();
+            assert_eq!(!found.is_empty(), foreign, "{path}");
         }
+        assert_eq!(Phase::Debug.ownership(&[]), Phase::Develop.ownership(&[]));
     }
 
     #[test]
-    fn a_document_the_card_names_may_be_changed_with_the_code() {
-        let ownership = Phase::Develop.ownership(&["AGENTS.md"]);
-        assert!(ownership.foreign(["AGENTS.md"]).unwrap().is_empty());
-        let design = Phase::Architect.ownership(&["src/a.rs"]);
-        assert_eq!(design.foreign(["src/a.rs"]).unwrap(), ["src/a.rs"]);
+    fn writing_the_pull_request_changes_no_file() {
+        let text = Phase::Document.ownership(&["src/a.rs"]);
+        assert_eq!(text.foreign(["src/a.rs"]).unwrap(), ["src/a.rs"]);
     }
 
     #[test]
-    fn the_criteria_of_the_spec_reach_who_builds_verifies_and_tests() {
-        let spec = Spec {
-            path: "docs/specs/0001-x.md".to_string(),
-            criteria: vec!["AC-1".to_string(), "AC-2".to_string()],
-        };
-        for phase in [Phase::Develop, Phase::Verify, Phase::Test, Phase::Review] {
-            let prompt = brief(Some(&spec)).prompt(phase);
-            assert!(prompt.contains("docs/specs/0001-x.md"), "{prompt}");
-            assert!(prompt.contains("AC-1, AC-2"), "{prompt}");
-        }
-        assert!(brief(None).prompt(Phase::Develop).contains("No spec"));
+    fn the_session_is_told_the_checks_and_asked_for_criteria_and_their_tests() {
+        let told = preamble(&["cargo test".to_string()]);
+        assert!(told.contains("No person can answer"));
+        assert!(told.ends_with("in this order:\n- `cargo test`"));
+        assert!(told.contains("`docs/specs/**`"));
+        let asked = session("Cut slugs");
+        assert!(asked.starts_with("Task:\nCut slugs\n"));
+        assert!(asked.contains("acceptance criteria"));
+        assert!(asked.contains("a test that names it (`AC-1`)"));
     }
 
     #[test]
-    fn only_who_changes_code_is_told_to_make_the_checks_pass() {
-        let checks = ["cargo test".to_string()];
-        let told = |phase| preamble(&checks, Depth::Deep, phase);
-        assert!(told(Phase::Develop).contains("when every one of these commands passes"));
-        assert!(told(Phase::Architect).contains("no need to run them again"));
-        assert!(told(Phase::Review).ends_with("- `cargo test`"));
-        assert!(told(Phase::Review).contains("tier of this task is `GA`"));
-    }
-
-    #[test]
-    fn tests_that_are_still_to_come_do_not_fail_the_verification() {
-        let mut brief = brief(None);
-        assert!(
-            brief
-                .prompt(Phase::Verify)
-                .contains("come in the next phase")
-        );
-        brief.depth = Depth::Quick;
-        assert!(
-            !brief
-                .prompt(Phase::Verify)
-                .contains("come in the next phase")
-        );
-    }
-
-    #[test]
-    fn the_description_is_asked_for_in_the_language_of_the_config() {
-        let mut brief = brief(None);
+    fn the_pull_request_is_asked_for_in_the_language_of_the_config() {
         let asked = "in Brazilian Portuguese";
-        assert!(!brief.prompt(Phase::Document).contains(asked));
-        brief.language = Language::Pt;
-        assert!(brief.prompt(Phase::Document).contains(asked));
-        assert!(!brief.prompt(Phase::Develop).contains(asked));
+        assert!(!pull_request(Language::En).contains(asked));
+        assert!(pull_request(Language::Pt).contains(asked));
+        let anew = pull_request_anew("Cut slugs", "abc123", Language::En);
+        assert!(anew.contains("`git diff abc123`"), "{anew}");
     }
 
     #[test]
-    fn the_mode_of_a_skill_comes_first() {
-        for (phase, mode) in [
-            (Phase::Verify, "verify\n"),
-            (Phase::Review, "review\n"),
-            (Phase::Document, "pr\n"),
-        ] {
-            assert!(brief(None).prompt(phase).starts_with(mode));
-        }
+    fn going_on_says_why_it_stopped_what_was_answered_and_the_spec() {
+        let text = go_on(
+            "checks_failed",
+            "`cargo test` failed",
+            Some("Use 42."),
+            None,
+        );
+        assert!(text.contains("`cargo test` failed") && text.contains("Use 42."));
+        assert!(go_on("limited", "", None, None).contains("usage limit"));
+        let approved = go_on("waiting", "", None, Some("docs/specs/0001-x.md"));
+        assert!(approved.contains("approved") && approved.contains("docs/specs/0001-x.md"));
+        assert!(go_on("passed", "", Some("Rename it."), None).contains("pull request is open"));
     }
 
     #[test]

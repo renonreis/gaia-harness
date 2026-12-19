@@ -198,5 +198,6 @@ pub fn stop(status: &str, phase: Option<crate::phase::Phase>) -> crate::store::S
         worktree: "/w".to_string(),
         slug: "a".to_string(),
         base: "abc".to_string(),
+        spent: Default::default(),
     }
 }

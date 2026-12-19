@@ -28,44 +28,15 @@ impl Observer for Place {
     }
 }
 
-/// An agent: `develop` is the test's, the rest goes well.
+/// An agent: the change is the test's, its pull request goes well.
 struct Agent<F>(F);
-
-/// The spec the design of a `deep` card leaves.
-const SPEC: &str = "docs/specs/0001-card.md";
 
 impl<F: Fn(&Call) -> Result<Outcome> + Sync> AgentRuntime for Agent<F> {
     fn run(&self, call: &Call) -> Result<Outcome> {
-        let first = call.prompt.lines().next().unwrap_or_default();
-        match call.skill {
-            // Without a skill it is asked to correct its change.
-            Some("develop") | None => (self.0)(call),
-            Some("check") if first == "review" => {
-                let file = format!("docs/reviews/{}.md", name(call.dir));
-                write(call.dir, &file, "Fine.\n");
-                Ok(saying("VERDICT: Approve"))
-            }
-            Some("check") => Ok(saying("AC-1: met\nVERDICT: PASS")),
-            Some("document") => Ok(saying(&format!("PR of {}\n\nDone.", name(call.dir)))),
-            Some("architect") => {
-                write(
-                    call.dir,
-                    SPEC,
-                    "# Card\n\n**Status**: Proposed\n\n- **AC-1**: done\n",
-                );
-                Ok(saying("The spec is written."))
-            }
-            Some("audit") => {
-                write(call.dir, "AGENTS.md", "Rules.\n");
-                Ok(saying("Written."))
-            }
-            Some("test") => {
-                write(call.dir, "tests.txt", "ac_1_done\n");
-                Ok(saying("Pinned."))
-            }
-            Some("sync") => Ok(saying("Nothing to change.")),
-            other => panic!("{other:?} was not expected"),
+        if call.prompt.contains("write the text of its pull request") {
+            return Ok(saying(&format!("PR of {}\n\nDone.", name(call.dir))));
         }
+        (self.0)(call)
     }
 }
 
@@ -414,47 +385,11 @@ fn statuses(place: &Place, id: i64) -> Vec<String> {
 }
 
 #[test]
-fn a_deep_card_waits_for_its_spec_out_of_the_queue_and_goes_on_when_approved() {
+fn a_deep_card_runs_as_any_other_to_its_pull_request() {
     let place = Place::with(&["Deep"], Depth::Deep);
-    place
-        .store()
-        .add(&NewTask {
-            text: "Quick",
-            labels: &[],
-            depth: Depth::Quick,
-            routed_by: "asked",
-            accept_flagged: false,
-            backlog: false,
-        })
-        .unwrap();
-    let developed = AtomicU32::new(0);
-    let agent = |call: &Call| {
-        developed.fetch_add(1, Ordering::SeqCst);
-        works(call)
-    };
-
-    place.work(agent).unwrap();
-
-    // The quick card did not wait behind it.
-    assert_eq!(place.states(), [State::Waiting, State::Review]);
-    assert!(place.said("waits for its spec to be approved"));
-    let waiting = place.store().get(1).unwrap();
-    assert_eq!(waiting.stop.as_ref().unwrap().spec.as_deref(), Some(SPEC));
-    assert_eq!(place.worktrees(), 1, "kept for when it goes on");
-
-    place.store().answer(1, &Answer::Approve).unwrap();
-    place.work(agent).unwrap();
-
-    assert_eq!(place.states(), [State::Review, State::Review]);
-    assert_eq!(statuses(&place, 1), ["waiting", "passed"]);
-    assert_eq!(developed.load(Ordering::SeqCst), 2, "once for each card");
-    assert!(place.said("goes on from waiting"));
-    let replies = place.store().replies(1).unwrap();
-    let runs = place.store().runs(1).unwrap();
-    assert_eq!(replies[0].run.as_ref(), Some(&runs[1].id));
-    let range = "main...gaia/deep";
-    let changed = git(place.remote.path(), &["diff", "--name-only", range]).unwrap();
-    assert!(changed.contains(SPEC), "{changed}");
+    place.work(works).unwrap();
+    assert_eq!(place.states(), [State::Review]);
+    assert_eq!(statuses(&place, 1), ["passed"]);
 }
 
 #[test]

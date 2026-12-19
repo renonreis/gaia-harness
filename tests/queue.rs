@@ -15,15 +15,20 @@ use std::time::{Duration, Instant};
 use gaia::git::{self, git};
 
 /// Leaves a file named after its worktree, which says how many calls there
-/// were. Each call costs 10 cents, and a quick card takes three. While there
-/// is a file `hang` it does not end.
+/// were. Each call costs 10 cents, and a card takes two: its session and
+/// its pull request. As Claude Code does, it reports what the session cost
+/// so far. While there is a file `hang` it does not end.
 const FAKE_CLAUDE: &str = r#"#!/bin/sh
 here="$(dirname "$0")"
+session="$here/session-$(basename "$PWD")"
+case " $* " in *" --resume "*) ;; *) : > "$session" ;; esac
+echo call >> "$session"
+cost="0.$(wc -l < "$session" | tr -d ' ')0"
 echo call >> "$here/calls"
 while [ -e "$here/hang" ]; do sleep 0.05; done
 name="$(basename "$PWD")"
 wc -l < "$here/calls" > "$name.txt"
-printf '%s\n' '{"type":"result","subtype":"success","total_cost_usd":0.10,"session_id":"s","result":"Text of '"$name"'\n\nVERDICT: PASS"}'
+printf '%s\n' '{"type":"result","subtype":"success","total_cost_usd":'"$cost"',"session_id":"s","result":"Text of '"$name"'\n\nVERDICT: PASS"}'
 "#;
 
 /// Keeps one file for each pull request: its state, then how it was asked for.
@@ -148,13 +153,13 @@ fn three_cards_become_three_pull_requests_and_the_ceiling_holds_the_fourth() {
         assert_eq!(changed, format!("{name}.txt"));
     }
 
-    // What was spent is now over this: 3 cards, 3 calls, 10 cents.
+    // What was spent is now over this: 3 cards, 2 calls, 10 cents.
     bench.write("gaia-home/config.toml", "max_daily_usd = 0.5\n");
     bench.add("Four");
     let before = bench.calls();
     let (done, said) = bench.gaia(&["worker", "--until-empty"]);
     assert!(!done, "{said}");
-    assert!(said.contains("paused: $0.90 spent"), "{said}");
+    assert!(said.contains("paused: $0.60 spent"), "{said}");
     assert_eq!(bench.calls(), before);
 
     bench.write("bin/pulls/two", "MERGED\n");
@@ -164,7 +169,7 @@ fn three_cards_become_three_pull_requests_and_the_ceiling_holds_the_fourth() {
     for line in ["#1    review", "#2    done", "#4    ready"] {
         assert!(said.contains(line), "{said}");
     }
-    assert!(said.contains("$0.90 of $0.50, paused"), "{said}");
+    assert!(said.contains("$0.60 of $0.50, paused"), "{said}");
 }
 
 #[test]
@@ -193,7 +198,7 @@ fn a_worker_that_is_stopped_leaves_its_card_to_the_next() {
     let (_, said) = bench.gaia(&["task", "show", "1"]);
     assert!(said.contains("state:    review"), "{said}");
     assert!(said.contains("run:      lost"), "{said}");
-    assert!(said.contains("run:      passed, $0.30"), "{said}");
+    assert!(said.contains("run:      passed, $0.20"), "{said}");
 }
 
 #[test]

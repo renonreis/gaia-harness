@@ -56,9 +56,10 @@ fn default_max_attempts() -> u32 {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Budget {
-    /// Ceiling for one card, summed over all its phases.
+    /// Ceiling for one card, summed over all its calls.
     pub max_cost_usd: Ceilings,
-    /// Ceiling for one call to the runtime (one phase).
+    /// Ceiling for one call to the runtime. The first call of a card makes
+    /// the whole change, so it takes most of the turns.
     pub max_turns: u32,
 }
 
@@ -66,7 +67,7 @@ impl Default for Budget {
     fn default() -> Self {
         Self {
             max_cost_usd: Ceilings::default(),
-            max_turns: 20,
+            max_turns: 60,
         }
     }
 }
@@ -584,7 +585,7 @@ mod tests {
         let config = Config::parse(include_str!("../gaia.toml")).unwrap();
         assert_eq!(config.max_attempts, 3);
         assert!(config.budget.max_cost_usd.of(Depth::Deep) > 0.0);
-        assert_eq!(config.budget.max_turns, 20);
+        assert_eq!(config.budget.max_turns, 60);
         assert_eq!(config.land.mode, LandMode::Pr);
     }
 

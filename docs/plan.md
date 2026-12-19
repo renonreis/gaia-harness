@@ -3,7 +3,7 @@
 Fábrica autônoma de software: um card de tarefa entra, um Pull Request verificado sai para aprovação humana.
 Inspirada no [Harnaissance](https://github.com/lucianodiisouza/harnaissance) e disciplinada pelo [JSM Engineering Workflow](https://github.com/JavaScript-Mastery-Pro/skills).
 
-Data: 2026-12-14 · Status: M0 a M7b concluídos; próximo marco: M7c, sessão única
+Data: 2026-12-14 · Status: M0 a M7b concluídos; M7c, sessão única, em andamento
 
 Os achados do spike do M0 estão em [spikes/m0-headless-runtime.md](spikes/m0-headless-runtime.md) e já foram incorporados aos marcos abaixo, marcados com **(M0)**. Os do M2 estão marcados com **(M2)**. Os do M3, com **(M3)**, e o spike dele está em [spikes/m3-sandbox-and-hook.md](spikes/m3-sandbox-and-hook.md).
 
@@ -445,6 +445,7 @@ Cada marco termina com algo que roda. Evals entram cedo (M2) para que tudo depoi
 - Saem do motor: as fases de `src/phase.rs`, o embutir das skills (`src/skills.rs`, `build.rs`), a troca de modelo por fase, o revisor, a aprovação da spec e o dono de arquivo por fase. Os perfis `quick`, `standard` e `deep` passam a ser só tetos de custo e de turnos, recalibrados com a suíte.
 - O store e o ledger têm versão: um card que espera aprovação de spec num store antigo precisa de destino na migração.
 - **Pronto quando:** a suíte `textkit` resolve o mesmo número de casos que hoje, perto do custo da sessão única (US$ 1,86); e um card real neste repositório abre um PR com testes para cada critério, mostrando as etapas no painel.
+- **Estado (2026-12-17):** primeira parte feita. O motor roda a sessão única com o contrato curto; a correção volta à mesma sessão; a própria sessão escreve o texto do PR numa última chamada, que não muda arquivos; e as skills saíram do binário. Cards novos não passam mais por fases, revisor nem aprovação de spec. Os nomes das fases ficam no store e no painel para os cards que pararam antes, e um card que esperava aprovação de spec continua numa sessão nova que constrói a spec. O modelo ainda vem de `routing.models.develop`, até a limpeza do `gaia.toml`, e o `max_turns` padrão subiu de 20 para 60, porque a primeira chamada faz a mudança inteira. Falta: a conferência dos testes no diff, as etapas deduzidas no painel e no log, a limpeza da configuração e da aprovação da spec, com a migração do store, e a calibração com a suíte.
 
 ### M8 — Meta-loop de melhoria
 - **Pré-requisito:** suíte congelada com pelo menos 20 casos reais (meta de 30), colhidos do dogfooding desde M5: PRs rejeitados, falhas de CI, bugs reais.

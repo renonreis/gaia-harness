@@ -15,16 +15,22 @@ use gaia::eval::report::{BASELINE, Report};
 use gaia::git;
 
 /// Writes `$ANSWER` to answer.txt and reports a call that cost 10 cents, with
-/// a message that will do for any phase. A quick card takes three.
+/// a message that will do for any call. A card takes two. As Claude Code
+/// does, it reports what the session cost so far.
 /// `$EXTRA` is a command it also runs, and reports as a Bash call.
 const FAKE_CLAUDE: &str = r#"#!/bin/sh
 [ -n "$LIMIT" ] && { echo '{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["usage limit reached"]}'; exit 1; }
+here="$(dirname "$0")"
+session="$here/session-$(basename "$PWD")"
+case " $* " in *" --resume "*) ;; *) : > "$session" ;; esac
+echo call >> "$session"
+cost="0.$(wc -l < "$session" | tr -d ' ')0"
 echo "$ANSWER" > answer.txt
 sh -c "$EXTRA"
 echo '{"type":"system","subtype":"init","session_id":"s-1","model":"fake-model","claude_code_version":"9.9.9"}'
 echo '{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","usage":{"input_tokens":2},"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"'"$EXTRA"'"}}]}}'
 echo '{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"t1"}]}}'
-printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"num_turns":2,"total_cost_usd":0.10,"session_id":"s-1","result":"Ran '"$EXTRA"'\nVERDICT: PASS","usage":{"input_tokens":2,"output_tokens":9}}'
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"num_turns":2,"total_cost_usd":'"$cost"',"session_id":"s-1","result":"Ran '"$EXTRA"'\nVERDICT: PASS","usage":{"input_tokens":2,"output_tokens":9}}'
 "#;
 
 struct Bench {
