@@ -14,7 +14,7 @@ max_attempts = 3
 
 [budget]
 max_cost_usd = { quick = 1.00, standard = 2.00, deep = 3.50 }   # one card, summed over its phases
-max_turns = 20        # one call to the runtime (one phase)
+max_turns = 60        # one call to the runtime (one phase)
 
 [agent]
 runtime = "claude-cli"
@@ -31,16 +31,7 @@ allow_write = ["~/Library/pnpm/store", "~/Library/Caches/pnpm", "/private/tmp/pn
 default_depth = "standard"
 
 [routing.models]
-scope = "opus"
-audit = "sonnet"
-architect = "opus"
 develop = "sonnet"
-check_verify = "sonnet"
-check_review = "opus"   # must differ from `develop`
-debug = "sonnet"
-test = "sonnet"
-document = "haiku"
-sync = "haiku"
 
 [guard]
 protected = ["gaia.toml", ".github/**", "evals/**"]
