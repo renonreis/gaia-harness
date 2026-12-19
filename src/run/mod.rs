@@ -4,6 +4,7 @@
 //! own checks pass, and then writes the text of its pull request.
 
 mod card;
+mod tested;
 
 pub(crate) use card::cut;
 

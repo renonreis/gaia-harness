@@ -39,8 +39,9 @@ O que `gaia run` faz:
 6. Roda os `fixes` e os `checks` do `gaia.toml`, parando no primeiro que falha. Também no sandbox, porque eles executam o código que o agente escreveu. O "terminei" do agente não conta.
 7. Se algo falha, devolve só os erros à mesma sessão, com o contexto ainda em cache, até `max_attempts` tentativas no card inteiro.
 8. Commita a mudança na branch da tarefa, sem rodar os hooks de git do repositório. Se o card não passa, as últimas mudanças ficam na worktree, sem commit.
-9. Pede à mesma sessão o texto do PR, com os critérios e o teste de cada um. Essa chamada não muda arquivos.
-10. Grava o run em `.gaia/runs/<id>.jsonl`: cada chamada, tentativas, turnos, custo, tokens, cada tool call, o que foi barrado e o resultado de cada check, com segredos removidos. O texto do PR fica ao lado, em `<id>.pr.md`.
+9. Se a mudança alterou código e não tocou em nenhum teste, pede os testes à mesma sessão, uma vez. Conta como teste um arquivo pelo lugar ou pelo nome (`tests/`, `*_test.go`, `*.test.ts`...) ou um `#[test]` novo dentro do módulo. A sessão pode responder que nenhum teste cabe e não mudar nada; o que ela escrever passa pelos mesmos checks e vira um commit à parte.
+10. Pede à mesma sessão o texto do PR, com os critérios e o teste de cada um. Essa chamada não muda arquivos.
+11. Grava o run em `.gaia/runs/<id>.jsonl`: cada chamada, tentativas, turnos, custo, tokens, cada tool call, o que foi barrado e o resultado de cada check, com segredos removidos. O texto do PR fica ao lado, em `<id>.pr.md`.
 
 O comando termina com código 0 só quando os checks passaram e o texto do PR foi escrito. Ctrl-C para o agente e os checks, e o custo até ali fica no log.
 

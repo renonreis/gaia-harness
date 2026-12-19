@@ -14,7 +14,7 @@ use std::path::Path;
 use anyhow::Result;
 use serde_json::json;
 
-use super::{PhaseUse, Resume, Status, Summary, guard_event};
+use super::{PhaseUse, Resume, Status, Summary, guard_event, tested};
 use crate::config::Config;
 use crate::context;
 use crate::git::{self, git};
@@ -225,15 +225,22 @@ impl<'a> Card<'a> {
             None => Some(self.fresh()),
         };
         if let Some(ask) = first {
-            self.at = Some(Phase::Develop);
             // On top of a change that passed, a fix is a commit of its own.
-            let phase = match resume {
-                Some(resume) if resume.stop.phase.is_none() => Phase::Debug,
+            let phase = match resume.map(|resume| resume.stop.phase) {
+                Some(None) => Phase::Debug,
+                Some(Some(Phase::Test)) => Phase::Test,
                 _ => Phase::Develop,
             };
+            self.at = Some(match phase {
+                Phase::Test => Phase::Test,
+                _ => Phase::Develop,
+            });
             let done = self.work(phase, ask)?;
             if done.session.is_some() {
                 self.author = done.session;
+            }
+            if phase != Phase::Test {
+                self.ask_for_tests()?;
             }
         }
         self.at = Some(Phase::Document);
@@ -247,6 +254,44 @@ impl<'a> Card<'a> {
         };
         let done = self.work(Phase::Document, ask)?;
         self.keep_pull_request(&done.message)?;
+        Ok(())
+    }
+
+    /// Asks the session once for tests when its change has none. What it
+    /// does then is not inspected for tests again: a change that no test can
+    /// observe is the session's to say, and the checks still hold it.
+    fn ask_for_tests(&mut self) -> Result<(), Halt> {
+        let workspace = self.job.workspace;
+        let untested = tested::untested(&workspace.dir, &workspace.base, &self.head)?;
+        if untested.is_empty() {
+            return Ok(());
+        }
+        let session = self.author.clone();
+        let skipped = match &session {
+            None => Some("the session that made the change is not known"),
+            Some(_) if self.remaining() < self.job.ceiling * BUDGET_FLOOR => {
+                Some("too little of the cost ceiling is left")
+            }
+            Some(_) => None,
+        };
+        self.log.write(
+            "untested",
+            json!({ "files": untested, "asked": skipped.is_none(), "skipped": skipped }),
+        )?;
+        let Some(session) = session.filter(|_| skipped.is_none()) else {
+            return Ok(());
+        };
+        (self.job.progress)(&format!(
+            "the change has no test for {} file(s): asking the session for them",
+            untested.len()
+        ));
+        self.at = Some(Phase::Test);
+        let ask = Ask {
+            phase: Phase::Test,
+            prompt: phase::tests(&untested),
+            resume: Some(session),
+        };
+        self.work(Phase::Test, ask)?;
         Ok(())
     }
 
@@ -678,7 +723,8 @@ impl<'a> Card<'a> {
                 ),
             });
         }
-        if phase.writes_code() && diff.changed.is_empty() {
+        // Asked for tests, the session may answer that none fits.
+        if phase.writes_code() && phase != Phase::Test && diff.changed.is_empty() {
             return Some(Problem {
                 status: Status::ChecksFailed,
                 reason: "the agent changed no file".to_string(),
