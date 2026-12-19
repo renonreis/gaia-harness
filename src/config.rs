@@ -585,7 +585,7 @@ mod tests {
         let config = Config::parse(include_str!("../gaia.toml")).unwrap();
         assert_eq!(config.max_attempts, 3);
         assert!(config.budget.max_cost_usd.of(Depth::Deep) > 0.0);
-        assert_eq!(config.budget.max_turns, 20);
+        assert_eq!(config.budget.max_turns, 60);
         assert_eq!(config.land.mode, LandMode::Pr);
     }
 
