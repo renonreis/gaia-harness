@@ -1,0 +1,206 @@
+//! The project's configuration (`gaia.toml`, seen by everyone) and the personal one (`~/.config/gaia`, optional).
+//!
+//! Preferences: the project wins. Safety: the most restrictive wins. A project may ask for a domain, but only the
+//! person allows it, and it may lower a limit but not raise it.
+use crate::{Result, Stop, fail};
+use serde::Deserialize;
+use std::path::{Path, PathBuf};
+use std::{env, fs, io};
+
+pub const MODEL_DOMAIN: &str = "api.anthropic.com";
+
+#[derive(Debug, Default, Clone, Copy, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Limits {
+    /// Agent and checks, all attempts together.
+    pub minutes: Option<u64>,
+    /// How many times the code may be written before giving up.
+    pub attempts: Option<u64>,
+    /// Added and removed lines in the pull request.
+    pub lines: Option<u64>,
+}
+
+impl Limits {
+    fn lower(self, other: Self) -> Self {
+        let min = |a: Option<u64>, b: Option<u64>| a.into_iter().chain(b).min();
+        Self {
+            minutes: min(self.minutes, other.minutes),
+            attempts: min(self.attempts, other.attempts),
+            lines: min(self.lines, other.lines),
+        }
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Project {
+    /// Branch the work starts from and the pull request goes to. Without it, the default branch.
+    pub base: Option<String>,
+    /// Language of commits and pull requests. Without it, English.
+    pub language: Option<String>,
+    /// Commands that have to pass, in order.
+    pub checks: Vec<String>,
+    /// Domains the project needs, besides the model and crates.io.
+    pub domains: Vec<String>,
+    /// Paths that make any change high risk.
+    pub sensitive: Vec<String>,
+    /// Paths that are not sent without asking, besides the ones `gaia` already protects.
+    pub protected: Vec<String>,
+    pub limits: Limits,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Personal {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// Language of the contract and its questions. Without it, the language of the issue.
+    pub contract_language: Option<String>,
+    /// Label that marks an issue as ready. Without it, `ready`.
+    pub ready_label: Option<String>,
+    pub allow_domains: Vec<String>,
+    /// Command that receives the warning as its last argument.
+    pub notify: Vec<String>,
+    pub limits: Limits,
+    #[serde(skip)]
+    pub folder: Option<PathBuf>,
+}
+
+fn parse<T: for<'a> Deserialize<'a>>(text: &str, origin: &str) -> Result<T> {
+    toml::from_str(text).or_else(|e| fail(format!("{origin}: {e}")))
+}
+
+impl Project {
+    /// `text` comes from the base commit, never from the worktree: the agent must not change its own rules.
+    pub fn parse(text: Option<&str>, rust: bool) -> Result<Self> {
+        let mut p: Self = parse(text.unwrap_or_default(), "gaia.toml")?;
+        if p.checks.is_empty() && rust {
+            p.checks =
+                ["cargo fmt --check", "cargo clippy --locked --all-targets -- -D warnings", "cargo test --locked"]
+                    .map(String::from)
+                    .to_vec();
+        }
+        if p.checks.is_empty() {
+            return fail("no checks: list the commands that have to pass under `checks` in gaia.toml");
+        }
+        Ok(p)
+    }
+}
+
+impl Personal {
+    /// Without the folder, everything works with neutral defaults.
+    pub fn load(folder: Option<PathBuf>) -> Result<Self> {
+        let Some(folder) = folder.filter(|f| f.is_dir()) else {
+            return Ok(Self::default());
+        };
+        let mut p: Self = match fs::read_to_string(folder.join("config.toml")) {
+            Ok(text) => parse(&text, "config.toml")?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Self::default(),
+            Err(e) => return fail(format!("config.toml: {e}")),
+        };
+        p.folder = Some(folder);
+        Ok(p)
+    }
+
+    /// The owner's standards for the stacks this project uses. The agent does not get the others.
+    pub fn standards(&self, stacks: &[&str]) -> Result<String> {
+        let mut all = String::new();
+        for stack in stacks {
+            let Some(folder) = &self.folder else { break };
+            let file = folder.join("golden-paths").join(format!("{stack}.md"));
+            if file.is_file() {
+                all += &format!("\n{}\n", fs::read_to_string(file)?.trim());
+            }
+        }
+        Ok(all)
+    }
+}
+
+/// What is left after putting together the defaults, the person, the project and the command line.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Effective {
+    pub minutes: u64,
+    pub attempts: u64,
+    pub lines: u64,
+}
+
+pub fn limits(personal: Limits, project: Limits, command: Limits) -> Effective {
+    // The person may raise their own defaults; the project and the command line can only lower them.
+    let owner = Limits {
+        minutes: personal.minutes.or(Some(30)),
+        attempts: personal.attempts.or(Some(3)),
+        lines: personal.lines.or(Some(400)),
+    };
+    let l = owner.lower(project).lower(command);
+    Effective { minutes: l.minutes.unwrap_or(0), attempts: l.attempts.unwrap_or(0), lines: l.lines.unwrap_or(0) }
+}
+
+/// The domains the sandbox opens. One the person did not allow stops the task instead of being left out silently.
+pub fn domains(personal: &Personal, project: &Project) -> Result<String> {
+    for d in &project.domains {
+        let valid = d.contains('.') && d.chars().all(|c| c.is_ascii_alphanumeric() || ".-".contains(c));
+        if !valid || d.starts_with('.') {
+            return fail(format!("invalid domain in gaia.toml: {d:?}"));
+        }
+        if !personal.allow_domains.contains(d) {
+            return Err(Stop::Waiting(format!(
+                "the project asks for access to {d}. To allow it, add it to `allow_domains` in your config.toml"
+            )));
+        }
+    }
+    Ok([&[MODEL_DOMAIN.to_string()][..], &project.domains].concat().join(" "))
+}
+
+fn home(rest: &str) -> Option<PathBuf> {
+    env::var_os("HOME").map(|h| Path::new(&h).join(rest))
+}
+
+pub fn personal_folder() -> Option<PathBuf> {
+    env::var_os("GAIA_CONFIG").map(PathBuf::from).or_else(|| home(".config/gaia"))
+}
+
+pub fn state_folder() -> Result<PathBuf> {
+    match env::var_os("GAIA_STATE").map(PathBuf::from).or_else(|| home(".local/state/gaia")) {
+        Some(p) => Ok(p),
+        None => fail("HOME is not set, so there is nowhere to keep the record"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn minutes(minutes: u64) -> Limits {
+        Limits { minutes: Some(minutes), ..Limits::default() }
+    }
+
+    #[test]
+    fn only_the_person_can_raise_a_limit() {
+        let none = Limits::default();
+        assert_eq!(limits(none, none, none), Effective { minutes: 30, attempts: 3, lines: 400 });
+        assert_eq!(limits(none, minutes(90), minutes(90)).minutes, 30);
+        assert_eq!(limits(minutes(60), none, none).minutes, 60);
+        assert_eq!(limits(minutes(60), minutes(20), minutes(10)).minutes, 10);
+    }
+
+    #[test]
+    fn a_domain_needs_the_project_and_the_person() {
+        let project = |text: &str| Project::parse(Some(&format!("checks = [\"true\"]\n{text}")), false).unwrap();
+        let (none, asks) = (project(""), project("domains = [\"example.com\"]"));
+        let allows = Personal { allow_domains: vec!["example.com".into()], ..Personal::default() };
+        assert_eq!(domains(&allows, &none).unwrap(), MODEL_DOMAIN);
+        assert!(matches!(domains(&Personal::default(), &asks), Err(Stop::Waiting(_))));
+        assert_eq!(domains(&allows, &asks).unwrap(), "api.anthropic.com example.com");
+        for wrong in ["*", ".com", "a.com b.com", "com"] {
+            let asks = project(&format!("domains = [\"{wrong}\"]"));
+            assert!(matches!(domains(&allows, &asks), Err(Stop::Failed(_))), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_project_without_checks_or_with_an_unknown_option_is_refused() {
+        assert!(Project::parse(None, true).unwrap().checks[0].starts_with("cargo"));
+        assert!(Project::parse(None, false).is_err());
+        assert!(Project::parse(Some("check = [\"true\"]"), true).is_err(), "a typo must not be ignored");
+    }
+}

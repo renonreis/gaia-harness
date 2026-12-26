@@ -9,8 +9,5 @@ fn between<'a>(text: &'a str, before: &str, after: &str) -> &'a str {
 fn sandbox_uses_the_project_rust() {
     let project = include_str!("../rust-toolchain.toml");
     let image = include_str!("../sandbox/Dockerfile.task");
-    assert_eq!(
-        between(image, "FROM rust:", "-slim"),
-        between(project, "channel = \"", "\"")
-    );
+    assert_eq!(between(image, "FROM rust:", "-slim"), between(project, "channel = \"", "\""));
 }

@@ -11,15 +11,10 @@ struct Home(Folder);
 impl Home {
     fn version(&self, args: &[&str]) -> (bool, String) {
         let mut c = Command::new(project().join("scripts/version.sh"));
-        c.args(args)
-            .env("GAIA_ROOT", self.0.0.join("root"))
-            .env("GAIA_BIN", self.0.0.join("bin"));
+        c.args(args).env("GAIA_ROOT", self.0.0.join("root")).env("GAIA_BIN", self.0.0.join("bin"));
         let s = run(&mut c, "");
         let text = [s.stdout, s.stderr].concat();
-        (
-            s.status.success(),
-            String::from_utf8_lossy(&text).into_owned(),
-        )
+        (s.status.success(), String::from_utf8_lossy(&text).into_owned())
     }
 
     /// Creates a fake binary and tries to activate it.
@@ -39,10 +34,7 @@ impl Home {
 #[test]
 fn bad_version_rolls_back_with_one_command() {
     let c = Home(Folder::new("rollback"));
-    assert!(
-        !c.version(&["rollback"]).0,
-        "there was nothing to go back to"
-    );
+    assert!(!c.version(&["rollback"]).0, "there was nothing to go back to");
     assert!(c.save("echo 'gaia 0.1.0 (aaa1)'"));
     assert!(!c.version(&["rollback"]).0, "there was only one version");
 
@@ -50,10 +42,7 @@ fn bad_version_rolls_back_with_one_command() {
     assert!(c.save("[ \"$1\" = --version ] && echo 'gaia 0.2.0 (bbb2)' || exit 1"));
     assert!(!c.gaia("--help").0);
     let (ok, output) = c.version(&["rollback"]);
-    assert!(
-        ok && output.contains("went back from 0.2.0-bbb2 to 0.1.0-aaa1"),
-        "{output}"
-    );
+    assert!(ok && output.contains("went back from 0.2.0-bbb2 to 0.1.0-aaa1"), "{output}");
     assert_eq!(c.gaia("--help"), (true, "gaia 0.1.0 (aaa1)\n".into()));
 
     // The bad one stays saved, for investigation.
@@ -102,12 +91,7 @@ esac
     let git = |args: &[&str]| {
         let mut g = Command::new("git");
         g.args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args([
-                "-c",
-                "commit.gpgsign=false",
-                "-c",
-                "core.hooksPath=/dev/null",
-            ])
+            .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
             .args(args)
             .current_dir(&repo);
         assert!(run(&mut g, "").status.success(), "git {args:?}");
@@ -132,11 +116,7 @@ esac
             "",
         );
         let error = String::from_utf8(s.stderr).unwrap();
-        (
-            s.status.success(),
-            error,
-            fs::read_to_string(&calls).unwrap(),
-        )
+        (s.status.success(), error, fs::read_to_string(&calls).unwrap())
     };
 
     let (ok, error, done) = install("1");

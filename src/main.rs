@@ -1,26 +1,10 @@
-use std::env;
-use std::process::ExitCode;
+use clap::Parser;
 
-const USAGE: &str = "Usage: gaia --version | --help";
+/// Takes a task to a pull request with a coding agent inside a sandbox.
+#[derive(Parser)]
+#[command(name = "gaia", version = &*gaia::version().leak(), arg_required_else_help = true)]
+struct Cli {}
 
-/// `0.1.0 (a1b2c3d)`. The commit comes from `scripts/version.sh`; without it, `dev` is shown.
-fn version() -> String {
-    let commit = option_env!("GAIA_COMMIT").unwrap_or("dev");
-    format!("{} ({commit})", env!("CARGO_PKG_VERSION"))
-}
-
-fn main() -> ExitCode {
-    let args: Vec<String> = env::args_os()
-        .skip(1)
-        .map(|a| a.to_string_lossy().into_owned())
-        .collect();
-    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        ["--version" | "-V"] => println!("gaia {}", version()),
-        ["--help" | "-h"] => println!("{USAGE}"),
-        _ => {
-            eprintln!("{USAGE}");
-            return ExitCode::from(2);
-        }
-    }
-    ExitCode::SUCCESS
+fn main() {
+    Cli::parse();
 }
