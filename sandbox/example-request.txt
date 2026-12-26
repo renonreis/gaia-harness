@@ -1,0 +1,3 @@
+`parse("1h30")` returns 3600 and ignores the 30. It should be an error, because the unit is missing.
+Fix it and write a test in tests/ that fails without the fix.
+Before you finish, run cargo fmt --check, cargo clippy --all-targets -- -D warnings and cargo test.
