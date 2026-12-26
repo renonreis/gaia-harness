@@ -3,9 +3,9 @@
 set -eu
 cd "$FAKE_GH"
 case "$1 $2" in
-  'repo view') echo '{"nameWithOwner":"o/r","defaultBranchRef":{"name":"main"}}' ;;
+  'repo view') echo "{\"nameWithOwner\":\"$(cat name 2>/dev/null || echo o/r)\",\"defaultBranchRef\":{\"name\":\"main\"}}" ;;
   'api graphql') cat issue.json ;;
-  'api repos/o/r/rules/branches/main') cat rules 2>/dev/null || echo '[]' ;;
+  'api repos/'*'/rules/branches/main') cat rules 2>/dev/null || echo '[]' ;;
   'pr list') 
     # Someone else's pull request, from a copy of the repository, with the same branch name.
     other='{"url":"https://github.com/o/r/pull/99","state":"OPEN","number":99,"isCrossRepository":true}'

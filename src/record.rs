@@ -1,7 +1,8 @@
-//! The record of every task, in SQLite. It is what allows a task to continue after a crash.
+//! The record of every task of every project, in one SQLite file. It is what allows a task to continue after a crash.
+//! Only this module knows the database, so replacing it means rewriting this file.
 use crate::usage::Tokens;
 use crate::{Result, fail};
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -148,12 +149,22 @@ impl Record {
         fs::create_dir_all(state)?;
         let path = state.join("gaia.db");
         let db = Connection::open(&path)?;
+        // Someone else writing, from another project, is a reason to wait and not to fail.
         db.busy_timeout(Duration::from_secs(10))?;
-        match db.query_row("PRAGMA user_version", [], |r| r.get(0))? {
-            0 => db.execute_batch(&format!("BEGIN;{SCHEMA}COMMIT;"))?,
-            1 => db.execute_batch(&format!("BEGIN;{FROM_1}COMMIT;"))?,
-            2 => (),
-            v => return fail(format!("the record is in format {v}, from a newer gaia; update this one")),
+        // Whoever reads does not stop whoever writes. The file keeps this choice; if another gaia is making it right
+        // now, there is nothing left to do here.
+        let _ = db.query_row("PRAGMA journal_mode = WAL", [], |r| r.get::<_, String>(0));
+        let version = |db: &Connection| db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0));
+        if version(&db)? != 2 {
+            // Asked again with the file locked: another gaia may have just done this.
+            let change = Transaction::new_unchecked(&db, TransactionBehavior::Immediate)?;
+            match version(&change)? {
+                0 => change.execute_batch(SCHEMA)?,
+                1 => change.execute_batch(FROM_1)?,
+                2 => (),
+                v => return fail(format!("the record is in format {v}, from a newer gaia; update this one")),
+            }
+            change.commit()?;
         }
         Ok(Self { db, path })
     }

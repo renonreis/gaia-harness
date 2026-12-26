@@ -18,6 +18,7 @@ changes, a new record replaces the old one and says so.
 | [11](0011-the-record-decides-where-a-task-continues.md) | The record decides where a task continues |
 | [12](0012-the-change-sets-the-risk.md) | The change sets the risk |
 | [13](0013-few-dependencies-and-github-through-gh.md) | Few dependencies, and GitHub through `gh` |
+| [14](0014-one-sqlite-record-for-every-project.md) | One SQLite record for every project |
 
 **Format:** context, decision, alternatives and consequences, in up to one page. Only list alternatives that were
 really considered.
