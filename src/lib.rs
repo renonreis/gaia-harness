@@ -7,6 +7,7 @@ pub mod git;
 pub mod guard;
 pub mod layer;
 pub mod record;
+pub mod stage;
 
 /// `0.1.0 (a1b2c3d)`. The commit comes from `scripts/version.sh`; without it, `dev` is shown.
 pub fn version() -> String {

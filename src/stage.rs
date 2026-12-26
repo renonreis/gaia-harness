@@ -1,0 +1,326 @@
+//! What each stage of the agent receives and returns. The instructions are in `stages/`, separate from the code, to be
+//! easy to change.
+use crate::Result;
+use crate::config::Effective;
+use crate::git::Changed;
+use crate::guard::{self, Risk};
+use crate::record::{Question, Task};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::fs;
+use std::path::Path;
+
+const PLAN: &str = include_str!("../stages/plan.md");
+const PLAN_OUTPUT: &str = include_str!("../stages/plan-output.md");
+const EXECUTE: &str = include_str!("../stages/execute.md");
+
+/// Planning reads and runs commands; whatever it changes is thrown away.
+pub const PLAN_TOOLS: &str = "Bash,Read";
+pub const EXECUTE_TOOLS: &str = "Bash,Read,Edit,Write";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Contract {
+    /// The text the person reads.
+    pub contract: String,
+    pub risk: Risk,
+    pub criteria: Vec<String>,
+    pub files: Vec<String>,
+    pub docs: Vec<String>,
+    pub docs_reason: String,
+    pub questions: Vec<Asked>,
+    pub rollback: String,
+    pub success_signal: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Asked {
+    pub question: String,
+    pub recommendation: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Report {
+    pub title: String,
+    pub summary: String,
+    pub criteria: Vec<Proof>,
+    pub decisions: Vec<String>,
+    pub unplanned: Vec<Unplanned>,
+    /// For the person, not for the pull request: one of them may be a security problem.
+    pub findings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Proof {
+    pub criterion: String,
+    pub test: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Unplanned {
+    pub path: String,
+    pub reason: String,
+}
+
+/// What the record keeps as text, read back.
+impl Task {
+    pub fn contract(&self) -> Result<Contract> {
+        Ok(serde_json::from_str(self.contract.as_deref().unwrap_or_default())?)
+    }
+
+    pub fn contract_text(&self) -> Option<String> {
+        self.contract().ok().map(|c| c.contract)
+    }
+
+    pub fn findings(&self) -> Vec<String> {
+        self.report().map(|r| r.findings).unwrap_or_default()
+    }
+
+    pub fn report(&self) -> Result<Report> {
+        Ok(serde_json::from_str(self.report.as_deref().unwrap_or_default())?)
+    }
+
+    pub fn change(&self, state: &Path) -> Result<Option<Vec<u8>>> {
+        let Some(run) = &self.change_run else { return Ok(None) };
+        let file = state.join("runs").join(run).join("change.diff");
+        Ok(if file.is_file() { Some(fs::read(file)?) } else { None })
+    }
+}
+
+fn object(fields: &[(&str, Value)]) -> Value {
+    let names: Vec<&str> = fields.iter().map(|f| f.0).collect();
+    let fields: serde_json::Map<String, Value> = fields.iter().map(|(n, v)| (n.to_string(), v.clone())).collect();
+    json!({"type": "object", "properties": fields, "required": names, "additionalProperties": false})
+}
+
+fn list(item: Value) -> Value {
+    json!({"type": "array", "items": item})
+}
+
+pub fn contract_schema() -> String {
+    let text = json!({"type": "string"});
+    object(&[
+        ("contract", text.clone()),
+        ("risk", json!({"type": "string", "enum": ["low", "medium", "high"]})),
+        ("criteria", list(text.clone())),
+        ("files", list(text.clone())),
+        ("docs", list(text.clone())),
+        ("docs_reason", text.clone()),
+        ("questions", list(object(&[("question", text.clone()), ("recommendation", text.clone())]))),
+        ("rollback", text.clone()),
+        ("success_signal", text),
+    ])
+    .to_string()
+}
+
+pub fn report_schema() -> String {
+    let text = json!({"type": "string"});
+    object(&[
+        ("title", text.clone()),
+        ("summary", text.clone()),
+        ("criteria", list(object(&[("criterion", text.clone()), ("test", text.clone())]))),
+        ("decisions", list(text.clone())),
+        ("unplanned", list(object(&[("path", text.clone()), ("reason", text.clone())]))),
+        ("findings", list(text)),
+    ])
+    .to_string()
+}
+
+pub fn plan_instructions(language: Option<&str>, standards: &str) -> String {
+    let mut all = format!("{PLAN}\n{PLAN_OUTPUT}");
+    if let Some(language) = language {
+        all += &format!("\n**Language of the contract:** {language}, whatever the language of the request.\n");
+    }
+    if !standards.is_empty() {
+        all += &format!("\n# The owner's standards\n{standards}");
+    }
+    all
+}
+
+pub fn execute_instructions(language: &str, limits: Effective, checks: &[String], standards: &str) -> String {
+    let checks: String = checks.iter().map(|c| format!("- `{c}`\n")).collect();
+    let mut all = format!(
+        "{EXECUTE}\n## This project\nLanguage of the pull request: {language}.\nThe change may have at most {} added and \
+         removed lines, tests and documents included. A larger one is refused.\nChecks that have to pass:\n{checks}",
+        limits.lines
+    );
+    if !standards.is_empty() {
+        all += &format!("\n# The owner's standards\n{standards}");
+    }
+    all
+}
+
+/// The request goes in as text to be read, delimited, because anyone may have written part of it.
+pub fn request(title: &str, body: &str, contract: Option<&str>, questions: &[Question], feedback: &str) -> String {
+    let mut all = format!("<request>\n# {title}\n\n{body}\n</request>\n");
+    if let Some(contract) = contract {
+        all += &format!("\n<contract>\n{contract}\n</contract>\n");
+    }
+    let answered = questions.iter().filter_map(|q| Some((q, q.answer.as_ref()?))).filter(|(q, _)| q.kind == "contract");
+    let answers: String = answered.map(|(q, a)| format!("- {}\n  Answer: {a}\n", q.question)).collect();
+    if !answers.is_empty() {
+        all += &format!("\nThe person already answered. This is decided, so do not ask it again:\n{answers}");
+    }
+    if !feedback.is_empty() {
+        all += &format!("\n<what_to_fix>\n{feedback}\n</what_to_fix>\n");
+    }
+    all
+}
+
+pub fn read<T: DeserializeOwned>(answer: Value) -> std::result::Result<T, String> {
+    serde_json::from_value(answer).map_err(|e| format!("the answer is not in the expected format: {e}"))
+}
+
+/// What is wrong with a contract, in words the agent can act on. `records` is the project's folder of decisions.
+pub fn contract_problems(c: &Contract, questions: &[Question], records: Option<&str>) -> Vec<String> {
+    let mut all = Vec::new();
+    let mut check = |bad: bool, text: &str| {
+        if bad {
+            all.push(text.to_string());
+        }
+    };
+    check(
+        c.contract.trim().is_empty() || c.criteria.is_empty(),
+        "the contract needs a text and at least one criterion",
+    );
+    check(c.files.is_empty(), "`files` is empty: list what will change");
+    check(
+        c.docs.is_empty() && c.docs_reason.trim().is_empty(),
+        "say which documents change, in `docs`, or why none do, in `docs_reason`",
+    );
+    let high = c.risk == Risk::High;
+    check(
+        high && (c.rollback.trim().is_empty() || c.success_signal.trim().is_empty()),
+        "high risk needs `rollback` and `success_signal`",
+    );
+    let outside = |p: &String| p.starts_with('/') || p.split('/').any(|part| part == "..");
+    check(c.files.iter().chain(&c.docs).any(outside), "paths must be relative to the root of the project");
+    // The text is what the person reads: a question that is only there would never be asked.
+    let last = c.contract.rsplit("\n## ").next().unwrap_or_default();
+    let written = last.lines().any(|l| l.starts_with("1. ") || l.starts_with("1) "));
+    check(c.questions.is_empty() && written, "the text has questions that are not in `questions`");
+    let answered = questions.iter().any(|q| q.kind == "contract" && q.answer.is_some());
+    if let Some(folder) = records.filter(|_| answered) {
+        let recorded = c.docs.iter().any(|d| d.starts_with(folder)) || !c.docs_reason.trim().is_empty();
+        check(!recorded, &format!("an expensive decision was answered: add its record in {folder} to `docs`"));
+    }
+    all
+}
+
+/// What is missing between what was promised and what was written.
+pub fn change_problems(c: &Contract, r: &Report, files: &[Changed]) -> Vec<String> {
+    let mut all = Vec::new();
+    let planned: Vec<&str> = c.files.iter().chain(&c.docs).map(|p| p.trim_start_matches("./")).collect();
+    for f in files {
+        let expected = planned.iter().any(|p| *p == f.path || (p.ends_with('/') && f.path.starts_with(p)));
+        let explained = r.unplanned.iter().any(|u| u.path == f.path && !u.reason.trim().is_empty());
+        if !expected && !explained {
+            all.push(format!("`{}` is not in the contract: undo it or give the reason in `unplanned`", f.path));
+        }
+    }
+    for d in c.docs.iter().map(|d| d.trim_start_matches("./")) {
+        if !files.iter().any(|f| f.path == d || (d.ends_with('/') && f.path.starts_with(d))) {
+            all.push(format!("the contract promised to change the document `{d}`, and it did not change"));
+        }
+    }
+    if r.criteria.len() < c.criteria.len() || r.criteria.iter().any(|p| p.test.trim().is_empty()) {
+        all.push(format!("`criteria` needs one line, with its test, for each of the {} criteria", c.criteria.len()));
+    }
+    if let Err(e) = guard::rule("title", &r.title) {
+        all.push(format!("`title`: {e}"));
+    }
+    all
+}
+
+/// The pull request. Only what the agent wrote for it and what the code found out: the contract, the answers, the
+/// cost and the logs stay on this computer.
+pub fn pull_request(issue: u64, c: &Contract, r: &Report, risk: Risk, reasons: &[String]) -> String {
+    let cell = |t: &str| t.replace('|', "\\|").replace('\n', " ");
+    let mut all = format!("{}\n\nCloses #{issue}.\n\n## Risk\n**{risk}** (expected: {})\n\n", r.summary.trim(), c.risk);
+    all += &reasons.iter().map(|x| format!("- {x}\n")).collect::<String>();
+    all += "\n## Criteria\n| Criterion | Test |\n|---|---|\n";
+    all += &r.criteria.iter().map(|p| format!("| {} | {} |\n", cell(&p.criterion), cell(&p.test))).collect::<String>();
+    let mut section = |title: &str, items: Vec<String>| {
+        if !items.is_empty() {
+            all +=
+                &format!("\n## {title}\n{}\n", items.iter().map(|i| format!("- {i}")).collect::<Vec<_>>().join("\n"));
+        }
+    };
+    section("Decisions", r.decisions.clone());
+    section("Outside the plan", r.unplanned.iter().map(|u| format!("`{}`: {}", u.path, u.reason)).collect());
+    all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn contract() -> Contract {
+        serde_json::from_value(json!({"contract": "# T\n\n## Questions\nNone.", "risk": "low", "criteria": ["a"],
+            "files": ["src/a.rs", "tests/"], "docs": ["README.md"], "docs_reason": "", "questions": [],
+            "rollback": "", "success_signal": ""}))
+        .unwrap()
+    }
+
+    fn report() -> Report {
+        serde_json::from_value(
+            json!({"title": "feat: a", "summary": "S", "criteria": [{"criterion": "a", "test": "t"}],
+            "decisions": [], "unplanned": [], "findings": []}),
+        )
+        .unwrap()
+    }
+
+    fn file(path: &str) -> Changed {
+        Changed { path: path.into(), status: 'M', mode: "100644".into(), lines: Some(1) }
+    }
+
+    fn answered() -> Vec<Question> {
+        let (id, answer) = (1, Some("yes".to_string()));
+        vec![Question { id, kind: "contract".into(), question: "Q?".into(), recommendation: "R".into(), answer }]
+    }
+
+    #[test]
+    fn a_contract_says_which_documents_change_or_why_none_do() {
+        assert_eq!(contract_problems(&contract(), &[], None), Vec::<String>::new());
+        let none = Contract { docs: vec![], ..contract() };
+        assert_eq!(contract_problems(&none, &[], None).len(), 1);
+        let reason = Contract { docs_reason: "internal".into(), ..none };
+        assert!(contract_problems(&reason, &[], None).is_empty());
+    }
+
+    #[test]
+    fn high_risk_needs_a_way_back_and_a_sign_of_success() {
+        let high = Contract { risk: Risk::High, ..contract() };
+        assert_eq!(contract_problems(&high, &[], None).len(), 1);
+        let complete = Contract { rollback: "a".into(), success_signal: "b".into(), ..high };
+        assert!(contract_problems(&complete, &[], None).is_empty());
+    }
+
+    #[test]
+    fn a_question_only_in_the_text_is_noticed() {
+        let hidden = Contract { contract: "# T\n\n## Questions\n1. Delete? **I recommend:** no.".into(), ..contract() };
+        assert_eq!(contract_problems(&hidden, &[], None).len(), 1);
+    }
+
+    #[test]
+    fn an_answered_decision_becomes_a_record() {
+        assert_eq!(contract_problems(&contract(), &answered(), Some("docs/adr/")).len(), 1);
+        assert!(contract_problems(&contract(), &answered(), None).is_empty(), "the project keeps no records");
+        let recorded = Contract { docs: vec!["docs/adr/0010-a.md".into()], ..contract() };
+        assert!(contract_problems(&recorded, &answered(), Some("docs/adr/")).is_empty());
+    }
+
+    #[test]
+    fn the_change_has_to_be_what_was_promised() {
+        let ok = [file("src/a.rs"), file("tests/a.rs"), file("README.md")];
+        assert_eq!(change_problems(&contract(), &report(), &ok), Vec::<String>::new());
+        assert_eq!(change_problems(&contract(), &report(), &ok[..2]).len(), 1, "document promised and not changed");
+        let extra = [&ok[..], &[file("src/b.rs")]].concat();
+        assert_eq!(change_problems(&contract(), &report(), &extra).len(), 1, "file outside the plan");
+        let reason = Unplanned { path: "src/b.rs".into(), reason: "needed".into() };
+        let explained = Report { unplanned: vec![reason], ..report() };
+        assert!(change_problems(&contract(), &explained, &extra).is_empty());
+        let without_test = Report { criteria: vec![], ..report() };
+        assert_eq!(change_problems(&contract(), &without_test, &ok).len(), 1);
+    }
+}
