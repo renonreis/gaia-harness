@@ -148,7 +148,7 @@ fn hook_e_ci_barram_o_commit() {
     assert!(!conferir_commits(&p.0, "HEAD~1..HEAD"));
 }
 
-/// Troca o `gh` por um script que devolve e-mail, título e corpo do merge.
+/// Troca o `gh` por um script que devolve a resposta dada.
 #[test]
 fn confere_o_que_o_squash_vai_gravar() {
     let p = Pasta::nova("merge");
@@ -168,21 +168,30 @@ fn confere_o_que_o_squash_vai_gravar() {
             .env("SAIDA", saida);
         rodar(&mut c, "").status.success()
     };
-    let noreply = "1+x@users.noreply.github.com";
-    assert!(confere(&format!("{noreply}\nfeat: x (#1)\n"), "0"));
+    // Resposta real do GitHub com "Keep my email addresses private" ligado.
+    let privado = r#"{"data":{"repository":{"viewerDefaultCommitEmail":null,"viewerPossibleCommitEmails":[],"pullRequest":{"viewerMergeHeadlineText":"test: confere a versão do Rust do sandbox (#1)","viewerMergeBodyText":""}}}}"#;
+    let troca = |de: &str, para: &str| {
+        assert!(privado.contains(de), "{de}");
+        privado.replace(de, para)
+    };
+    assert!(confere(privado, "0"));
+    let noreply = r#"CommitEmail":"1+x@users.noreply.github.com""#;
+    assert!(confere(&troca(r#"CommitEmail":null"#, noreply), "0"));
+
     for ruim in [
-        "eu@exemplo.com\nfeat: x (#1)\n".to_owned(),
-        format!("{noreply}\nfeat: x (#1)\nCo-authored-by: A <a@b.c>"),
-        format!("{noreply}\nfeat: x (#1)\nqualquer texto"),
-        format!("{noreply}\nAjustes (#1)\n"),
+        troca(r#"CommitEmail":null"#, r#"CommitEmail":"eu@exemplo.com""#),
+        troca("[]", r#"["eu@exemplo.com"]"#),
+        troca(r#"BodyText":"""#, r#"BodyText":"Co-authored-by: A <a@b.c>""#),
+        troca(r#"BodyText":"""#, r#"BodyText":"qualquer texto""#),
+        troca("test: confere", "Confere"),
+        troca(r#""viewerDefaultCommitEmail":null,"#, ""),
+        r#"{"data":{"repository":{"viewerDefaultCommitEmail":null,"viewerPossibleCommitEmails":[],"pullRequest":null}}}"#.to_owned(),
+        r#"{"data":{"repository":null}}"#.to_owned(),
         String::new(),
     ] {
         assert!(!confere(&ruim, "0"), "passou: {ruim:?}");
     }
-    assert!(
-        !confere(&format!("{noreply}\nfeat: x (#1)\n"), "1"),
-        "o gh falhou"
-    );
+    assert!(!confere(privado, "1"), "o gh falhou");
 }
 
 #[test]
