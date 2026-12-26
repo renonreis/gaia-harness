@@ -1,0 +1,207 @@
+//! One use of the agent: sends the request, follows the events and returns the structured answer.
+use crate::layer::Layer;
+use crate::record::Usage;
+use crate::{Result, Stop, cmd, fail};
+use serde_json::Value;
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::Stdio;
+
+pub struct Request<'a> {
+    pub sandbox: &'a str,
+    pub text: &'a str,
+    pub instructions: &'a str,
+    /// JSON schema of the answer.
+    pub schema: &'a str,
+    pub model: &'a str,
+    pub effort: &'a str,
+    pub tools: &'a str,
+}
+
+/// What the events have said so far.
+#[derive(Default)]
+struct Events {
+    usage: Usage,
+    answer: Option<Value>,
+    /// Limit of the subscription reached, and when it comes back.
+    exhausted: Option<Option<u64>>,
+    ended: bool,
+    error: Option<String>,
+}
+
+impl Events {
+    /// `Err` ends the agent right away.
+    fn read(&mut self, line: &str, model: &str) -> Result<()> {
+        let Ok(e) = serde_json::from_str::<Value>(line) else {
+            return Ok(());
+        };
+        let subtype = e["subtype"].as_str().unwrap_or_default();
+        if subtype.starts_with("model_refusal") {
+            let kind = e["api_refusal_category"].as_str().unwrap_or("no category");
+            return Err(Stop::Waiting(format!(
+                "{model} refused the request ({kind}). Rewrite the issue or do it by hand"
+            )));
+        }
+        match e["type"].as_str().unwrap_or_default() {
+            "system" if subtype == "init" => {
+                self.usage.claude = e["claude_code_version"].as_str().map(String::from);
+            }
+            "assistant" => {
+                let actual = e["message"]["model"].as_str().unwrap_or_default();
+                if !actual.is_empty() && actual != "<synthetic>" && !actual.starts_with(model) {
+                    return Err(Stop::Waiting(format!("the model changed by itself, from {model} to {actual}")));
+                }
+            }
+            "rate_limit_event" => {
+                let info = &e["rate_limit_info"];
+                let window = |name: &str| info["unifiedWindows"][name]["utilization"].as_f64();
+                self.usage.five_hour = window("five_hour").or(self.usage.five_hour);
+                self.usage.seven_day = window("seven_day").or(self.usage.seven_day);
+                if info["status"] == "rejected" {
+                    self.exhausted = Some(info["resetsAt"].as_u64());
+                }
+            }
+            "result" => self.result(&e, subtype),
+            _ => (),
+        }
+        Ok(())
+    }
+
+    fn result(&mut self, e: &Value, subtype: &str) {
+        self.ended = true;
+        let tokens = |name: &str| e["usage"][name].as_u64().unwrap_or(0);
+        self.usage.turns = e["num_turns"].as_u64().unwrap_or(0);
+        self.usage.seconds = e["duration_ms"].as_u64().unwrap_or(0) / 1000;
+        self.usage.tokens_in = tokens("input_tokens");
+        self.usage.tokens_cache_written = tokens("cache_creation_input_tokens");
+        self.usage.tokens_cache_read = tokens("cache_read_input_tokens");
+        self.usage.tokens_out = tokens("output_tokens");
+        self.usage.api_equivalent_usd = e["total_cost_usd"].as_f64().unwrap_or(0.0);
+        self.answer = Some(e["structured_output"].clone()).filter(|v| !v.is_null());
+        self.answer.iter_mut().for_each(plain);
+        if e["is_error"] == true || subtype != "success" {
+            let text = e["result"].as_str().unwrap_or_default();
+            self.error = Some(format!("{subtype} {}", cmd::tail(text.as_bytes(), 5)));
+            if e["api_error_status"] == 429 && self.exhausted.is_none() {
+                self.exhausted = Some(None);
+            }
+        } else {
+            // It got to the end, so an earlier warning about the subscription did not stop it.
+            self.exhausted = None;
+        }
+    }
+}
+
+fn plain(v: &mut Value) {
+    match v {
+        Value::String(text) => *text = cmd::plain(text),
+        Value::Array(items) => items.iter_mut().for_each(plain),
+        Value::Object(fields) => fields.values_mut().for_each(plain),
+        _ => (),
+    }
+}
+
+/// Returns the answer and what it cost. The usage comes even when the agent fails.
+pub fn run(layer: &Layer, r: &Request) -> (Usage, Result<Value>) {
+    let mut events = Events::default();
+    let result = follow(layer, r, &mut events);
+    let result = result.and_then(|()| {
+        if let Some(resumes_at) = events.exhausted {
+            return Err(Stop::Paused(resumes_at));
+        }
+        match (events.error.take(), events.answer.take()) {
+            (Some(error), _) => fail(format!("the agent failed: {error}")),
+            (None, Some(answer)) => Ok(answer),
+            (None, None) if events.ended => fail("the agent did not answer in the expected format"),
+            (None, None) => fail("the agent ended without a result"),
+        }
+    });
+    (events.usage, result)
+}
+
+fn follow(layer: &Layer, r: &Request, events: &mut Events) -> Result<()> {
+    let folder = layer.folder();
+    let write = |name: &str, text: &str| -> Result<PathBuf> {
+        let path = folder.join(name);
+        fs::write(&path, text)?;
+        Ok(path)
+    };
+    let request = write("request.md", r.text)?;
+    let instructions = write("instructions.md", r.instructions)?;
+    let schema = write("schema.json", r.schema)?;
+    let mut child = layer
+        .agent(r.sandbox, [&request, &instructions, &schema], r.model, r.effort, r.tools)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(File::create(folder.join("agent-errors.txt"))?)
+        .spawn()?;
+    let mut log = File::create(folder.join("events.jsonl"))?;
+    let mut stop = Ok(());
+    if let Some(output) = child.stdout.take() {
+        let mut output = BufReader::new(output);
+        let mut line = Vec::new();
+        while output.read_until(b'\n', &mut line)? > 0 {
+            log.write_all(&line)?;
+            if stop.is_ok() {
+                stop = events.read(&String::from_utf8_lossy(&line), r.model);
+                if stop.is_err() {
+                    layer.destroy(r.sandbox)?;
+                }
+            }
+            line.clear();
+        }
+    }
+    child.wait()?;
+    stop
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MODEL: &str = "claude-opus-5-6";
+
+    fn read(lines: &[&str]) -> (Events, Result<()>) {
+        let mut e = Events::default();
+        let r = lines.iter().try_for_each(|l| e.read(l, MODEL));
+        (e, r)
+    }
+
+    #[test]
+    fn another_model_or_a_refusal_ends_the_agent() {
+        for line in [
+            r#"{"type":"assistant","message":{"model":"claude-sonnet-5"}}"#,
+            r#"{"type":"system","subtype":"model_refusal_no_fallback","api_refusal_category":"cyber"}"#,
+            r#"{"type":"system","subtype":"model_refusal_fallback","fallback_model":"claude-sonnet-5"}"#,
+        ] {
+            assert!(matches!(read(&[line]).1, Err(Stop::Waiting(_))), "{line}");
+        }
+        for model in [MODEL, "claude-opus-5-6-20261201", "<synthetic>"] {
+            let line = format!(r#"{{"type":"assistant","message":{{"model":"{model}"}}}}"#);
+            assert!(read(&[&line]).1.is_ok(), "{model}");
+        }
+    }
+
+    #[test]
+    fn an_exhausted_subscription_is_a_pause_only_if_it_stopped_the_agent() {
+        let rejected = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":99}}"#;
+        let failed = r#"{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"limit"}"#;
+        let finished = r#"{"type":"result","subtype":"success","is_error":false,"structured_output":{}}"#;
+        assert_eq!(read(&[rejected, failed]).0.exhausted, Some(Some(99)));
+        assert_eq!(read(&[failed]).0.exhausted, Some(None));
+        assert_eq!(read(&[rejected, finished]).0.exhausted, None);
+    }
+
+    #[test]
+    fn keeps_what_the_run_cost() {
+        let (e, _) = read(&[
+            r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","unifiedWindows":{"five_hour":{"utilization":0.18},"seven_day":{"utilization":0.24}}}}"#,
+            "not json",
+            r#"{"type":"result","subtype":"success","is_error":false,"num_turns":4,"duration_ms":17538,"total_cost_usd":0.5,"usage":{"output_tokens":1900},"structured_output":{"a":["x\u001b[2Jy\n"]}}"#,
+        ]);
+        assert_eq!((e.usage.turns, e.usage.seconds, e.usage.tokens_out), (4, 17, 1900));
+        assert_eq!((e.usage.five_hour, e.usage.seven_day), (Some(0.18), Some(0.24)));
+        assert_eq!(e.answer.unwrap()["a"][0], "x[2Jy\n", "without codes for the terminal");
+    }
+}

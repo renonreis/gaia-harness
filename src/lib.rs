@@ -1,7 +1,9 @@
 //! Takes a task to a pull request. The code controls the steps, the limits and the publishing; the agent only writes
 //! inside a sandbox.
+pub mod agent;
 pub mod cmd;
 pub mod config;
+pub mod layer;
 pub mod record;
 
 /// `0.1.0 (a1b2c3d)`. The commit comes from `scripts/version.sh`; without it, `dev` is shown.

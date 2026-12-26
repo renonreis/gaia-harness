@@ -111,7 +111,7 @@ oom_kills() { docker exec "$N-$1" awk '$1=="oom_kill"{print $2}' /sys/fs/cgroup/
 agent() {
   local instructions='' off=1
   [ "${GAIA_MODEL_SWITCH:-}" != 1 ] || off=0
-  [ -z "${3:-}" ] || { instructions=/work/instructions.md; run_in "$1" /work sh -c "cat > $instructions" < "$3" || die "instructions failed"; }
+  [ -z "${3:-}" ] || { instructions=../instructions.md; run_in "$1" /work sh -c 'cat > instructions.md' < "$3" || die "instructions failed"; }
   # Fake agent: a script in place of the model, to test the path without spending the subscription.
   [ -n "${GAIA_FAKE_AGENT:-}" ] && { run_in "$1" /work/repo sh -s < "$GAIA_FAKE_AGENT" 2>&1; return; }
   [ -n "$(token)" ] || die "no token: store it in the Keychain (service $KEYCHAIN) or set GAIA_TOKEN_FILE"
