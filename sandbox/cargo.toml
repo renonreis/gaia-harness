@@ -1,0 +1,5 @@
+# Vai para /.cargo/config.toml na imagem: o cargo baixa pelo gateway do sandbox.
+[source.crates-io]
+replace-with = "gateway"
+[source.gateway]
+registry = "sparse+http://proxy:8081/"

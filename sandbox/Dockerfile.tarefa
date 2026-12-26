@@ -1,0 +1,22 @@
+# Imagem da tarefa: Rust, git e o Claude Code, tudo em versão fixa.
+FROM rust:1.100.1-slim-bookworm@sha256:47145dcd375f5f2a29b245a79009b5a341c6001cf42e9bff5f5e5ab9f4abf16a
+ARG TARGETARCH
+ARG CLAUDE_VERSAO=2.1.348
+ARG CLAUDE_SHA256_arm64=e39ac5dcb574a0bb2055c2e1b192f9ec81e4a2b9d42fd07e7fa119d04f06f8ee
+ARG CLAUDE_SHA256_amd64=4b9d91c439fe61367d06c797a894a59838b82b8b381425660361cf04cfcc5257
+RUN apt-get update && apt-get install -y --no-install-recommends git curl ca-certificates procps ripgrep \
+ && rm -rf /var/lib/apt/lists/* && rustup component add rustfmt clippy
+RUN set -eu; case "$TARGETARCH" in \
+      arm64) p=linux-arm64; s=$CLAUDE_SHA256_arm64 ;; amd64) p=linux-x64; s=$CLAUDE_SHA256_amd64 ;; *) exit 1 ;; esac; \
+    curl -fsSL -o /usr/local/bin/claude "https://downloads.claude.ai/claude-code-releases/$CLAUDE_VERSAO/$p/claude"; \
+    echo "$s  /usr/local/bin/claude" | sha256sum -c -; chmod 755 /usr/local/bin/claude
+RUN useradd --uid 1000 --no-create-home --home-dir /work/home tarefa && mkdir -p /work/home && chown -R tarefa /work
+COPY cargo.toml /.cargo/config.toml
+USER tarefa
+ENV HOME=/work/home CARGO_HOME=/work/cargo
+# Desliga atualização, telemetria e extras: menos domínios para liberar.
+ENV CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_UPDATES=1 ENABLE_CLAUDEAI_MCP_SERVERS=false \
+    CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1 CLAUDE_CODE_DISABLE_ARTIFACT=1
+# CLAUDE_CODE_SUBPROCESS_ENV_SCRUB esconderia o token dos comandos do agente, mas exige criar
+# namespaces de usuário, que o Docker bloqueia. Ligar isso afrouxaria o contêiner.
+WORKDIR /work
