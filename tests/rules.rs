@@ -164,3 +164,23 @@ fn checks_what_the_squash_will_record() {
 fn invalid_range_does_not_pass() {
     assert!(!check_commits(project(), "does-not-exist..neither-does-this"));
 }
+
+#[test]
+fn warns_about_a_document_that_changed_without_its_pair() {
+    let p = Folder::new("pairs");
+    let save = |files: &[&str], text: &str| {
+        files.iter().for_each(|f| fs::write(p.0.join(f), text).unwrap());
+        assert!(git(&p.0, &["add", "-A"]).0 && git(&p.0, &["commit", "-qm", "docs: x"]).0);
+    };
+    assert!(git(&p.0, &["init", "-q", "-b", "main"]).0);
+    save(&["a.md", "a.pt-BR.md", "b.md", "b.pt-BR.md", "c.md", "c.pt-BR.md", "alone.md"], "1");
+    save(&["a.md", "b.pt-BR.md", "c.md", "c.pt-BR.md", "alone.md"], "2");
+    let mut c = Command::new(project().join("scripts/rules.sh"));
+    let output = run(c.args(["pairs", "HEAD~1...HEAD"]).current_dir(&p.0), "");
+    assert!(output.status.success(), "it only warns");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "::warning file=a.md::a.md changed, but a.pt-BR.md did not\n\
+         ::warning file=b.pt-BR.md::b.pt-BR.md changed, but b.md did not\n"
+    );
+}

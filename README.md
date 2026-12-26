@@ -1,5 +1,7 @@
 # gaia
 
+**English** · [Português (Brasil)](README.pt-BR.md)
+
 A program that takes a task to a PR using a coding agent: the code controls the steps, the limits and the publishing;
 the agent writes inside a [sandbox](sandbox/README.md); a person decides and merges.
 
@@ -45,8 +47,9 @@ cargo deny --locked check
 ```
 
 - **PRs:** one change per PR, squashed. The title follows Conventional Commits.
-- **Everything in English:** code, comments, documentation, program messages, commit messages, PR titles and
-  descriptions, and branch names. CI does not check the language.
+- **English is the official language.** Code, comments, program and commit messages, PR titles and descriptions, branch
+  names, decision records and `AGENTS.md` are only in English. The other documents also have a Portuguese version, in
+  `*.pt-BR.md`: change both in the same PR. CI warns when one is left behind, but does not check the language.
 - **Co-authorship and AI attribution are not accepted** in commits, PR titles or PR descriptions. The hook warns
   first; CI checks again. The rules are in `scripts/rules.sh`.
 - **Before merging, run `scripts/rules.sh merge <number>`.** On squash, GitHub may add co-authors and record your

@@ -1,0 +1,47 @@
+# Sandbox
+
+[English](README.md) · **Português (Brasil)**
+
+Roda um agente de verdade num contêiner Docker. O código entra como cópia e só o diff sai.
+
+## Usar
+Precisa do Docker 28 ou mais novo, `bash`, `jq`, `perl` e `python3`. O token do `claude setup-token` é lido do Keychain do
+macOS (serviço `gaia-claude`) ou, em outros sistemas, do arquivo em `GAIA_TOKEN_FILE`.
+
+```bash
+./test.sh                                    # fuga por script, com um contêiner solto como controle
+./task.sh                                    # o agente corrige o exemplo; os checks rodam em outro sandbox
+./task.sh <folder> <request.txt>             # o mesmo, em outro projeto Rust
+./agent-escape.sh                            # um agente de verdade tenta escapar
+```
+
+`GAIA_FAKE_AGENT=<script>` troca o modelo por um script e não gasta a assinatura. Os registros vão pra
+`~/.local/state/gaia/`. As outras variáveis (modelo, esforço, ferramentas, CPU, memória, tempo, domínios) estão em
+`lib.sh`.
+
+O padrão é o Claude Opus 5.6 com esforço médio. O Claude Code não troca de modelo sozinho: se o modelo recusar ou estiver
+fora do ar, a execução termina. Só o `agent-escape.sh` mantém a troca, porque o pedido dele pode ser recusado.
+
+## O que ele protege
+| Camada | Como |
+|---|---|
+| Arquivos | Nada montado do computador; sistema só de leitura; escreve só em `/work` e `/tmp` |
+| Privilégios | Sem root, sem capabilities, `no-new-privileges`, sem `docker.sock` |
+| Rede | Rede interna sem gateway. A única saída é o proxy, que só abre `api.anthropic.com` |
+| crates.io | Gateway só de leitura com destino fixo (`nginx.conf`) |
+| Limites | CPU, memória, processos e tempo |
+| Token | Chega pela entrada padrão, é tirado dos registros e bloqueia o diff se aparecer nele |
+| Checks | Outro sandbox, sem o token e sem acesso ao modelo |
+
+O `verify`, em `lib.sh`, lê o que o Docker aplicou e exige um 403 do proxy. Se faltar algo, nada roda.
+
+**Por que o crates.io não está na lista do proxy:** ele usa uma CDN compartilhada. O proxy vê o nome pedido, mas não o
+`Host` dentro do TLS, então liberar esse domínio liberaria outros sites da mesma CDN.
+O mesmo vale pra outros domínios de CDN.
+
+## O que ele não protege
+- O agente consegue ler o token do modelo. Com ele, pode usar a API pelo domínio liberado, inclusive ferramentas que
+  acessam a web a partir dos servidores do modelo.
+- O contêiner divide o kernel com a VM do Docker.
+- `/work` não tem limite de disco.
+- A retirada do token dos registros procura o texto exato, não versões codificadas.
