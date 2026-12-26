@@ -22,4 +22,4 @@ destroy() {
   for p in $(cat "$gone/pids" 2>/dev/null); do kill -9 -- "-$p" 2>/dev/null; done
   rm -rf "$gone"
 }
-destroy_all() { local s; for s in "$D"-*; do destroy "${s#"$D"-}"; done; }
+destroy_all() { local s; [ ! -e "$GAIA_STATE/docker-down" ] || return 1; for s in "$D"-*; do destroy "${s#"$D"-}"; done; }

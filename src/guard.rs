@@ -76,15 +76,15 @@ fn any<S: AsRef<str>>(rules: &[S], path: &str) -> bool {
     rules.iter().any(|r| covers(r.as_ref(), path))
 }
 
-/// Files that are not sent before the person looks at them.
+/// Files that are not sent before the person looks at them, ready to be shown.
 pub fn protected(files: &[Changed], project: &[String]) -> Vec<String> {
-    let files = files.iter().map(|f| f.path.clone());
-    files.filter(|p| any(&PROTECTED, p) || any(project, p)).collect()
+    let files = files.iter().map(|f| &f.path);
+    files.filter(|p| any(&PROTECTED, p) || any(project, p)).map(|p| cmd::name(p)).collect()
 }
 
 /// Generated files do not count: nobody reads them line by line.
 pub fn lines(files: &[Changed]) -> u64 {
-    files.iter().filter(|f| !any(&LOCKS, &f.path)).map(|f| f.lines.unwrap_or(0)).sum()
+    files.iter().filter(|f| !any(&LOCKS, &f.path)).map(|f| f.added + f.removed).sum()
 }
 
 /// Risk of what was actually written, with the reasons. When in doubt, the higher one.
@@ -98,17 +98,27 @@ pub fn risk(files: &[Changed], added: &str, sensitive: &[String], protected: &[S
             "dependency, build or sensitive path"
         } else if f.mode == "120000" || f.mode == "160000" {
             "link to another place"
-        } else if f.status == 'D' && is_test(p) {
-            "test deleted"
-        } else if f.lines.is_none() {
+        } else if is_test(p) && f.removed > f.added {
+            "test deleted or reduced"
+        } else if f.binary {
             "binary file"
         } else {
             continue;
         };
-        reasons.push(format!("`{p}`: {reason}"));
+        reasons.push(format!("`{}`: {reason}", cmd::name(p)));
     }
-    let words = ["unsafe ", "DROP TABLE", "DELETE FROM", "ALTER TABLE", "TRUNCATE TABLE"];
-    reasons.extend(words.iter().filter(|w| added.contains(*w)).map(|w| format!("the change adds `{}`", w.trim())));
+    let words = [
+        "unsafe {",
+        "unsafe{",
+        "unsafe fn",
+        "unsafe impl",
+        "drop table",
+        "delete from",
+        "alter table",
+        "truncate table",
+    ];
+    let added = added.to_lowercase();
+    reasons.extend(words.iter().filter(|w| added.contains(*w)).map(|w| format!("the change adds `{w}`")));
     if !reasons.is_empty() {
         return (Risk::High, reasons);
     }
@@ -131,7 +141,7 @@ mod tests {
     use super::*;
 
     fn file(path: &str) -> Changed {
-        Changed { path: path.into(), status: 'M', mode: "100644".into(), lines: Some(3) }
+        Changed { path: path.into(), status: 'M', mode: "100644".into(), added: 2, removed: 1, binary: false }
     }
 
     fn level(files: &[Changed], added: &str) -> Risk {
@@ -158,15 +168,18 @@ mod tests {
         ] {
             assert_eq!(level(&[file("README.md"), file(path)], ""), Risk::High, "{path}");
         }
-        assert_eq!(level(&[file("src/a.rs")], "DROP TABLE users;"), Risk::High);
+        for text in ["drop table users;", "let x = unsafe{ y() };"] {
+            assert_eq!(level(&[file("src/a.rs")], text), Risk::High, "{text}");
+        }
     }
 
     #[test]
-    fn links_binaries_and_deleted_tests_are_high_risk() {
+    fn links_binaries_and_reduced_tests_are_high_risk() {
         let link = Changed { mode: "120000".into(), ..file("docs/a.md") };
-        let binary = Changed { lines: None, ..file("docs/a.png") };
-        let deleted = Changed { status: 'D', ..file("tests/a.rs") };
-        for f in [link, binary, deleted] {
+        let binary = Changed { binary: true, ..file("docs/a.png") };
+        let deleted = Changed { added: 0, ..file("tests/a.rs") };
+        let emptied = Changed { removed: 90, ..file("tests/a.rs") };
+        for f in [link, binary, deleted, emptied] {
             assert_eq!(level(std::slice::from_ref(&f), ""), Risk::High, "{f:?}");
         }
     }
