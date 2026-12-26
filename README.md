@@ -4,7 +4,6 @@ Em construção. Um programa que leva uma tarefa até um PR usando um agente de 
 etapas, limites e publicação; o agente escreve dentro de um sandbox; uma pessoa decide e faz o merge.
 
 Por enquanto existem o [sandbox](sandbox/README.md) e a base do comando, que só mostra a versão.
-As instruções da etapa de planejar estão em [etapas/planejar.md](etapas/planejar.md), mas o comando ainda não as usa.
 
 ## Desenvolver
 É preciso `rustup`, que lê a versão do Rust em `rust-toolchain.toml`, e `cargo-deny`.
