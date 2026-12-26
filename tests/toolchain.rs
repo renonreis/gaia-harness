@@ -1,16 +1,16 @@
-//! O sandbox precisa compilar com a mesma versão do Rust que o projeto fixa.
+//! The sandbox must build with the same Rust version that the project pins.
 
-fn entre<'a>(texto: &'a str, antes: &str, depois: &str) -> &'a str {
-    let (_, resto) = texto.split_once(antes).unwrap();
-    resto.split_once(depois).unwrap().0
+fn between<'a>(text: &'a str, before: &str, after: &str) -> &'a str {
+    let (_, rest) = text.split_once(before).unwrap();
+    rest.split_once(after).unwrap().0
 }
 
 #[test]
-fn sandbox_usa_o_rust_do_projeto() {
-    let projeto = include_str!("../rust-toolchain.toml");
-    let imagem = include_str!("../sandbox/Dockerfile.task");
+fn sandbox_uses_the_project_rust() {
+    let project = include_str!("../rust-toolchain.toml");
+    let image = include_str!("../sandbox/Dockerfile.task");
     assert_eq!(
-        entre(imagem, "FROM rust:", "-slim"),
-        entre(projeto, "channel = \"", "\"")
+        between(image, "FROM rust:", "-slim"),
+        between(project, "channel = \"", "\"")
     );
 }

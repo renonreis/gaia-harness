@@ -3,7 +3,7 @@ name = "gaia"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
-description = "Leva uma tarefa até um PR com um agente de código dentro de um sandbox"
+description = "Takes a task to a PR with a coding agent inside a sandbox"
 license = "MIT OR Apache-2.0"
 publish = false
 

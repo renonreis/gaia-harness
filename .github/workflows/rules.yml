@@ -1,0 +1,47 @@
+# Title, text and commits of the PR, and whatever reaches main.
+#
+# Uses pull_request_target so that a PR cannot change its own rule: the workflow and the script come from
+# the target branch. The PR commits are only read as data; nothing from it is executed.
+#
+# The `rules` job name is a required check on main, and the repository only allows pull_request_target in this
+# file. Renaming either one requires changing those settings too.
+name: rules
+on:
+  pull_request_target:
+    types: [opened, edited, synchronize, reopened]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: rules-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  rules:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Title, text and commits of the PR
+        if: github.event_name == 'pull_request_target'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          TEXT: ${{ github.event.pull_request.body }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          bad=0
+          printf '%s' "$TITLE" | scripts/rules.sh title || bad=1
+          printf '%s' "$TEXT" | scripts/rules.sh text || bad=1
+          git fetch --quiet --no-tags origin "refs/pull/$NUMBER/head"
+          scripts/rules.sh commits "$BASE..$HEAD" || bad=1
+          exit "$bad"
+      - name: Whole history of main
+        if: github.event_name == 'push'
+        env:
+          COMMIT: ${{ github.sha }}
+        run: scripts/rules.sh commits "$COMMIT"

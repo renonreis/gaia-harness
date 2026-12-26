@@ -1,5 +1,5 @@
 #!/bin/bash
-# Ative uma vez por clone: git config core.hooksPath .githooks
-# Abaixo da linha ">8" fica só o diff do `git commit -v`, que não entra na mensagem.
-sed '/^# -* >8 -*$/,$d' "$1" | "$(dirname "$0")/../scripts/regras.sh" texto || {
-  echo "Commit recusado: coautoria e atribuição a IA não são aceitas." >&2; exit 1; }
+# Enable once per clone: git config core.hooksPath .githooks
+# Below the ">8" line there is only the `git commit -v` diff, which is not part of the message.
+sed '/^# -* >8 -*$/,$d' "$1" | "$(dirname "$0")/../scripts/rules.sh" text || {
+  echo "Commit rejected: co-authorship and AI attribution are not accepted." >&2; exit 1; }
