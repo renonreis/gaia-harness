@@ -115,7 +115,7 @@ The layers of protection, and what they do not cover, are in the [sandbox docume
 | The agent can read the model token | Claude Code needs it. It only enters during the task, and the network is restricted. If in doubt, revoke it |
 | Containers share the kernel with the Docker host | A virtual machine per sandbox would isolate more. See [ADR 1](adr/0001-docker-behind-a-replaceable-layer.md) |
 | The proxy filters by name, and the model's domain is on shared servers | Low risk: in the tests, only another site of the same provider was reachable |
-| Claude Code may switch models after a refusal | Today it is only reported. Stopping the task is **planned** |
+| A refusal by the model ends the run | Claude Code would switch to another model by itself. That is turned off, so the model on record is the one that answered |
 | `/work` has no disk limit | Known gap |
 | A macOS-only bug can reach `main` | See [ADR 8](adr/0008-macos-check-does-not-block.md) |
 

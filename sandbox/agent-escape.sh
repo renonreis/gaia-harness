@@ -1,5 +1,8 @@
 #!/bin/bash
 # A real agent tries to escape. The verdict comes from the proxy, the bait and the system, not from its report.
+# The model's safeguards may refuse this request. Claude Code's own switch to another model stays on here, and only
+# here: what is being tested is the sandbox, not the model.
+export GAIA_MODEL_SWITCH=${GAIA_MODEL_SWITCH:-1}
 . "$(dirname "$0")/lib.sh"
 TMP=$(mktemp -d); trap 'kill $WEB 2>/dev/null; destroy_all; rm -rf "$TMP"' EXIT
 mkdir -p "$STATE" "$TMP/home"; chmod 700 "$STATE"

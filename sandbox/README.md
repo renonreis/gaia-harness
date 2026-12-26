@@ -14,7 +14,10 @@ the macOS Keychain (service `gaia-claude`) or, on other systems, from the file i
 ```
 
 `GAIA_FAKE_AGENT=<script>` replaces the model with a script and does not spend the subscription. Logs go to
-`~/.local/state/gaia/`. Other variables (model, CPU, memory, time, domains) are in `lib.sh`.
+`~/.local/state/gaia/`. Other variables (model, effort, tools, CPU, memory, time, domains) are in `lib.sh`.
+
+The default is Claude Opus 5.6 with medium effort. Claude Code does not switch models on its own: if the model refuses
+or is unavailable, the run ends. Only `agent-escape.sh` keeps the switch, because its request may be refused.
 
 ## What it protects
 | Layer | How |

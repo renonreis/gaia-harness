@@ -9,7 +9,7 @@ PROXY_IMAGE=${GAIA_PROXY_IMAGE:-gaia-proxy}
 DOMAINS=${GAIA_DOMAINS:-api.anthropic.com}   # what the agent can reach, besides the crates.io gateway
 CPUS=${GAIA_CPUS:-2} MEMORY=${GAIA_MEMORY:-3g} PIDS=${GAIA_PIDS:-512}
 KEYCHAIN=${GAIA_KEYCHAIN:-gaia-claude}     # Keychain service that holds the token
-RUN=$(date +%Y%m%d-%H%M%S)-$$
+RUN=${GAIA_RUN:-$(date +%Y%m%d-%H%M%S)-$$}   # a caller that runs one operation per process keeps the same run
 N=$PREFIX-$RUN                          # every resource created starts with this
 STATE=${GAIA_STATE:-$HOME/.local/state/gaia}/runs/$RUN
 
@@ -105,17 +105,26 @@ oom_kills() { docker exec "$N-$1" awk '$1=="oom_kill"{print $2}' /sys/fs/cgroup/
 
 # The token comes in through standard input, never in an argument or in `docker inspect`.
 # No WebSearch: it runs on the model's servers and would bypass the proxy.
-# agent <name> <request file>: writes the events to the output, with the token removed
+# Switching models is off, unless GAIA_MODEL_SWITCH=1: a refusal must end the run, not change who answers.
+# agent <name> <request file> [instructions file] [JSON schema file]: writes the events to the output, with the
+# token removed. The caller chooses the tools: a stage that only reads does not get the ones that edit.
 agent() {
+  local instructions='' off=1
+  [ "${GAIA_MODEL_SWITCH:-}" != 1 ] || off=0
+  [ -z "${3:-}" ] || { instructions=/work/instructions.md; run_in "$1" /work sh -c "cat > $instructions" < "$3" || die "instructions failed"; }
   # Fake agent: a script in place of the model, to test the path without spending the subscription.
   [ -n "${GAIA_FAKE_AGENT:-}" ] && { run_in "$1" /work/repo sh -s < "$GAIA_FAKE_AGENT" 2>&1; return; }
   [ -n "$(token)" ] || die "no token: store it in the Keychain (service $KEYCHAIN) or set GAIA_TOKEN_FILE"
   { token; echo; cat "$2"; } |
   perl -e 'alarm shift; exec @ARGV' "${GAIA_TIMEOUT:-1800}" \
-    docker exec -i -w /work/repo "$N-$1" sh -c '
+    docker exec -i -w /work/repo -e CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=$off -e CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK=$off \
+      "$N-$1" sh -c '
       IFS= read -r CLAUDE_CODE_OAUTH_TOKEN; export CLAUDE_CODE_OAUTH_TOKEN
-      exec claude -p --model "$1" --output-format stream-json --verbose --dangerously-skip-permissions \
-        --setting-sources project --strict-mcp-config --tools Bash,Read,Edit,Write' _ "${GAIA_MODEL:-claude-sonnet-5-5}" 2>&1 | strip_token
+      exec claude -p --model "$1" --effort "$2" --tools "$3" --output-format stream-json --verbose \
+        --dangerously-skip-permissions --setting-sources project --strict-mcp-config \
+        ${4:+--append-system-prompt-file "$4"} ${5:+--json-schema "$5"}' _ \
+      "${GAIA_MODEL:-claude-opus-5-6}" "${GAIA_EFFORT:-medium}" "${GAIA_TOOLS:-Bash,Read,Edit,Write}" \
+      "$instructions" "${4:+$(cat "$4")}" 2>&1 | strip_token
 }
 token() {
   if [ -n "${GAIA_TOKEN_FILE:-}" ]; then cat "$GAIA_TOKEN_FILE"
@@ -133,7 +142,7 @@ agent_summary() {
     "tokens: input \(.usage.input_tokens), cache written \(.usage.cache_creation_input_tokens), cache read \(.usage.cache_read_input_tokens), output \(.usage.output_tokens)",
     "API equivalent: US$ \(.total_cost_usd)",
     "models: \(.modelUsage // {} | keys | join(", "))"' "$1"
-  # If the model safeguards refuse, Claude Code may switch models on its own. That must be visible.
-  jq -rR 'fromjson? | select(.subtype == "model_refusal_fallback") | "REFUSAL by \(.original_model) (\(.api_refusal_category)); continued with \(.fallback_model)"' "$1"
+  # A refusal by the model's safeguards must be visible, with or without a switch.
+  jq -rR 'fromjson? | select(.subtype == "model_refusal_fallback" or .subtype == "model_refusal_no_fallback") | "REFUSAL by \(.original_model) (\(.api_refusal_category)); " + (if .fallback_model then "continued with \(.fallback_model)" else "the run ended" end)' "$1"
   jq -rR 'fromjson? | select(.type == "rate_limit_event") | .rate_limit_info.unifiedWindows // {} | to_entries[] | "subscription limit, \(.key): \(.value.utilization * 100 | round)% used"' "$1" | sort -u
 }
