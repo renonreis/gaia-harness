@@ -3,6 +3,7 @@
 #   regras.sh texto  < mensagem      recusa coautoria e atribuição a IA
 #   regras.sh titulo < título        o mesmo, e exige Conventional Commits
 #   regras.sh commits <intervalo>    aplica "texto" a cada commit, com autor e committer
+#   regras.sh merge <número do PR>   rode antes do merge: mostra o que o GitHub vai gravar
 set -euo pipefail
 
 texto() {
@@ -52,8 +53,26 @@ commits() {
   [ "$ruins" = 0 ]
 }
 
+# No squash, o GitHub acrescenta coautores sozinho quando o autor do commit e o e-mail da conta diferem.
+# O CI não enxerga esse texto antes do merge, e recusar a mensagem exige o plano Enterprise.
+merge() {
+  local dados email titulo corpo ruim=0
+  # shellcheck disable=SC2016
+  dados=$(gh api graphql -F owner='{owner}' -F repo='{repo}' -F n="$1" -f query='
+    query($owner: String!, $repo: String!, $n: Int!) { repository(owner: $owner, name: $repo) {
+      viewerDefaultCommitEmail
+      pullRequest(number: $n) { viewerMergeHeadlineText(mergeType: SQUASH) viewerMergeBodyText(mergeType: SQUASH) } } }' \
+    --jq '.data.repository | .viewerDefaultCommitEmail, .pullRequest.viewerMergeHeadlineText, .pullRequest.viewerMergeBodyText')
+  { IFS= read -r email; IFS= read -r titulo; corpo=$(cat); } <<< "$dados"
+  titulo <<< "$titulo" || ruim=1
+  [ -z "$corpo" ] || { echo "MENSAGEM não está vazia: $corpo" >&2; ruim=1; }
+  [[ $email == *@users.noreply.github.com ]] || { echo "E-MAIL: o merge gravaria um e-mail que não é o noreply" >&2; ruim=1; }
+  [ "$ruim" = 0 ] && echo "pode fazer o merge: $titulo"
+}
+
 case "${1:-}" in
   texto | titulo) "$1" ;;
   commits) shift; commits "$@" ;;
-  *) sed -n '2,5s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+  merge) merge "${2:?informe o número do PR}" ;;
+  *) sed -n '2,6s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 esac

@@ -2,8 +2,10 @@
 mod comum;
 
 use comum::{Pasta, projeto, rodar};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
+use std::{env, fs};
 
 const PROIBIDOS: &[&str] = &[
     "feat: x\n\nCo-authored-by: Fulano <f@exemplo.com>",
@@ -144,6 +146,43 @@ fn hook_e_ci_barram_o_commit() {
     // Autor também conta.
     assert!(commit(&["--author", "Claude <noreply@anthropic.com>"], "fix: y").0);
     assert!(!conferir_commits(&p.0, "HEAD~1..HEAD"));
+}
+
+/// Troca o `gh` por um script que devolve e-mail, título e corpo do merge.
+#[test]
+fn confere_o_que_o_squash_vai_gravar() {
+    let p = Pasta::nova("merge");
+    let gh = p.0.join("gh");
+    fs::write(
+        &gh,
+        "#!/bin/sh\nprintf '%s\\n' \"$RESPOSTA\"\nexit $SAIDA\n",
+    )
+    .unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", p.0.display(), env::var("PATH").unwrap());
+    let confere = |resposta: &str, saida: &str| {
+        let mut c = Command::new(projeto().join("scripts/regras.sh"));
+        c.args(["merge", "1"])
+            .env("PATH", &path)
+            .env("RESPOSTA", resposta)
+            .env("SAIDA", saida);
+        rodar(&mut c, "").status.success()
+    };
+    let noreply = "1+x@users.noreply.github.com";
+    assert!(confere(&format!("{noreply}\nfeat: x (#1)\n"), "0"));
+    for ruim in [
+        "eu@exemplo.com\nfeat: x (#1)\n".to_owned(),
+        format!("{noreply}\nfeat: x (#1)\nCo-authored-by: A <a@b.c>"),
+        format!("{noreply}\nfeat: x (#1)\nqualquer texto"),
+        format!("{noreply}\nAjustes (#1)\n"),
+        String::new(),
+    ] {
+        assert!(!confere(&ruim, "0"), "passou: {ruim:?}");
+    }
+    assert!(
+        !confere(&format!("{noreply}\nfeat: x (#1)\n"), "1"),
+        "o gh falhou"
+    );
 }
 
 #[test]

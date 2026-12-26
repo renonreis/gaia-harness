@@ -19,6 +19,8 @@ cargo deny --locked check
 - **PR:** uma mudança por PR, com squash. O título segue Conventional Commits.
 - **Coautoria e atribuição a IA não são aceitas** em commits, título ou texto do PR. O hook avisa antes; o CI
   confere de novo. As regras estão em `scripts/regras.sh`.
+- **Antes do merge, rode `scripts/regras.sh merge <número>`.** No squash, o GitHub pode acrescentar coautores e
+  gravar o e-mail da sua conta, e o CI só veria isso depois.
 - Código `unsafe` é proibido.
 
 ## Versões
