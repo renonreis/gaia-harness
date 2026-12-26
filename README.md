@@ -1,47 +1,48 @@
 # gaia
 
-Em construção. Um programa que leva uma tarefa até um PR usando um agente de código: o código controla
-etapas, limites e publicação; o agente escreve dentro de um sandbox; uma pessoa decide e faz o merge.
+Under construction. A program that takes a task to a PR using a coding agent: the code controls the steps,
+the limits and the publishing; the agent writes inside a sandbox; a person decides and merges.
 
-Por enquanto existem o [sandbox](sandbox/README.md) e a base do comando, que só mostra a versão.
+For now there are the [sandbox](sandbox/README.md) and the base of the command, which only shows the version.
 
-## Desenvolver
-É preciso `rustup`, que lê a versão do Rust em `rust-toolchain.toml`, e `cargo-deny`.
+## Development
+Requires `rustup`, which reads the Rust version from `rust-toolchain.toml`, and `cargo-deny`.
 
 ```bash
-git config core.hooksPath .githooks                      # uma vez por clone
+git config core.hooksPath .githooks                      # once per clone
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo deny --locked check
 ```
 
-- **PR:** uma mudança por PR, com squash. O título segue Conventional Commits.
-- **Commits e PRs em inglês:** mensagem de commit, título e texto do PR e nome da branch. É o padrão, e cada projeto
-  poderá trocar o idioma na própria configuração quando o `gaia` existir. O CI não confere o idioma.
-- **Coautoria e atribuição a IA não são aceitas** em commits, título ou texto do PR. O hook avisa antes; o CI
-  confere de novo. As regras estão em `scripts/regras.sh`.
-- **Antes do merge, rode `scripts/regras.sh merge <número>`.** No squash, o GitHub pode acrescentar coautores e
-  gravar o e-mail da sua conta, e o CI só veria isso depois. Para evitar, ligue "Keep my email addresses
-  private" no GitHub e use o `noreply` nos commits.
-- Código `unsafe` é proibido.
+- **PRs:** one change per PR, squashed. The title follows Conventional Commits.
+- **Everything in English:** code, comments, documentation, program messages, commit messages, PR titles and
+  descriptions, and branch names. This is the default, and each project will be able to change the language in its
+  own configuration once `gaia` supports it. CI does not check the language.
+- **Co-authorship and AI attribution are not accepted** in commits, PR titles or PR descriptions. The hook warns
+  first; CI checks again. The rules are in `scripts/rules.sh`.
+- **Before merging, run `scripts/rules.sh merge <number>`.** On squash, GitHub may add co-authors and record your
+  account e-mail, and CI would only see that afterwards. To avoid it, turn on "Keep my email addresses private" on
+  GitHub and use the `noreply` address in your commits.
+- `unsafe` code is forbidden.
 
-## Versões
+## Versions
 ```bash
-scripts/versao.sh instalar   # testa e compila o commit atual, confere, guarda e ativa
-scripts/versao.sh voltar     # reativa a versão anterior
-scripts/versao.sh listar
+scripts/version.sh install    # tests and builds the current commit, checks it, saves it and activates it
+scripts/version.sh rollback   # reactivates the previous version
+scripts/version.sh list
 ```
 
-Ficam em `~/.local/share/gaia/versoes`, e o comando ativo é um link em `~/.local/bin/gaia`. A volta não
-depende do `gaia`: funciona mesmo que a versão nova não abra.
+They are kept in `~/.local/share/gaia/versions`, and the active command is a link in `~/.local/bin/gaia`. Rolling
+back does not depend on `gaia`: it works even if the new version does not start.
 
-No CI, o teste no macOS é só um aviso, porque pode faltar máquina no GitHub. Por isso `instalar` roda os testes
-neste computador; se falharem, a versão atual continua em uso.
+In CI, the macOS test is only a warning, because GitHub may have no runner available. That is why `install` runs the
+tests on this computer; if they fail, the current version stays in use.
 
-## Configuração
-O que é de cada pessoa fica fora deste repositório, em `~/.config/gaia/`. Sem essa pasta, tudo funciona com
-padrões neutros. Hoje o comando ainda não lê nada de lá.
+## Configuration
+Whatever belongs to each person stays outside this repository, in `~/.config/gaia/`. Without that folder, everything
+works with neutral defaults. The command does not read anything from it yet.
 
-## Licença
-[MIT](LICENSE-MIT) ou [Apache 2.0](LICENSE-APACHE), à sua escolha (`MIT OR Apache-2.0`).
+## License
+[MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), at your choice (`MIT OR Apache-2.0`).
