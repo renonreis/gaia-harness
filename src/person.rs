@@ -37,7 +37,7 @@ pub fn ask(q: &Question) -> Result<Option<String>> {
     if !io::stdin().is_terminal() {
         return Ok(None);
     }
-    println!("\n{}\n  Recommendation: {}", q.question, q.recommendation);
+    say!("\n{}\n  Recommendation: {}", q.question, q.recommendation);
     print!("Your answer (`r` accepts the recommendation; empty leaves it for later): ");
     io::stdout().flush()?;
     let mut line = String::new();
@@ -65,10 +65,10 @@ pub fn answer(issue: u64, text: &str) -> Result<()> {
         return fail(format!("issue #{issue} has no open question"));
     };
     record.answer(q.id, text)?;
-    println!("Answered: {}", q.question);
+    say!("Answered: {}", q.question);
     match open.next() {
-        Some(next) => println!("Next question: {}\n  Recommendation: {}", next.question, next.recommendation),
-        None => println!("No more questions. Continue with: gaia run {issue}"),
+        Some(next) => say!("Next question: {}\n  Recommendation: {}", next.question, next.recommendation),
+        None => say!("No more questions. Continue with: gaia run {issue}"),
     }
     Ok(())
 }
@@ -93,7 +93,7 @@ pub fn cancel(issue: u64, force: bool) -> Result<()> {
         )));
     }
     keep::discard(&state, &record, &mut t, "cancelled", "by the person")?;
-    println!("Issue #{issue} cancelled. Its logs stay, and a pull request already open stays open.");
+    say!("Issue #{issue} cancelled. Its logs stay, and a pull request already open stays open.");
     Ok(())
 }
 
@@ -105,44 +105,37 @@ pub fn status(issue: Option<u64>) -> Result<()> {
     let shown = |t: &Task| if t.state == "running" && !running { "interrupted".to_string() } else { t.state.clone() };
     if let Some(issue) = issue {
         let t = find(&record, issue)?;
-        println!("#{} {}\nState: {} ({})", t.issue, t.title, shown(&t), t.stage);
-        println!("Time: {} min of agent and checks\nBase: {} {}", t.seconds.div_ceil(60), t.base, t.base_commit);
+        say!("#{} {}\nState: {} ({})", t.issue, t.title, shown(&t), t.stage);
+        say!("Time: {} min of agent and checks\nBase: {} {}", t.seconds.div_ceil(60), t.base, t.base_commit);
         for (name, value) in
             [("Reason", Some(t.reason.clone())), ("Risk", t.risk.clone()), ("Pull request", t.pr.clone())]
         {
             if let Some(value) = value.filter(|v| !v.is_empty()) {
-                println!("{name}: {value}");
+                say!("{name}: {value}");
             }
         }
         if let Some(contract) = t.contract_text() {
-            println!("\n{}\n", contract.trim());
+            say!("\n{}\n", contract.trim());
         }
         for q in record.questions(t.id)? {
-            println!("Question: {}\n  Recommendation: {}", q.question, q.recommendation);
-            println!("  Answer: {}", q.answer.as_deref().unwrap_or("(waiting)"));
+            say!("Question: {}\n  Recommendation: {}", q.question, q.recommendation);
+            say!("  Answer: {}", q.answer.as_deref().unwrap_or("(waiting)"));
         }
-        t.findings().iter().for_each(|f| println!("Found and not changed: {f}"));
+        t.findings().iter().for_each(|f| say!("Found and not changed: {f}"));
         for (correction, reason) in record.corrections(t.id)? {
-            println!("Correction: {correction}\n  Reason: {reason}");
+            say!("Correction: {correction}\n  Reason: {reason}");
         }
-        record.history(t.id)?.iter().for_each(|line| println!("  {line}"));
+        record.history(t.id)?.iter().for_each(|line| say!("  {line}"));
         return Ok(());
     }
     let tasks = record.tasks()?;
     for t in &tasks {
         let extra = t.pr.clone().unwrap_or_else(|| t.reason.lines().next().unwrap_or_default().to_string());
-        println!(
-            "#{:<5} {:<12} {:<8} {:>3} min  {}  {extra}",
-            t.issue,
-            shown(t),
-            t.stage,
-            t.seconds.div_ceil(60),
-            t.title
-        );
+        say!("#{:<5} {:<12} {:<8} {:>3} min  {}  {extra}", t.issue, shown(t), t.stage, t.seconds.div_ceil(60), t.title);
     }
     if tasks.is_empty() {
-        println!("No tasks yet. Start one with: gaia run <issue>");
+        say!("No tasks yet. Start one with: gaia run <issue>");
     }
-    println!("\nLogs and record: {:.1} MB in {}", keep::size(&state) as f64 / 1e6, state.display());
+    say!("\nLogs and record: {:.1} MB in {}", keep::size(&state) as f64 / 1e6, state.display());
     Ok(())
 }

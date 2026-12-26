@@ -51,8 +51,8 @@ impl Harness {
             Some((url, state)) => return Err(Stop::Waiting(format!("{url} is {}", state.to_lowercase()))),
             None => github::open_pull_request(&self.repo, &t.base, &t.branch, &report.title, &body)?,
         };
-        println!("Pull request: {url} (risk: {risk})");
-        report.findings.iter().for_each(|f| println!("Found and not changed: {f}"));
+        say!("Pull request: {url} (risk: {risk})");
+        report.findings.iter().for_each(|f| say!("Found and not changed: {f}"));
         (t.pr, t.stage) = (Some(url), "ci".into());
         Ok(())
     }
@@ -86,7 +86,7 @@ impl Harness {
     pub(crate) fn ci(&self, t: &mut Task) -> Result<()> {
         let url = t.pr.clone().unwrap_or_default();
         let pause = std::env::var("GAIA_POLL_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(20_000);
-        println!("Waiting for CI");
+        say!("Waiting for CI");
         for round in 0..90 {
             sleep(Duration::from_millis(pause));
             let checks = github::checks(&self.repo, &url, &self.name, &self.default_branch)?;
@@ -97,7 +97,7 @@ impl Harness {
                 if self.record.attempts(t.id, "fix")? > 0 || failed.iter().any(|c| c.bucket == "cancel") {
                     return Err(Stop::Waiting(format!("CI did not pass ({names}): {url}")));
                 }
-                println!("CI failed: {names}");
+                say!("CI failed: {names}");
                 let logs = failed
                     .iter()
                     .map(|c| format!("CI check `{}` failed:\n{}\n", c.name, github::failed_log(&self.repo, c)));
@@ -106,7 +106,7 @@ impl Harness {
             }
             // Right after the push, the checks may not be on the list yet.
             if !pending && failed.is_empty() && (!checks.is_empty() || round > 5) {
-                println!("CI passed: {} check(s)", checks.len());
+                say!("CI passed: {} check(s)", checks.len());
                 t.stage = "done".into();
                 return Ok(());
             }
