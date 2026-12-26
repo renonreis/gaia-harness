@@ -136,7 +136,7 @@ impl Record {
 
     /// Name for a new run, readable and in order.
     pub fn new_run(&self) -> Result<String> {
-        let sql = "SELECT strftime('%Y%m%d-%H%M%S', 'now', 'localtime') || printf('-%d-%d', ?1, count(*)) FROM steps";
+        let sql = "SELECT strftime('%Y%m%d-%H%M%S', 'now', 'localtime') || printf('-%04d-%d', count(*), ?1) FROM steps";
         Ok(self.db.query_row(sql, [std::process::id()], |r| r.get(0))?)
     }
 
