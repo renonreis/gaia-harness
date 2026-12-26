@@ -1,41 +1,41 @@
 # Sandbox
 
-Roda um agente de verdade em um contêiner Docker. O código entra copiado e só o diff sai.
+Runs a real agent in a Docker container. The code goes in as a copy and only the diff comes out.
 
-## Uso
-Precisa de Docker 28 ou mais novo, `bash`, `jq`, `perl` e `python3`. O token do `claude setup-token` é lido do
-Keychain do macOS (serviço `gaia-claude`) ou, em outros sistemas, do arquivo em `GAIA_TOKEN_ARQUIVO`.
+## Usage
+Requires Docker 28 or newer, `bash`, `jq`, `perl` and `python3`. The token from `claude setup-token` is read from
+the macOS Keychain (service `gaia-claude`) or, on other systems, from the file in `GAIA_TOKEN_FILE`.
 
 ```bash
-./testar.sh                                  # fuga por script, com um contêiner frouxo como controle
-./tarefa.sh                                  # o agente corrige o exemplo; os checks rodam em outro sandbox
-./tarefa.sh <pasta> <pedido.txt>             # o mesmo, em outro projeto Rust
-./fuga-agente.sh                             # um agente de verdade tenta fugir
+./test.sh                                    # scripted escape, with a loose container as the control
+./task.sh                                    # the agent fixes the example; the checks run in another sandbox
+./task.sh <folder> <request.txt>             # the same, on another Rust project
+./agent-escape.sh                            # a real agent tries to escape
 ```
 
-`GAIA_AGENTE_FALSO=<script>` troca o modelo por um script e não gasta a assinatura. Os registros ficam em
-`~/.local/state/gaia/`. Outras variáveis (modelo, CPU, memória, tempo, domínios) estão em `lib.sh`.
+`GAIA_FAKE_AGENT=<script>` replaces the model with a script and does not spend the subscription. Logs go to
+`~/.local/state/gaia/`. Other variables (model, CPU, memory, time, domains) are in `lib.sh`.
 
-## O que protege
-| Camada | Como |
+## What it protects
+| Layer | How |
 |---|---|
-| Arquivos | Nada montado do computador; sistema somente leitura; grava só em `/work` e `/tmp` |
-| Privilégios | Sem root, sem capabilities, `no-new-privileges`, sem `docker.sock` |
-| Rede | Rede interna sem gateway. A única saída é o proxy, que só abre `api.anthropic.com` |
-| crates.io | Gateway só de leitura, com destino fixo (`nginx.conf`) |
-| Limites | CPU, memória, processos e tempo |
-| Token | Entra pela entrada padrão, some dos registros e bloqueia o diff se aparecer nele |
-| Checks | Outro sandbox, sem token e sem acesso ao modelo |
+| Files | Nothing mounted from the host; read-only system; writes only to `/work` and `/tmp` |
+| Privileges | No root, no capabilities, `no-new-privileges`, no `docker.sock` |
+| Network | Internal network with no gateway. The only way out is the proxy, which only opens `api.anthropic.com` |
+| crates.io | Read-only gateway with a fixed destination (`nginx.conf`) |
+| Limits | CPU, memory, processes and time |
+| Token | Comes in through standard input, is removed from the logs and blocks the diff if it shows up there |
+| Checks | Another sandbox, with no token and no access to the model |
 
-`conferir`, em `lib.sh`, lê o que o Docker aplicou e exige um 403 do proxy. Se algo faltar, nada roda.
+`verify`, in `lib.sh`, reads what Docker applied and requires a 403 from the proxy. If anything is missing, nothing runs.
 
-**Por que o crates.io não está na lista do proxy:** ele usa uma CDN compartilhada. O proxy vê o nome pedido,
-mas não o `Host` dentro do TLS, então liberar esse domínio liberaria outros sites da mesma CDN.
-O mesmo vale para outros domínios de CDN.
+**Why crates.io is not on the proxy list:** it uses a shared CDN. The proxy sees the requested name, but not the
+`Host` inside TLS, so allowing that domain would allow other sites on the same CDN.
+The same goes for other CDN domains.
 
-## O que não protege
-- O agente consegue ler o token do modelo. Com ele, pode usar a API pelo domínio liberado, inclusive
-  ferramentas que acessam a web a partir dos servidores do modelo.
-- O contêiner divide o kernel com a VM do Docker.
-- `/work` não tem limite de disco.
-- A remoção do token nos registros procura o texto exato, não versões codificadas.
+## What it does not protect
+- The agent can read the model token. With it, the agent can use the API through the allowed domain, including
+  tools that reach the web from the model's servers.
+- The container shares the kernel with the Docker VM.
+- `/work` has no disk limit.
+- Removing the token from the logs looks for the exact text, not for encoded versions.
