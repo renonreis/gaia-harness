@@ -46,7 +46,7 @@ tests on this computer; if they fail, the current version stays in use.
 
 ## Configuration
 Whatever belongs to each person stays outside this repository, in `~/.config/gaia/`. Without that folder, everything
-works with neutral defaults. The command does not read anything from it yet.
+works with neutral defaults. [This page](docs/configuration.md) has every option, including those of `gaia.toml`.
 
 ## License
 [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), at your choice (`MIT OR Apache-2.0`).
