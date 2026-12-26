@@ -88,11 +88,11 @@ impl Harness {
                 "cancelled" => "it had been cancelled; starting over",
                 _ if !same => "the issue changed and was approved again; starting over",
                 _ => {
-                    println!("Continuing issue #{number} from the stage: {}", t.stage);
+                    say!("Continuing issue #{number} from the stage: {}", t.stage);
                     return Ok(t);
                 }
             };
-            println!("Issue #{number}: {why}");
+            say!("Issue #{number}: {why}");
             keep::discard(&self.state, &self.record, &mut t, "cancelled", why)?;
         }
         let base = self.options.base.clone();
@@ -131,7 +131,7 @@ impl Harness {
                 self.record.save(t)?;
                 let pr = t.pr.clone().unwrap_or_default();
                 let text = format!("Issue #{}: the pull request is ready to review. {pr}", t.issue);
-                println!("\n{text}");
+                say!("\n{text}");
                 person::notify(&self.personal, &text);
                 return Ok(true);
             };
@@ -146,7 +146,7 @@ impl Harness {
                         return Err(stop);
                     };
                     let wait = at.saturating_sub(now);
-                    println!("The subscription ran out. It comes back in {} min; waiting.", wait.div_ceil(60));
+                    say!("The subscription ran out. It comes back in {} min; waiting.", wait.div_ceil(60));
                     sleep(Duration::from_secs(wait));
                     continue;
                 }
@@ -211,7 +211,7 @@ impl Harness {
     ) -> Result<Vec<String>> {
         let run = self.record.new_run()?;
         let layer = Layer::new(&self.state, &run)?;
-        println!("== {} {attempt} (run {run})", t.stage);
+        say!("== {} {attempt} (run {run})", t.stage);
         layer.build()?;
         let step = self.record.start_step(t, attempt, &run, self.model(), self.effort())?;
         // The time already spent comes from the record: a crash does not give it back.

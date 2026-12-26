@@ -62,7 +62,7 @@ impl Harness {
                 t.stage = "publish".into();
                 return Ok(());
             }
-            println!("Still wrong:\n{}\n", cmd::tail(t.feedback.as_bytes(), 15));
+            say!("Still wrong:\n{}\n", cmd::tail(t.feedback.as_bytes(), 15));
             self.record.save(t)?;
         }
     }
@@ -109,7 +109,7 @@ impl Harness {
             let start = Instant::now();
             let output = layer.run_in("checks", REPO, &["sh", "-c", check], b"")?;
             let (passed, seconds) = (output.status.success(), start.elapsed().as_secs());
-            println!("{} {check} ({seconds} s)", if passed { "ok  " } else { "FAIL" });
+            say!("{} {check} ({seconds} s)", if passed { "ok  " } else { "FAIL" });
             self.record.add_check(step, check, passed, seconds)?;
             let log = [output.stdout, output.stderr].concat();
             fs::write(layer.folder().join(format!("check-{}.log", i + 1)), &log)?;
