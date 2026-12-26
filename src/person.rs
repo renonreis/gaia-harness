@@ -1,0 +1,149 @@
+//! Everything addressed to the person: warnings, questions at the terminal and the status.
+use crate::config::Personal;
+use crate::record::{Question, Record, Task};
+use crate::{Result, Stop, cmd, config, fail, git::Repo, keep};
+use std::io::{self, BufRead, IsTerminal, Write};
+use std::process::Command;
+
+/// Warns that something is waiting. A failure here never gets in the way of the task.
+pub fn notify(personal: &Personal, text: &str) {
+    println!("\n{text}");
+    let text: String = text.chars().take(200).collect();
+    let mut command = match personal.notify.split_first() {
+        Some((program, args)) => {
+            let mut c = Command::new(program);
+            c.args(args);
+            c
+        }
+        None if cfg!(target_os = "macos") => {
+            let mut c = Command::new("osascript");
+            // The text goes as an argument, so nothing in it can become a command.
+            c.args([
+                "-e",
+                "on run argv",
+                "-e",
+                "display notification (item 1 of argv) with title \"gaia\"",
+                "-e",
+                "end run",
+            ]);
+            c
+        }
+        None => return,
+    };
+    let _ = cmd::run(command.arg(text), b"");
+}
+
+/// Asks at the terminal. `None` when nobody is there or the person prefers to leave it for later.
+pub fn ask(q: &Question) -> Result<Option<String>> {
+    if !io::stdin().is_terminal() {
+        return Ok(None);
+    }
+    println!("\n{}\n  Recommendation: {}", q.question, q.recommendation);
+    print!("Your answer (`r` accepts the recommendation; empty leaves it for later): ");
+    io::stdout().flush()?;
+    let mut line = String::new();
+    io::stdin().lock().read_line(&mut line)?;
+    Ok(match line.trim() {
+        "" => None,
+        "r" if q.kind == "contract" => Some(q.recommendation.clone()),
+        text => Some(text.to_string()),
+    })
+}
+
+fn find(record: &Record, issue: u64) -> Result<Task> {
+    let folder = Repo::here()?.0.to_string_lossy().into_owned();
+    match record.tasks()?.into_iter().find(|t| t.issue == issue && t.folder == folder) {
+        Some(t) => Ok(t),
+        None => fail(format!("there is no task for issue #{issue} in this project")),
+    }
+}
+
+pub fn answer(issue: u64, text: &str) -> Result<()> {
+    let record = Record::open(&config::state_folder()?)?;
+    let t = find(&record, issue)?;
+    let mut open = record.questions(t.id)?.into_iter().filter(|q| q.answer.is_none());
+    let Some(q) = open.next() else {
+        return fail(format!("issue #{issue} has no open question"));
+    };
+    record.answer(q.id, text)?;
+    println!("Answered: {}", q.question);
+    match open.next() {
+        Some(next) => println!("Next question: {}\n  Recommendation: {}", next.question, next.recommendation),
+        None => println!("No more questions. Continue with: gaia run {issue}"),
+    }
+    Ok(())
+}
+
+pub fn correct(issue: u64, correction: &str, reason: &str) -> Result<()> {
+    let record = Record::open(&config::state_folder()?)?;
+    record.correct(find(&record, issue)?.id, correction, reason)
+}
+
+pub fn cancel(issue: u64, force: bool) -> Result<()> {
+    let state = config::state_folder()?;
+    let Some(_lock) = keep::lock(&state)? else {
+        return fail("a task is running; stop it first");
+    };
+    let record = Record::open(&state)?;
+    let mut t = find(&record, issue)?;
+    if keep::unsent(&state, &t)? && !force {
+        let path = keep::worktree(&state, &t);
+        return Err(Stop::Waiting(format!(
+            "{} has changes that were not sent. To lose them, use --force",
+            path.display()
+        )));
+    }
+    keep::discard(&state, &record, &mut t, "cancelled", "by the person")?;
+    println!("Issue #{issue} cancelled. Its logs stay, and a pull request already open stays open.");
+    Ok(())
+}
+
+pub fn status(issue: Option<u64>) -> Result<()> {
+    let state = config::state_folder()?;
+    let record = Record::open(&state)?;
+    // Without the lock, nobody is running: whatever says so was interrupted.
+    let running = keep::lock(&state)?.is_none();
+    let shown = |t: &Task| if t.state == "running" && !running { "interrupted".to_string() } else { t.state.clone() };
+    if let Some(issue) = issue {
+        let t = find(&record, issue)?;
+        println!("#{} {}\nState: {} ({})", t.issue, t.title, shown(&t), t.stage);
+        println!("Time: {} min of agent and checks\nBase: {} {}", t.seconds.div_ceil(60), t.base, t.base_commit);
+        for (name, value) in
+            [("Reason", Some(t.reason.clone())), ("Risk", t.risk.clone()), ("Pull request", t.pr.clone())]
+        {
+            if let Some(value) = value.filter(|v| !v.is_empty()) {
+                println!("{name}: {value}");
+            }
+        }
+        if let Some(contract) = t.contract_text() {
+            println!("\n{}\n", contract.trim());
+        }
+        for q in record.questions(t.id)? {
+            println!("Question: {}\n  Recommendation: {}", q.question, q.recommendation);
+            println!("  Answer: {}", q.answer.as_deref().unwrap_or("(waiting)"));
+        }
+        t.findings().iter().for_each(|f| println!("Found and not changed: {f}"));
+        for (correction, reason) in record.corrections(t.id)? {
+            println!("Correction: {correction}\n  Reason: {reason}");
+        }
+        record.history(t.id)?.iter().for_each(|line| println!("  {line}"));
+        return Ok(());
+    }
+    let tasks = record.tasks()?;
+    for t in &tasks {
+        let extra = t.pr.clone().unwrap_or_else(|| t.reason.lines().next().unwrap_or_default().to_string());
+        println!(
+            "#{:<5} {:<12} {:<8} {:>3} min  {}  {extra}",
+            t.issue,
+            shown(t),
+            t.stage,
+            t.seconds.div_ceil(60),
+            t.title
+        );
+    }
+    if tasks.is_empty() {
+        println!("No tasks yet. Start one with: gaia run <issue>");
+    }
+    println!("\nLogs and record: {:.1} MB in {}", keep::size(&state) as f64 / 1e6, state.display());
+    Ok(())
+}

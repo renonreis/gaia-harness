@@ -8,6 +8,7 @@ pub mod github;
 pub mod guard;
 pub mod keep;
 pub mod layer;
+pub mod person;
 pub mod record;
 pub mod stage;
 
