@@ -32,9 +32,9 @@ O Claude Code não informa os tokens de cada ferramenta, então eles não aparec
 
 ## Documentação
 
-- **[Arquitetura](docs/architecture.md)** (em inglês): as partes, o fluxo, a segurança e os riscos aceitos.
+- **[Arquitetura](docs/architecture.pt-BR.md):** as partes, o fluxo, a segurança e os riscos aceitos.
 - **[Registros de decisão](docs/adr/README.md)** (em inglês): o que foi decidido, e por quê.
-- **[Runbook](docs/runbook.md)** (em inglês): instalar, voltar de versão, limpar e destravar o CI.
+- **[Runbook](docs/runbook.pt-BR.md):** instalar, voltar de versão, limpar e destravar o CI.
 
 ## Desenvolvimento
 Precisa do `rustup`, que lê a versão do Rust em `rust-toolchain.toml`, e do `cargo-deny`.

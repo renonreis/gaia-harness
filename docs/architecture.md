@@ -1,5 +1,7 @@
 # Architecture
 
+**English** · [Português (Brasil)](architecture.pt-BR.md)
+
 A short [arc42](https://arc42.org) description of what exists today. What does not exist yet is marked **planned**.
 The reasons behind the main choices are in the [decision records](adr/README.md); day-to-day operation is in the
 [runbook](runbook.md).
@@ -83,7 +85,7 @@ flowchart TB
 | Escape tests | `sandbox/test.sh`, `sandbox/agent-escape.sh` | Prove the isolation, by script and with a real agent |
 | Versions | `scripts/version.sh` | Installs, saves and rolls back |
 | Commit and PR rules | `scripts/rules.sh` | Used by `gaia`, by the Git hook and by CI |
-| CI | `.github/workflows/` | `ci.yml` tests the code; `rules.yml` checks titles, texts and commits |
+| CI | `.github/workflows/` | `ci.yml` tests the code and warns about a document that changed without its pair; `rules.yml` checks titles, texts and commits |
 
 ## Flow of a task
 1. **Issue.** It has to be marked as ready by the person and not edited afterwards. The approved text goes to the record.

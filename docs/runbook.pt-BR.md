@@ -1,0 +1,114 @@
+# Runbook
+
+[English](runbook.md) · **Português (Brasil)**
+
+Rode tudo na pasta do repositório. Os comandos foram rodados no macOS antes de entrar aqui; o que não deu pra provar está
+marcado como **não testado**.
+
+## Instalar uma versão
+Precisa do `rustup` e de uma pasta sem mudanças fora de commit.
+
+```bash
+scripts/version.sh install
+scripts/version.sh list      # a ativa tem um asterisco
+gaia --version               # precisa de ~/.local/bin no PATH
+```
+
+Se os testes falharem ou o binário não abrir, nada muda e a versão atual continua em uso.
+
+## Voltar pra versão anterior
+```bash
+scripts/version.sh rollback
+```
+
+Funciona mesmo que a versão nova não abra. A versão ruim continua guardada, pra investigação. Rodar de novo volta mais uma
+versão.
+
+## Uma tarefa parou
+```bash
+gaia status <issue>      # por que parou, o que foi perguntado e a execução de cada tentativa
+gaia run <issue>         # continua, ou recomeça se tinha chegado a um limite
+```
+
+Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `events.jsonl` tem o que o agente fez,
+`change.diff` o que ele escreveu, e `check-*.log` os checks.
+
+- **`interrupted`:** o `gaia` morreu no meio. Rodar de novo limpa o que sobrou e continua.
+- **Sobrou uma worktree:** ela fica até o pull request receber merge ou ser fechado, e o próximo `gaia run` a remove. Pra
+  remover agora, `gaia cancel <issue>`.
+- **"has changes that gaia did not make":** você mexeu na worktree, e o `gaia` não toca nela. Envie ou copie o que quiser
+  guardar. O `gaia cancel <issue> --force` apaga a worktree e a branch local dela.
+- **"could not clean up":** abra o Docker e rode de novo.
+
+## Limpar um sandbox abandonado
+O `gaia` e os scripts limpam o que criam, e o próximo `gaia run` limpa o que uma queda deixou. Os passos abaixo são pros
+scripts de `sandbox/`, que só deixam algo pra trás se forem mortos à força ou se o computador desligar.
+
+```bash
+pgrep -fl '(task|test|agent-escape)\.sh'      # ainda tem algo rodando?
+docker ps -a --filter label=gaia --format '{{.Label "gaia"}}  {{.Status}}  {{.Names}}'
+```
+
+A primeira coluna é a execução. Se ela não estiver em uso, remova só ela:
+
+```bash
+RUN=<run>
+docker ps -aq --filter "label=gaia=$RUN" | xargs docker rm -fv
+docker network ls -q --filter "label=gaia=$RUN" | xargs docker network rm
+```
+
+Os registros em `~/.local/state/gaia/runs/<run>` não são tocados.
+
+## Trocar o token
+1. Crie o token novo com `claude setup-token`. **Não testado aqui.**
+2. Guarde. O comando pede o valor, então ele não fica no histórico do terminal:
+
+   ```bash
+   security add-generic-password -U -a "$USER" -s gaia-claude -w
+   ```
+
+   Em outros sistemas, salve num arquivo que só você leia e ponha o caminho em `GAIA_TOKEN_FILE`.
+3. Confira que ele está lá, sem mostrar:
+
+   ```bash
+   security find-generic-password -a "$USER" -s gaia-claude >/dev/null && echo found
+   ```
+4. Rode o `sandbox/task.sh`, que usa a assinatura, pra confirmar que funciona.
+5. Revogue o token antigo na sua conta do Claude. **Não testado aqui.**
+
+## O CI travou
+```bash
+gh pr checks <number>
+gh run list --branch <branch>
+```
+
+- **Só o macOS está esperando:** ele não bloqueia o merge. O GitHub pode não ter máquina disponível.
+- **Um check obrigatório espera uma máquina:** cancele e rode de novo.
+
+  ```bash
+  gh run cancel <run-id>
+  gh run rerun <run-id> --failed
+  ```
+- **A branch está desatualizada:** `gh pr update-branch <number>`. Os checks rodam de novo.
+
+## Um check obrigatório nunca começa
+Compare o que a `main` exige com o que o pull request informa:
+
+```bash
+gh api 'repos/{owner}/{repo}/rules/branches/main' \
+  --jq '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context'
+gh pr checks <number>
+```
+
+| O que você vê | Causa provável | O que fazer |
+|---|---|---|
+| Um nome exigido que nenhum job informa | O job mudou de nome, ou a branch é de antes da troca | Atualize a branch. Se o nome mudou na `main`, mude também na regra |
+| O `rules` falha antes de começar | A política do Actions não permite `pull_request_target` nesse arquivo | Confira o arquivo na política, com os comandos abaixo |
+| O `rules` falha por causa do título ou do texto | A regra funcionou | Corrija o título ou o texto. O check roda de novo sozinho |
+
+```bash
+gh api 'repos/{owner}/{repo}/actions/policies' --jq '.policies[] | "\(.id) \(.name)"'
+gh api 'repos/{owner}/{repo}/actions/policies/<id>' --jq '.conditions.workflow_path.include'
+```
+
+Não tire um check obrigatório pra destravar um merge. Troque o nome, mantendo o mesmo número de checks.

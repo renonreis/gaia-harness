@@ -1,5 +1,7 @@
 # Runbook
 
+**English** · [Português (Brasil)](runbook.pt-BR.md)
+
 Run everything from the repository folder. The commands were run on macOS before being written here; what could not
 be proven is marked **not tested**.
 
