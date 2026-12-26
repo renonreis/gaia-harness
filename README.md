@@ -21,6 +21,9 @@ cargo deny --locked check
   poderá trocar o idioma na própria configuração quando o `gaia` existir. O CI não confere o idioma.
 - **Coautoria e atribuição a IA não são aceitas** em commits, título ou texto do PR. O hook avisa antes; o CI
   confere de novo. As regras estão em `scripts/regras.sh`.
+- **Antes do merge, rode `scripts/regras.sh merge <número>`.** No squash, o GitHub pode acrescentar coautores e
+  gravar o e-mail da sua conta, e o CI só veria isso depois. Para evitar, ligue "Keep my email addresses
+  private" no GitHub e use o `noreply` nos commits.
 - Código `unsafe` é proibido.
 
 ## Versões
