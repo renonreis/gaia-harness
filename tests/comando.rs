@@ -22,7 +22,7 @@ fn mostra_a_versao_sem_configuracao_pessoal() {
 fn argumento_desconhecido_e_erro() {
     for args in [&["voar"][..], &[], &["--version", "x"]] {
         let s = gaia(args);
-        assert_eq!(s.status.code(), Some(2), "{args:?}");
+        assert_eq!(s.status.code(), Some(3), "{args:?}");
         assert!(s.stdout.is_empty());
     }
 }
