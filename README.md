@@ -6,7 +6,8 @@ the agent writes inside a [sandbox](sandbox/README.md); a person decides and mer
 This is the first version. It works on Rust projects hosted on GitHub, one task at a time.
 
 ## Use
-Requires what the [sandbox](sandbox/README.md) requires, plus `git` and `gh`, logged in. In the project folder:
+Requires what the [sandbox](sandbox/README.md) requires, plus `git` 2.41 or newer and `gh`, logged in. In the
+project folder:
 
 ```bash
 gaia run 12                    # takes issue 12 to a pull request; run it again to continue

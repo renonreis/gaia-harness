@@ -104,6 +104,9 @@ flowchart TB
 | Correction after CI | 1 | The task waits for the person |
 | Subscription | - | The task pauses and continues when it comes back |
 
+With a pull request already open, reaching a limit makes the task wait instead: what is on GitHub is for the person to
+continue. A worktree where the person changed something is never replaced or removed without `--force`.
+
 | State | Meaning |
 |---|---|
 | `running` or `interrupted` | In progress, or `gaia` died in the middle. `gaia run` continues |
@@ -120,7 +123,8 @@ The layers of protection, and what they do not cover, are in the [sandbox docume
 
 - **The agent is not trusted.** Whatever comes out of its sandbox is data: it is never executed on the host.
 - **The change is not trusted either.** It is applied by Git with hooks off, and the project's checks never run on the
-  host. The project's rules are read from the base commit, not from the change.
+  host. Git attributes are ignored too: they could run a filter from the person's configuration or hide a file from the
+  comparison. The project's rules are read from the base commit, not from the change.
 - **The pull request is not trusted.** The workflow that checks commits comes from `main`, not from the pull request.
 - **`main` is protected:** squashed pull requests only, up to date with `main`, with the required checks passing and
   no exceptions for administrators.

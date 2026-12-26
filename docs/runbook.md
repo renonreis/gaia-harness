@@ -34,6 +34,9 @@ what it wrote, and `check-*.log` the checks.
 - **`interrupted`:** `gaia` died in the middle. Running it again cleans up what was left and continues.
 - **A worktree was left behind:** it stays until the pull request is merged or closed, and the next `gaia run` removes
   it. To remove it now, `gaia cancel <issue>`.
+- **"has changes that gaia did not make":** you worked in the worktree, and `gaia` does not touch it. Send or copy what you
+  want to keep. `gaia cancel <issue> --force` deletes the worktree and its local branch.
+- **"could not clean up":** start Docker and run it again.
 
 ## Clean up an abandoned sandbox
 `gaia` and the scripts clean up after themselves, and the next `gaia run` cleans up what a crash left. The steps below are
