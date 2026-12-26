@@ -21,4 +21,4 @@ None was recorded.
 ## Consequences
 - Everything has to work without a personal configuration, and a test checks that for the command.
 - In a conflict about preferences, the project wins. In a conflict about security, the stricter rule wins.
-- The command does not read the personal configuration yet. **Planned.**
+- A project can ask for a domain or lower a limit. Only the personal configuration can allow it or raise one.

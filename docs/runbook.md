@@ -22,9 +22,22 @@ scripts/version.sh rollback
 It works even if the new version does not start. The bad version stays saved, for investigation. Running it again
 goes back one more version.
 
+## A task stopped
+```bash
+gaia status <issue>      # why it stopped, what was asked, and the run of each attempt
+gaia run <issue>         # continues, or starts over if it had reached a limit
+```
+
+The logs of each attempt are in `~/.local/state/gaia/runs/<run>`: `events.jsonl` has what the agent did, `change.diff`
+what it wrote, and `check-*.log` the checks.
+
+- **`interrupted`:** `gaia` died in the middle. Running it again cleans up what was left and continues.
+- **A worktree was left behind:** it stays until the pull request is merged or closed, and the next `gaia run` removes
+  it. To remove it now, `gaia cancel <issue>`.
+
 ## Clean up an abandoned sandbox
-The scripts clean up after themselves. Something is left behind only if they are killed by force or the computer
-shuts down.
+`gaia` and the scripts clean up after themselves, and the next `gaia run` cleans up what a crash left. The steps below are
+for the scripts in `sandbox/`, which leave something behind only if they are killed by force or the computer shuts down.
 
 ```bash
 pgrep -fl '(task|test|agent-escape)\.sh'      # is anything still running?
