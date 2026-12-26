@@ -26,8 +26,8 @@ pub(crate) struct Harness {
     pub record: Record,
     pub personal: Personal,
     pub repo: Repo,
-    name: String,
-    default_branch: String,
+    pub name: String,
+    pub default_branch: String,
     options: Options,
     _lock: File,
 }
@@ -129,10 +129,9 @@ impl Harness {
                 (t.state, t.stage) = ("done".into(), "done".into());
                 self.record.save(t)?;
                 let pr = t.pr.clone().unwrap_or_default();
-                person::notify(
-                    &self.personal,
-                    &format!("Issue #{}: the pull request is ready to review. {pr}", t.issue),
-                );
+                let text = format!("Issue #{}: the pull request is ready to review. {pr}", t.issue);
+                println!("\n{text}");
+                person::notify(&self.personal, &text);
                 return Ok(true);
             };
             t.reason = stop.to_string();
