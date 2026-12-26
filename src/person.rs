@@ -50,17 +50,18 @@ pub fn ask(q: &Question) -> Result<Option<String>> {
     })
 }
 
-fn find(record: &Record, issue: u64) -> Result<Task> {
+/// `hint` ends the message when there is no such task.
+fn find(record: &Record, issue: u64, hint: &str) -> Result<Task> {
     let folder = Repo::here()?.0.to_string_lossy().into_owned();
     match record.tasks()?.into_iter().find(|t| t.issue == issue && t.folder == folder) {
         Some(t) => Ok(t),
-        None => fail(format!("there is no task for issue #{issue} in this project")),
+        None => fail(format!("there is no task for issue #{issue} in this project{hint}")),
     }
 }
 
 pub fn answer(issue: u64, text: &str) -> Result<()> {
     let record = Record::open(&config::state_folder()?)?;
-    let t = find(&record, issue)?;
+    let t = find(&record, issue, "")?;
     let mut open = record.questions(t.id)?.into_iter().filter(|q| q.answer.is_none());
     let Some(q) = open.next() else {
         return fail(format!("issue #{issue} has no open question"));
@@ -76,7 +77,7 @@ pub fn answer(issue: u64, text: &str) -> Result<()> {
 
 pub fn correct(issue: u64, correction: &str, reason: &str) -> Result<()> {
     let record = Record::open(&config::state_folder()?)?;
-    record.correct(find(&record, issue)?.id, correction, reason)
+    record.correct(find(&record, issue, "")?.id, correction, reason)
 }
 
 pub fn cancel(issue: u64, force: bool) -> Result<()> {
@@ -85,7 +86,7 @@ pub fn cancel(issue: u64, force: bool) -> Result<()> {
         return fail("a task is running; stop it first");
     };
     let record = Record::open(&state)?;
-    let mut t = find(&record, issue)?;
+    let mut t = find(&record, issue, "")?;
     if keep::unsent(&state, &t)? && !force {
         let path = keep::worktree(&state, &t);
         return Err(Stop::Waiting(format!(
@@ -105,7 +106,7 @@ pub fn status(issue: Option<u64>) -> Result<()> {
     let running = keep::lock(&state)?.is_none();
     let shown = |t: &Task| if t.state == "running" && !running { "interrupted".to_string() } else { t.state.clone() };
     if let Some(issue) = issue {
-        let t = find(&record, issue)?;
+        let t = find(&record, issue, &format!(". Start one with: gaia run {issue}"))?;
         println!("#{} {}\nState: {} ({})", t.issue, t.title, shown(&t), t.stage);
         println!("Time: {} min of agent and checks\nBase: {} {}", t.seconds.div_ceil(60), t.base, t.base_commit);
         for (name, value) in
