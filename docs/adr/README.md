@@ -14,6 +14,7 @@ changes, a new record replaces the old one and says so.
 | [7](0007-pull-request-target-in-one-file.md) | `pull_request_target` in a single file |
 | [8](0008-macos-check-does-not-block.md) | The macOS check does not block the merge |
 | [9](0009-mit-or-apache-2.md) | MIT or Apache 2.0 |
+| [15](0015-rust.md) | Rust |
 
 **Format:** context, decision, alternatives and consequences, in up to one page. Only list alternatives that were
 really considered.
