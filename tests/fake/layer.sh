@@ -16,8 +16,10 @@ get_diff() {
   (cd "$t" && git init -q && git add -A && git -c user.name=a -c user.email=a@localhost commit -qm base
    export GIT_DIR=$t/.git GIT_WORK_TREE=$D-$1/work/repo; git add -A && git diff --cached --binary)
 }
+# The folder leaves its place first: a command that is just starting then fails, instead of being left behind.
 destroy() {
-  local p; for p in $(cat "$D-$1/pids" 2>/dev/null); do kill -9 -- "-$p" 2>/dev/null; done
-  rm -rf "${D:?}-$1"
+  local p gone=${D%/*}/.gone-$N-$1; mv "$D-$1" "$gone" 2>/dev/null || return 0
+  for p in $(cat "$gone/pids" 2>/dev/null); do kill -9 -- "-$p" 2>/dev/null; done
+  rm -rf "$gone"
 }
 destroy_all() { local s; for s in "$D"-*; do destroy "${s#"$D"-}"; done; }
