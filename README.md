@@ -28,13 +28,16 @@ cargo deny --locked check
 
 ## Versões
 ```bash
-scripts/versao.sh instalar   # compila o commit atual, confere, guarda e ativa
+scripts/versao.sh instalar   # testa e compila o commit atual, confere, guarda e ativa
 scripts/versao.sh voltar     # reativa a versão anterior
 scripts/versao.sh listar
 ```
 
 Ficam em `~/.local/share/gaia/versoes`, e o comando ativo é um link em `~/.local/bin/gaia`. A volta não
 depende do `gaia`: funciona mesmo que a versão nova não abra.
+
+No CI, o teste no macOS é só um aviso, porque pode faltar máquina no GitHub. Por isso `instalar` roda os testes
+neste computador; se falharem, a versão atual continua em uso.
 
 ## Configuração
 O que é de cada pessoa fica fora deste repositório, em `~/.config/gaia/`. Sem essa pasta, tudo funciona com
