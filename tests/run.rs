@@ -2,7 +2,19 @@ mod common;
 mod world;
 
 use std::time::{Duration, Instant};
-use world::{ISSUE, World};
+use world::{CONTRACT, ISSUE, REPORT, World, answer};
+
+#[test]
+fn a_change_over_the_limit_stops_without_leaving_anything_behind() {
+    let w = World::new("run-lines");
+    w.agent(&answer(CONTRACT), &format!("seq 50 > hello.txt\n{}", answer(REPORT)));
+    w.write("config/config.toml", "limits.lines = 500\n");
+    let (code, text) = w.gaia(&["run", "7", "--lines", "49"]);
+    assert_eq!(code, Some(4), "{text}");
+    assert!(text.contains("50 lines and the limit is 49"), "{text}");
+    assert_eq!((w.sandboxes(), w.worktrees(), w.branches().as_str()), (0, 0, "main"));
+    assert!(w.gaia(&["status", "7"]).1.contains("State: stopped"));
+}
 
 #[test]
 fn the_time_limit_ends_an_agent_that_does_not_stop() {

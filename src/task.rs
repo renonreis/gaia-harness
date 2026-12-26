@@ -34,6 +34,7 @@ pub(crate) struct Harness {
 
 /// What the base commit says about the project.
 pub(crate) struct Rules {
+    pub project: Project,
     pub limits: Effective,
     pub domains: String,
     pub standards: String,
@@ -169,6 +170,7 @@ impl Harness {
         loop {
             match t.stage.as_str() {
                 "plan" => self.plan(t, &rules)?,
+                "execute" | "fix" => self.execute(t, &rules)?,
                 "done" => return Ok(()),
                 other => return fail(format!("the stage `{other}` does not exist yet")),
             }
@@ -194,6 +196,7 @@ impl Harness {
             limits: config::limits(self.personal.limits, project.limits, self.options.limits),
             domains: config::domains(&self.personal, &project)?,
             standards: self.personal.standards(&stacks)?,
+            project,
             records,
         })
     }
