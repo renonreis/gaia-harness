@@ -3,6 +3,7 @@
 #   regras.sh texto  < mensagem      recusa coautoria e atribuição a IA
 #   regras.sh titulo < título        o mesmo, e exige Conventional Commits
 #   regras.sh commits <intervalo>    aplica "texto" a cada commit, com autor e committer
+#   regras.sh merge <número do PR>   rode antes do merge: mostra o que o GitHub vai gravar
 set -euo pipefail
 
 texto() {
@@ -52,8 +53,36 @@ commits() {
   [ "$ruins" = 0 ]
 }
 
+# No squash, o GitHub acrescenta coautores sozinho quando o autor do commit e o e-mail da conta diferem.
+# O CI não enxerga esse texto antes do merge, e recusar a mensagem exige o plano Enterprise.
+merge() {
+  local dados emails titulo corpo ruim=0
+  # shellcheck disable=SC2016
+  dados=$(gh api graphql -F owner='{owner}' -F repo='{repo}' -F n="$1" -f query='
+    query($owner: String!, $repo: String!, $n: Int!) { repository(owner: $owner, name: $repo) {
+      viewerDefaultCommitEmail viewerPossibleCommitEmails
+      pullRequest(number: $n) { viewerMergeHeadlineText(mergeType: SQUASH) viewerMergeBodyText(mergeType: SQUASH) } } }')
+  # Com o e-mail privado na conta, o GitHub responde null e uma lista vazia, e grava o noreply.
+  dados=$(perl -MJSON::PP -0777 -e '
+    my $r = decode_json(<STDIN>)->{data}{repository};
+    my $p = $r->{pullRequest};
+    exists $r->{viewerDefaultCommitEmail} && $r->{viewerPossibleCommitEmails} && defined $p->{viewerMergeBodyText}
+      or die "resposta incompleta do GitHub\n";
+    my @reais = grep { defined && !/\@users\.noreply\.github\.com$/ }
+      $r->{viewerDefaultCommitEmail}, @{ $r->{viewerPossibleCommitEmails} };
+    binmode STDOUT, ":utf8";
+    print scalar(@reais), "\n$p->{viewerMergeHeadlineText}\n$p->{viewerMergeBodyText}";
+  ' <<< "$dados")
+  { IFS= read -r emails; IFS= read -r titulo; corpo=$(cat); } <<< "$dados"
+  titulo <<< "$titulo" || ruim=1
+  [ -z "$corpo" ] || { echo "MENSAGEM não está vazia: $corpo" >&2; ruim=1; }
+  [ "$emails" = 0 ] || { echo "E-MAIL: o merge pode gravar um e-mail que não é o noreply" >&2; ruim=1; }
+  [ "$ruim" = 0 ] && echo "pode fazer o merge: $titulo"
+}
+
 case "${1:-}" in
   texto | titulo) "$1" ;;
   commits) shift; commits "$@" ;;
-  *) sed -n '2,5s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+  merge) merge "${2:?informe o número do PR}" ;;
+  *) sed -n '2,6s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 esac
