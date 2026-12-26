@@ -17,25 +17,26 @@ checks and the publishing.
 
 ## Limits
 - The sandbox needs Docker 28 or newer. It runs Linux containers; the tools around it run on macOS and Linux.
-- The agent is Claude Code, in a pinned version. The image has the Rust tools, so tasks are Rust projects.
-- One task at a time, started by hand. Issues and pull requests are on GitHub, through the `gh` command.
+- The agent is Claude Code, in a pinned version. Tasks are Rust projects.
+- One task at a time, started by hand. The `gaia` command only shows its version and help.
 
 ## Context
 C4 level 1: who and what the project talks to.
 
 ```mermaid
 flowchart TB
-  person(["<b>Person</b><br/>Approves, answers and merges"])
-  gaia["<b>gaia-harness</b><br/>Takes an issue to a pull request,<br/>with an agent in isolation"]
-  github["<b>GitHub</b><br/>Issues, code, pull requests and CI"]
+  person(["<b>Person</b><br/>Asks, reviews and merges"])
+  gaia["<b>gaia-harness</b><br/>Runs an agent in isolation<br/>and checks the result"]
   model["<b>Model API</b><br/>api.anthropic.com"]
   crates["<b>crates.io</b><br/>Rust packages"]
-  person -->|"runs a task, answers questions"| gaia
-  person -->|"marks issues as ready, merges"| github
-  gaia -->|"reads the issue, opens the pull request"| github
+  github["<b>GitHub</b><br/>Code, pull requests and CI"]
+  person -->|"starts a task, reads the diff"| gaia
+  person -->|"opens and merges pull requests"| github
   gaia -->|"agent requests"| model
   gaia -->|"downloads, read-only"| crates
 ```
+
+The harness does not talk to GitHub yet. Opening the pull request from a finished task is **planned**.
 
 ## Parts
 C4 level 2: what runs, and where.
@@ -44,83 +45,64 @@ C4 level 2: what runs, and where.
 flowchart TB
   person(["<b>Person</b>"])
   subgraph host["Host computer"]
-    cli["<b>gaia</b><br/>Rust"]
-    record[("<b>Record and logs</b><br/>~/.local/state/gaia")]
-    worktree["<b>Worktree</b><br/>one per task"]
-    layer["<b>Sandbox layer</b><br/>Bash, inside the binary"]
+    scripts["<b>Sandbox scripts</b><br/>Bash, sandbox/"]
+    cli["<b>gaia</b><br/>Rust, version and help only"]
+    versions[("<b>Saved versions</b><br/>~/.local/share/gaia")]
+    runs[("<b>Run logs</b><br/>~/.local/state/gaia/runs")]
   end
   subgraph docker["Docker"]
     agent["<b>Agent sandbox</b><br/>Claude Code, with the token"]
     diff["<b>Diff sandbox</b><br/>git, no network"]
-    checks["<b>Checks sandbox</b><br/>no token"]
+    checks["<b>Checks sandbox</b><br/>cargo, no token"]
+    proxy["<b>Agent proxy</b><br/>Squid and nginx"]
+    proxy2["<b>Checks proxy</b><br/>Squid and nginx"]
   end
-  github["<b>GitHub</b>"]
-  outside["<b>Model API and crates.io</b>"]
+  model["<b>Model API</b>"]
+  crates["<b>crates.io</b>"]
+  person --> scripts
   person --> cli
-  cli --- record
-  cli --> layer
-  layer -->|"copy of the project"| agent
+  cli --- versions
+  scripts -->|"copy of the project, token"| agent
   agent -->|"changed files"| diff
-  diff -->|"change, as text"| worktree
-  layer -->|"original and change"| checks
-  worktree -->|"push"| github
-  agent -->|"proxy"| outside
-  checks -->|"proxy, crates.io only"| outside
+  diff -->|"diff"| scripts
+  scripts -->|"original and diff"| checks
+  scripts --> runs
+  agent --> proxy
+  checks --> proxy2
+  proxy --> model
+  proxy --> crates
+  proxy2 --> crates
 ```
 
 | Part | Where | Role |
 |---|---|---|
-| Task | `src/task.rs` | Picks up the issue, goes through the stages and records how each one ended |
-| Stages | `src/plan.rs`, `src/write.rs`, `src/publish.rs` | Contract; code and checks; pull request and CI |
-| Instructions | `stages/` | What the agent reads in each stage |
-| Contract checks | `src/stage.rs` | Compares what was promised with what was written |
-| Guards | `src/guard.rs` | Texts, secrets, protected paths and risk |
-| Record | `src/record.rs` | SQLite: tasks, attempts, cost, questions and corrections |
-| Retention | `src/keep.rs` | Copies of the project and worktrees |
-| Sandbox driver | `src/layer.rs`, `src/agent.rs` | Calls the layer, limits the time and follows the agent |
 | Sandbox layer | `sandbox/lib.sh` | Five operations: `create`, `copy_in`, `run_in`, `get_diff`, `destroy`. The only file that knows Docker |
+| Task | `sandbox/task.sh` | Runs the agent, takes the diff out and runs the checks |
 | Escape tests | `sandbox/test.sh`, `sandbox/agent-escape.sh` | Prove the isolation, by script and with a real agent |
+| Proxy image | `sandbox/Dockerfile.proxy` | Allowed domains (`squid.conf`) and the crates.io gateway (`nginx.conf`) |
+| Command | `src/` | `gaia`, still only the base |
 | Versions | `scripts/version.sh` | Installs, saves and rolls back |
-| Commit and PR rules | `scripts/rules.sh` | Used by `gaia`, by the Git hook and by CI |
+| Commit and PR rules | `scripts/rules.sh` | Used by the Git hook and by CI |
 | CI | `.github/workflows/` | `ci.yml` tests the code; `rules.yml` checks titles, texts and commits |
 
 ## Flow of a task
-1. **Issue.** It has to be marked as ready by the person and not edited afterwards. The approved text goes to the record.
-2. **Plan.** The agent reads a copy of the project and writes the contract. Whatever it changes is thrown away. An
-   expensive decision becomes a question, and the task waits for the answer.
-3. **Write.** In a new sandbox, the agent writes the code, the tests and the documents. The changed files go to a second
-   sandbox, with no network, which returns the change as text.
-4. **Check.** The change is compared with the contract. A third sandbox, without the token and without the model, runs
-   the project's checks. What is wrong goes back to the agent, up to the limit of attempts.
-5. **Publish.** Code computes the risk and refuses secrets and AI attribution. If there are protected files, it waits
-   for the person. Then it commits, pushes and opens the pull request, with hooks turned off.
-6. **CI.** One failure may go back to the agent once. Then the person reviews and merges.
+1. The project is packed and copied into the agent sandbox. Nothing is mounted.
+2. The layer reads back what Docker applied and requires an explicit refusal from the proxy. If anything is missing,
+   it stops.
+3. The agent receives the request and the token through standard input, and works on the copy.
+4. The changed files go to a second sandbox, with no network, which compares them with the original and returns a
+   diff. If the diff is empty or contains the token, it stops.
+5. A third sandbox, without the token and without the model domain, applies the diff and runs format, lint and
+   tests. The new tests also run on the old code, where they should fail.
+6. The logs, with the token removed, stay on the host. All containers and networks are destroyed.
 
-| Limit | Default | When it is reached |
-|---|---|---|
-| Time of agent and checks | 30 minutes | Everything is destroyed and the task stops |
-| Attempts | 3 | The task stops, with what was still wrong |
-| Changed lines | 400, without lock files | The task stops |
-| Correction after CI | 1 | The task waits for the person |
-| Subscription | - | The task pauses and continues when it comes back |
-
-| State | Meaning |
-|---|---|
-| `running` or `interrupted` | In progress, or `gaia` died in the middle. `gaia run` continues |
-| `waiting` | A question, a permission or something only the person can solve |
-| `paused` | The subscription ran out |
-| `failed` | Something around the agent failed, such as the network. `gaia run` tries the stage again |
-| `stopped` | A limit was reached. `gaia run` starts over |
-| `done` or `cancelled` | Pull request open with CI passing, or given up |
-
-**Planned:** a second agent as a reviewer, publishing after the merge, and a queue.
+**Planned:** a contract written before the code, a worktree per task, limits on attempts, a record of every task,
+and the pull request at the end.
 
 ## Security
 The layers of protection, and what they do not cover, are in the [sandbox documentation](../sandbox/README.md).
 
 - **The agent is not trusted.** Whatever comes out of its sandbox is data: it is never executed on the host.
-- **The change is not trusted either.** It is applied by Git with hooks off, and the project's checks never run on the
-  host. The project's rules are read from the base commit, not from the change.
 - **The pull request is not trusted.** The workflow that checks commits comes from `main`, not from the pull request.
 - **`main` is protected:** squashed pull requests only, up to date with `main`, with the required checks passing and
   no exceptions for administrators.
@@ -135,8 +117,6 @@ The layers of protection, and what they do not cover, are in the [sandbox docume
 | The proxy filters by name, and the model's domain is on shared servers | Low risk: in the tests, only another site of the same provider was reachable |
 | A refusal by the model ends the run | Claude Code would switch to another model by itself. That is turned off, so the model on record is the one that answered |
 | `/work` has no disk limit | Known gap |
-| `gaia` uses the person's GitHub login | A restricted token in `GH_TOKEN` reduces it. See [ADR 13](adr/0013-few-dependencies-and-github-through-gh.md) |
-| A dangerous change in an ordinary file comes out as medium risk | Paths do not explain intent. A person reads every pull request |
 | A macOS-only bug can reach `main` | See [ADR 8](adr/0008-macos-check-does-not-block.md) |
 
 **Not proven:** large Rust projects within the default 3 GB of memory, and the image on Intel or AMD.
