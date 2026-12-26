@@ -2,6 +2,7 @@
 //! inside a sandbox.
 pub mod cmd;
 pub mod config;
+pub mod record;
 
 /// `0.1.0 (a1b2c3d)`. The commit comes from `scripts/version.sh`; without it, `dev` is shown.
 pub fn version() -> String {

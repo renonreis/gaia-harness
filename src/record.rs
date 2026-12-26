@@ -1,0 +1,323 @@
+//! The record of every task, in SQLite. It is what allows a task to continue after a crash.
+use crate::{Result, fail};
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const SCHEMA: &str = "
+CREATE TABLE tasks (
+  id INTEGER PRIMARY KEY, repo TEXT NOT NULL, issue INTEGER NOT NULL, title TEXT NOT NULL, request TEXT NOT NULL,
+  state TEXT NOT NULL, stage TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', folder TEXT NOT NULL,
+  base TEXT NOT NULL, base_commit TEXT NOT NULL, branch TEXT NOT NULL, contract TEXT, report TEXT,
+  risk TEXT, feedback TEXT NOT NULL DEFAULT '', change_run TEXT, approved_tree TEXT, seconds INTEGER NOT NULL DEFAULT 0,
+  head TEXT, pr TEXT, resumes_at INTEGER,
+  created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE steps (
+  id INTEGER PRIMARY KEY, task INTEGER NOT NULL REFERENCES tasks, stage TEXT NOT NULL, attempt INTEGER NOT NULL,
+  run TEXT NOT NULL UNIQUE, gaia TEXT NOT NULL, model TEXT NOT NULL, effort TEXT NOT NULL, claude TEXT,
+  outcome TEXT, detail TEXT, seconds INTEGER, turns INTEGER, tokens_in INTEGER, tokens_cache_written INTEGER,
+  tokens_cache_read INTEGER, tokens_out INTEGER, api_equivalent_usd REAL, five_hour REAL, seven_day REAL,
+  started TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, ended TEXT);
+CREATE TABLE checks (
+  step INTEGER NOT NULL REFERENCES steps, command TEXT NOT NULL, passed INTEGER NOT NULL, seconds INTEGER NOT NULL);
+CREATE TABLE questions (
+  id INTEGER PRIMARY KEY, task INTEGER NOT NULL REFERENCES tasks, kind TEXT NOT NULL, question TEXT NOT NULL,
+  recommendation TEXT NOT NULL, answer TEXT, asked TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, answered TEXT);
+CREATE TABLE corrections (
+  id INTEGER PRIMARY KEY, task INTEGER NOT NULL REFERENCES tasks, correction TEXT NOT NULL, reason TEXT NOT NULL,
+  created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+PRAGMA user_version = 1;";
+
+#[derive(Debug, Clone, Default)]
+pub struct Task {
+    pub id: i64,
+    pub repo: String,
+    pub issue: u64,
+    pub title: String,
+    /// The approved text. If the issue changes later, this one is still what was approved.
+    pub request: String,
+    /// `running`, `waiting`, `paused`, `stopped`, `done` or `cancelled`.
+    pub state: String,
+    /// `plan`, `execute`, `publish`, `ci` or `done`.
+    pub stage: String,
+    pub reason: String,
+    /// The person's clone, which owns the worktree.
+    pub folder: String,
+    pub base: String,
+    pub base_commit: String,
+    pub branch: String,
+    pub contract: Option<String>,
+    pub report: Option<String>,
+    pub risk: Option<String>,
+    /// What the next attempt has to fix.
+    pub feedback: String,
+    /// Run that holds the last diff.
+    pub change_run: Option<String>,
+    /// Content the person allowed to send even though it touches protected paths.
+    pub approved_tree: Option<String>,
+    pub seconds: u64,
+    pub head: Option<String>,
+    pub pr: Option<String>,
+    pub resumes_at: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Question {
+    pub id: i64,
+    /// `contract` or `protected`.
+    pub kind: String,
+    pub question: String,
+    pub recommendation: String,
+    pub answer: Option<String>,
+}
+
+/// What one use of the agent cost and how it went.
+#[derive(Debug, Clone, Default)]
+pub struct Usage {
+    pub claude: Option<String>,
+    pub seconds: u64,
+    pub turns: u64,
+    pub tokens_in: u64,
+    pub tokens_cache_written: u64,
+    pub tokens_cache_read: u64,
+    pub tokens_out: u64,
+    pub api_equivalent_usd: f64,
+    /// How much of each subscription window was in use, from 0 to 1.
+    pub five_hour: Option<f64>,
+    pub seven_day: Option<f64>,
+}
+
+pub struct Record {
+    db: Connection,
+    pub path: PathBuf,
+}
+
+fn task(r: &Row) -> rusqlite::Result<Task> {
+    Ok(Task {
+        id: r.get("id")?,
+        repo: r.get("repo")?,
+        issue: r.get("issue")?,
+        title: r.get("title")?,
+        request: r.get("request")?,
+        state: r.get("state")?,
+        stage: r.get("stage")?,
+        reason: r.get("reason")?,
+        folder: r.get("folder")?,
+        base: r.get("base")?,
+        base_commit: r.get("base_commit")?,
+        branch: r.get("branch")?,
+        contract: r.get("contract")?,
+        report: r.get("report")?,
+        risk: r.get("risk")?,
+        feedback: r.get("feedback")?,
+        change_run: r.get("change_run")?,
+        approved_tree: r.get("approved_tree")?,
+        seconds: r.get("seconds")?,
+        head: r.get("head")?,
+        pr: r.get("pr")?,
+        resumes_at: r.get("resumes_at")?,
+    })
+}
+
+impl Record {
+    pub fn open(state: &Path) -> Result<Self> {
+        fs::create_dir_all(state)?;
+        let path = state.join("gaia.db");
+        let db = Connection::open(&path)?;
+        db.busy_timeout(Duration::from_secs(10))?;
+        match db.query_row("PRAGMA user_version", [], |r| r.get(0))? {
+            0 => db.execute_batch(&format!("BEGIN;{SCHEMA}COMMIT;"))?,
+            1 => (),
+            v => return fail(format!("the record is in format {v}, from a newer gaia; update this one")),
+        }
+        Ok(Self { db, path })
+    }
+
+    /// Name for a new run, readable and in order.
+    pub fn new_run(&self) -> Result<String> {
+        let sql = "SELECT strftime('%Y%m%d-%H%M%S', 'now', 'localtime') || printf('-%d-%d', ?1, count(*)) FROM steps";
+        Ok(self.db.query_row(sql, [std::process::id()], |r| r.get(0))?)
+    }
+
+    pub fn add_task(&self, t: &mut Task) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO tasks (repo, issue, title, request, state, stage, folder, base, base_commit, branch)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![t.repo, t.issue, t.title, t.request, t.state, t.stage, t.folder, t.base, t.base_commit, t.branch],
+        )?;
+        t.id = self.db.last_insert_rowid();
+        Ok(())
+    }
+
+    /// Everything that changes during a task, except the time, which has its own writer.
+    pub fn save(&self, t: &Task) -> Result<()> {
+        self.db.execute(
+            "UPDATE tasks SET state = ?2, stage = ?3, reason = ?4, contract = ?5, report = ?6, risk = ?7, feedback = ?8,
+             change_run = ?9, approved_tree = ?10, head = ?11, pr = ?12, resumes_at = ?13,
+             updated = CURRENT_TIMESTAMP WHERE id = ?1",
+            params![
+                t.id, t.state, t.stage, t.reason, t.contract, t.report, t.risk, t.feedback, t.change_run,
+                t.approved_tree, t.head, t.pr, t.resumes_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn save_seconds(&self, task: i64, seconds: u64) -> Result<()> {
+        self.db.execute("UPDATE tasks SET seconds = ?2 WHERE id = ?1", params![task, seconds])?;
+        Ok(())
+    }
+
+    pub fn latest(&self, repo: &str, issue: u64) -> Result<Option<Task>> {
+        let sql = "SELECT * FROM tasks WHERE repo = ?1 AND issue = ?2 ORDER BY id DESC LIMIT 1";
+        Ok(self.db.query_row(sql, params![repo, issue], task).optional()?)
+    }
+
+    pub fn tasks(&self) -> Result<Vec<Task>> {
+        let mut s = self.db.prepare("SELECT * FROM tasks ORDER BY id DESC")?;
+        Ok(s.query_map([], task)?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn start_step(&self, t: &Task, attempt: u64, run: &str, model: &str, effort: &str) -> Result<i64> {
+        self.db.execute(
+            "INSERT INTO steps (task, stage, attempt, run, gaia, model, effort) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![t.id, t.stage, attempt, run, crate::version(), model, effort],
+        )?;
+        Ok(self.db.last_insert_rowid())
+    }
+
+    pub fn save_usage(&self, step: i64, u: &Usage) -> Result<()> {
+        self.db.execute(
+            "UPDATE steps SET claude = ?2, seconds = ?3, turns = ?4, tokens_in = ?5, tokens_cache_written = ?6,
+             tokens_cache_read = ?7, tokens_out = ?8, api_equivalent_usd = ?9, five_hour = ?10, seven_day = ?11
+             WHERE id = ?1",
+            params![
+                step,
+                u.claude,
+                u.seconds,
+                u.turns,
+                u.tokens_in,
+                u.tokens_cache_written,
+                u.tokens_cache_read,
+                u.tokens_out,
+                u.api_equivalent_usd,
+                u.five_hour,
+                u.seven_day
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn end_step(&self, step: i64, outcome: &str, detail: &str) -> Result<()> {
+        let sql = "UPDATE steps SET outcome = ?2, detail = ?3, ended = CURRENT_TIMESTAMP WHERE id = ?1";
+        self.db.execute(sql, params![step, outcome, detail])?;
+        Ok(())
+    }
+
+    /// Steps that never ended: `gaia` died in the middle of them, and their sandboxes may still be there.
+    pub fn unfinished(&self) -> Result<Vec<(i64, String)>> {
+        let mut s = self.db.prepare("SELECT id, run FROM steps WHERE ended IS NULL")?;
+        Ok(s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Attempts that count: a crash or a pause of the subscription is not the agent's failure.
+    pub fn attempts(&self, task: i64, stage: &str) -> Result<u64> {
+        let sql = "SELECT count(*) FROM steps WHERE task = ?1 AND stage = ?2 AND outcome IN ('passed', 'failed')";
+        Ok(self.db.query_row(sql, params![task, stage], |r| r.get(0))?)
+    }
+
+    pub fn add_check(&self, step: i64, command: &str, passed: bool, seconds: u64) -> Result<()> {
+        self.db.execute("INSERT INTO checks VALUES (?1, ?2, ?3, ?4)", params![step, command, passed, seconds])?;
+        Ok(())
+    }
+
+    pub fn ask(&self, task: i64, kind: &str, question: &str, recommendation: &str) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO questions (task, kind, question, recommendation) VALUES (?1, ?2, ?3, ?4)",
+            params![task, kind, question, recommendation],
+        )?;
+        Ok(())
+    }
+
+    pub fn questions(&self, task: i64) -> Result<Vec<Question>> {
+        let mut s = self.db.prepare("SELECT * FROM questions WHERE task = ?1 ORDER BY id")?;
+        let all = s.query_map([task], |r| {
+            Ok(Question {
+                id: r.get("id")?,
+                kind: r.get("kind")?,
+                question: r.get("question")?,
+                recommendation: r.get("recommendation")?,
+                answer: r.get("answer")?,
+            })
+        })?;
+        Ok(all.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn answer(&self, question: i64, answer: &str) -> Result<()> {
+        let sql = "UPDATE questions SET answer = ?2, answered = CURRENT_TIMESTAMP WHERE id = ?1";
+        self.db.execute(sql, params![question, answer])?;
+        Ok(())
+    }
+
+    pub fn correct(&self, task: i64, correction: &str, reason: &str) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO corrections (task, correction, reason) VALUES (?1, ?2, ?3)",
+            params![task, correction, reason],
+        )?;
+        Ok(())
+    }
+
+    /// Runs from the newest to the oldest, with what is needed to rebuild the copy of the project.
+    pub fn runs(&self) -> Result<Vec<(String, String, String)>> {
+        let mut s = self.db.prepare(
+            "SELECT run, folder, base_commit FROM steps JOIN tasks ON tasks.id = steps.task ORDER BY steps.id DESC",
+        )?;
+        Ok(s.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Stage, attempt, outcome, time and API equivalent of each step.
+    pub fn history(&self, task: i64) -> Result<Vec<String>> {
+        let mut s = self.db.prepare(
+            "SELECT stage || ' ' || attempt || ': ' || coalesce(outcome, 'in progress') || ', ' || coalesce(seconds, 0)
+             || ' s, API equivalent US$ ' || printf('%.2f', coalesce(api_equivalent_usd, 0)) || ', ' || model || ' ' || effort
+             || ', run ' || run || CASE WHEN coalesce(detail, '') = '' THEN '' ELSE char(10) || '    ' ||
+             replace(detail, char(10), char(10) || '    ') END FROM steps WHERE task = ?1 ORDER BY id",
+        )?;
+        Ok(s.query_map([task], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn corrections(&self, task: i64) -> Result<Vec<(String, String)>> {
+        let mut s = self.db.prepare("SELECT correction, reason FROM corrections WHERE task = ?1 ORDER BY id")?;
+        Ok(s.query_map([task], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_agents_own_attempts_count_and_a_crash_is_noticed() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/record-{}", std::process::id()));
+        let record = Record::open(&folder).unwrap();
+        let mut t = Task { repo: "o/r".into(), issue: 7, stage: "execute".into(), ..Task::default() };
+        record.add_task(&mut t).unwrap();
+        for (i, outcome) in ["failed", "interrupted", "paused", "error", "passed"].iter().enumerate() {
+            let step = record.start_step(&t, 1, &i.to_string(), "m", "e").unwrap();
+            record.end_step(step, outcome, "").unwrap();
+        }
+        assert_eq!(record.attempts(t.id, "execute").unwrap(), 2);
+        let crashed = record.start_step(&t, 3, "r3", "m", "e").unwrap();
+        assert_eq!(record.unfinished().unwrap(), [(crashed, "r3".to_string())]);
+
+        // What is saved is what another run of gaia reads.
+        (t.state, t.pr, t.resumes_at) = ("paused".into(), Some("url".into()), Some(9));
+        record.save(&t).unwrap();
+        record.save_seconds(t.id, 61).unwrap();
+        let again = Record::open(&folder).unwrap().latest("o/r", 7).unwrap().unwrap();
+        assert_eq!((again.state.as_str(), again.pr, again.resumes_at, again.seconds), ("paused", t.pr, Some(9), 61));
+        drop(record);
+        fs::remove_dir_all(folder).unwrap();
+    }
+}
