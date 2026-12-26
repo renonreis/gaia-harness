@@ -1,7 +1,8 @@
-# Para agentes de código
+# For coding agents
 
-Leia a seção "Desenvolver" do [README](README.md) antes de mudar algo. O que mais se esquece:
+Read the "Development" section of the [README](README.md) before changing anything. What gets forgotten most:
 
-- Escreva em inglês: mensagem de commit, título e texto do PR e nome da branch. O título segue Conventional Commits.
-- Não ponha coautoria nem atribuição a IA em commits ou PRs.
-- Não faça merge: uma pessoa decide.
+- Write in English: code, comments, documentation, commit messages, PR titles and descriptions, and branch names.
+  The title follows Conventional Commits.
+- Do not add co-authorship or AI attribution to commits or PRs.
+- Do not merge: a person decides.

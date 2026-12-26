@@ -1,13 +1,14 @@
-//! Coautoria e atribuição a IA não passam no hook nem no CI.
-mod comum;
+//! Co-authorship and AI attribution do not get past the hook or CI.
+mod common;
 
-use comum::{Pasta, projeto, rodar};
+use common::{Folder, project, run};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 use std::{env, fs};
 
-const PROIBIDOS: &[&str] = &[
+// The Portuguese cases stay: the rule covers both languages.
+const FORBIDDEN: &[&str] = &[
     "feat: x\n\nCo-authored-by: Fulano <f@exemplo.com>",
     "feat: x\n\nCo-Authored-By: Claude <noreply@anthropic.com>",
     "feat: x\n\nCO-AUTHORED-BY: ALGUEM <a@exemplo.com>",
@@ -34,7 +35,7 @@ const PROIBIDOS: &[&str] = &[
     "Fulano <noreply@anthropic.com>",
 ];
 
-const PERMITIDOS: &[&str] = &[
+const ALLOWED: &[&str] = &[
     "",
     "feat: fixa a versão do Claude Code na imagem",
     "fix(sandbox): o proxy recusa o que não está na lista\n\nO agente não alcança o Mac.",
@@ -46,36 +47,36 @@ const PERMITIDOS: &[&str] = &[
     "Fulano <123+fulano@users.noreply.github.com>\nGitHub <noreply@github.com>",
 ];
 
-fn regra(modo: &str, texto: &str) -> bool {
-    let mut c = Command::new(projeto().join("scripts/regras.sh"));
-    let s = rodar(c.arg(modo), texto);
+fn rule(mode: &str, text: &str) -> bool {
+    let mut c = Command::new(project().join("scripts/rules.sh"));
+    let s = run(c.arg(mode), text);
     assert!(matches!(s.status.code(), Some(0 | 1)), "{s:?}");
     s.status.success()
 }
 
 #[test]
-fn barra_coautoria_e_atribuicao() {
-    for t in PROIBIDOS {
-        assert!(!regra("texto", t), "passou: {t:?}");
+fn blocks_co_authorship_and_attribution() {
+    for t in FORBIDDEN {
+        assert!(!rule("text", t), "passed: {t:?}");
     }
 }
 
 #[test]
-fn deixa_passar_mensagem_normal() {
-    for t in PERMITIDOS {
-        assert!(regra("texto", t), "barrou: {t:?}");
+fn lets_normal_messages_through() {
+    for t in ALLOWED {
+        assert!(rule("text", t), "blocked: {t:?}");
     }
 }
 
 #[test]
-fn titulo_segue_conventional_commits() {
+fn title_follows_conventional_commits() {
     for t in [
         "feat: x",
         "fix(sandbox): y",
         "refactor!: z",
         "ci(a/b-c)!: w",
     ] {
-        assert!(regra("titulo", t), "barrou: {t}");
+        assert!(rule("title", t), "blocked: {t}");
     }
     for t in [
         "",
@@ -87,42 +88,37 @@ fn titulo_segue_conventional_commits() {
         "feat(): x",
         "feat: x\nfix: y",
     ] {
-        assert!(!regra("titulo", t), "passou: {t:?}");
+        assert!(!rule("title", t), "passed: {t:?}");
     }
-    assert!(!regra("titulo", "feat: x, co-authored-by alguem"));
+    assert!(!rule("title", "feat: x, co-authored-by alguem"));
 }
 
 fn git(repo: &Path, args: &[&str]) -> (bool, String) {
     let mut c = Command::new("git");
     c.current_dir(repo)
-        .args([
-            "-c",
-            "user.name=Teste",
-            "-c",
-            "user.email=teste@exemplo.com",
-        ])
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
         .args(args)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1");
-    let s = rodar(&mut c, "");
-    let texto = [s.stdout, s.stderr].concat();
+    let s = run(&mut c, "");
+    let text = [s.stdout, s.stderr].concat();
     (
         s.status.success(),
-        String::from_utf8_lossy(&texto).into_owned(),
+        String::from_utf8_lossy(&text).into_owned(),
     )
 }
 
-fn conferir_commits(repo: &Path, intervalo: &str) -> bool {
-    let mut c = Command::new(projeto().join("scripts/regras.sh"));
-    rodar(c.args(["commits", intervalo]).current_dir(repo), "")
+fn check_commits(repo: &Path, range: &str) -> bool {
+    let mut c = Command::new(project().join("scripts/rules.sh"));
+    run(c.args(["commits", range]).current_dir(repo), "")
         .status
         .success()
 }
 
 #[test]
-fn hook_e_ci_barram_o_commit() {
-    let p = Pasta::nova("hook");
-    let hooks = projeto().join(".githooks");
+fn hook_and_ci_block_the_commit() {
+    let p = Folder::new("hook");
+    let hooks = project().join(".githooks");
     assert!(git(&p.0, &["init", "-q", "-b", "main"]).0);
     assert!(git(&p.0, &["config", "core.hooksPath", hooks.to_str().unwrap()]).0);
     let commit = |extra: &[&str], msg: &str| {
@@ -133,68 +129,71 @@ fn hook_e_ci_barram_o_commit() {
     };
 
     assert!(commit(&[], "feat: normal").0);
-    let (passou, saida) = commit(&[], "feat: x\n\nCO-authored-BY: alguem <a@b.c>");
-    assert!(!passou && saida.contains("PROIBIDO"), "{saida}");
+    let (passed, output) = commit(&[], "feat: x\n\nCO-authored-BY: alguem <a@b.c>");
+    assert!(!passed && output.contains("FORBIDDEN"), "{output}");
     assert_eq!(git(&p.0, &["rev-list", "--count", "HEAD"]).1.trim(), "1");
 
-    // --no-verify pula o hook; o CI ainda pega, mesmo com um commit bom por cima.
+    // --no-verify skips the hook; CI still catches it, even with a good commit on top.
     assert!(commit(&["--no-verify"], "feat: x\n\nco-authored-by: alguem").0);
-    assert!(commit(&[], "fix: outro normal").0);
-    assert!(!conferir_commits(&p.0, "HEAD"));
-    assert!(conferir_commits(&p.0, "HEAD~1..HEAD"));
+    assert!(commit(&[], "fix: another normal one").0);
+    assert!(!check_commits(&p.0, "HEAD"));
+    assert!(check_commits(&p.0, "HEAD~1..HEAD"));
 
-    // Autor também conta.
+    // The author counts too.
     assert!(commit(&["--author", "Claude <noreply@anthropic.com>"], "fix: y").0);
-    assert!(!conferir_commits(&p.0, "HEAD~1..HEAD"));
+    assert!(!check_commits(&p.0, "HEAD~1..HEAD"));
 }
 
-/// Troca o `gh` por um script que devolve a resposta dada.
+/// Replaces `gh` with a script that returns the given response.
 #[test]
-fn confere_o_que_o_squash_vai_gravar() {
-    let p = Pasta::nova("merge");
+fn checks_what_the_squash_will_record() {
+    let p = Folder::new("merge");
     let gh = p.0.join("gh");
     fs::write(
         &gh,
-        "#!/bin/sh\nprintf '%s\\n' \"$RESPOSTA\"\nexit $SAIDA\n",
+        "#!/bin/sh\nprintf '%s\\n' \"$RESPONSE\"\nexit $EXIT_CODE\n",
     )
     .unwrap();
     fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
     let path = format!("{}:{}", p.0.display(), env::var("PATH").unwrap());
-    let confere = |resposta: &str, saida: &str| {
-        let mut c = Command::new(projeto().join("scripts/regras.sh"));
+    let check = |response: &str, code: &str| {
+        let mut c = Command::new(project().join("scripts/rules.sh"));
         c.args(["merge", "1"])
             .env("PATH", &path)
-            .env("RESPOSTA", resposta)
-            .env("SAIDA", saida);
-        rodar(&mut c, "").status.success()
+            .env("RESPONSE", response)
+            .env("EXIT_CODE", code);
+        run(&mut c, "").status.success()
     };
-    // Resposta real do GitHub com "Keep my email addresses private" ligado.
-    let privado = r#"{"data":{"repository":{"viewerDefaultCommitEmail":null,"viewerPossibleCommitEmails":[],"pullRequest":{"viewerMergeHeadlineText":"test: confere a versão do Rust do sandbox (#1)","viewerMergeBodyText":""}}}}"#;
-    let troca = |de: &str, para: &str| {
-        assert!(privado.contains(de), "{de}");
-        privado.replace(de, para)
+    // What GitHub really answers with "Keep my email addresses private" turned on.
+    let private = r#"{"data":{"repository":{"viewerDefaultCommitEmail":null,"viewerPossibleCommitEmails":[],"pullRequest":{"viewerMergeHeadlineText":"test: check the sandbox Rust version (#1)","viewerMergeBodyText":""}}}}"#;
+    let swap = |from: &str, to: &str| {
+        assert!(private.contains(from), "{from}");
+        private.replace(from, to)
     };
-    assert!(confere(privado, "0"));
+    assert!(check(private, "0"));
     let noreply = r#"CommitEmail":"1+x@users.noreply.github.com""#;
-    assert!(confere(&troca(r#"CommitEmail":null"#, noreply), "0"));
+    assert!(check(&swap(r#"CommitEmail":null"#, noreply), "0"));
 
-    for ruim in [
-        troca(r#"CommitEmail":null"#, r#"CommitEmail":"eu@exemplo.com""#),
-        troca("[]", r#"["eu@exemplo.com"]"#),
-        troca(r#"BodyText":"""#, r#"BodyText":"Co-authored-by: A <a@b.c>""#),
-        troca(r#"BodyText":"""#, r#"BodyText":"qualquer texto""#),
-        troca("test: confere", "Confere"),
-        troca(r#""viewerDefaultCommitEmail":null,"#, ""),
+    for bad in [
+        swap(r#"CommitEmail":null"#, r#"CommitEmail":"me@example.com""#),
+        swap("[]", r#"["me@example.com"]"#),
+        swap(r#"BodyText":"""#, r#"BodyText":"Co-authored-by: A <a@b.c>""#),
+        swap(r#"BodyText":"""#, r#"BodyText":"any text""#),
+        swap("test: check", "Check"),
+        swap(r#""viewerDefaultCommitEmail":null,"#, ""),
         r#"{"data":{"repository":{"viewerDefaultCommitEmail":null,"viewerPossibleCommitEmails":[],"pullRequest":null}}}"#.to_owned(),
         r#"{"data":{"repository":null}}"#.to_owned(),
         String::new(),
     ] {
-        assert!(!confere(&ruim, "0"), "passou: {ruim:?}");
+        assert!(!check(&bad, "0"), "passed: {bad:?}");
     }
-    assert!(!confere(privado, "1"), "o gh falhou");
+    assert!(!check(private, "1"), "gh failed");
 }
 
 #[test]
-fn intervalo_invalido_nao_passa() {
-    assert!(!conferir_commits(projeto(), "nao-existe..tambem-nao"));
+fn invalid_range_does_not_pass() {
+    assert!(!check_commits(
+        project(),
+        "does-not-exist..neither-does-this"
+    ));
 }
