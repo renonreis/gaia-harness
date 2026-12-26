@@ -90,10 +90,14 @@ destroy() {
   docker network rm "$N-$1-internal" "$N-$1-egress" >/dev/null 2>&1; true
 }
 
-# Cleans up only what this run created.
+# Cleans up only what this run created. Fails if it cannot see or remove everything, as when Docker is down.
 destroy_all() {
-  docker ps -aq --filter "label=$PREFIX=$RUN" | xargs docker rm -fv >/dev/null 2>&1
-  docker network ls -q --filter "label=$PREFIX=$RUN" | xargs docker network rm >/dev/null 2>&1; true
+  local c n
+  c=$(docker ps -aq --filter "label=$PREFIX=$RUN") || return 1
+  [ -z "$c" ] || docker rm -fv $c >/dev/null 2>&1
+  n=$(docker network ls -q --filter "label=$PREFIX=$RUN") || return 1
+  [ -z "$n" ] || docker network rm $n >/dev/null 2>&1
+  [ -z "$(docker ps -aq --filter "label=$PREFIX=$RUN"; docker network ls -q --filter "label=$PREFIX=$RUN")" ]
 }
 
 # --- helpers ---
