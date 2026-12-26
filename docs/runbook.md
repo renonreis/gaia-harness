@@ -1,0 +1,96 @@
+# Runbook
+
+Run everything from the repository folder. The commands were run on macOS before being written here; what could not
+be proven is marked **not tested**.
+
+## Install a version
+Requires `rustup` and a folder with no uncommitted changes.
+
+```bash
+scripts/version.sh install
+scripts/version.sh list      # the active one has an asterisk
+gaia --version               # needs ~/.local/bin in the PATH
+```
+
+If the tests fail or the binary does not start, nothing changes and the current version stays in use.
+
+## Go back to the previous version
+```bash
+scripts/version.sh rollback
+```
+
+It works even if the new version does not start. The bad version stays saved, for investigation. Running it again
+goes back one more version.
+
+## Clean up an abandoned sandbox
+The scripts clean up after themselves. Something is left behind only if they are killed by force or the computer
+shuts down.
+
+```bash
+pgrep -fl 'sandbox/(task|test|agent-escape)\.sh'      # is anything still running?
+docker ps -a --filter label=gaia --format '{{.Label "gaia"}}  {{.Status}}  {{.Names}}'
+```
+
+The first column is the run. If it is not in use, remove only that one:
+
+```bash
+RUN=<run>
+docker ps -aq --filter "label=gaia=$RUN" | xargs docker rm -fv
+docker network ls -q --filter "label=gaia=$RUN" | xargs docker network rm
+```
+
+The logs in `~/.local/state/gaia/runs/<run>` are not touched.
+
+## Change the token
+1. Create the new token with `claude setup-token`. **Not tested here.**
+2. Store it. The command asks for the value, so it does not end up in the shell history:
+
+   ```bash
+   security add-generic-password -U -a "$USER" -s gaia-claude -w
+   ```
+
+   On other systems, save it in a file only you can read and set `GAIA_TOKEN_FILE` to its path.
+3. Check that it is there, without showing it:
+
+   ```bash
+   security find-generic-password -a "$USER" -s gaia-claude >/dev/null && echo found
+   ```
+4. Run `sandbox/task.sh`, which uses the subscription, to confirm that it works.
+5. Revoke the old token in your Claude account. **Not tested here.**
+
+## CI is stuck
+```bash
+gh pr checks <number>
+gh run list --branch <branch>
+```
+
+- **Only macOS is waiting:** it does not block the merge. GitHub may have no machine available.
+- **A required check is waiting for a machine:** cancel it and run it again.
+
+  ```bash
+  gh run cancel <run-id>
+  gh run rerun <run-id> --failed
+  ```
+- **The branch is out of date:** `gh pr update-branch <number>`. The checks run again.
+
+## A required check never starts
+Compare what `main` requires with what the pull request reports:
+
+```bash
+gh api 'repos/{owner}/{repo}/rules/branches/main' \
+  --jq '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context'
+gh pr checks <number>
+```
+
+| What you see | Likely cause | What to do |
+|---|---|---|
+| A required name that no job reports | The job was renamed, or the branch predates the rename | Update the branch. If the name changed on `main`, change it in the ruleset too |
+| `rules` fails before starting | The Actions policy does not allow `pull_request_target` in that file | Check the file in the policy, with the commands below |
+| `rules` fails because of the title or text | The rule worked | Fix the title or text. The check runs again by itself |
+
+```bash
+gh api 'repos/{owner}/{repo}/actions/policies' --jq '.policies[] | "\(.id) \(.name)"'
+gh api 'repos/{owner}/{repo}/actions/policies/<id>' --jq '.conditions.workflow_path.include'
+```
+
+Do not remove a required check to unblock a merge. Change the name, keeping the same number of checks.

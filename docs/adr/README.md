@@ -1,0 +1,19 @@
+# Decision records
+
+One short record for each decision that would be expensive to undo. Records are not rewritten: when a decision
+changes, a new record replaces the old one and says so.
+
+| # | Decision |
+|---|---|
+| [1](0001-docker-behind-a-replaceable-layer.md) | Docker, behind a replaceable layer |
+| [2](0002-nothing-mounted-only-the-diff-returns.md) | Nothing mounted from the host; only the diff returns |
+| [3](0003-fixed-destination-gateway-for-crates-io.md) | Gateway with a fixed destination for crates.io |
+| [4](0004-subscription-by-default.md) | Subscription by default |
+| [5](0005-personal-configuration-outside-the-repository.md) | Personal configuration outside the repository |
+| [6](0006-a-person-merges.md) | A person merges |
+| [7](0007-pull-request-target-in-one-file.md) | `pull_request_target` in a single file |
+| [8](0008-macos-check-does-not-block.md) | The macOS check does not block the merge |
+| [9](0009-mit-or-apache-2.md) | MIT or Apache 2.0 |
+
+**Format:** context, decision, alternatives and consequences, in up to one page. Only list alternatives that were
+really considered.
