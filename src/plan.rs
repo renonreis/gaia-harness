@@ -37,7 +37,7 @@ impl Harness {
                 feedback = problems.join("\n");
                 continue;
             };
-            println!("\n{}\n", c.contract.trim());
+            say!("\n{}\n", c.contract.trim());
             t.contract = Some(serde_json::to_string(&c)?);
             self.record.save(t)?;
             for q in &c.questions {
