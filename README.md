@@ -93,7 +93,11 @@ notify = ["my-command"]             # gets the warning as an argument; without i
 limits = { minutes = 30, attempts = 3, lines = 400 }
 ```
 
-Files in `golden-paths/`, such as `rust.md`, go to the agent when the project uses that stack.
+Two more things in that folder go to the agent:
+
+- **`preferences.md`:** what you have already decided, whatever the project. The agent that plans follows it and does not
+  ask again.
+- **`golden-paths/`:** one file per stack, such as `rust.md`. Only the ones the project uses.
 
 ## License
 [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), at your choice (`MIT OR Apache-2.0`).

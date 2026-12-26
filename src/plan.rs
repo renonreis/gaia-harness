@@ -14,7 +14,11 @@ impl Harness {
             attempt += 1;
             let ask = Ask {
                 text: stage::request(&t.title, &t.request, t.contract_text().as_deref(), &questions, &feedback),
-                instructions: stage::plan_instructions(self.personal.contract_language.as_deref(), &rules.standards),
+                instructions: stage::plan_instructions(
+                    self.personal.contract_language.as_deref(),
+                    &rules.standards,
+                    &self.personal.preferences()?,
+                ),
                 schema: stage::contract_schema(),
                 tools: stage::PLAN_TOOLS,
             };

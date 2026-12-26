@@ -302,6 +302,18 @@ fn a_merged_pull_request_frees_the_worktree_and_a_missing_project_does_not_block
 }
 
 #[test]
+fn the_preferences_reach_only_the_agent_that_plans() {
+    let w = World::new("run-preferences");
+    w.write("config/preferences.md", "# Mine\n\n- **Paid API:** ask every time.\n");
+    let keep = |name: &str, json: &str| format!("cp ../instructions.md \"$W/{name}\"\n{}", answer(json));
+    w.agent(&keep("plan", CONTRACT), &format!("echo hello > hello.txt\n{}", keep("execute", REPORT)));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(w.read("plan").ends_with("# The owner's preferences\n# Mine\n\n- **Paid API:** ask every time.\n"));
+    assert!(!w.read("execute").contains("Paid API"), "it follows the contract");
+}
+
+#[test]
 fn an_attempt_that_changes_nothing_is_only_a_failed_attempt() {
     let w = World::new("run-nothing");
     let write = format!("[ ! -e \"$W/again\" ] || echo hello > hello.txt; touch \"$W/again\"\n{}", answer(REPORT));
