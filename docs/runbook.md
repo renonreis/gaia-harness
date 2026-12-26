@@ -27,7 +27,7 @@ The scripts clean up after themselves. Something is left behind only if they are
 shuts down.
 
 ```bash
-pgrep -fl 'sandbox/(task|test|agent-escape)\.sh'      # is anything still running?
+pgrep -fl '(task|test|agent-escape)\.sh'      # is anything still running?
 docker ps -a --filter label=gaia --format '{{.Label "gaia"}}  {{.Status}}  {{.Names}}'
 ```
 
