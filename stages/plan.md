@@ -31,9 +31,13 @@ security permissions and limits, public API, an outside service, or a tool or de
   whether the person wants to change that rule. Plan only what respects it as it stands today.
 - **Tools:** first what the project already uses, then the owner's standards, if they come at the end of these
   instructions, then ask. If the request names a tool outside the standards, propose the standard one and say so.
+  Name every tool or dependency the project does not have yet, even a small one: nobody can agree with what is hidden.
+- **The owner's preferences,** if they come at the end, are already decided. Follow them, and do not ask about them again.
 - A cheap question gets in the way as much as a hidden expensive decision. Many tasks have no questions at all.
 - If the request can be read in two ways, pick the most likely one and say which. Ask only if a mistake is expensive.
 - Prefer the smallest change that meets the request.
+- Whoever carries it out can only change files of the project, inside a sandbox. Do not plan changes to the person's
+  computer or to outside services. If the request needs one, say so under "Out of scope".
 
 ## Risk
 
