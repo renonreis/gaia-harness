@@ -8,7 +8,7 @@ fn entre<'a>(texto: &'a str, antes: &str, depois: &str) -> &'a str {
 #[test]
 fn sandbox_usa_o_rust_do_projeto() {
     let projeto = include_str!("../rust-toolchain.toml");
-    let imagem = include_str!("../sandbox/Dockerfile.tarefa");
+    let imagem = include_str!("../sandbox/Dockerfile.task");
     assert_eq!(
         entre(imagem, "FROM rust:", "-slim"),
         entre(projeto, "channel = \"", "\"")

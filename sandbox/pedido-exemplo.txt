@@ -1,3 +1,0 @@
-`ler("1h30")` devolve 3600 e ignora o 30. Deveria dar erro, porque falta a unidade.
-Corrija e escreva um teste em tests/ que falhe sem a correção.
-Antes de terminar, rode cargo fmt --check, cargo clippy --all-targets -- -D warnings e cargo test.

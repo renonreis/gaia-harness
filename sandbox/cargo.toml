@@ -1,4 +1,4 @@
-# Vai para /.cargo/config.toml na imagem: o cargo baixa pelo gateway do sandbox.
+# Goes to /.cargo/config.toml in the image: cargo downloads through the sandbox gateway.
 [source.crates-io]
 replace-with = "gateway"
 [source.gateway]

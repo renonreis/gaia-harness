@@ -1,7 +1,7 @@
-# Única saída de rede: túnel HTTPS para os DOMINIOS recebidos e gateway de leitura do crates.io.
+# Only way out to the network: HTTPS tunnel to the given DOMAINS and a read-only crates.io gateway.
 FROM alpine:3.22
 RUN apk add --no-cache squid nginx ca-certificates
 COPY squid.conf /etc/squid/squid.conf
 COPY nginx.conf /etc/nginx/nginx.conf
 USER squid
-CMD ["sh", "-c", "printf '%s\\n' $DOMINIOS > /tmp/dominios.txt && nginx -e /dev/stderr && exec squid -N -d 1"]
+CMD ["sh", "-c", "printf '%s\\n' $DOMAINS > /tmp/domains.txt && nginx -e /dev/stderr && exec squid -N -d 1"]
