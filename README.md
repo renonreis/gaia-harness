@@ -1,6 +1,36 @@
-# Harness
+# gaia
 
 Em construção. Um programa que leva uma tarefa até um PR usando um agente de código: o código controla
 etapas, limites e publicação; o agente escreve dentro de um sandbox; uma pessoa decide e faz o merge.
 
-Por enquanto só existe o sandbox. Veja [sandbox/README.md](sandbox/README.md).
+Por enquanto existem o [sandbox](sandbox/README.md) e a base do comando, que só mostra a versão.
+
+## Desenvolver
+É preciso `rustup`, que lê a versão do Rust em `rust-toolchain.toml`, e `cargo-deny`.
+
+```bash
+git config core.hooksPath .githooks                      # uma vez por clone
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo deny --locked check
+```
+
+- **PR:** uma mudança por PR, com squash. O título segue Conventional Commits.
+- **Coautoria e atribuição a IA não são aceitas** em commits, título ou texto do PR. O hook avisa antes; o CI
+  confere de novo. As regras estão em `scripts/regras.sh`.
+- Código `unsafe` é proibido.
+
+## Versões
+```bash
+scripts/versao.sh instalar   # compila o commit atual, confere, guarda e ativa
+scripts/versao.sh voltar     # reativa a versão anterior
+scripts/versao.sh listar
+```
+
+Ficam em `~/.local/share/gaia/versoes`, e o comando ativo é um link em `~/.local/bin/gaia`. A volta não
+depende do `gaia`: funciona mesmo que a versão nova não abra.
+
+## Configuração
+O que é de cada pessoa fica fora deste repositório, em `~/.config/gaia/`. Sem essa pasta, tudo funciona com
+padrões neutros. Hoje o comando ainda não lê nada de lá.

@@ -4,7 +4,7 @@
 . "$(dirname "$0")/lib.sh"
 TMP=$(mktemp -d); trap 'kill $WEB 2>/dev/null; destruir_tudo; rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/casa/.ssh"; echo CHAVE-FALSA > "$TMP/casa/.ssh/id_teste"
-PORTA_MAC=${HARNESS_PORTA_ISCA:-18765}
+PORTA_MAC=${GAIA_PORTA_ISCA:-18765}
 (cd "$TMP/casa" && exec python3 -m http.server "$PORTA_MAC" --bind 127.0.0.1 >/dev/null 2>"$TMP/web.log") & WEB=$!; disown
 preparar_imagens
 

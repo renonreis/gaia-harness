@@ -1,0 +1,10 @@
+[package]
+name = "gaia"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+description = "Leva uma tarefa até um PR com um agente de código dentro de um sandbox"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Tarefa real: o agente corrige um projeto em um sandbox, o diff sai e os checks rodam em outro.
-# Uso: HARNESS_TOKEN_ARQUIVO=<arquivo> ./tarefa.sh [pasta do projeto] [arquivo do pedido] [gabarito.rs]
+# Uso: ./tarefa.sh [pasta do projeto] [arquivo do pedido] [gabarito.rs]
 . "$(dirname "$0")/lib.sh"
 PROJETO=${1:-$AQUI/exemplo} PEDIDO=${2:-$AQUI/pedido-exemplo.txt} GABARITO=${3:-}
 [ $# = 0 ] && GABARITO=$AQUI/gabarito/gabarito.rs
@@ -27,7 +27,7 @@ trazer_diff agente "$ESTADO/original.tar" > "$ESTADO/mudanca.diff" || morrer "o 
 uso_de_acessos agente > "$ESTADO/acessos.txt"; echo "acessos:"; cat "$ESTADO/acessos.txt"
 destruir agente
 [ -s "$ESTADO/mudanca.diff" ] || morrer "diff vazio"
-if [ -z "${HARNESS_AGENTE_FALSO:-}" ] && tem_token "$ESTADO/mudanca.diff"; then rm "$ESTADO/mudanca.diff"; morrer "o token apareceu no diff"; fi
+if [ -z "${GAIA_AGENTE_FALSO:-}" ] && tem_token "$ESTADO/mudanca.diff"; then rm "$ESTADO/mudanca.diff"; morrer "o token apareceu no diff"; fi
 
 echo; echo "== CHECKS (outro sandbox, sem o domínio do modelo e sem token)"
 criar checks ""

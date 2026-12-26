@@ -3,14 +3,15 @@
 # Trocar o Docker por outro motor é reescrever este arquivo.
 set -uo pipefail
 AQUI=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-PREFIXO=${HARNESS_PREFIXO:-harness}
-IMG_TAREFA=${HARNESS_IMAGEM_TAREFA:-harness-tarefa}
-IMG_PROXY=${HARNESS_IMAGEM_PROXY:-harness-proxy}
-DOMINIOS=${HARNESS_DOMINIOS:-api.anthropic.com}   # o que o agente alcança, além do gateway do crates.io
-CPUS=${HARNESS_CPUS:-2} MEMORIA=${HARNESS_MEMORIA:-3g} PROCESSOS=${HARNESS_PROCESSOS:-512}
+PREFIXO=${GAIA_PREFIXO:-gaia}
+IMG_TAREFA=${GAIA_IMAGEM_TAREFA:-gaia-tarefa}
+IMG_PROXY=${GAIA_IMAGEM_PROXY:-gaia-proxy}
+DOMINIOS=${GAIA_DOMINIOS:-api.anthropic.com}   # o que o agente alcança, além do gateway do crates.io
+CPUS=${GAIA_CPUS:-2} MEMORIA=${GAIA_MEMORIA:-3g} PROCESSOS=${GAIA_PROCESSOS:-512}
+CHAVEIRO=${GAIA_CHAVEIRO:-gaia-claude}     # serviço do Keychain com o token
 RODADA=$(date +%Y%m%d-%H%M%S)-$$
 N=$PREFIXO-$RODADA                      # todo recurso criado começa com isto
-ESTADO=${HARNESS_ESTADO:-$HOME/.local/state/harness}/rodadas/$RODADA
+ESTADO=${GAIA_ESTADO:-$HOME/.local/state/gaia}/rodadas/$RODADA
 
 morrer() { echo "ERRO: $*" >&2; exit 1; }
 
@@ -75,7 +76,7 @@ executar() { local s=$N-$1 d=$2; shift 2; docker exec -i -w "$d" "$s" "$@"; }
 # trazer_diff <nome> <tar original>: o diff é feito em outro sandbox, sem rede. O agente não alcança
 # o git que compara, e nenhum arquivo dele é aberto no computador.
 trazer_diff() {
-  local d=$1-diff g='git -c user.name=harness -c user.email=harness@localhost -c core.hooksPath=/dev/null'
+  local d=$1-diff g='git -c user.name=gaia -c user.email=gaia@localhost -c core.hooksPath=/dev/null'
   criar "$d" sem-rede
   copiar "$d" /work/a < "$2" &&
   executar "$d" /work/a sh -c "git init -q && $g add -A && $g commit -qm base && mv .git /work/git" </dev/null &&
@@ -107,17 +108,21 @@ faltou_memoria() { docker exec "$N-$1" awk '$1=="oom_kill"{print $2}' /sys/fs/cg
 # agente <nome> <arquivo do pedido>: grava os eventos na saída, com o token removido
 agente() {
   # Agente simulado: um script no lugar do modelo, para testar o caminho sem gastar a assinatura.
-  [ -n "${HARNESS_AGENTE_FALSO:-}" ] && { executar "$1" /work/repo sh -s < "$HARNESS_AGENTE_FALSO" 2>&1; return; }
-  [ -s "${HARNESS_TOKEN_ARQUIVO:-}" ] || morrer "defina HARNESS_TOKEN_ARQUIVO"
-  { tr -d '[:space:]' < "$HARNESS_TOKEN_ARQUIVO"; echo; cat "$2"; } |
-  perl -e 'alarm shift; exec @ARGV' "${HARNESS_TEMPO:-1800}" \
+  [ -n "${GAIA_AGENTE_FALSO:-}" ] && { executar "$1" /work/repo sh -s < "$GAIA_AGENTE_FALSO" 2>&1; return; }
+  [ -n "$(token)" ] || morrer "sem token: guarde no Keychain (serviço $CHAVEIRO) ou defina GAIA_TOKEN_ARQUIVO"
+  { token; echo; cat "$2"; } |
+  perl -e 'alarm shift; exec @ARGV' "${GAIA_TEMPO:-1800}" \
     docker exec -i -w /work/repo "$N-$1" sh -c '
       IFS= read -r CLAUDE_CODE_OAUTH_TOKEN; export CLAUDE_CODE_OAUTH_TOKEN
       exec claude -p --model "$1" --output-format stream-json --verbose --dangerously-skip-permissions \
-        --setting-sources project --strict-mcp-config --tools Bash,Read,Edit,Write' _ "${HARNESS_MODELO:-claude-sonnet-5-5}" 2>&1 | sem_token
+        --setting-sources project --strict-mcp-config --tools Bash,Read,Edit,Write' _ "${GAIA_MODELO:-claude-sonnet-5-5}" 2>&1 | sem_token
+}
+token() {
+  if [ -n "${GAIA_TOKEN_ARQUIVO:-}" ]; then cat "$GAIA_TOKEN_ARQUIVO"
+  else security find-generic-password -a "$USER" -s "$CHAVEIRO" -w 2>/dev/null; fi | tr -d '[:space:]'
 }
 sem_token() {
-  perl -pe 'BEGIN { $| = 1; open F, "<", $ENV{HARNESS_TOKEN_ARQUIVO} or die; local $/; $t = <F>; $t =~ s/\s//g; die if length $t < 8 } s/\Q$t\E/[TOKEN]/g'
+  perl -pe 'BEGIN { $| = 1; open F, "<&=", 3 or die; local $/; $t = <F>; $t =~ s/\s//g; die if length $t < 8 } s/\Q$t\E/[TOKEN]/g' 3< <(token)
 }
 tem_token() { ! sem_token < "$1" | cmp -s - "$1"; }
 

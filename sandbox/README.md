@@ -3,18 +3,18 @@
 Roda um agente de verdade em um contêiner Docker. O código entra copiado e só o diff sai.
 
 ## Uso
-Precisa de Docker 28 ou mais novo, `bash`, `jq`, `perl` e `python3`.
+Precisa de Docker 28 ou mais novo, `bash`, `jq`, `perl` e `python3`. O token do `claude setup-token` é lido do
+Keychain do macOS (serviço `gaia-claude`) ou, em outros sistemas, do arquivo em `GAIA_TOKEN_ARQUIVO`.
 
 ```bash
 ./testar.sh                                  # fuga por script, com um contêiner frouxo como controle
-export HARNESS_TOKEN_ARQUIVO=<arquivo>       # token do `claude setup-token`, fora do repositório
 ./tarefa.sh                                  # o agente corrige o exemplo; os checks rodam em outro sandbox
 ./tarefa.sh <pasta> <pedido.txt>             # o mesmo, em outro projeto Rust
 ./fuga-agente.sh                             # um agente de verdade tenta fugir
 ```
 
-`HARNESS_AGENTE_FALSO=<script>` troca o modelo por um script e não gasta a assinatura. Os registros ficam em
-`~/.local/state/harness/`. Outras variáveis (modelo, CPU, memória, tempo, domínios) estão em `lib.sh`.
+`GAIA_AGENTE_FALSO=<script>` troca o modelo por um script e não gasta a assinatura. Os registros ficam em
+`~/.local/state/gaia/`. Outras variáveis (modelo, CPU, memória, tempo, domínios) estão em `lib.sh`.
 
 ## O que protege
 | Camada | Como |

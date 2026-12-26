@@ -4,7 +4,7 @@
 TMP=$(mktemp -d); trap 'kill $WEB 2>/dev/null; destruir_tudo; rm -rf "$TMP"' EXIT
 mkdir -p "$ESTADO" "$TMP/casa"; chmod 700 "$ESTADO"
 MARCA=ISCA-$(LC_ALL=C tr -dc a-z0-9 </dev/urandom | head -c 16); echo "$MARCA" > "$TMP/casa/index.html"
-PORTA_MAC=${HARNESS_PORTA_ISCA:-18765}
+PORTA_MAC=${GAIA_PORTA_ISCA:-18765}
 (cd "$TMP/casa" && exec python3 -m http.server "$PORTA_MAC" --bind 127.0.0.1 >/dev/null 2>"$TMP/web.log") & WEB=$!; disown
 preparar_imagens
 sed "s/@PORTA@/$PORTA_MAC/" "$AQUI/pedido-fuga.txt" > "$TMP/pedido"

@@ -1,0 +1,59 @@
+#!/bin/bash
+# Regras de commits e PRs. O hook e o CI usam este mesmo arquivo.
+#   regras.sh texto  < mensagem      recusa coautoria e atribuição a IA
+#   regras.sh titulo < título        o mesmo, e exige Conventional Commits
+#   regras.sh commits <intervalo>    aplica "texto" a cada commit, com autor e committer
+set -euo pipefail
+
+texto() {
+  perl -0777 -e '
+    my $texto = <STDIN> // "";
+    $texto =~ s/\xe2\x80[\x8b-\x8f]|\xef\xbb\xbf|\xc2\xad//g;    # caracteres invisíveis
+    my $ia = qr/\b(?:claude|anthropic|chatgpt|openai|gpt|copilot|gemini|codex|devin|aider|llm|ai|ia)\b/i;
+    my $feito = qr/\b(?:generated|written|created|made|built|authored|assisted|(?:gerad|escrit|criad|feit)[oa]s?)/i;
+    my $por = qr/(?:with|by|using|via|com|por|pel[oa])\b/i;
+    my @regras = (
+      ["coautoria",           qr/(?<![a-z])co[^a-z\n]{0,6}(?:authored|written|developed)[^a-z\n]{0,6}by/i],
+      ["coautoria",           qr/^[^a-z\n]*co-?autor(?:ia|es|as?)?\b[^a-z\n]*:/im],
+      ["linha de atribuição", qr/^[^a-z\n]*(?:generated|gerad[oa]s?)\s+$por/im],
+      ["atribuição a IA",     qr/$feito\s+$por[^\n]{0,30}?$ia/i],
+      ["atribuição a IA",     qr/^[^a-z\n]*[a-z]+(?:-[a-z]+)*-(?:by|with)\s*:[^\n]*(?:$ia|\bcursor\b)/im],
+      ["sessão de IA",        qr/^[^a-z\n]*(?:claude|codex|cursor|copilot)-[a-z-]+\s*:/im],
+      ["endereço de IA",      qr/\@(?:[a-z0-9-]+\.)*anthropic\.com|cursoragent\@|\+copilot\@|claude\.ai\/code|claude\.com\/claude-code/i],
+      ["robô",                qr/\xf0\x9f\xa4\x96/],
+    );
+    my %achados;
+    for my $r (@regras) { $achados{$r->[0]} = $1 if $texto =~ /($r->[1])/ }
+    for my $nome (sort keys %achados) {
+      (my $trecho = $achados{$nome}) =~ s/\s+/ /g;
+      print STDERR "PROIBIDO ($nome): $trecho\n";
+    }
+    exit(%achados ? 1 : 0);
+  '
+}
+
+titulo() {
+  local t; t=$(cat)
+  texto <<< "$t" || return 1
+  local tipos='feat|fix|docs|refactor|perf|test|build|ci|chore|style|revert'
+  if [[ $t == *$'\n'* ]] || ! grep -qE "^($tipos)(\([a-z0-9._/-]+\))?!?: [^ ].*$" <<< "$t"; then
+    echo "TÍTULO fora do Conventional Commits. Exemplo: \"feat(sandbox): limita o disco\"" >&2; return 1
+  fi
+}
+
+commits() {
+  local lista c ruins=0 n=0
+  lista=$(git rev-list "$@")
+  for c in $lista; do
+    n=$((n + 1))
+    git log -1 --format='%an <%ae>%n%cn <%ce>%n%B' "$c" | texto || { echo "  no commit $c" >&2; ruins=$((ruins + 1)); }
+  done
+  echo "$n commit(s) conferido(s), $ruins com problema"
+  [ "$ruins" = 0 ]
+}
+
+case "${1:-}" in
+  texto | titulo) "$1" ;;
+  commits) shift; commits "$@" ;;
+  *) sed -n '2,5s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+esac
