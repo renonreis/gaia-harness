@@ -90,10 +90,16 @@ fn approved(data: &Value, label: &str) -> std::result::Result<Issue, String> {
     Ok(Issue { title: text("title"), body: text("body") })
 }
 
-/// Address of the open or merged pull request of a branch, and its state.
+/// Address of the latest pull request of a branch, and its state. The branch name is public, so someone else may use it
+/// in a copy of the repository: those do not count.
 pub fn pull_request(repo: &Repo, branch: &str) -> Result<Option<(String, String)>> {
-    let v = json(&mut gh(repo, &["pr", "list", "--state", "all", "--head", branch, "--json", "url,state,number"]))?;
-    let latest = v.as_array().and_then(|l| l.iter().max_by_key(|p| p["number"].as_u64()));
+    let v = json(&mut gh(
+        repo,
+        &["pr", "list", "--state", "all", "--head", branch, "--json", "url,state,number,isCrossRepository"],
+    ))?;
+    let latest = v
+        .as_array()
+        .and_then(|l| l.iter().filter(|p| p["isCrossRepository"] == false).max_by_key(|p| p["number"].as_u64()));
     Ok(latest.and_then(|p| Some((p["url"].as_str()?.into(), p["state"].as_str()?.into()))))
 }
 
@@ -111,9 +117,9 @@ pub fn edit_pull_request(repo: &Repo, url: &str, title: &str, body: &str) -> Res
     cmd::ok(&mut gh(repo, &["pr", "edit", url, "--title", title, "--body-file", "-"]), body.as_bytes()).map(|_| ())
 }
 
-/// The checks that count: the required ones. A base branch that requires none, such as another pull request, follows
-/// what the default branch requires. If nothing is required anywhere, all of them count.
-pub fn checks(repo: &Repo, url: &str, name: &str, default_branch: &str) -> Result<Vec<Check>> {
+/// The checks that count: the ones the base branch requires. If it requires none, as when it is another pull request,
+/// the ones the default branch requires. If nothing is required anywhere, all of them.
+pub fn checks(repo: &Repo, url: &str, name: &str, branches: [&str; 2]) -> Result<Vec<Check>> {
     let read = |only: &[&str]| -> Result<Vec<Check>> {
         let args = [&["pr", "checks", url, "--json", "name,bucket,link"], only].concat();
         // The exit code also says that something failed or is pending; what matters is the list.
@@ -123,28 +129,29 @@ pub fn checks(repo: &Repo, url: &str, name: &str, default_branch: &str) -> Resul
         let all = list.as_array().into_iter().flatten();
         Ok(all.map(|c| Check { name: text(c, "name"), bucket: text(c, "bucket"), link: text(c, "link") }).collect())
     };
-    let required = read(&["--required"])?;
-    if !required.is_empty() {
-        return Ok(required);
+    for branch in branches {
+        let rules = json(&mut gh(repo, &["api", &format!("repos/{name}/rules/branches/{branch}")]))?;
+        let names = required(&rules);
+        if !names.is_empty() {
+            return Ok(only(read(&[])?, &names));
+        }
     }
-    let rules = json(&mut gh(repo, &["api", &format!("repos/{name}/rules/branches/{default_branch}")]))?;
-    Ok(only_required(read(&[])?, &rules))
+    // The older kind of protection is not in the rules, only in this answer.
+    let required = read(&["--required"])?;
+    if required.is_empty() { read(&[]) } else { Ok(required) }
 }
 
-/// A required check that did not show up yet counts as pending.
-fn only_required(all: Vec<Check>, rules: &Value) -> Vec<Check> {
+fn required(rules: &Value) -> Vec<&str> {
     let rules = rules.as_array().into_iter().flatten().filter(|r| r["type"] == "required_status_checks");
     let lists = rules.filter_map(|r| r["parameters"]["required_status_checks"].as_array());
-    let names: Vec<&str> = lists.flatten().filter_map(|c| c["context"].as_str()).collect();
-    if names.is_empty() || all.is_empty() {
-        return all;
-    }
-    let missing = names.iter().filter(|n| !all.iter().any(|c| c.name == **n)).map(|n| Check {
-        name: n.to_string(),
-        bucket: "pending".into(),
-        link: String::new(),
-    });
-    let missing: Vec<Check> = missing.collect();
+    lists.flatten().filter_map(|c| c["context"].as_str()).collect()
+}
+
+/// A required check that did not show up counts as pending, even if none did.
+fn only(all: Vec<Check>, names: &[&str]) -> Vec<Check> {
+    let missing = names.iter().filter(|n| !all.iter().any(|c| c.name == **n));
+    let missing: Vec<Check> =
+        missing.map(|n| Check { name: n.to_string(), bucket: "pending".into(), link: String::new() }).collect();
     all.into_iter().filter(|c| names.contains(&c.name.as_str())).chain(missing).collect()
 }
 
@@ -183,15 +190,14 @@ mod tests {
     }
 
     #[test]
-    fn an_optional_check_does_not_hold_the_task() {
+    fn only_required_checks_hold_the_task_and_a_missing_one_is_pending() {
         let check = |name: &str, bucket: &str| Check { name: name.into(), bucket: bucket.into(), link: String::new() };
-        let all = || vec![check("test", "pass"), check("slow", "pending")];
-        assert_eq!(only_required(all(), &json!([])), all(), "nothing is required, so all count");
-        let rules = |names: &[&str]| {
-            let list: Vec<Value> = names.iter().map(|n| json!({"context": n})).collect();
-            json!([{"type": "deletion"}, {"type": "required_status_checks", "parameters": {"required_status_checks": list}}])
-        };
-        assert_eq!(only_required(all(), &rules(&["test"])), [check("test", "pass")]);
-        assert_eq!(only_required(all(), &rules(&["test", "late"])), [check("test", "pass"), check("late", "pending")]);
+        let list = json!([{"context": "test"}, {"context": "late"}]);
+        let rules = json!([{"type": "deletion"}, {"type": "required_status_checks", "parameters": {"required_status_checks": list}}]);
+        let names = required(&rules);
+        assert_eq!(names, ["test", "late"]);
+        let all = vec![check("test", "pass"), check("optional", "pending")];
+        assert_eq!(only(all, &names), [check("test", "pass"), check("late", "pending")]);
+        assert_eq!(only(vec![], &names), [check("test", "pending"), check("late", "pending")]);
     }
 }

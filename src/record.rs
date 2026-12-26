@@ -10,7 +10,7 @@ CREATE TABLE tasks (
   id INTEGER PRIMARY KEY, repo TEXT NOT NULL, issue INTEGER NOT NULL, title TEXT NOT NULL, request TEXT NOT NULL,
   state TEXT NOT NULL, stage TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', folder TEXT NOT NULL,
   base TEXT NOT NULL, base_commit TEXT NOT NULL, branch TEXT NOT NULL, contract TEXT, report TEXT,
-  risk TEXT, feedback TEXT NOT NULL DEFAULT '', change_run TEXT, approved_tree TEXT, seconds INTEGER NOT NULL DEFAULT 0,
+  risk TEXT, feedback TEXT NOT NULL DEFAULT '', change_run TEXT, approved_tree TEXT, tree TEXT, seconds INTEGER NOT NULL DEFAULT 0,
   head TEXT, pr TEXT, resumes_at INTEGER,
   created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE steps (
@@ -27,7 +27,10 @@ CREATE TABLE questions (
 CREATE TABLE corrections (
   id INTEGER PRIMARY KEY, task INTEGER NOT NULL REFERENCES tasks, correction TEXT NOT NULL, reason TEXT NOT NULL,
   created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
-PRAGMA user_version = 1;";
+PRAGMA user_version = 2;";
+
+/// From the first format, made before the first release.
+const FROM_1: &str = "ALTER TABLE tasks ADD COLUMN tree TEXT; PRAGMA user_version = 2;";
 
 #[derive(Debug, Clone, Default)]
 pub struct Task {
@@ -56,6 +59,8 @@ pub struct Task {
     pub change_run: Option<String>,
     /// Content the person allowed to send even though it touches protected paths.
     pub approved_tree: Option<String>,
+    /// Content that gaia left in the worktree. Anything else there belongs to the person.
+    pub tree: Option<String>,
     pub seconds: u64,
     pub head: Option<String>,
     pub pr: Option<String>,
@@ -113,6 +118,7 @@ fn task(r: &Row) -> rusqlite::Result<Task> {
         feedback: r.get("feedback")?,
         change_run: r.get("change_run")?,
         approved_tree: r.get("approved_tree")?,
+        tree: r.get("tree")?,
         seconds: r.get("seconds")?,
         head: r.get("head")?,
         pr: r.get("pr")?,
@@ -128,7 +134,8 @@ impl Record {
         db.busy_timeout(Duration::from_secs(10))?;
         match db.query_row("PRAGMA user_version", [], |r| r.get(0))? {
             0 => db.execute_batch(&format!("BEGIN;{SCHEMA}COMMIT;"))?,
-            1 => (),
+            1 => db.execute_batch(&format!("BEGIN;{FROM_1}COMMIT;"))?,
+            2 => (),
             v => return fail(format!("the record is in format {v}, from a newer gaia; update this one")),
         }
         Ok(Self { db, path })
@@ -150,7 +157,7 @@ impl Record {
         Ok(())
     }
 
-    /// Everything that changes during a task, except the time, which has its own writer.
+    /// Everything that changes during a task, except the time and the tree, which have their own writers.
     pub fn save(&self, t: &Task) -> Result<()> {
         self.db.execute(
             "UPDATE tasks SET state = ?2, stage = ?3, reason = ?4, contract = ?5, report = ?6, risk = ?7, feedback = ?8,
@@ -166,6 +173,11 @@ impl Record {
 
     pub fn save_seconds(&self, task: i64, seconds: u64) -> Result<()> {
         self.db.execute("UPDATE tasks SET seconds = ?2 WHERE id = ?1", params![task, seconds])?;
+        Ok(())
+    }
+
+    pub fn save_tree(&self, task: i64, tree: &str) -> Result<()> {
+        self.db.execute("UPDATE tasks SET tree = ?2 WHERE id = ?1", params![task, tree])?;
         Ok(())
     }
 
@@ -296,6 +308,26 @@ impl Record {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_record_from_the_first_format_is_kept() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/record-1-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let old = SCHEMA.replace(" tree TEXT,", "").replace("user_version = 2", "user_version = 1");
+        let db = Connection::open(folder.join("gaia.db")).unwrap();
+        db.execute_batch(&old).unwrap();
+        db.execute_batch(
+            "INSERT INTO tasks (repo, issue, title, request, state, stage, folder, base, base_commit, branch)
+             VALUES ('o/r', 7, '', '', 'done', 'done', '', '', '', '')",
+        )
+        .unwrap();
+        drop(db);
+        let record = Record::open(&folder).unwrap();
+        let t = record.latest("o/r", 7).unwrap().unwrap();
+        record.save_tree(t.id, "abc").unwrap();
+        assert_eq!(Record::open(&folder).unwrap().latest("o/r", 7).unwrap().unwrap().tree.as_deref(), Some("abc"));
+        fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn only_the_agents_own_attempts_count_and_a_crash_is_noticed() {
