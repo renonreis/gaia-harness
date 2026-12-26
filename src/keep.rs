@@ -1,7 +1,7 @@
 //! What stays on this computer and for how long. The record and the logs stay; copies of the project and worktrees go.
-use crate::git::Repo;
+use crate::git::{Changed, Repo};
 use crate::record::{Record, Task};
-use crate::{Result, github};
+use crate::{Result, Stop, github};
 use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
 
@@ -24,38 +24,67 @@ pub fn worktree(state: &Path, t: &Task) -> PathBuf {
 }
 
 /// Ends a task and removes its worktree and local branch. The change stays in the logs, and what was sent stays sent.
+/// If the person worked there, everything stays where it is.
 pub fn discard(state: &Path, record: &Record, t: &mut Task, state_name: &str, reason: &str) -> Result<()> {
-    Repo((&t.folder).into()).remove_worktree(&worktree(state, t), &t.branch)?;
+    match untouched(state, record, t) {
+        Ok(()) => Repo((&t.folder).into()).remove_worktree(&worktree(state, t), &t.branch)?,
+        Err(why) => eprintln!("{why}"),
+    }
     (t.state, t.reason) = (state_name.into(), reason.into());
     record.save(t)
 }
 
-/// Something in the worktree that is not on GitHub.
-pub fn unsent(state: &Path, t: &Task) -> Result<bool> {
+/// An error if the worktree has something that gaia did not put there.
+pub fn untouched(state: &Path, record: &Record, t: &Task) -> Result<()> {
     let path = worktree(state, t);
     if !path.exists() {
-        return Ok(false);
+        return Ok(());
     }
-    let w = Repo(path);
-    let head = w.text(&["rev-parse", "HEAD"])?;
-    let at_base = head == t.base_commit;
-    Ok(!w.text(&["status", "--porcelain"])?.is_empty() || (!at_base && Some(head) != t.head))
+    let (w, saved) = (Repo(path), record.latest(&t.repo, t.issue)?.and_then(|t| t.tree));
+    let now = w.content()?;
+    // The same as the base, or as what is already on GitHub, is not lost either.
+    let known = [Some(&t.base_commit), t.head.as_ref()].into_iter().flatten();
+    let known = known.filter_map(|c| w.text(&["rev-parse", "--verify", "--quiet", &format!("{c}^{{tree}}")]).ok());
+    if saved.into_iter().chain(known).any(|tree| tree == now) {
+        return Ok(());
+    }
+    Err(Stop::Waiting(format!(
+        "{} has changes that gaia did not make. Save them somewhere else, or lose them with: gaia cancel {} --force",
+        w.0.display(),
+        t.issue
+    )))
 }
 
-/// Removes the worktrees whose pull requests were merged or closed.
+/// The worktree of the task with this change in it, and nothing else.
+pub fn prepare(state: &Path, record: &Record, t: &Task, diff: &[u8]) -> Result<(Repo, Vec<Changed>)> {
+    untouched(state, record, t)?;
+    let w = Repo((&t.folder).into()).worktree(&worktree(state, t), &t.branch, &t.base_commit)?;
+    let files = w.apply(&t.base_commit, diff)?;
+    record.save_tree(t.id, &w.tree()?)?;
+    Ok((w, files))
+}
+
+/// Removes the worktree without looking at it: what is there must not be used.
+pub fn forget(state: &Path, t: &Task) -> Result<()> {
+    Repo((&t.folder).into()).remove_worktree(&worktree(state, t), &t.branch)
+}
+
+/// Removes the worktrees whose pull requests were merged or closed. One that cannot be checked, because its project
+/// moved or GitHub refused, does not get in the way of the others.
 pub fn finished_worktrees(record: &Record) -> Result<()> {
     let state = record.path.parent().unwrap_or(Path::new("")).to_path_buf();
     for t in record.tasks()?.iter().filter(|t| t.state == "done" && worktree(&state, t).exists()) {
         let repo = Repo((&t.folder).into());
-        let open = |s: &(String, String)| s.1 == "OPEN";
-        if github::pull_request(&repo, &t.branch)?.as_ref().is_none_or(open) {
-            continue;
+        let removed = github::pull_request(&repo, &t.branch).and_then(|pr| {
+            if pr.is_some_and(|(_, pr)| pr != "OPEN") {
+                untouched(&state, record, t)?;
+                repo.remove_worktree(&worktree(&state, t), &t.branch)?;
+            }
+            Ok(())
+        });
+        if let Err(why) = removed {
+            eprintln!("The worktree of issue #{} stays: {why}", t.issue);
         }
-        if unsent(&state, t)? {
-            eprintln!("{} has changes that were not sent; keeping it", worktree(&state, t).display());
-            continue;
-        }
-        repo.remove_worktree(&worktree(&state, t), &t.branch)?;
     }
     Ok(())
 }
