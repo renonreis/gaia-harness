@@ -66,3 +66,83 @@ fn versao_que_nao_abre_nunca_e_ativada() {
     }
     assert_eq!(c.gaia("--version").1, "gaia 0.1.0 (aaa1)\n");
 }
+
+/// Usa um `cargo` falso: o de verdade rodaria estes mesmos testes, sem fim.
+#[test]
+fn instalar_so_troca_a_versao_se_os_testes_passarem() {
+    let c = Casa(Pasta::nova("instalar"));
+    assert!(c.guardar("echo 'gaia 0.1.0 (aaa1)'"));
+
+    let repo = c.0.0.join("repo");
+    fs::create_dir_all(repo.join("scripts")).unwrap();
+    for arquivo in ["scripts/versao.sh", "rust-toolchain.toml", ".gitignore"] {
+        fs::copy(projeto().join(arquivo), repo.join(arquivo)).unwrap();
+    }
+    let falso = c.0.0.join("falso");
+    fs::create_dir_all(&falso).unwrap();
+    fs::write(
+        falso.join("cargo"),
+        r#"#!/bin/sh
+echo "$1" >> "$CHAMADAS"
+case $1 in
+  --version) echo "cargo $(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml) (falso)" ;;
+  test) exit "$TESTES" ;;
+  build)
+    mkdir -p target/release
+    printf '#!/bin/sh\necho "gaia 0.2.0 (%s)"\n' "$GAIA_COMMIT" > target/release/gaia
+    chmod 755 target/release/gaia ;;
+esac
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(falso.join("cargo"), fs::Permissions::from_mode(0o755)).unwrap();
+    let git = |args: &[&str]| {
+        let mut g = Command::new("git");
+        g.args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args([
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .current_dir(&repo);
+        assert!(rodar(&mut g, "").status.success(), "git {args:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "test: base"]);
+
+    let chamadas = c.0.0.join("chamadas");
+    let instalar = |testes: &str| {
+        fs::write(&chamadas, "").unwrap();
+        let caminho = format!("{}:{}", falso.display(), std::env::var("PATH").unwrap());
+        let s = rodar(
+            Command::new(repo.join("scripts/versao.sh"))
+                .arg("instalar")
+                .env("PATH", caminho)
+                .env("TESTES", testes)
+                .env("CHAMADAS", &chamadas)
+                .env("GAIA_RAIZ", c.0.0.join("raiz"))
+                .env("GAIA_BIN", c.0.0.join("bin"))
+                .env_remove("CARGO_TARGET_DIR"),
+            "",
+        );
+        let erro = String::from_utf8(s.stderr).unwrap();
+        (
+            s.status.success(),
+            erro,
+            fs::read_to_string(&chamadas).unwrap(),
+        )
+    };
+
+    let (ok, erro, feito) = instalar("1");
+    assert!(!ok && erro.contains("os testes falharam"), "{erro}");
+    assert_eq!(feito, "--version\ntest\n", "não devia compilar");
+    assert_eq!(c.gaia("--version").1, "gaia 0.1.0 (aaa1)\n");
+
+    let (ok, erro, feito) = instalar("0");
+    assert!(ok, "{erro}");
+    assert_eq!(feito, "--version\ntest\nbuild\n");
+    assert!(c.gaia("--version").1.starts_with("gaia 0.2.0 ("));
+}

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Guarda cada versão instalada e volta à anterior com um comando. Não depende do próprio gaia:
 # se a versão nova nem abre, a volta ainda funciona.
-#   versao.sh instalar            compila o commit atual, confere, guarda e ativa
+#   versao.sh instalar            testa e compila o commit atual, confere, guarda e ativa
 #   versao.sh guardar <binário>   o mesmo, com um binário pronto
 #   versao.sh voltar              reativa a versão anterior
 #   versao.sh listar              mostra as versões e a ativa
@@ -45,6 +45,8 @@ instalar() {
   [ -z "$(git status --porcelain)" ] || morrer "há mudanças sem commit; a versão precisa apontar para um commit"
   local quer; quer=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
   [[ $(cargo --version) == "cargo $quer "* ]] || morrer "é preciso o Rust $quer (rustup); aqui há $(cargo --version)"
+  # O CI no macOS não bloqueia o merge; quem protege este computador é este teste.
+  cargo test --locked --quiet >&2 || morrer "os testes falharam; nada mudou"
   GAIA_COMMIT=$(git rev-parse --short=10 HEAD) cargo build --release --locked --quiet
   guardar "${CARGO_TARGET_DIR:-target}/release/gaia"
 }
