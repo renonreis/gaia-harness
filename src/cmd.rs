@@ -42,6 +42,11 @@ pub fn plain(text: &str) -> String {
     text.chars().filter(|c| !c.is_control() || "\n\t".contains(*c)).collect()
 }
 
+/// A file name to be shown. The agent chose it, so it may have anything in it.
+pub fn name(path: &str) -> String {
+    path.escape_debug().to_string()
+}
+
 /// The last lines, limited also in size: a program may print everything on one line.
 pub fn tail(bytes: &[u8], lines: usize) -> String {
     let text = plain(&String::from_utf8_lossy(bytes));
