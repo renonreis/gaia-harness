@@ -14,7 +14,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # O macOS gasta mais da cota: roda no PR, e a main repete só o Linux.
+        # O macOS roda no PR como aviso: não é obrigatório para o merge, porque pode faltar máquina no GitHub.
+        # A main repete só o Linux.
         os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04","macos-15"]' || '["ubuntu-24.04"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15

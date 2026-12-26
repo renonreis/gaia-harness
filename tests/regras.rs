@@ -2,8 +2,10 @@
 mod comum;
 
 use comum::{Pasta, projeto, rodar};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
+use std::{env, fs};
 
 const PROIBIDOS: &[&str] = &[
     "feat: x\n\nCo-authored-by: Fulano <f@exemplo.com>",
@@ -144,6 +146,52 @@ fn hook_e_ci_barram_o_commit() {
     // Autor também conta.
     assert!(commit(&["--author", "Claude <noreply@anthropic.com>"], "fix: y").0);
     assert!(!conferir_commits(&p.0, "HEAD~1..HEAD"));
+}
+
+/// Troca o `gh` por um script que devolve a resposta dada.
+#[test]
+fn confere_o_que_o_squash_vai_gravar() {
+    let p = Pasta::nova("merge");
+    let gh = p.0.join("gh");
+    fs::write(
+        &gh,
+        "#!/bin/sh\nprintf '%s\\n' \"$RESPOSTA\"\nexit $SAIDA\n",
+    )
+    .unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", p.0.display(), env::var("PATH").unwrap());
+    let confere = |resposta: &str, saida: &str| {
+        let mut c = Command::new(projeto().join("scripts/regras.sh"));
+        c.args(["merge", "1"])
+            .env("PATH", &path)
+            .env("RESPOSTA", resposta)
+            .env("SAIDA", saida);
+        rodar(&mut c, "").status.success()
+    };
+    // Resposta real do GitHub com "Keep my email addresses private" ligado.
+    let privado = r#"{"data":{"repository":{"viewerDefaultCommitEmail":null,"viewerPossibleCommitEmails":[],"pullRequest":{"viewerMergeHeadlineText":"test: confere a versão do Rust do sandbox (#1)","viewerMergeBodyText":""}}}}"#;
+    let troca = |de: &str, para: &str| {
+        assert!(privado.contains(de), "{de}");
+        privado.replace(de, para)
+    };
+    assert!(confere(privado, "0"));
+    let noreply = r#"CommitEmail":"1+x@users.noreply.github.com""#;
+    assert!(confere(&troca(r#"CommitEmail":null"#, noreply), "0"));
+
+    for ruim in [
+        troca(r#"CommitEmail":null"#, r#"CommitEmail":"eu@exemplo.com""#),
+        troca("[]", r#"["eu@exemplo.com"]"#),
+        troca(r#"BodyText":"""#, r#"BodyText":"Co-authored-by: A <a@b.c>""#),
+        troca(r#"BodyText":"""#, r#"BodyText":"qualquer texto""#),
+        troca("test: confere", "Confere"),
+        troca(r#""viewerDefaultCommitEmail":null,"#, ""),
+        r#"{"data":{"repository":{"viewerDefaultCommitEmail":null,"viewerPossibleCommitEmails":[],"pullRequest":null}}}"#.to_owned(),
+        r#"{"data":{"repository":null}}"#.to_owned(),
+        String::new(),
+    ] {
+        assert!(!confere(&ruim, "0"), "passou: {ruim:?}");
+    }
+    assert!(!confere(privado, "1"), "o gh falhou");
 }
 
 #[test]
