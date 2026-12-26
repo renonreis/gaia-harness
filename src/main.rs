@@ -1,5 +1,6 @@
 use clap::{Parser, Subcommand};
-use gaia::{Stop, person};
+use gaia::config::Limits;
+use gaia::{Stop, person, task};
 use std::process::ExitCode;
 
 /// Takes a task to a pull request with a coding agent inside a sandbox.
@@ -12,6 +13,25 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Takes an issue marked as ready to a pull request. Run it again to continue one that stopped
+    Run {
+        issue: u64,
+        /// Branch to start from and to open the pull request against
+        #[arg(long)]
+        base: Option<String>,
+        /// Minutes of agent and checks. It can only lower the configured limit, like the next two
+        #[arg(long)]
+        minutes: Option<u64>,
+        /// Attempts to make the checks pass
+        #[arg(long)]
+        attempts: Option<u64>,
+        /// Changed lines
+        #[arg(long)]
+        lines: Option<u64>,
+        /// Starts over, even if there is something to continue
+        #[arg(long)]
+        restart: bool,
+    },
     /// Shows every task, or the details of one
     Status { issue: Option<u64> },
     /// Answers the first open question of a task
@@ -34,6 +54,10 @@ enum Command {
 
 fn main() -> ExitCode {
     let result = match Cli::parse().command {
+        Command::Run { issue, base, minutes, attempts, lines, restart } => {
+            let limits = Limits { minutes, attempts, lines };
+            task::run(task::Options { issue, base, limits, restart }).map(|_| ())
+        }
         Command::Status { issue } => person::status(issue),
         Command::Answer { issue, answer } => person::answer(issue, &answer),
         Command::Correct { issue, correction, why } => person::correct(issue, &correction, &why),

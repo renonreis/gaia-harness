@@ -9,8 +9,10 @@ pub mod guard;
 pub mod keep;
 pub mod layer;
 pub mod person;
+mod plan;
 pub mod record;
 pub mod stage;
+pub mod task;
 
 /// `0.1.0 (a1b2c3d)`. The commit comes from `scripts/version.sh`; without it, `dev` is shown.
 pub fn version() -> String {

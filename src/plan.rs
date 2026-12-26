@@ -1,0 +1,67 @@
+//! The first stage: the contract, and the questions that only the person answers.
+use crate::record::{Question, Task};
+use crate::stage::{self, Contract};
+use crate::task::{Ask, Harness, Rules};
+use crate::{Result, Stop, person};
+
+impl Harness {
+    /// Writes the contract. It ends without open questions, or waits for the person.
+    pub(crate) fn plan(&self, t: &mut Task, rules: &Rules) -> Result<()> {
+        let mut feedback = String::new();
+        let mut attempt = 0;
+        loop {
+            let questions = self.ask(t, "contract")?;
+            attempt += 1;
+            let ask = Ask {
+                text: stage::request(&t.title, &t.request, t.contract_text().as_deref(), &questions, &feedback),
+                instructions: stage::plan_instructions(self.personal.contract_language.as_deref(), &rules.standards),
+                schema: stage::contract_schema(),
+                tools: stage::PLAN_TOOLS,
+            };
+            let mut contract = None;
+            let problems = self.step(t, attempt, rules, |layer, step| {
+                let answer = self.agent(layer, step, &rules.domains, None, ask)?;
+                Ok(match stage::read::<Contract>(answer) {
+                    Err(e) => vec![e],
+                    Ok(c) => {
+                        let problems = stage::contract_problems(&c, &questions, rules.records.as_deref());
+                        contract = Some(c);
+                        problems
+                    }
+                })
+            })?;
+            let Some(c) = contract.filter(|_| problems.is_empty()) else {
+                if attempt == 2 {
+                    return Err(Stop::Limit(format!("the contract came out wrong twice: {}", problems.join("; "))));
+                }
+                feedback = problems.join("\n");
+                continue;
+            };
+            println!("\n{}\n", c.contract.trim());
+            t.contract = Some(serde_json::to_string(&c)?);
+            self.record.save(t)?;
+            for q in &c.questions {
+                self.record.ask(t.id, "contract", &q.question, &q.recommendation)?;
+            }
+            if c.questions.is_empty() {
+                t.stage = "execute".into();
+                return Ok(());
+            }
+            (attempt, feedback) = (0, String::new());
+        }
+    }
+
+    /// Questions of one kind, all answered. If the person is at the terminal, asks now; otherwise, waits.
+    pub(crate) fn ask(&self, t: &Task, kind: &str) -> Result<Vec<Question>> {
+        for q in self.record.questions(t.id)?.iter().filter(|q| q.kind == kind && q.answer.is_none()) {
+            let Some(answer) = person::ask(q)? else {
+                return Err(Stop::Waiting(format!(
+                    "{}\n  Recommendation: {}\n  Answer with: gaia answer {} \"<answer>\"",
+                    q.question, q.recommendation, t.issue
+                )));
+            };
+            self.record.answer(q.id, &answer)?;
+        }
+        Ok(self.record.questions(t.id)?.into_iter().filter(|q| q.kind == kind).collect())
+    }
+}
