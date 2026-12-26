@@ -76,6 +76,7 @@ flowchart TB
 | Contract checks | `src/stage.rs` | Compares what was promised with what was written |
 | Guards | `src/guard.rs` | Texts, secrets, protected paths and risk |
 | Record | `src/record.rs` | SQLite: tasks, attempts, cost, questions and corrections |
+| Usage | `src/usage.rs` | Time, tokens, API equivalent and tools of each stage, from what Claude Code reports |
 | Retention | `src/keep.rs` | Copies of the project and worktrees |
 | Sandbox driver | `src/layer.rs`, `src/agent.rs` | Calls the layer, limits the time and follows the agent |
 | Sandbox layer | `sandbox/lib.sh` | Five operations: `create`, `copy_in`, `run_in`, `get_diff`, `destroy`. The only file that knows Docker |

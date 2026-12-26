@@ -22,6 +22,7 @@ mod publish;
 pub mod record;
 pub mod stage;
 pub mod task;
+pub mod usage;
 mod write;
 
 /// `0.1.0 (a1b2c3d)`. The commit comes from `scripts/version.sh`; without it, `dev` is shown.

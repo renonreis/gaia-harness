@@ -1,6 +1,7 @@
 //! One use of the agent: sends the request, follows the events and returns the structured answer.
 use crate::layer::Layer;
 use crate::record::Usage;
+use crate::usage::Tokens;
 use crate::{Result, Stop, cmd, fail};
 use serde_json::Value;
 use std::fs::{self, File};
@@ -70,14 +71,16 @@ impl Events {
 
     fn result(&mut self, e: &Value, subtype: &str) {
         self.ended = true;
-        let tokens = |name: &str| e["usage"][name].as_u64().unwrap_or(0);
-        self.usage.turns = e["num_turns"].as_u64().unwrap_or(0);
-        self.usage.seconds = e["duration_ms"].as_u64().unwrap_or(0) / 1000;
-        self.usage.tokens_in = tokens("input_tokens");
-        self.usage.tokens_cache_written = tokens("cache_creation_input_tokens");
-        self.usage.tokens_cache_read = tokens("cache_read_input_tokens");
-        self.usage.tokens_out = tokens("output_tokens");
-        self.usage.api_equivalent_usd = e["total_cost_usd"].as_f64().unwrap_or(0.0);
+        let tokens = |name: &str| e["usage"][name].as_u64();
+        self.usage.turns = e["num_turns"].as_u64();
+        self.usage.seconds = e["duration_ms"].as_u64().map(|ms| ms / 1000);
+        self.usage.tokens = Tokens {
+            input: tokens("input_tokens"),
+            output: tokens("output_tokens"),
+            cache_written: tokens("cache_creation_input_tokens"),
+            cache_read: tokens("cache_read_input_tokens"),
+            api_equivalent_usd: e["total_cost_usd"].as_f64(),
+        };
         self.answer = Some(e["structured_output"].clone()).filter(|v| !v.is_null());
         self.answer.iter_mut().for_each(plain);
         if e["is_error"] == true || subtype != "success" {
@@ -200,7 +203,8 @@ mod tests {
             "not json",
             r#"{"type":"result","subtype":"success","is_error":false,"num_turns":4,"duration_ms":17538,"total_cost_usd":0.5,"usage":{"output_tokens":1900},"structured_output":{"a":["x\u001b[2Jy\n"]}}"#,
         ]);
-        assert_eq!((e.usage.turns, e.usage.seconds, e.usage.tokens_out), (4, 17, 1900));
+        assert_eq!((e.usage.turns, e.usage.seconds, e.usage.tokens.output), (Some(4), Some(17), Some(1900)));
+        assert_eq!(e.usage.tokens.input, None, "what was not reported is not zero");
         assert_eq!((e.usage.five_hour, e.usage.seven_day), (Some(0.18), Some(0.24)));
         assert_eq!(e.answer.unwrap()["a"][0], "x[2Jy\n", "without codes for the terminal");
     }

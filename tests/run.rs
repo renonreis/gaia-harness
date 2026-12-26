@@ -135,7 +135,12 @@ fn a_killed_gaia_continues_from_the_stage_where_it_was() {
     let (code, text) = w.gaia(&["run", "7"]);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(w.log(), "plan execute execute", "the contract is not written again");
-    assert!(w.gaia(&["status", "7"]).1.contains("execute 1: interrupted"), "and the attempt does not count");
+    let (_, status) = w.gaia(&["status", "7"]);
+    assert!(status.contains("execute 1: interrupted"), "and the attempt does not count: {status}");
+    for text in [text, status] {
+        assert!(text.contains("Total: ") && text.contains("API equivalent: US$ 1.00. Tokens: unknown in"), "{text}");
+        assert!(text.contains("Not included: 1 use(s) of the agent"), "{text}");
+    }
 }
 
 #[test]

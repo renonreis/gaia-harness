@@ -1,4 +1,5 @@
 //! The record of every task, in SQLite. It is what allows a task to continue after a crash.
+use crate::usage::Tokens;
 use crate::{Result, fail};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::fs;
@@ -77,20 +78,36 @@ pub struct Question {
     pub answer: Option<String>,
 }
 
+/// One attempt of a stage, with what it consumed.
+pub struct Step {
+    pub title: String,
+    pub run: String,
+    pub detail: String,
+    /// Time of the agent and of the checks.
+    pub seconds: (Option<u64>, u64),
+    pub tokens: Tokens,
+}
+
 /// What one use of the agent cost and how it went.
 #[derive(Debug, Clone, Default)]
 pub struct Usage {
     pub claude: Option<String>,
-    pub seconds: u64,
-    pub turns: u64,
-    pub tokens_in: u64,
-    pub tokens_cache_written: u64,
-    pub tokens_cache_read: u64,
-    pub tokens_out: u64,
-    pub api_equivalent_usd: f64,
+    pub seconds: Option<u64>,
+    pub turns: Option<u64>,
+    pub tokens: Tokens,
     /// How much of each subscription window was in use, from 0 to 1.
     pub five_hour: Option<f64>,
     pub seven_day: Option<f64>,
+}
+
+fn tokens(r: &Row, first: usize) -> rusqlite::Result<Tokens> {
+    Ok(Tokens {
+        input: r.get(first)?,
+        output: r.get(first + 1)?,
+        cache_written: r.get(first + 2)?,
+        cache_read: r.get(first + 3)?,
+        api_equivalent_usd: r.get(first + 4)?,
+    })
 }
 
 pub struct Record {
@@ -209,11 +226,11 @@ impl Record {
                 u.claude,
                 u.seconds,
                 u.turns,
-                u.tokens_in,
-                u.tokens_cache_written,
-                u.tokens_cache_read,
-                u.tokens_out,
-                u.api_equivalent_usd,
+                u.tokens.input,
+                u.tokens.cache_written,
+                u.tokens.cache_read,
+                u.tokens.output,
+                u.tokens.api_equivalent_usd,
                 u.five_hour,
                 u.seven_day
             ],
@@ -288,15 +305,27 @@ impl Record {
         Ok(s.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Stage, attempt, outcome, time and API equivalent of each step.
-    pub fn history(&self, task: i64) -> Result<Vec<String>> {
+    pub fn history(&self, task: i64) -> Result<Vec<Step>> {
         let mut s = self.db.prepare(
-            "SELECT stage || ' ' || attempt || ': ' || coalesce(outcome, 'in progress') || ', ' || coalesce(seconds, 0)
-             || ' s, API equivalent US$ ' || printf('%.2f', coalesce(api_equivalent_usd, 0)) || ', ' || model || ' ' || effort
-             || ', run ' || run || CASE WHEN coalesce(detail, '') = '' THEN '' ELSE char(10) || '    ' ||
-             replace(detail, char(10), char(10) || '    ') END FROM steps WHERE task = ?1 ORDER BY id",
+            "SELECT stage || ' ' || attempt || ': ' || coalesce(outcome, 'in progress') || ', ' || model || ' ' || effort,
+             run, coalesce(detail, ''), seconds, (SELECT coalesce(sum(seconds), 0) FROM checks WHERE step = steps.id),
+             tokens_in, tokens_out, tokens_cache_written, tokens_cache_read, api_equivalent_usd
+             FROM steps WHERE task = ?1 ORDER BY id",
         )?;
-        Ok(s.query_map([task], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+        let step = |r: &Row| {
+            let seconds = (r.get(3)?, r.get(4)?);
+            Ok(Step { title: r.get(0)?, run: r.get(1)?, detail: r.get(2)?, seconds, tokens: tokens(r, 5)? })
+        };
+        Ok(s.query_map([task], step)?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Time of agent and checks, what the whole task consumed, and how many uses of the agent did not say.
+    pub fn total(&self, task: i64) -> Result<(u64, Tokens, u64)> {
+        let sql =
+            "SELECT (SELECT seconds FROM tasks WHERE id = ?1), count(*) - count(api_equivalent_usd), sum(tokens_in),
+                   sum(tokens_out), sum(tokens_cache_written), sum(tokens_cache_read), sum(api_equivalent_usd)
+                   FROM steps WHERE task = ?1";
+        Ok(self.db.query_row(sql, [task], |r| Ok((r.get(0)?, tokens(r, 2)?, r.get(1)?)))?)
     }
 
     pub fn corrections(&self, task: i64) -> Result<Vec<(String, String)>> {

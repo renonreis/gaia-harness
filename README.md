@@ -20,6 +20,13 @@ gaia cancel 12
 - **You approve an issue by adding the label `ready` to it.** If the text changes later, it needs the label again.
 - The task stops at a limit and waits when a decision is yours. Nothing is merged.
 
+### What it used
+Every `gaia run` ends with the total time, tokens and what they would cost on the API. With a subscription, that cost is an
+estimate, not a charge. `gaia status <issue>` shows the same for each stage, and each tool, command, MCP tool, skill and
+web search: how many times, for how long, and how much it returned.
+
+Claude Code does not report tokens per tool, so there are none to show. What is not known appears as `unknown`.
+
 ## Documentation
 
 - **[Architecture](docs/architecture.md):** the parts, the flow, the security and the accepted risks.
