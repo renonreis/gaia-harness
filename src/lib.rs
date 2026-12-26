@@ -10,6 +10,7 @@ pub mod keep;
 pub mod layer;
 pub mod person;
 mod plan;
+mod publish;
 pub mod record;
 pub mod stage;
 pub mod task;

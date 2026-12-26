@@ -1,0 +1,116 @@
+//! The last stages: commit, push, pull request and CI. The agent takes no part in them.
+use crate::record::{Question, Task};
+use crate::task::{Harness, Rules};
+use crate::{Result, Stop, fail, github, guard, keep, stage};
+use std::thread::sleep;
+use std::time::Duration;
+
+impl Harness {
+    /// Commit, push and pull request. It can stop at any point and be done again.
+    pub(crate) fn publish(&self, t: &mut Task, rules: &Rules) -> Result<()> {
+        let (contract, report) = (t.contract()?, t.report()?);
+        let Some(diff) = t.change(&self.state)? else {
+            return fail("the change of this task is no longer in the logs; run it again with --restart");
+        };
+        let worktree = self.repo.worktree(&keep::worktree(&self.state, t), &t.branch, &t.base_commit)?;
+        let files = worktree.apply(&t.base_commit, &diff)?;
+        let tree = worktree.tree()?;
+        self.allow_protected(t, &guard::protected(&files, &rules.project.protected), &tree)?;
+
+        let (risk, reasons) =
+            guard::risk(&files, &worktree.added(&t.base_commit)?, &rules.project.sensitive, &rules.project.protected);
+        let risk = risk.max(contract.risk);
+        t.risk = Some(risk.to_string());
+        let body = stage::pull_request(t.issue, &contract, &report, risk, &reasons);
+        for (kind, text) in [("title", &report.title), ("text", &body), ("secrets", &body)] {
+            guard::rule(kind, text).or_else(|e| fail(format!("the pull request was refused: {e}")))?;
+        }
+        match self.repo.remote(&t.branch)? {
+            // Sent before a crash, without time to write it down.
+            Some(sent)
+                if self.repo.fetch(&t.branch)? == sent
+                    && self.repo.text(&["rev-parse", &format!("{sent}^{{tree}}")])? == tree =>
+            {
+                t.head = Some(sent);
+            }
+            Some(sent) if t.head.as_ref() != Some(&sent) => {
+                return Err(Stop::Waiting(format!("the branch {} has commits that gaia did not make", t.branch)));
+            }
+            _ => {
+                let new = worktree.commit(&report.title)?;
+                worktree.push(&t.branch, t.head.as_deref())?;
+                t.head = Some(new);
+            }
+        }
+        self.record.save(t)?;
+        let url = match github::pull_request(&self.repo, &t.branch)? {
+            Some((url, state)) if state == "OPEN" => {
+                github::edit_pull_request(&self.repo, &url, &report.title, &body)?;
+                url
+            }
+            Some((url, state)) => return Err(Stop::Waiting(format!("{url} is {}", state.to_lowercase()))),
+            None => github::open_pull_request(&self.repo, &t.base, &t.branch, &report.title, &body)?,
+        };
+        println!("Pull request: {url} (risk: {risk})");
+        report.findings.iter().for_each(|f| println!("Found and not changed: {f}"));
+        (t.pr, t.stage) = (Some(url), "ci".into());
+        Ok(())
+    }
+
+    /// Instructions, limits and CI are not sent before the person looks. The permission is for this content only.
+    fn allow_protected(&self, t: &mut Task, files: &[String], tree: &str) -> Result<()> {
+        if files.is_empty() || t.approved_tree.as_deref() == Some(tree) {
+            return Ok(());
+        }
+        let id = &tree[..10];
+        let find = |all: Vec<Question>| all.into_iter().rfind(|q| q.kind == "protected" && q.question.contains(id));
+        if find(self.record.questions(t.id)?).is_none() {
+            let run = t.change_run.as_deref().unwrap_or_default();
+            let file = self.state.join("runs").join(run).join("change.diff");
+            let question = format!(
+                "The change {id} touches protected files: {}. Send it? (yes or no) Read it in {}",
+                files.join(", "),
+                file.display()
+            );
+            self.record.ask(t.id, "protected", &question, "read the change before answering")?;
+        }
+        let answer = find(self.ask(t, "protected")?).and_then(|q| q.answer).unwrap_or_default();
+        if !["yes", "y", "sim", "s"].contains(&answer.trim().to_lowercase().as_str()) {
+            return Err(Stop::Limit(format!("the change to {} was not allowed", files.join(", "))));
+        }
+        t.approved_tree = Some(tree.to_string());
+        self.record.save(t)
+    }
+
+    /// Waits for CI. It does not count as time of the task: nothing of ours is running.
+    pub(crate) fn ci(&self, t: &mut Task) -> Result<()> {
+        let url = t.pr.clone().unwrap_or_default();
+        let pause = std::env::var("GAIA_POLL_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(20_000);
+        println!("Waiting for CI");
+        for round in 0..90 {
+            sleep(Duration::from_millis(pause));
+            let checks = github::checks(&self.repo, &url)?;
+            let failed: Vec<_> = checks.iter().filter(|c| c.bucket == "fail" || c.bucket == "cancel").collect();
+            let pending = checks.iter().any(|c| c.bucket == "pending");
+            if !failed.is_empty() && !pending {
+                let names = failed.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ");
+                if self.record.attempts(t.id, "fix")? > 0 || failed.iter().any(|c| c.bucket == "cancel") {
+                    return Err(Stop::Waiting(format!("CI did not pass ({names}): {url}")));
+                }
+                println!("CI failed: {names}");
+                let logs = failed
+                    .iter()
+                    .map(|c| format!("CI check `{}` failed:\n{}\n", c.name, github::failed_log(&self.repo, c)));
+                (t.feedback, t.stage) = (logs.collect(), "fix".into());
+                return Ok(());
+            }
+            // Right after the push, the checks may not be on the list yet.
+            if !pending && failed.is_empty() && (!checks.is_empty() || round > 5) {
+                println!("CI passed: {} check(s)", checks.len());
+                t.stage = "done".into();
+                return Ok(());
+            }
+        }
+        Err(Stop::Waiting(format!("CI did not finish in time: {url}")))
+    }
+}

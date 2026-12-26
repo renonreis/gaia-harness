@@ -171,8 +171,9 @@ impl Harness {
             match t.stage.as_str() {
                 "plan" => self.plan(t, &rules)?,
                 "execute" | "fix" => self.execute(t, &rules)?,
-                "done" => return Ok(()),
-                other => return fail(format!("the stage `{other}` does not exist yet")),
+                "publish" => self.publish(t, &rules)?,
+                "ci" => self.ci(t)?,
+                _ => return Ok(()),
             }
             self.record.save(t)?;
         }

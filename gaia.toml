@@ -1,0 +1,16 @@
+# How gaia works on this repository. See src/config.rs for every option.
+checks = [
+  "cargo fmt --check",
+  "cargo clippy --locked --all-targets -- -D warnings",
+  "cargo test --locked",
+]
+# What limits the agent and the next tasks. A change here waits for a person before it is sent.
+protected = [
+  "sandbox/",
+  "scripts/",
+  "stages/",
+  "deny.toml",
+  "src/config.rs",
+  "src/guard.rs",
+  "src/layer.rs",
+]
