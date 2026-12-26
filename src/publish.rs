@@ -89,7 +89,7 @@ impl Harness {
         println!("Waiting for CI");
         for round in 0..90 {
             sleep(Duration::from_millis(pause));
-            let checks = github::checks(&self.repo, &url)?;
+            let checks = github::checks(&self.repo, &url, &self.name, &self.default_branch)?;
             let failed: Vec<_> = checks.iter().filter(|c| c.bucket == "fail" || c.bucket == "cancel").collect();
             let pending = checks.iter().any(|c| c.bucket == "pending");
             if !failed.is_empty() && !pending {

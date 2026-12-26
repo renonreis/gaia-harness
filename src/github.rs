@@ -111,22 +111,41 @@ pub fn edit_pull_request(repo: &Repo, url: &str, title: &str, body: &str) -> Res
     cmd::ok(&mut gh(repo, &["pr", "edit", url, "--title", title, "--body-file", "-"]), body.as_bytes()).map(|_| ())
 }
 
-/// The required checks, or all of them when the base branch does not require any.
-pub fn checks(repo: &Repo, url: &str) -> Result<Vec<Check>> {
-    for only in [&["--required"][..], &[]] {
+/// The checks that count: the required ones. A base branch that requires none, such as another pull request, follows
+/// what the default branch requires. If nothing is required anywhere, all of them count.
+pub fn checks(repo: &Repo, url: &str, name: &str, default_branch: &str) -> Result<Vec<Check>> {
+    let read = |only: &[&str]| -> Result<Vec<Check>> {
         let args = [&["pr", "checks", url, "--json", "name,bucket,link"], only].concat();
         // The exit code also says that something failed or is pending; what matters is the list.
         let output = cmd::run(&mut gh(repo, &args), b"")?;
         let list = serde_json::from_slice::<Value>(&output.stdout).unwrap_or_default();
         let text = |c: &Value, k: &str| c[k].as_str().unwrap_or_default().to_string();
         let all = list.as_array().into_iter().flatten();
-        let all: Vec<Check> =
-            all.map(|c| Check { name: text(c, "name"), bucket: text(c, "bucket"), link: text(c, "link") }).collect();
-        if !all.is_empty() {
-            return Ok(all);
-        }
+        Ok(all.map(|c| Check { name: text(c, "name"), bucket: text(c, "bucket"), link: text(c, "link") }).collect())
+    };
+    let required = read(&["--required"])?;
+    if !required.is_empty() {
+        return Ok(required);
     }
-    Ok(Vec::new())
+    let rules = json(&mut gh(repo, &["api", &format!("repos/{name}/rules/branches/{default_branch}")]))?;
+    Ok(only_required(read(&[])?, &rules))
+}
+
+/// A required check that did not show up yet counts as pending.
+fn only_required(all: Vec<Check>, rules: &Value) -> Vec<Check> {
+    let rules = rules.as_array().into_iter().flatten().filter(|r| r["type"] == "required_status_checks");
+    let lists = rules.filter_map(|r| r["parameters"]["required_status_checks"].as_array());
+    let names: Vec<&str> = lists.flatten().filter_map(|c| c["context"].as_str()).collect();
+    if names.is_empty() || all.is_empty() {
+        return all;
+    }
+    let missing = names.iter().filter(|n| !all.iter().any(|c| c.name == **n)).map(|n| Check {
+        name: n.to_string(),
+        bucket: "pending".into(),
+        link: String::new(),
+    });
+    let missing: Vec<Check> = missing.collect();
+    all.into_iter().filter(|c| names.contains(&c.name.as_str())).chain(missing).collect()
 }
 
 /// End of the log of a job that failed. It is text produced by the project: data, not instructions.
@@ -161,5 +180,18 @@ mod tests {
         let mut closed = data("me", None, None);
         closed["repository"]["issue"]["state"] = "CLOSED".into();
         assert!(approved(&closed, "ready").is_err());
+    }
+
+    #[test]
+    fn an_optional_check_does_not_hold_the_task() {
+        let check = |name: &str, bucket: &str| Check { name: name.into(), bucket: bucket.into(), link: String::new() };
+        let all = || vec![check("test", "pass"), check("slow", "pending")];
+        assert_eq!(only_required(all(), &json!([])), all(), "nothing is required, so all count");
+        let rules = |names: &[&str]| {
+            let list: Vec<Value> = names.iter().map(|n| json!({"context": n})).collect();
+            json!([{"type": "deletion"}, {"type": "required_status_checks", "parameters": {"required_status_checks": list}}])
+        };
+        assert_eq!(only_required(all(), &rules(&["test"])), [check("test", "pass")]);
+        assert_eq!(only_required(all(), &rules(&["test", "late"])), [check("test", "pass"), check("late", "pending")]);
     }
 }

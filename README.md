@@ -1,9 +1,25 @@
 # gaia
 
-Under construction. A program that takes a task to a PR using a coding agent: the code controls the steps,
-the limits and the publishing; the agent writes inside a sandbox; a person decides and merges.
+A program that takes a task to a PR using a coding agent: the code controls the steps, the limits and the publishing;
+the agent writes inside a [sandbox](sandbox/README.md); a person decides and merges.
 
-For now there are the [sandbox](sandbox/README.md) and the base of the command, which only shows the version.
+This is the first version. It works on Rust projects hosted on GitHub, one task at a time.
+
+## Use
+Requires what the [sandbox](sandbox/README.md) requires, plus `git` and `gh`, logged in. In the project folder:
+
+```bash
+gaia run 12                    # takes issue 12 to a pull request; run it again to continue
+gaia status                    # every task; with a number, the details of one
+gaia answer 12 "keep the data" # answers a question that stopped the task
+gaia correct 12 "renamed the flag" --why "clearer for beginners"
+gaia cancel 12
+```
+
+- **You approve an issue by adding the label `ready` to it.** If the text changes later, it needs the label again.
+- The task stops at a limit and waits when a decision is yours. Nothing is merged.
+
+## Documentation
 
 - **[Architecture](docs/architecture.md):** the parts, the flow, the security and the accepted risks.
 - **[Decision records](docs/adr/README.md):** what was decided, and why.
@@ -45,8 +61,32 @@ In CI, the macOS test is only a warning, because GitHub may have no runner avail
 tests on this computer; if they fail, the current version stays in use.
 
 ## Configuration
-Whatever belongs to each person stays outside this repository, in `~/.config/gaia/`. Without that folder, everything
-works with neutral defaults. The command does not read anything from it yet.
+**The project,** in `gaia.toml`. It is read from the base branch, so a task cannot change its own rules:
+
+```toml
+checks = ["cargo fmt --check", "cargo test --locked"]  # without it, a Rust project gets format, lint and tests
+base = "main"                       # without it, the default branch
+language = "English"                # of commits and pull requests
+sensitive = ["src/payments/"]       # always high risk
+protected = ["sandbox/"]            # not sent before you allow it
+domains = ["example.com"]           # asks for access; only you can allow it
+limits = { minutes = 20, lines = 300 }  # can only lower yours
+```
+
+**You,** in `~/.config/gaia/`, outside this repository. Without that folder, everything works with neutral defaults:
+
+```toml
+# config.toml
+model = "claude-opus-5-6"
+effort = "medium"
+contract_language = "Portuguese"    # without it, the language of the issue
+ready_label = "ready"
+allow_domains = ["example.com"]
+notify = ["my-command"]             # gets the warning as an argument; without it, macOS shows a notification
+limits = { minutes = 30, attempts = 3, lines = 400 }
+```
+
+Files in `golden-paths/`, such as `rust.md`, go to the agent when the project uses that stack.
 
 ## License
 [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), at your choice (`MIT OR Apache-2.0`).
