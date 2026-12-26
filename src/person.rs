@@ -7,7 +7,6 @@ use std::process::Command;
 
 /// Warns that something is waiting. A failure here never gets in the way of the task.
 pub fn notify(personal: &Personal, text: &str) {
-    println!("\n{text}");
     let text: String = text.chars().take(200).collect();
     let mut command = match personal.notify.split_first() {
         Some((program, args)) => {

@@ -5,6 +5,7 @@ cd "$FAKE_GH"
 case "$1 $2" in
   'repo view') echo '{"nameWithOwner":"o/r","defaultBranchRef":{"name":"main"}}' ;;
   'api graphql') cat issue.json ;;
+  'api repos/o/r/rules/branches/main') echo '[]' ;;
   'pr list') [ -e pr ] && echo '[{"url":"https://github.com/o/r/pull/9","state":"OPEN","number":9}]' || echo '[]' ;;
   'pr create') [ ! -e refuse ] || { echo "no connection" >&2; exit 1; }; echo "$*" > pr; cat > body; echo https://github.com/o/r/pull/9 ;;
   'pr edit') echo "$*" >> edits; cat > body ;;
