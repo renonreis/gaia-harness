@@ -32,7 +32,6 @@ impl Harness {
                 schema: stage::report_schema(),
                 tools: stage::EXECUTE_TOOLS,
             };
-            let mut new = None;
             let problems = self.step(t, done + 1, rules, |layer, step| {
                 let answer = self.agent(layer, step, &rules.domains, change.as_deref(), ask)?;
                 let report = match stage::read::<Report>(answer) {
@@ -40,40 +39,61 @@ impl Harness {
                     Err(e) => return Ok(vec![e]),
                 };
                 let file = layer.folder().join("change.diff");
-                fs::write(&file, layer.get_diff("agent", &layer.folder().join("original.tar"))?)?;
+                let diff = layer.get_diff("agent", &layer.folder().join("original.tar"))?;
+                fs::write(&file, &diff)?;
                 layer.destroy("agent")?;
-                if layer.has_token(&file)? {
-                    fs::remove_file(&file)?;
-                    return Err(Stop::Waiting(
-                        "the model token showed up in the change. Revoke it and look at the logs".into(),
-                    ));
+                let mut problems = self.review(t, layer, rules, &contract, &report, &diff)?;
+                problems.extend(self.checks(layer, step, rules, &diff)?);
+                // Written before the end of the attempt is: a crash in between must not lose finished work.
+                let mut new = t.clone();
+                new.change_run = layer.folder().file_name().map(|n| n.to_string_lossy().into_owned());
+                new.report = Some(serde_json::to_string(&report)?);
+                new.feedback = problems.join("\n");
+                if problems.is_empty() {
+                    new.stage = "publish".into();
                 }
-                let mut problems = self.review(t, rules, &contract, &report, &fs::read(&file)?)?;
-                new = Some((layer.folder(), report));
-                problems.extend(self.checks(layer, step, rules, &fs::read(&file)?)?);
+                self.record.save(&new)?;
                 Ok(problems)
             })?;
-            if let Some((folder, report)) = new {
-                t.change_run = folder.file_name().map(|n| n.to_string_lossy().into_owned());
-                t.report = Some(serde_json::to_string(&report)?);
+            if let Some(saved) = self.record.latest(&t.repo, t.issue)? {
+                *t = saved;
             }
-            t.feedback = problems.join("\n");
             if problems.is_empty() {
-                t.stage = "publish".into();
                 return Ok(());
             }
-            say!("Still wrong:\n{}\n", cmd::tail(t.feedback.as_bytes(), 15));
+            t.feedback = problems.join("\n");
             self.record.save(t)?;
+            say!("Still wrong:\n{}\n", cmd::tail(t.feedback.as_bytes(), 15));
         }
     }
 
     /// Compares what was written with what was promised. Everything here reads the change, without running it.
-    fn review(&self, t: &Task, rules: &Rules, c: &Contract, r: &Report, diff: &[u8]) -> Result<Vec<String>> {
+    fn review(
+        &self,
+        t: &Task,
+        layer: &Layer,
+        rules: &Rules,
+        c: &Contract,
+        r: &Report,
+        diff: &[u8],
+    ) -> Result<Vec<String>> {
         if diff.is_empty() {
             return Ok(vec!["nothing changed".into()]);
         }
-        let worktree = self.repo.worktree(&keep::worktree(&self.state, t), &t.branch, &t.base_commit)?;
-        let files = worktree.apply(&t.base_commit, diff)?;
+        let (worktree, files) = keep::prepare(&self.state, &self.record, t, diff)?;
+        // In plain text: in the change itself, which has the file names, a file marked as binary would be encoded.
+        let added = worktree.added(&t.base_commit)?;
+        let saved = ["added.txt", "change.diff"].map(|name| layer.folder().join(name));
+        fs::write(&saved[0], &added)?;
+        if layer.has_token(&saved[0])? || layer.has_token(&saved[1])? {
+            for file in saved {
+                fs::remove_file(file)?;
+            }
+            keep::forget(&self.state, t)?;
+            return Err(Stop::Waiting(
+                "the model token showed up in the change. Revoke it and look at the logs".into(),
+            ));
+        }
         let lines = guard::lines(&files);
         if lines > rules.limits.lines {
             return Err(Stop::Limit(format!(
@@ -86,7 +106,7 @@ impl Harness {
         for (what, kind, text) in [
             ("the pull request", "text", &text),
             ("the pull request", "secrets", &text),
-            ("the change", "secrets", &worktree.added(&t.base_commit)?),
+            ("the change", "secrets", &added),
         ] {
             problems.extend(guard::rule(kind, text).err().map(|e| format!("{what}: {e}")));
         }
@@ -107,11 +127,13 @@ impl Harness {
         layer.must("checks", REPO, &["git", "apply", "--whitespace=nowarn", "-"], diff)?;
         for (i, check) in rules.project.checks.iter().enumerate() {
             let start = Instant::now();
-            let output = layer.run_in("checks", REPO, &["sh", "-c", check], b"")?;
+            // Only the end is kept: a check may print without stopping, and the output stays in memory here.
+            let keep = "sh -c \"$1\" 2>&1 | tail -c 1000000";
+            let output = layer.run_in("checks", REPO, &["bash", "-o", "pipefail", "-c", keep, "_", check], b"")?;
             let (passed, seconds) = (output.status.success(), start.elapsed().as_secs());
             say!("{} {check} ({seconds} s)", if passed { "ok  " } else { "FAIL" });
             self.record.add_check(step, check, passed, seconds)?;
-            let log = [output.stdout, output.stderr].concat();
+            let log = output.stdout;
             fs::write(layer.folder().join(format!("check-{}.log", i + 1)), &log)?;
             if !passed {
                 problems.push(format!("the check `{check}` failed:\n{}", cmd::tail(&log, 60)));

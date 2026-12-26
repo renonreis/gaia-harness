@@ -65,7 +65,10 @@ pub fn run(options: Options) -> Result<bool> {
 fn recover(state: &Path, record: &Record) -> Result<()> {
     for (step, run) in record.unfinished()? {
         eprintln!("gaia was interrupted during run {run}; cleaning up its sandboxes");
-        Layer::new(state, &run)?.destroy_all()?;
+        // Without Docker, the step stays open in the record and the cleanup is tried again next time.
+        Layer::new(state, &run)?
+            .destroy_all()
+            .or_else(|e| fail(format!("could not clean up. Is Docker running? {e}")))?;
         record.end_step(step, "interrupted", "")?;
     }
     Ok(())
@@ -92,6 +95,7 @@ impl Harness {
                     return Ok(t);
                 }
             };
+            keep::untouched(&self.state, &self.record, &t)?;
             say!("Issue #{number}: {why}");
             keep::discard(&self.state, &self.record, &mut t, "cancelled", why)?;
         }
@@ -126,7 +130,12 @@ impl Harness {
         loop {
             (t.state, t.reason, t.resumes_at) = ("running".into(), String::new(), None);
             self.record.save(t)?;
-            let Err(stop) = self.advance(t) else {
+            let result = self.advance(t).map_err(|stop| match (stop, &t.pr) {
+                // What is already on GitHub is for the person to continue, not something to start over.
+                (Stop::Limit(why), Some(pr)) => Stop::Waiting(format!("{why}\nThe pull request stays open: {pr}")),
+                (stop, _) => stop,
+            });
+            let Err(stop) = result else {
                 (t.state, t.stage) = ("done".into(), "done".into());
                 self.record.save(t)?;
                 let pr = t.pr.clone().unwrap_or_default();
