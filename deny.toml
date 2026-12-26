@@ -4,8 +4,6 @@ yanked = "deny"
 [licenses]
 allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib"]
 unused-allowed-license = "allow"
-# O próprio projeto ainda não tem licença e não é publicado no crates.io.
-private = { ignore = true }
 
 [bans]
 multiple-versions = "deny"

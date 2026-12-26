@@ -34,3 +34,6 @@ depende do `gaia`: funciona mesmo que a versão nova não abra.
 ## Configuração
 O que é de cada pessoa fica fora deste repositório, em `~/.config/gaia/`. Sem essa pasta, tudo funciona com
 padrões neutros. Hoje o comando ainda não lê nada de lá.
+
+## Licença
+[MIT](LICENSE-MIT) ou [Apache 2.0](LICENSE-APACHE), à sua escolha (`MIT OR Apache-2.0`).

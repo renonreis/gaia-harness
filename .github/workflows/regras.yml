@@ -10,6 +10,9 @@ on:
     branches: [main]
 permissions:
   contents: read
+concurrency:
+  group: regras-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 
 jobs:
   regras:
