@@ -1,7 +1,7 @@
 //! The last stages: commit, push, pull request and CI. The agent takes no part in them.
 use crate::record::{Question, Task};
 use crate::task::{Harness, Rules};
-use crate::{Result, Stop, fail, github, guard, keep, stage};
+use crate::{Result, Stop, fail, github, guard, keep, person, stage};
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -12,8 +12,7 @@ impl Harness {
         let Some(diff) = t.change(&self.state)? else {
             return fail("the change of this task is no longer in the logs; run it again with --restart");
         };
-        let worktree = self.repo.worktree(&keep::worktree(&self.state, t), &t.branch, &t.base_commit)?;
-        let files = worktree.apply(&t.base_commit, &diff)?;
+        let (worktree, files) = keep::prepare(&self.state, &self.record, t, &diff)?;
         let tree = worktree.tree()?;
         self.allow_protected(t, &guard::protected(&files, &rules.project.protected), &tree)?;
 
@@ -63,19 +62,18 @@ impl Harness {
             return Ok(());
         }
         let id = &tree[..10];
-        let find = |all: Vec<Question>| all.into_iter().rfind(|q| q.kind == "protected" && q.question.contains(id));
+        // Only the beginning: the names of the files come later in the text, and the agent chose them.
+        let start = format!("The change {id} touches protected files:");
+        let find =
+            |all: Vec<Question>| all.into_iter().rfind(|q| q.kind == "protected" && q.question.starts_with(&start));
         if find(self.record.questions(t.id)?).is_none() {
             let run = t.change_run.as_deref().unwrap_or_default();
             let file = self.state.join("runs").join(run).join("change.diff");
-            let question = format!(
-                "The change {id} touches protected files: {}. Send it? (yes or no) Read it in {}",
-                files.join(", "),
-                file.display()
-            );
+            let question = format!("{start} {}. Send it? (yes or no) Read it in {}", files.join(", "), file.display());
             self.record.ask(t.id, "protected", &question, "read the change before answering")?;
         }
         let answer = find(self.ask(t, "protected")?).and_then(|q| q.answer).unwrap_or_default();
-        if !["yes", "y", "sim", "s"].contains(&answer.trim().to_lowercase().as_str()) {
+        if person::yes(&answer) != Some(true) {
             return Err(Stop::Limit(format!("the change to {} was not allowed", files.join(", "))));
         }
         t.approved_tree = Some(tree.to_string());
@@ -89,7 +87,7 @@ impl Harness {
         say!("Waiting for CI");
         for round in 0..90 {
             sleep(Duration::from_millis(pause));
-            let checks = github::checks(&self.repo, &url, &self.name, &self.default_branch)?;
+            let checks = github::checks(&self.repo, &url, &self.name, [&t.base, &self.default_branch])?;
             let failed: Vec<_> = checks.iter().filter(|c| c.bucket == "fail" || c.bucket == "cancel").collect();
             let pending = checks.iter().any(|c| c.bucket == "pending");
             if !failed.is_empty() && !pending {

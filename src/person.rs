@@ -1,7 +1,7 @@
 //! Everything addressed to the person: warnings, questions at the terminal and the status.
 use crate::config::Personal;
 use crate::record::{Question, Record, Task};
-use crate::{Result, Stop, cmd, config, fail, git::Repo, keep};
+use crate::{Result, cmd, config, fail, git::Repo, keep};
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::process::Command;
 
@@ -38,15 +38,29 @@ pub fn ask(q: &Question) -> Result<Option<String>> {
         return Ok(None);
     }
     say!("\n{}\n  Recommendation: {}", q.question, q.recommendation);
-    print!("Your answer (`r` accepts the recommendation; empty leaves it for later): ");
-    io::stdout().flush()?;
-    let mut line = String::new();
-    io::stdin().lock().read_line(&mut line)?;
-    Ok(match line.trim() {
-        "" => None,
-        "r" if q.kind == "contract" => Some(q.recommendation.clone()),
-        text => Some(text.to_string()),
-    })
+    let hint = if q.kind == "contract" { "`r` accepts the recommendation" } else { "yes or no" };
+    loop {
+        print!("Your answer ({hint}; empty leaves it for later): ");
+        io::stdout().flush()?;
+        let mut line = String::new();
+        io::stdin().lock().read_line(&mut line)?;
+        match line.trim() {
+            "" => return Ok(None),
+            "r" if q.kind == "contract" => return Ok(Some(q.recommendation.clone())),
+            // A typo must not count as a no.
+            text if q.kind == "contract" || yes(text).is_some() => return Ok(Some(text.to_string())),
+            _ => (),
+        }
+    }
+}
+
+/// `None` when it is neither a yes nor a no.
+pub fn yes(text: &str) -> Option<bool> {
+    match text.trim().to_lowercase().as_str() {
+        "yes" | "y" | "sim" | "s" => Some(true),
+        "no" | "n" | "não" | "nao" => Some(false),
+        _ => None,
+    }
 }
 
 fn find(record: &Record, issue: u64) -> Result<Task> {
@@ -64,6 +78,9 @@ pub fn answer(issue: u64, text: &str) -> Result<()> {
     let Some(q) = open.next() else {
         return fail(format!("issue #{issue} has no open question"));
     };
+    if q.kind != "contract" && yes(text).is_none() {
+        return fail("this question needs a yes or a no");
+    }
     record.answer(q.id, text)?;
     say!("Answered: {}", q.question);
     match open.next() {
@@ -85,12 +102,10 @@ pub fn cancel(issue: u64, force: bool) -> Result<()> {
     };
     let record = Record::open(&state)?;
     let mut t = find(&record, issue)?;
-    if keep::unsent(&state, &t)? && !force {
-        let path = keep::worktree(&state, &t);
-        return Err(Stop::Waiting(format!(
-            "{} has changes that were not sent. To lose them, use --force",
-            path.display()
-        )));
+    if force {
+        keep::forget(&state, &t)?;
+    } else {
+        keep::untouched(&state, &record, &t)?;
     }
     keep::discard(&state, &record, &mut t, "cancelled", "by the person")?;
     say!("Issue #{issue} cancelled. Its logs stay, and a pull request already open stays open.");
