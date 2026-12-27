@@ -191,7 +191,7 @@ impl Harness {
                 "plan" => self.plan(t, &rules)?,
                 "execute" | "fix" => self.execute(t, &rules)?,
                 "publish" => self.publish(t, &rules)?,
-                "ci" => self.ci(t)?,
+                "ci" => self.ci(t, &rules.project.visual_checks)?,
                 _ => return Ok(()),
             }
             self.record.save(t)?;

@@ -81,17 +81,23 @@ impl Harness {
     }
 
     /// Waits for CI. It does not count as time of the task: nothing of ours is running.
-    pub(crate) fn ci(&self, t: &mut Task) -> Result<()> {
+    pub(crate) fn ci(&self, t: &mut Task, visual: &[String]) -> Result<()> {
         let url = t.pr.clone().unwrap_or_default();
         let pause = std::env::var("GAIA_POLL_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(20_000);
         say!("Waiting for CI");
         for round in 0..90 {
             sleep(Duration::from_millis(pause));
-            let checks = github::checks(&self.repo, &url, &self.name, [&t.base, &self.default_branch])?;
+            let checks = github::checks(&self.repo, &url, &self.name, [&t.base, &self.default_branch], visual)?;
             let failed: Vec<_> = checks.iter().filter(|c| c.bucket == "fail" || c.bucket == "cancel").collect();
             let pending = checks.iter().any(|c| c.bucket == "pending");
             if !failed.is_empty() && !pending {
                 let names = failed.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ");
+                if failed.iter().all(|c| visual.contains(&c.name)) {
+                    return Err(Stop::Waiting(format!(
+                        "only the visual check did not pass ({names}). Look at the images in CI and decide; once it \
+                         passes, run this again: {url}"
+                    )));
+                }
                 if self.record.attempts(t.id, "fix")? > 0 || failed.iter().any(|c| c.bucket == "cancel") {
                     return Err(Stop::Waiting(format!("CI did not pass ({names}): {url}")));
                 }

@@ -7,6 +7,7 @@ case "$1 $2" in
   'repo view') echo "{\"nameWithOwner\":\"$(cat name 2>/dev/null || echo o/r)\",\"defaultBranchRef\":{\"name\":\"main\"}}" ;;
   'api graphql') cat issue.json ;;
   'api repos/'*'/rules/branches/main') cat rules 2>/dev/null || echo '[]' ;;
+  'api repos/'*'/branches/main') cat branch 2>/dev/null || echo '{}' ;;
   'api --include') printf 'HTTP/2.0 200 OK\r\nGithub-Authentication-Token-Expiration: %s\r\n\r\n{}' "$(cat expires 2>/dev/null || echo '2999-01-01 00:00:00 UTC')" ;;
   'pr list') 
     # Someone else's pull request, from a copy of the repository, with the same branch name.
