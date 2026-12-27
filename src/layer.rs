@@ -1,0 +1,185 @@
+//! The sandbox, seen from the program: create, copy in, run in, take the diff out and destroy.
+//!
+//! The work is done by `sandbox/lib.sh`, the layer that the escape tests prove. It goes inside the binary, so the
+//! installed command does not depend on this repository.
+use crate::{Result, Stop, cmd, fail};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+use std::{env, fs, thread};
+
+const FILES: [(&str, &str); 6] = [
+    ("lib.sh", include_str!("../sandbox/lib.sh")),
+    ("Dockerfile.task", include_str!("../sandbox/Dockerfile.task")),
+    ("Dockerfile.proxy", include_str!("../sandbox/Dockerfile.proxy")),
+    ("cargo.toml", include_str!("../sandbox/cargo.toml")),
+    ("nginx.conf", include_str!("../sandbox/nginx.conf")),
+    ("squid.conf", include_str!("../sandbox/squid.conf")),
+];
+
+pub struct Layer {
+    script: PathBuf,
+    state: PathBuf,
+    run: String,
+    /// Destroys everything from this run when `gaia` ends, even if it is killed.
+    reaper: Option<Child>,
+}
+
+impl Layer {
+    /// Prepares the layer for one run. Nothing is created until `create`.
+    pub fn new(state: &Path, run: &str) -> Result<Self> {
+        let script = match env::var_os("GAIA_LAYER") {
+            // Another layer has not been proven to isolate anything, so it never gets the real agent or the token.
+            Some(_) if fake_agent().is_none() => {
+                return fail("GAIA_LAYER replaces the sandbox and only works together with GAIA_FAKE_AGENT");
+            }
+            Some(path) => PathBuf::from(path),
+            None => {
+                let folder = state.join("layer");
+                fs::create_dir_all(&folder)?;
+                for (name, content) in FILES {
+                    fs::write(folder.join(name), content)?;
+                }
+                folder.join("lib.sh")
+            }
+        };
+        let mut layer = Self { script, state: state.to_path_buf(), run: run.to_string(), reaper: None };
+        fs::create_dir_all(layer.folder())?;
+        // It waits for the end of its input, which the system closes when `gaia` dies for any reason. It is in its
+        // own process group so that Ctrl-C does not reach it.
+        let mut reaper = layer.command(&[]);
+        reaper.args(["-c", r#". "$0" && cat >/dev/null; destroy_all"#]).arg(&layer.script);
+        reaper.process_group(0).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+        layer.reaper = Some(reaper.spawn()?);
+        Ok(layer)
+    }
+
+    /// Logs of this run.
+    pub fn folder(&self) -> PathBuf {
+        self.state.join("runs").join(&self.run)
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut c = Command::new("bash");
+        if !args.is_empty() {
+            c.args(["-c", r#". "$0" && "$@""#]).arg(&self.script).args(args);
+        }
+        c.env("GAIA_RUN", &self.run).env("GAIA_STATE", &self.state);
+        c
+    }
+
+    pub fn build(&self) -> Result<()> {
+        cmd::ok(&mut self.command(&["build_images"]), b"").map(|_| ())
+    }
+
+    /// `domains`: `None` for no network at all; empty for the crates.io gateway only.
+    pub fn create(&self, name: &str, domains: Option<&str>) -> Result<()> {
+        cmd::ok(&mut self.command(&["create", name, domains.unwrap_or("no-network")]), b"").map(|_| ())
+    }
+
+    pub fn copy_in(&self, name: &str, folder: &str, tar: &[u8]) -> Result<()> {
+        cmd::ok(&mut self.command(&["copy_in", name, folder]), tar).map(|_| ())
+    }
+
+    pub fn run_in(&self, name: &str, folder: &str, command: &[&str], input: &[u8]) -> Result<Output> {
+        cmd::run(&mut self.command(&[&["run_in", name, folder], command].concat()), input)
+    }
+
+    /// The same, for commands that cannot fail.
+    pub fn must(&self, name: &str, folder: &str, command: &[&str], input: &[u8]) -> Result<()> {
+        cmd::ok(&mut self.command(&[&["run_in", name, folder], command].concat()), input).map(|_| ())
+    }
+
+    pub fn get_diff(&self, name: &str, original: &Path) -> Result<Vec<u8>> {
+        let original = original.to_string_lossy();
+        cmd::ok(&mut self.command(&["get_diff", name, &original]), b"")
+    }
+
+    pub fn destroy(&self, name: &str) -> Result<()> {
+        cmd::ok(&mut self.command(&["destroy", name]), b"").map(|_| ())
+    }
+
+    pub fn destroy_all(&self) -> Result<()> {
+        cmd::ok(&mut self.command(&["destroy_all"]), b"").map(|_| ())
+    }
+
+    /// Starts the agent. The caller reads the events from its output.
+    pub fn agent(&self, name: &str, files: [&Path; 3], model: &str, effort: &str, tools: &str) -> Command {
+        let [request, instructions, schema] = files.map(|f| f.to_string_lossy().into_owned());
+        let mut c = self.command(&["agent", name, &request, &instructions, &schema]);
+        c.env("GAIA_MODEL", model).env("GAIA_EFFORT", effort).env("GAIA_TOOLS", tools);
+        // The time limit is `watch`; this one only has to be larger.
+        c.env("GAIA_TIMEOUT", "86400").env_remove("GAIA_MODEL_SWITCH");
+        c
+    }
+
+    pub fn has_token(&self, file: &Path) -> Result<bool> {
+        if fake_agent().is_some() {
+            return Ok(false);
+        }
+        Ok(cmd::run(&mut self.command(&["has_token", &file.to_string_lossy()]), b"")?.status.success())
+    }
+
+    /// Runs `work` while watching the time already spent on the task. When it runs out, everything in this run is
+    /// destroyed, which ends whatever was running. `save` receives the total from time to time.
+    pub fn watch<T>(
+        &self,
+        before: Duration,
+        limit: Duration,
+        save: impl Fn(u64) + Send,
+        work: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        /// Also when `work` panics; otherwise the thread that watches would never end.
+        struct Done<'a>(&'a AtomicBool);
+        impl Drop for Done<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+        let start = Instant::now();
+        let (done, expired) = (AtomicBool::new(false), AtomicBool::new(false));
+        let (over, late) = (&done, &expired);
+        let result = thread::scope(|s| {
+            s.spawn(move || {
+                let mut last = before.as_secs();
+                while !over.load(Ordering::Relaxed) {
+                    let total = before + start.elapsed();
+                    if total >= limit {
+                        late.store(true, Ordering::Relaxed);
+                        // Again and again: a sandbox may have been in the middle of being created.
+                        let _ = self.destroy_all();
+                    }
+                    if total.as_secs() >= last + 5 {
+                        last = total.as_secs();
+                        save(last);
+                    }
+                    thread::sleep(Duration::from_millis(100));
+                }
+                save((before + start.elapsed()).as_secs());
+            });
+            let _done = Done(over);
+            work()
+        });
+        if expired.load(Ordering::Relaxed) {
+            let minutes = limit.as_secs() / 60;
+            return Err(Stop::Limit(format!("the limit of {minutes} minute(s) for this task was reached")));
+        }
+        result
+    }
+}
+
+impl Drop for Layer {
+    fn drop(&mut self) {
+        if let Some(mut reaper) = self.reaper.take() {
+            drop(reaper.stdin.take());
+            let _ = reaper.wait();
+        }
+    }
+}
+
+/// A script in place of the model, to test the path without spending the subscription.
+pub fn fake_agent() -> Option<PathBuf> {
+    env::var_os("GAIA_FAKE_AGENT").map(PathBuf::from)
+}

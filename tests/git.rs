@@ -1,0 +1,92 @@
+mod common;
+
+use common::{Folder, run};
+use gaia::git::Repo;
+use std::fs;
+use std::process::Command;
+
+fn git(repo: &Repo, args: &[&str]) -> String {
+    let o = run(Command::new("git").arg("-C").arg(&repo.0).args(args), "");
+    assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    String::from_utf8(o.stdout).unwrap()
+}
+
+fn start(folder: &Folder) -> (Repo, String) {
+    let repo = Repo(folder.0.join("repo"));
+    fs::create_dir_all(&repo.0).unwrap();
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["config", "user.name", "Me"]);
+    git(&repo, &["config", "user.email", "me@localhost"]);
+    fs::write(repo.0.join("a.txt"), "a\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-qm", "a"]);
+    let commit = git(&repo, &["rev-parse", "HEAD"]).trim().to_string();
+    (repo, commit)
+}
+
+#[test]
+fn the_change_is_applied_and_described_without_running_a_hook() {
+    let folder = Folder::new("git-apply");
+    let (repo, base) = start(&folder);
+    let hook = repo.0.join(".git/hooks/pre-commit");
+    fs::write(&hook, "#!/bin/sh\ntouch ../hook-ran\nexit 1\n").unwrap();
+    fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+
+    let w = repo.worktree(&folder.0.join("w"), "task", &base).unwrap();
+    fs::write(w.0.join("left over.txt"), "x").unwrap();
+    let diff = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1,2 @@\n-a\n+b\n+c\ndiff --git a/l b/l\nnew file mode 120000\n--- /dev/null\n+++ b/l\n@@ -0,0 +1 @@\n+/etc/passwd\n\\ No newline at end of file\n";
+    let files = w.apply(&base, diff.as_bytes()).unwrap();
+    let seen: Vec<_> =
+        files.iter().map(|f| (f.path.as_str(), f.status, f.mode.as_str(), f.added + f.removed)).collect();
+    assert_eq!(seen, [("a.txt", 'M', "100644", 3), ("l", 'A', "120000", 1)]);
+    assert!(!w.0.join("left over.txt").exists());
+    assert_eq!(w.added(&base).unwrap(), "b\nc\n/etc/passwd\n");
+
+    let commit = w.commit("feat: change").unwrap();
+    assert_ne!(commit, base);
+    assert!(!folder.0.join("hook-ran").exists());
+    repo.remove_worktree(&w.0, "task").unwrap();
+    assert!(!w.0.exists() && !git(&repo, &["branch"]).contains("task"));
+}
+
+#[test]
+fn a_change_cannot_leave_the_worktree() {
+    let folder = Folder::new("git-outside");
+    let (repo, base) = start(&folder);
+    let w = repo.worktree(&folder.0.join("w"), "task", &base).unwrap();
+    let new = |path: &str| {
+        format!("diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1 @@\n+x\n")
+    };
+    let link = "diff --git a/out b/out\nnew file mode 120000\n--- /dev/null\n+++ b/out\n@@ -0,0 +1 @@\n+..\n\\ No newline at end of file\n";
+    for diff in [new("../escaped"), new(".git/hooks/pre-push"), format!("{link}{}", new("out/escaped"))] {
+        assert!(w.apply(&base, diff.as_bytes()).is_err(), "{diff}");
+        assert!(!folder.0.join("escaped").exists());
+    }
+}
+
+#[test]
+fn attributes_and_odd_lines_do_not_hide_content_or_run_a_filter() {
+    let folder = Folder::new("git-hide");
+    let (repo, base) = start(&folder);
+    let mark = folder.0.join("filter-ran");
+    git(&repo, &["config", "filter.f.clean", &format!("touch '{}'; cat", mark.display())]);
+    git(&repo, &["config", "color.ui", "always"]);
+    let w = repo.worktree(&folder.0.join("w"), "task", &base).unwrap();
+    // The change comes from another folder, as it does from the sandbox.
+    let other = folder.0.join("other");
+    git(&repo, &["worktree", "add", "-q", "--detach", &other.to_string_lossy(), &base]);
+    fs::write(other.join(".gitattributes"), "* -diff filter=f\n").unwrap();
+    fs::write(other.join("big.txt"), "++ key\n".repeat(500)).unwrap();
+    fs::write(other.join("odd.bin"), "a\0b\nkey2\n").unwrap();
+    let other = Repo(other);
+    git(&other, &["add", "-A"]);
+    let diff = git(&other, &["diff", "--cached", "--binary", "--no-color"]);
+    let _ = fs::remove_file(&mark);
+
+    let files = w.apply(&base, diff.as_bytes()).unwrap();
+    assert!(!mark.exists(), "a filter ran on the host");
+    let seen: Vec<_> = files.iter().map(|f| (f.path.as_str(), f.added, f.binary)).collect();
+    assert_eq!(seen, [(".gitattributes", 1, false), ("big.txt", 500, false), ("odd.bin", 2, true)]);
+    let added = w.added(&base).unwrap();
+    assert!(added.contains("\n++ key\n") && added.contains("key2\n"), "{added}");
+}

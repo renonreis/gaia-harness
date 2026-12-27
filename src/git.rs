@@ -1,0 +1,199 @@
+//! Git on the host. The worktree receives what the agent wrote, so nothing in it is executed: hooks are off, and its
+//! files are only read through Git.
+use crate::{Result, cmd, fail};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+pub struct Repo(pub PathBuf);
+
+/// One file of the change, as Git sees it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Changed {
+    pub path: String,
+    /// `A` added, `M` modified, `D` deleted, `T` type changed.
+    pub status: char,
+    /// File mode after the change: `120000` is a symbolic link and `160000` another repository.
+    pub mode: String,
+    pub added: u64,
+    pub removed: u64,
+    pub binary: bool,
+}
+
+/// The tree with no files. Reading attributes from it turns off what `.gitattributes` could do on the host: run a
+/// filter from the person's configuration, or hide a file from the comparison.
+const NO_ATTRIBUTES: &str = "--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+impl Repo {
+    pub fn here() -> Result<Self> {
+        let top = cmd::text(Command::new("git").args(["rev-parse", "--show-toplevel"]))?;
+        Ok(Self(top.into()))
+    }
+
+    pub fn git(&self, args: &[&str]) -> Command {
+        let mut c = Command::new("git");
+        c.arg(NO_ATTRIBUTES);
+        for option in [
+            "core.hooksPath=/dev/null",
+            "core.attributesFile=/dev/null",
+            "core.fsmonitor=false",
+            "core.autocrlf=false",
+            "color.ui=false",
+        ] {
+            c.args(["-c", option]);
+        }
+        c.arg("-C").arg(&self.0).args(args);
+        // A variable from whoever called gaia could point to another repository.
+        for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
+            c.env_remove(name);
+        }
+        c
+    }
+
+    pub fn text(&self, args: &[&str]) -> Result<String> {
+        cmd::text(&mut self.git(args))
+    }
+
+    /// Latest commit of a branch on the server.
+    pub fn fetch(&self, branch: &str) -> Result<String> {
+        let refs = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
+        self.text(&["fetch", "--quiet", "--no-tags", "origin", &refs])?;
+        self.text(&["rev-parse", "--verify", &format!("refs/remotes/origin/{branch}^{{commit}}")])
+    }
+
+    /// Contents of a file in a commit, or nothing if it is not there.
+    pub fn show(&self, commit: &str, path: &str) -> Result<Option<String>> {
+        let output = cmd::run(&mut self.git(&["show", &format!("{commit}:{path}")]), b"")?;
+        Ok(output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned()))
+    }
+
+    /// The project as it is in a commit. Files outside Git, where secrets usually live, do not go in.
+    pub fn archive(&self, commit: &str) -> Result<Vec<u8>> {
+        cmd::ok(&mut self.git(&["archive", "--format=tar", commit]), b"")
+    }
+
+    pub fn has(&self, commit: &str) -> bool {
+        self.text(&["cat-file", "-e", &format!("{commit}^{{commit}}")]).is_ok()
+    }
+
+    /// Worktree of the task, in the base commit and with nothing else.
+    pub fn worktree(&self, path: &Path, branch: &str, commit: &str) -> Result<Repo> {
+        self.remove_worktree(path, branch)?;
+        let text = path.to_string_lossy();
+        self.text(&["worktree", "add", "--quiet", "-B", branch, &text, commit])?;
+        Ok(Repo(path.to_path_buf()))
+    }
+
+    pub fn remove_worktree(&self, path: &Path, branch: &str) -> Result<()> {
+        if path.exists() {
+            // Twice: also when it is locked, which is how a crash in the middle of its creation leaves it.
+            self.text(&["worktree", "remove", "--force", "--force", &path.to_string_lossy()])?;
+        }
+        self.text(&["worktree", "prune"])?;
+        if self.text(&["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).is_ok() {
+            self.text(&["branch", "--quiet", "-D", branch])?;
+        }
+        Ok(())
+    }
+
+    /// Leaves the worktree with exactly this change on top of the commit, and returns what changed.
+    pub fn apply(&self, commit: &str, diff: &[u8]) -> Result<Vec<Changed>> {
+        self.text(&["reset", "--quiet", "--hard", commit])?;
+        self.text(&["clean", "-ffdxq"])?;
+        // Git itself refuses paths outside the worktree, inside .git or through symbolic links.
+        cmd::ok(&mut self.git(&["apply", "--index", "--binary", "--whitespace=nowarn", "-"]), diff)?;
+        self.changed(commit)
+    }
+
+    /// Identifies the content that is about to be sent: any change in it gives another name.
+    pub fn tree(&self) -> Result<String> {
+        self.text(&["write-tree"])
+    }
+
+    /// Everything in the worktree as it is now, committed or not. It does not touch the index.
+    pub fn content(&self) -> Result<String> {
+        let index = self.text(&["rev-parse", "--path-format=absolute", "--git-path", "gaia-index"])?;
+        let result = [&["read-tree", "HEAD"][..], &["add", "-A"], &["write-tree"]]
+            .iter()
+            .try_fold(String::new(), |_, args| cmd::text(self.git(args).env("GIT_INDEX_FILE", &index)));
+        let _ = std::fs::remove_file(index);
+        result
+    }
+
+    pub fn changed(&self, commit: &str) -> Result<Vec<Changed>> {
+        let list = |options: &[&str]| -> Result<Vec<String>> {
+            let args =
+                [&["diff", "--cached", "--no-renames", "--no-ext-diff", "--no-textconv", "-z"], options, &[commit]];
+            let output = cmd::ok(&mut self.git(&args.concat()), b"")?;
+            let text = String::from_utf8_lossy(&output).into_owned();
+            Ok(text.split('\0').filter(|p| !p.is_empty()).map(String::from).collect())
+        };
+        let (raw, count) = (list(&["--raw"])?, list(&["--numstat"])?);
+        if raw.len() != count.len() * 2 {
+            return fail("could not read the list of changed files");
+        }
+        // Raw: ":old new hash hash status", path. Numstat: "added removed path". All in the same order.
+        let files = raw.chunks(2).zip(&count).map(|(r, n)| {
+            let field: Vec<&str> = r[0].split(' ').collect();
+            let binary = n.starts_with('-');
+            let mut n = n.split('\t').map(|x| x.parse().unwrap_or(0));
+            let (mut added, mut removed) = (n.next().unwrap_or(0), n.next().unwrap_or(0));
+            if binary {
+                // Git does not count these, and one odd byte would be enough to hide a file of any size.
+                (removed, added) = (self.lines(field[2])?, self.lines(field[3])?);
+            }
+            Ok(Changed {
+                path: r[1].clone(),
+                status: field.last().and_then(|s| s.chars().next()).unwrap_or('?'),
+                mode: field[1].to_string(),
+                added,
+                removed,
+                binary,
+            })
+        });
+        files.collect()
+    }
+
+    /// Lines of one version of a file. The name made only of zeros is a file that does not exist.
+    fn lines(&self, object: &str) -> Result<u64> {
+        if object.bytes().all(|b| b == b'0') {
+            return Ok(0);
+        }
+        let content = cmd::ok(&mut self.git(&["cat-file", "blob", object]), b"")?;
+        Ok(content.split_inclusive(|b| *b == b'\n').count() as u64)
+    }
+
+    /// Added lines, for the checks that look at the content.
+    pub fn added(&self, commit: &str) -> Result<String> {
+        let args = ["diff", "--cached", "--no-ext-diff", "--no-textconv", "--text", "--unified=0", commit];
+        let diff = cmd::ok(&mut self.git(&args), b"")?;
+        let mut header = true;
+        let mut all = String::new();
+        for line in String::from_utf8_lossy(&diff).lines() {
+            // In the header, `+++` is the name of the file. After it, it is content that starts with `++`.
+            header = line.starts_with("diff --git ") || (header && !line.starts_with("@@"));
+            if let Some(text) = line.strip_prefix('+').filter(|_| !header) {
+                all += text;
+                all.push('\n');
+            }
+        }
+        Ok(all)
+    }
+
+    pub fn commit(&self, message: &str) -> Result<String> {
+        self.text(&["-c", "commit.gpgsign=false", "commit", "--quiet", "--no-verify", "-m", message])?;
+        self.text(&["rev-parse", "HEAD"])
+    }
+
+    pub fn push(&self, branch: &str, expected: Option<&str>) -> Result<()> {
+        // It only replaces what gaia itself sent before: if someone else pushed, it fails.
+        let lease = format!("--force-with-lease=refs/heads/{branch}:{}", expected.unwrap_or_default());
+        self.text(&["push", "--quiet", "--no-verify", &lease, "origin", &format!("HEAD:refs/heads/{branch}")])?;
+        Ok(())
+    }
+
+    /// Commit of the branch on the server, if it is there.
+    pub fn remote(&self, branch: &str) -> Result<Option<String>> {
+        let line = self.text(&["ls-remote", "origin", &format!("refs/heads/{branch}")])?;
+        Ok(line.split_whitespace().next().map(String::from))
+    }
+}

@@ -1,5 +1,5 @@
 # Task image: Rust, git and Claude Code, all pinned.
-FROM rust:1.100.1-slim-bookworm@sha256:47145dcd375f5f2a29b245a79009b5a341c6001cf42e9bff5f5e5ab9f4abf16a
+FROM rust:1.100.1-slim-trixie@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e
 ARG TARGETARCH
 ARG CLAUDE_VERSION=2.1.354
 ARG CLAUDE_SHA256_arm64=55193c39ec51dd1c4629b69717761f1ce4ff2fa1f119f8d9d99e5a23c27546ef

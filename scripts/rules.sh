@@ -3,6 +3,7 @@
 #   rules.sh text  < message       rejects co-authorship and AI attribution, in English and Portuguese
 #   rules.sh title < title         the same, and requires Conventional Commits
 #   rules.sh commits <range>       applies "text" to each commit, including author and committer
+#   rules.sh secrets < text        rejects keys and tokens with a known format; does not repeat them
 #   rules.sh merge <PR number>     run before merging: checks what GitHub is going to record
 set -euo pipefail
 
@@ -30,6 +31,25 @@ text() {
       print STDERR "FORBIDDEN ($name): $excerpt\n";
     }
     exit(%found ? 1 : 0);
+  '
+}
+
+secrets() {
+  perl -0777 -ne '
+    my @rules = (
+      ["GitHub token",     qr/\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{50,})/],
+      ["Anthropic key",    qr/\bsk-ant-[A-Za-z0-9_-]{20,}/],
+      ["API key",          qr/\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}/],
+      ["AWS key",          qr/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/],
+      ["Google key",       qr/\bAIza[0-9A-Za-z_-]{35}/],
+      ["Slack token",      qr/\bxox[abeoprs]-[A-Za-z0-9-]{10,}/],
+      ["Stripe key",       qr/\b[rs]k_live_[A-Za-z0-9]{20,}/],
+      ["private key",      qr/-----BEGIN [A-Z ]*PRIVATE KEY-----/],
+      ["password in link", qr{\b[a-z][a-z0-9+.-]*://[^\s/:@]+:[^\s/:@]{6,}@}],
+    );
+    my $bad = 0;
+    for my $r (@rules) { if (/$r->[1]/) { print STDERR "FORBIDDEN (secret): $r->[0]\n"; $bad = 1 } }
+    exit $bad;
   '
 }
 
@@ -81,8 +101,8 @@ merge() {
 }
 
 case "${1:-}" in
-  text | title) "$1" ;;
+  text | title | secrets) "$1" ;;
   commits) shift; commits "$@" ;;
   merge) merge "${2:?PR number required}" ;;
-  *) sed -n '2,6s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,7s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 esac

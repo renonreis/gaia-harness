@@ -70,24 +70,10 @@ fn lets_normal_messages_through() {
 
 #[test]
 fn title_follows_conventional_commits() {
-    for t in [
-        "feat: x",
-        "fix(sandbox): y",
-        "refactor!: z",
-        "ci(a/b-c)!: w",
-    ] {
+    for t in ["feat: x", "fix(sandbox): y", "refactor!: z", "ci(a/b-c)!: w"] {
         assert!(rule("title", t), "blocked: {t}");
     }
-    for t in [
-        "",
-        "Ajustes",
-        "feat:x",
-        "feat : x",
-        "Feat: x",
-        "feature: x",
-        "feat(): x",
-        "feat: x\nfix: y",
-    ] {
+    for t in ["", "Ajustes", "feat:x", "feat : x", "Feat: x", "feature: x", "feat(): x", "feat: x\nfix: y"] {
         assert!(!rule("title", t), "passed: {t:?}");
     }
     assert!(!rule("title", "feat: x, co-authored-by alguem"));
@@ -102,17 +88,12 @@ fn git(repo: &Path, args: &[&str]) -> (bool, String) {
         .env("GIT_CONFIG_NOSYSTEM", "1");
     let s = run(&mut c, "");
     let text = [s.stdout, s.stderr].concat();
-    (
-        s.status.success(),
-        String::from_utf8_lossy(&text).into_owned(),
-    )
+    (s.status.success(), String::from_utf8_lossy(&text).into_owned())
 }
 
 fn check_commits(repo: &Path, range: &str) -> bool {
     let mut c = Command::new(project().join("scripts/rules.sh"));
-    run(c.args(["commits", range]).current_dir(repo), "")
-        .status
-        .success()
+    run(c.args(["commits", range]).current_dir(repo), "").status.success()
 }
 
 #[test]
@@ -121,12 +102,8 @@ fn hook_and_ci_block_the_commit() {
     let hooks = project().join(".githooks");
     assert!(git(&p.0, &["init", "-q", "-b", "main"]).0);
     assert!(git(&p.0, &["config", "core.hooksPath", hooks.to_str().unwrap()]).0);
-    let commit = |extra: &[&str], msg: &str| {
-        git(
-            &p.0,
-            &[&["commit", "-q", "--allow-empty", "-m", msg], extra].concat(),
-        )
-    };
+    let commit =
+        |extra: &[&str], msg: &str| git(&p.0, &[&["commit", "-q", "--allow-empty", "-m", msg], extra].concat());
 
     assert!(commit(&[], "feat: normal").0);
     let (passed, output) = commit(&[], "feat: x\n\nCO-authored-BY: alguem <a@b.c>");
@@ -149,19 +126,12 @@ fn hook_and_ci_block_the_commit() {
 fn checks_what_the_squash_will_record() {
     let p = Folder::new("merge");
     let gh = p.0.join("gh");
-    fs::write(
-        &gh,
-        "#!/bin/sh\nprintf '%s\\n' \"$RESPONSE\"\nexit $EXIT_CODE\n",
-    )
-    .unwrap();
+    fs::write(&gh, "#!/bin/sh\nprintf '%s\\n' \"$RESPONSE\"\nexit $EXIT_CODE\n").unwrap();
     fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
     let path = format!("{}:{}", p.0.display(), env::var("PATH").unwrap());
     let check = |response: &str, code: &str| {
         let mut c = Command::new(project().join("scripts/rules.sh"));
-        c.args(["merge", "1"])
-            .env("PATH", &path)
-            .env("RESPONSE", response)
-            .env("EXIT_CODE", code);
+        c.args(["merge", "1"]).env("PATH", &path).env("RESPONSE", response).env("EXIT_CODE", code);
         run(&mut c, "").status.success()
     };
     // What GitHub really answers with "Keep my email addresses private" turned on.
@@ -192,8 +162,5 @@ fn checks_what_the_squash_will_record() {
 
 #[test]
 fn invalid_range_does_not_pass() {
-    assert!(!check_commits(
-        project(),
-        "does-not-exist..neither-does-this"
-    ));
+    assert!(!check_commits(project(), "does-not-exist..neither-does-this"));
 }

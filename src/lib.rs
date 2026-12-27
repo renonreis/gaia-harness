@@ -1,0 +1,48 @@
+//! Takes a task to a pull request. The code controls the steps, the limits and the publishing; the agent only writes
+//! inside a sandbox.
+pub mod agent;
+pub mod cmd;
+pub mod config;
+pub mod git;
+pub mod guard;
+pub mod layer;
+pub mod record;
+
+/// `0.1.0 (a1b2c3d)`. The commit comes from `scripts/version.sh`; without it, `dev` is shown.
+pub fn version() -> String {
+    format!("{} ({})", env!("CARGO_PKG_VERSION"), option_env!("GAIA_COMMIT").unwrap_or("dev"))
+}
+
+/// Why a task did not go on. Each reason leaves the task in a different state.
+#[derive(Debug)]
+pub enum Stop {
+    /// A person has to answer or look at something.
+    Waiting(String),
+    /// A limit was reached.
+    Limit(String),
+    /// The subscription ran out. Holds when it comes back, in seconds since 1970.
+    Paused(Option<u64>),
+    Failed(String),
+}
+
+pub type Result<T> = std::result::Result<T, Stop>;
+
+pub fn fail<T>(text: impl Into<String>) -> Result<T> {
+    Err(Stop::Failed(text.into()))
+}
+
+impl std::fmt::Display for Stop {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Self::Waiting(text) | Self::Limit(text) | Self::Failed(text) => f.write_str(text),
+            Self::Paused(_) => f.write_str("the subscription limit was reached"),
+        }
+    }
+}
+
+// `Stop` does not implement `Error`, so any error can become one with `?`.
+impl<E: std::error::Error> From<E> for Stop {
+    fn from(e: E) -> Self {
+        Self::Failed(e.to_string())
+    }
+}

@@ -1,0 +1,210 @@
+//! What is checked by code before anything leaves this computer: texts, secrets, protected paths and risk.
+use crate::git::Changed;
+use crate::{Result, cmd, fail};
+use serde::{Deserialize, Serialize};
+use std::process::Command;
+
+/// The same rules the hook and CI use.
+const RULES: &str = include_str!("../scripts/rules.sh");
+
+/// The instructions and the limits of the next tasks. No task changes them without the person.
+const PROTECTED: [&str; 8] =
+    [".github/", ".githooks/", ".claude/", "AGENTS.md", "CLAUDE.md", "gaia.toml", "deploy/", ".gitmodules"];
+
+const SENSITIVE: [&str; 13] = [
+    "Cargo.toml",
+    "Cargo.lock",
+    "package.json",
+    "pnpm-lock.yaml",
+    "package-lock.json",
+    "yarn.lock",
+    "pnpm-workspace.yaml",
+    "rust-toolchain.toml",
+    "deny.toml",
+    "build.rs",
+    "Dockerfile",
+    "migrations/",
+    ".cargo/",
+];
+
+const LOCKS: [&str; 4] = ["Cargo.lock", "pnpm-lock.yaml", "package-lock.json", "yarn.lock"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Risk {
+    Low,
+    Medium,
+    High,
+}
+
+impl std::fmt::Display for Risk {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+        })
+    }
+}
+
+/// `kind`: `text`, `title` or `secrets`. The error says what was found, without repeating a secret.
+pub fn rule(kind: &str, text: &str) -> std::result::Result<(), String> {
+    match cmd::run(Command::new("bash").args(["-c", RULES, "rules.sh", kind]), text.as_bytes()) {
+        Ok(output) if output.status.success() => Ok(()),
+        Ok(output) => Err(String::from_utf8_lossy(&output.stderr).trim().to_string()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+pub fn no_secrets(what: &str, text: &str) -> Result<()> {
+    rule("secrets", text).or_else(|e| fail(format!("{what} seems to have a secret: {e}")))
+}
+
+/// `docs/` covers the folder; `Dockerfile` covers a file with that name in any folder. Upper and lower case are the
+/// same, as on macOS.
+pub fn covers(rule: &str, path: &str) -> bool {
+    let (rule, path) = (rule.trim_start_matches("./").to_lowercase(), path.to_lowercase());
+    match rule.strip_suffix('/') {
+        Some(folder) if folder.contains('/') => path.starts_with(&rule),
+        Some(folder) => path.split('/').rev().skip(1).any(|part| part == folder),
+        None if rule.contains('/') => path == rule,
+        None => path.rsplit('/').next() == Some(rule.as_str()),
+    }
+}
+
+fn any<S: AsRef<str>>(rules: &[S], path: &str) -> bool {
+    rules.iter().any(|r| covers(r.as_ref(), path))
+}
+
+/// Files that are not sent before the person looks at them, ready to be shown.
+pub fn protected(files: &[Changed], project: &[String]) -> Vec<String> {
+    let files = files.iter().map(|f| &f.path);
+    files.filter(|p| any(&PROTECTED, p) || any(project, p)).map(|p| cmd::name(p)).collect()
+}
+
+/// Generated files do not count: nobody reads them line by line.
+pub fn lines(files: &[Changed]) -> u64 {
+    files.iter().filter(|f| !any(&LOCKS, &f.path)).map(|f| f.added + f.removed).sum()
+}
+
+/// Risk of what was actually written, with the reasons. When in doubt, the higher one.
+pub fn risk(files: &[Changed], added: &str, sensitive: &[String], protected: &[String]) -> (Risk, Vec<String>) {
+    let mut reasons = Vec::new();
+    for f in files {
+        let p = &f.path;
+        let reason = if any(&PROTECTED, p) || any(protected, p) {
+            "protected path"
+        } else if any(&SENSITIVE, p) || p.contains("Dockerfile") || any(sensitive, p) {
+            "dependency, build or sensitive path"
+        } else if f.mode == "120000" || f.mode == "160000" {
+            "link to another place"
+        } else if is_test(p) && f.removed > f.added {
+            "test deleted or reduced"
+        } else if f.binary {
+            "binary file"
+        } else {
+            continue;
+        };
+        reasons.push(format!("`{}`: {reason}", cmd::name(p)));
+    }
+    let words = [
+        "unsafe {",
+        "unsafe{",
+        "unsafe fn",
+        "unsafe impl",
+        "drop table",
+        "delete from",
+        "alter table",
+        "truncate table",
+    ];
+    let added = added.to_lowercase();
+    reasons.extend(words.iter().filter(|w| added.contains(*w)).map(|w| format!("the change adds `{w}`")));
+    if !reasons.is_empty() {
+        return (Risk::High, reasons);
+    }
+    if files.iter().all(|f| is_test(&f.path) || is_document(&f.path)) {
+        return (Risk::Low, vec!["only documentation and tests".into()]);
+    }
+    (Risk::Medium, vec!["changes code that runs".into()])
+}
+
+pub fn is_document(path: &str) -> bool {
+    path.ends_with(".md") || path.starts_with("docs/")
+}
+
+fn is_test(path: &str) -> bool {
+    path.starts_with("tests/") || path.contains("/tests/") || path.contains(".test.") || path.contains(".spec.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(path: &str) -> Changed {
+        Changed { path: path.into(), status: 'M', mode: "100644".into(), added: 2, removed: 1, binary: false }
+    }
+
+    fn level(files: &[Changed], added: &str) -> Risk {
+        risk(files, added, &["src/auth/".into()], &["sandbox/".into()]).0
+    }
+
+    #[test]
+    fn the_highest_file_sets_the_risk() {
+        assert_eq!(level(&[file("README.md"), file("tests/a.rs")], ""), Risk::Low);
+        for path in ["src/a.rs", "CMakeLists.txt"] {
+            assert_eq!(level(&[file("README.md"), file(path)], ""), Risk::Medium, "{path}");
+        }
+        for path in [
+            ".github/workflows/ci.yml",
+            "AGENTS.md",
+            "docs/AGENTS.md",
+            "Cargo.toml",
+            "crates/a/Cargo.lock",
+            "sandbox/lib.sh",
+            "src/auth/login.rs",
+            "app/Dockerfile.web",
+            "db/migrations/1.sql",
+            ".claude/settings.json",
+        ] {
+            assert_eq!(level(&[file("README.md"), file(path)], ""), Risk::High, "{path}");
+        }
+        for text in ["drop table users;", "let x = unsafe{ y() };"] {
+            assert_eq!(level(&[file("src/a.rs")], text), Risk::High, "{text}");
+        }
+    }
+
+    #[test]
+    fn links_binaries_and_reduced_tests_are_high_risk() {
+        let link = Changed { mode: "120000".into(), ..file("docs/a.md") };
+        let binary = Changed { binary: true, ..file("docs/a.png") };
+        let deleted = Changed { added: 0, ..file("tests/a.rs") };
+        let emptied = Changed { removed: 90, ..file("tests/a.rs") };
+        for f in [link, binary, deleted, emptied] {
+            assert_eq!(level(std::slice::from_ref(&f), ""), Risk::High, "{f:?}");
+        }
+    }
+
+    #[test]
+    fn a_rule_covers_a_folder_or_a_name() {
+        assert!(covers("docs/adr/", "docs/adr/0001.md") && !covers("docs/adr/", "docs/a.md"));
+        assert!(covers("AGENTS.md", "web/Agents.md") && !covers("AGENTS.md", "MY-AGENTS.md"));
+        assert!(covers("src/a.rs", "src/a.rs") && !covers("src/a.rs", "x/src/a.rs"));
+        assert!(!covers("deploy/", "src/deploy.rs"));
+    }
+
+    #[test]
+    fn generated_files_do_not_count_as_lines() {
+        assert_eq!(lines(&[file("Cargo.lock"), file("src/a.rs")]), 3);
+    }
+
+    #[test]
+    fn the_rules_are_the_same_as_in_ci() {
+        assert!(rule("title", "feat: add a flag").is_ok());
+        assert!(rule("title", "Add a flag").is_err());
+        assert!(rule("text", "Co-authored-by: X <x@example.com>").is_err());
+        let secret = ["gh", "p_", &"a1".repeat(18)].concat();
+        let error = rule("secrets", &format!("key = {secret}")).unwrap_err();
+        assert!(!error.contains(&secret), "{error}");
+        assert!(rule("secrets", "nothing here").is_ok());
+    }
+}

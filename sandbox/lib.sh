@@ -90,10 +90,14 @@ destroy() {
   docker network rm "$N-$1-internal" "$N-$1-egress" >/dev/null 2>&1; true
 }
 
-# Cleans up only what this run created.
+# Cleans up only what this run created. Fails if it cannot see or remove everything, as when Docker is down.
 destroy_all() {
-  docker ps -aq --filter "label=$PREFIX=$RUN" | xargs docker rm -fv >/dev/null 2>&1
-  docker network ls -q --filter "label=$PREFIX=$RUN" | xargs docker network rm >/dev/null 2>&1; true
+  local c n
+  c=$(docker ps -aq --filter "label=$PREFIX=$RUN") || return 1
+  [ -z "$c" ] || docker rm -fv $c >/dev/null 2>&1
+  n=$(docker network ls -q --filter "label=$PREFIX=$RUN") || return 1
+  [ -z "$n" ] || docker network rm $n >/dev/null 2>&1
+  [ -z "$(docker ps -aq --filter "label=$PREFIX=$RUN"; docker network ls -q --filter "label=$PREFIX=$RUN")" ]
 }
 
 # --- helpers ---
@@ -111,7 +115,7 @@ oom_kills() { docker exec "$N-$1" awk '$1=="oom_kill"{print $2}' /sys/fs/cgroup/
 agent() {
   local instructions='' off=1
   [ "${GAIA_MODEL_SWITCH:-}" != 1 ] || off=0
-  [ -z "${3:-}" ] || { instructions=/work/instructions.md; run_in "$1" /work sh -c "cat > $instructions" < "$3" || die "instructions failed"; }
+  [ -z "${3:-}" ] || { instructions=../instructions.md; run_in "$1" /work sh -c 'cat > instructions.md' < "$3" || die "instructions failed"; }
   # Fake agent: a script in place of the model, to test the path without spending the subscription.
   [ -n "${GAIA_FAKE_AGENT:-}" ] && { run_in "$1" /work/repo sh -s < "$GAIA_FAKE_AGENT" 2>&1; return; }
   [ -n "$(token)" ] || die "no token: store it in the Keychain (service $KEYCHAIN) or set GAIA_TOKEN_FILE"
