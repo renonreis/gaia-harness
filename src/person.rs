@@ -1,7 +1,7 @@
 //! Everything addressed to the person: warnings, questions at the terminal and the status.
 use crate::config::Personal;
 use crate::record::{Question, Record, Task};
-use crate::{Result, cmd, config, fail, git::Repo, keep};
+use crate::{Result, cmd, config, fail, git::Repo, keep, usage};
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::process::Command;
 
@@ -112,6 +112,16 @@ pub fn cancel(issue: u64, force: bool) -> Result<()> {
     Ok(())
 }
 
+/// What the whole task consumed.
+pub fn total(record: &Record, task: i64) -> Result<()> {
+    let (seconds, tokens, unknown) = record.total(task)?;
+    say!("\nTotal: {} of agent and checks. {tokens}", usage::time(seconds));
+    if unknown > 0 {
+        say!("Not included: {unknown} use(s) of the agent that did not say, such as an interrupted one.");
+    }
+    Ok(())
+}
+
 pub fn status(issue: Option<u64>) -> Result<()> {
     let state = config::state_folder()?;
     let record = Record::open(&state)?;
@@ -121,7 +131,7 @@ pub fn status(issue: Option<u64>) -> Result<()> {
     if let Some(issue) = issue {
         let t = find(&record, issue)?;
         say!("#{} {}\nState: {} ({})", t.issue, t.title, shown(&t), t.stage);
-        say!("Time: {} min of agent and checks\nBase: {} {}", t.seconds.div_ceil(60), t.base, t.base_commit);
+        say!("Base: {} {}", t.base, t.base_commit);
         for (name, value) in
             [("Reason", Some(t.reason.clone())), ("Risk", t.risk.clone()), ("Pull request", t.pr.clone())]
         {
@@ -140,7 +150,19 @@ pub fn status(issue: Option<u64>) -> Result<()> {
         for (correction, reason) in record.corrections(t.id)? {
             say!("Correction: {correction}\n  Reason: {reason}");
         }
-        record.history(t.id)?.iter().for_each(|line| say!("  {line}"));
+        for step in record.history(t.id)? {
+            let agent = step.seconds.0.map_or("unknown time".into(), usage::time);
+            say!("\n{}\n  Agent: {agent}. Checks: {}", step.title, usage::time(step.seconds.1));
+            say!("  {}", step.tokens);
+            let logs = state.join("runs").join(&step.run);
+            match usage::tools(&logs.join("events.jsonl")) {
+                Some(tools) => tools.iter().for_each(|t| say!("  - {t}")),
+                None => say!("  - tools: unknown"),
+            }
+            step.detail.lines().for_each(|line| say!("  {line}"));
+            say!("  Logs: {}", logs.display());
+        }
+        total(&record, t.id)?;
         return Ok(());
     }
     let tasks = record.tasks()?;

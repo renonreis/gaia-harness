@@ -127,13 +127,16 @@ pub fn report_schema() -> String {
     .to_string()
 }
 
-pub fn plan_instructions(language: Option<&str>, standards: &str) -> String {
+pub fn plan_instructions(language: Option<&str>, standards: &str, preferences: &str) -> String {
     let mut all = format!("{PLAN}\n{PLAN_OUTPUT}");
     if let Some(language) = language {
         all += &format!("\n**Language of the contract:** {language}, whatever the language of the request.\n");
     }
     if !standards.is_empty() {
         all += &format!("\n# The owner's standards\n{standards}");
+    }
+    if !preferences.is_empty() {
+        all += &format!("\n# The owner's preferences\n{preferences}\n");
     }
     all
 }

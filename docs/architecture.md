@@ -1,5 +1,7 @@
 # Architecture
 
+**English** · [Português (Brasil)](architecture.pt-BR.md)
+
 A short [arc42](https://arc42.org) description of what exists today. What does not exist yet is marked **planned**.
 The reasons behind the main choices are in the [decision records](adr/README.md); day-to-day operation is in the
 [runbook](runbook.md).
@@ -75,14 +77,15 @@ flowchart TB
 | Instructions | `stages/` | What the agent reads in each stage |
 | Contract checks | `src/stage.rs` | Compares what was promised with what was written |
 | Guards | `src/guard.rs` | Texts, secrets, protected paths and risk |
-| Record | `src/record.rs` | SQLite: tasks, attempts, cost, questions and corrections |
+| Record | `src/record.rs` | One SQLite file for every project: tasks, attempts, cost, questions and corrections |
+| Usage | `src/usage.rs` | Time, tokens, API equivalent and tools of each stage, from what Claude Code reports |
 | Retention | `src/keep.rs` | Copies of the project and worktrees |
 | Sandbox driver | `src/layer.rs`, `src/agent.rs` | Calls the layer, limits the time and follows the agent |
 | Sandbox layer | `sandbox/lib.sh` | Five operations: `create`, `copy_in`, `run_in`, `get_diff`, `destroy`. The only file that knows Docker |
 | Escape tests | `sandbox/test.sh`, `sandbox/agent-escape.sh` | Prove the isolation, by script and with a real agent |
 | Versions | `scripts/version.sh` | Installs, saves and rolls back |
 | Commit and PR rules | `scripts/rules.sh` | Used by `gaia`, by the Git hook and by CI |
-| CI | `.github/workflows/` | `ci.yml` tests the code; `rules.yml` checks titles, texts and commits |
+| CI | `.github/workflows/` | `ci.yml` tests the code and warns about a document that changed without its pair; `rules.yml` checks titles, texts and commits |
 
 ## Flow of a task
 1. **Issue.** It has to be marked as ready by the person and not edited afterwards. The approved text goes to the record.
@@ -116,7 +119,8 @@ continue. A worktree where the person changed something is never replaced or rem
 | `stopped` | A limit was reached. `gaia run` starts over |
 | `done` or `cancelled` | Pull request open with CI passing, or given up |
 
-**Planned:** a second agent as a reviewer, publishing after the merge, and a queue.
+**Planned:** a second agent as a reviewer, publishing after the merge, and a queue. More than one agent on the same task
+will also be possible, but only when the person asks for it or accepts a suggestion. The default stays at one.
 
 ## Security
 The layers of protection, and what they do not cover, are in the [sandbox documentation](../sandbox/README.md).

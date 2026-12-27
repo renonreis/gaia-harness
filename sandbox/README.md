@@ -1,5 +1,7 @@
 # Sandbox
 
+**English** · [Português (Brasil)](README.pt-BR.md)
+
 Runs a real agent in a Docker container. The code goes in as a copy and only the diff comes out.
 
 ## Usage

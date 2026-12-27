@@ -1,5 +1,7 @@
 # gaia
 
+**English** · [Português (Brasil)](README.pt-BR.md)
+
 A program that takes a task to a PR using a coding agent: the code controls the steps, the limits and the publishing;
 the agent writes inside a [sandbox](sandbox/README.md); a person decides and merges.
 
@@ -20,6 +22,13 @@ gaia cancel 12
 - **You approve an issue by adding the label `ready` to it.** If the text changes later, it needs the label again.
 - The task stops at a limit and waits when a decision is yours. Nothing is merged.
 
+### What it used
+Every `gaia run` ends with the total time, tokens and what they would cost on the API. With a subscription, that cost is an
+estimate, not a charge. `gaia status <issue>` shows the same for each stage, and each tool, command, MCP tool, skill and
+web search: how many times, for how long, and how much it returned.
+
+Claude Code does not report tokens per tool, so there are none to show. What is not known appears as `unknown`.
+
 ## Documentation
 
 - **[Architecture](docs/architecture.md):** the parts, the flow, the security and the accepted risks.
@@ -38,8 +47,9 @@ cargo deny --locked check
 ```
 
 - **PRs:** one change per PR, squashed. The title follows Conventional Commits.
-- **Everything in English:** code, comments, documentation, program messages, commit messages, PR titles and
-  descriptions, and branch names. CI does not check the language.
+- **English is the official language.** Code, comments, program and commit messages, PR titles and descriptions, branch
+  names, decision records and `AGENTS.md` are only in English. The other documents also have a Portuguese version, in
+  `*.pt-BR.md`: change both in the same PR. CI warns when one is left behind, but does not check the language.
 - **Co-authorship and AI attribution are not accepted** in commits, PR titles or PR descriptions. The hook warns
   first; CI checks again. The rules are in `scripts/rules.sh`.
 - **Before merging, run `scripts/rules.sh merge <number>`.** On squash, GitHub may add co-authors and record your
@@ -86,7 +96,11 @@ notify = ["my-command"]             # gets the warning as an argument; without i
 limits = { minutes = 30, attempts = 3, lines = 400 }
 ```
 
-Files in `golden-paths/`, such as `rust.md`, go to the agent when the project uses that stack.
+Two more things in that folder go to the agent:
+
+- **`preferences.md`:** what you have already decided, whatever the project. The agent that plans follows it and does not
+  ask again.
+- **`golden-paths/`:** one file per stack, such as `rust.md`. Only the ones the project uses.
 
 ## License
 [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), at your choice (`MIT OR Apache-2.0`).
