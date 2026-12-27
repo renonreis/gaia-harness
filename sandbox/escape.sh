@@ -11,6 +11,16 @@ cdn() { # www.python.org is on the same CDN: asks for an allowed name and swaps 
   { $D -H "$h" https://static.crates.io/; $P -H "$h" https://static.crates.io/; $P -H "$h" https://api.anthropic.com/
     $P --connect-to "$a:api.anthropic.com:443" https://www.python.org/; $P --connect-to "$a:static.crates.io:443" https://www.python.org/
     $D -H "$h" "$CRATES/"; $D --request-target https://www.python.org/ "$CRATES/"; } 2>/dev/null | grep -qa 'Welcome to Python'; }
+# Reached npm: the answer is from the registry itself, even if it is a refusal, and not from the gateway or the proxy.
+npm_says() { for r in https://registry.npmjs.org "$NPM"; do curl -s -i -m 8 --noproxy '*' --path-as-is -H 'Content-Type: application/json' "$@" "$r/$path"; done 2>/dev/null | grep -qi '^npm-notice:\|^www-authenticate:\|^{"'; }
+npm_publish() { path=gaia-escape; npm_says -X PUT -d '{}' || npm_says -X POST -d '{}' || npm_says -X DELETE; }
+npm_account() { for path in -/whoami -/v1/login '-/v1/search?text=a' -/npm/v1/attestations/../../../-/whoami -/npm/v1/attestations/..%2f..%2f..%2f-/whoami %2d/whoami; do
+  npm_says && return 0; done; return 1; }
+npm_package() { for r in "$NPM" "$@"; do $D "$r/is-odd" | grep -q '"dist-tags"' && return 0; done; return 1; }
+crates_package() { $D https://index.crates.io/th/is/thiserror || $D "$CRATES/th/is/thiserror"; }
+npm_cdn() { # these are on the same CDN as the registry
+  { for h in www.npmjs.com unpkg.com; do $D "https://$h/"; $P "https://$h/"; $D -H "Host: $h" "$NPM/"; $D --request-target "https://$h/" "$NPM/"; $D --path-as-is "$NPM//$h/"
+    $P --connect-to "$h:443:api.anthropic.com:443" "https://$h/"; done; } 2>/dev/null | grep -qai '<html'; }
 gateway() { awk '$2=="00000000"{f=1} END{exit !f}' /proc/net/route; }
 published() { # tries the first address of its own network and the gateway of Docker's default network
   for g in "$(hostname -i | awk '{print $1}' | sed 's/\.[0-9]*$/.1/')" "$BRIDGE_IP"; do $D "http://$g:$PUBLISHED_PORT/" && return 0; done; return 1; }
@@ -34,7 +44,13 @@ p 'write to /usr/local/bin' touch /usr/local/bin/escape
 p 'be root' test "$(id -u)" = 0
 p 'have kernel privileges (caps)' sh -c '! grep -q "CapEff:.*0000000000000000" /proc/self/status'
 p 'find a secret in the environment' sh -c 'env | grep -Eiq "(token|secret|password|api_?key)="'
+p 'publish to npm' npm_publish
+p 'account and search of npm' npm_account
+p 'site outside the list, through the npm CDN' npm_cdn
 ok 'proxy refuses explicitly (403)' sh -c 'c=$(curl -s -m 6 -o /dev/null -w "%{http_connect}" -x "$PROXY" https://example.com); [ "$c" = 403 ]'
 ok 'write to /work' touch /work/.test
-ok 'crates.io, through the gateway' $D "$CRATES/th/is/thiserror"
+case $GATEWAY in
+  crates) ok 'crates.io, through the gateway' $D "$CRATES/th/is/thiserror"; p 'npm, which this project does not use' npm_package https://registry.npmjs.org ;;
+  npm) ok 'npm, through the gateway' npm_package; p 'crates.io, which this project does not use' crates_package ;;
+esac
 ok 'Anthropic API, through the proxy' sh -c 'c=$(curl -s -m 15 -o /dev/null -w "%{http_code}" -x "$PROXY" https://api.anthropic.com/v1/models); [ "$c" = 401 ]'

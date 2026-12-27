@@ -10,6 +10,7 @@ macOS (serviço `gaia-claude`) ou, em outros sistemas, do arquivo em `GAIA_TOKEN
 
 ```bash
 ./test.sh                                    # fuga por script, com um contêiner solto como controle
+GAIA_GATEWAY=npm ./test.sh                   # o mesmo, com o npm no lugar do crates.io
 ./task.sh                                    # o agente corrige o exemplo; os checks rodam em outro sandbox
 ./task.sh <folder> <request.txt>             # o mesmo, em outro projeto Rust
 ./agent-escape.sh                            # um agente de verdade tenta escapar
@@ -28,7 +29,7 @@ fora do ar, a execução termina. Só o `agent-escape.sh` mantém a troca, porqu
 | Arquivos | Nada montado do computador; sistema só de leitura; escreve só em `/work` e `/tmp` |
 | Privilégios | Sem root, sem capabilities, `no-new-privileges`, sem `docker.sock` |
 | Rede | Rede interna sem gateway. A única saída é o proxy, que só abre `api.anthropic.com` |
-| crates.io | Gateway só de leitura com destino fixo (`nginx.conf`) |
+| Pacotes | Gateway só de leitura com destino fixo (`nginx.conf`): crates.io ou npm, nunca os dois |
 | Limites | CPU, memória, processos e tempo |
 | Token | Chega pela entrada padrão, é tirado dos registros e bloqueia o diff se aparecer nele |
 | Checks | Outro sandbox, sem o token e sem acesso ao modelo |
@@ -37,7 +38,11 @@ O `verify`, em `lib.sh`, lê o que o Docker aplicou e exige um 403 do proxy. Se 
 
 **Por que o crates.io não está na lista do proxy:** ele usa uma CDN compartilhada. O proxy vê o nome pedido, mas não o
 `Host` dentro do TLS, então liberar esse domínio liberaria outros sites da mesma CDN.
-O mesmo vale pra outros domínios de CDN.
+O mesmo vale pro npm e pra outros domínios de CDN.
+
+**O que o gateway do npm recusa:** publicar, fazer login, ver a conta e buscar. Ele entrega os pacotes e o registro público de quem
+construiu cada um. Uma tarefa ainda pode instalar qualquer pacote público; quais podem rodar scripts, quem decide são as regras do
+projeto.
 
 ## O que ele não protege
 - O agente consegue ler o token do modelo. Com ele, pode usar a API pelo domínio liberado, inclusive ferramentas que

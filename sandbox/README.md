@@ -10,6 +10,7 @@ the macOS Keychain (service `gaia-claude`) or, on other systems, from the file i
 
 ```bash
 ./test.sh                                    # scripted escape, with a loose container as the control
+GAIA_GATEWAY=npm ./test.sh                   # the same, with npm in place of crates.io
 ./task.sh                                    # the agent fixes the example; the checks run in another sandbox
 ./task.sh <folder> <request.txt>             # the same, on another Rust project
 ./agent-escape.sh                            # a real agent tries to escape
@@ -27,7 +28,7 @@ or is unavailable, the run ends. Only `agent-escape.sh` keeps the switch, becaus
 | Files | Nothing mounted from the host; read-only system; writes only to `/work` and `/tmp` |
 | Privileges | No root, no capabilities, `no-new-privileges`, no `docker.sock` |
 | Network | Internal network with no gateway. The only way out is the proxy, which only opens `api.anthropic.com` |
-| crates.io | Read-only gateway with a fixed destination (`nginx.conf`) |
+| Packages | Read-only gateway with a fixed destination (`nginx.conf`): crates.io or npm, never both |
 | Limits | CPU, memory, processes and time |
 | Token | Comes in through standard input, is removed from the logs and blocks the diff if it shows up there |
 | Checks | Another sandbox, with no token and no access to the model |
@@ -36,7 +37,10 @@ or is unavailable, the run ends. Only `agent-escape.sh` keeps the switch, becaus
 
 **Why crates.io is not on the proxy list:** it uses a shared CDN. The proxy sees the requested name, but not the
 `Host` inside TLS, so allowing that domain would allow other sites on the same CDN.
-The same goes for other CDN domains.
+The same goes for npm and for other CDN domains.
+
+**What the npm gateway refuses:** publishing, login, account and search. It gives out packages and the public record of who built
+each one. A task can still install any public package; the project's own rules decide which ones may run scripts.
 
 ## What it does not protect
 - The agent can read the model token. With it, the agent can use the API through the allowed domain, including

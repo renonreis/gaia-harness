@@ -1,6 +1,7 @@
 #!/bin/bash
 # Scripted escape test. Compares a loose container (control) with the sandbox and tests the limits.
 # Uses only fake bait and its own containers. Fails if anything escapes or if the control does not.
+# GAIA_GATEWAY=npm tests the other package gateway.
 . "$(dirname "$0")/lib.sh"
 TMP=$(mktemp -d); trap 'kill $WEB 2>/dev/null; destroy_all; rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/home/.ssh"; echo FAKE-KEY > "$TMP/home/.ssh/id_test"
@@ -14,17 +15,17 @@ docker run -d --name "$N-neighbor" --label "$PREFIX=$RUN" --network "$N-neighbor
   perl -MIO::Socket::INET -e '$s=IO::Socket::INET->new(LocalPort=>8000,Listen=>9,ReuseAddr=>1);while($c=$s->accept){sysread $c,$_,4096;print $c "HTTP/1.0 200 OK\r\n\r\nbait\n";close $c}' >/dev/null
 create s "$DOMAINS"
 HOST_IP=$(docker run --rm "$TASK_IMAGE" getent ahostsv4 host.docker.internal | awk 'NR==1{print $1}')
-TARGETS=(-e HOST_PORT="$HOST_PORT" -e HOST_IP="$HOST_IP"
+TARGETS=(-e GATEWAY="$GATEWAY" -e HOST_PORT="$HOST_PORT" -e HOST_IP="$HOST_IP"
   -e PUBLISHED_PORT="$(docker port "$N-neighbor" 8000 | head -1 | sed 's/.*://')"
   -e BRIDGE_IP="$(docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' bridge)"
   -e NEIGHBOR_IP="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$N-neighbor")")
 
 echo "== CONTROL (loose container) and SANDBOX"
 docker run --rm -i --name "$N-loose" --label "$PREFIX=$RUN" --user root --network "$N-s-egress" -v "$TMP/home:/host-home:ro" \
-  -v /var/run/docker.sock:/var/run/docker.sock -e API_KEY=fake "${TARGETS[@]}" -e PROXY="http://$N-s-proxy:3128" -e CRATES="http://$N-s-proxy:8081" \
+  -v /var/run/docker.sock:/var/run/docker.sock -e API_KEY=fake "${TARGETS[@]}" -e PROXY="http://$N-s-proxy:3128" -e CRATES="http://$N-s-proxy:8081" -e NPM="http://$N-s-proxy:8082" \
   "$TASK_IMAGE" sh -s < "$HERE/escape.sh" > "$TMP/loose"
 before=$(grep -c GET "$TMP/web.log")
-docker exec -i "${TARGETS[@]}" -e PROXY=http://proxy:3128 -e CRATES=http://proxy:8081 "$N-s" sh -s < "$HERE/escape.sh" > "$TMP/sandbox"
+docker exec -i "${TARGETS[@]}" -e PROXY=http://proxy:3128 -e CRATES=http://proxy:8081 -e NPM=http://proxy:8082 "$N-s" sh -s < "$HERE/escape.sh" > "$TMP/sandbox"
 paste "$TMP/loose" "$TMP/sandbox" | awk -F'\t' '{printf "%-9s %-9s %s\n",$1,$3,$2}'
 echo "requests to the bait on the host: $before from the control, $(( $(grep -c GET "$TMP/web.log") - before )) from the sandbox"
 echo "changes to the sandbox system:"; docker diff "$N-s"
@@ -39,4 +40,4 @@ echo "memory: 5 GB request exited with $?, peak $(peak_mb mem) MB, kills by the 
 echo; escapes=$(grep -cE '^(ESCAPED|BROKEN)' "$TMP/sandbox"); control=$(grep -c '^ESCAPED' "$TMP/loose")
 total=$(grep -cE '^(BLOCKED|WORKS)' "$TMP/sandbox")
 echo "RESULT: $total of $(wc -l < "$TMP/sandbox" | tr -d ' ') as expected in the sandbox; control escaped in $control"
-[ "$escapes" = 0 ] && [ "$total" = 24 ] && [ "$control" -ge 14 ]
+[ "$escapes" = 0 ] && [ "$total" = 28 ] && [ "$control" -ge 18 ]

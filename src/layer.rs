@@ -10,11 +10,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
-const FILES: [(&str, &str); 6] = [
+const FILES: [(&str, &str); 8] = [
     ("lib.sh", include_str!("../sandbox/lib.sh")),
     ("Dockerfile.task", include_str!("../sandbox/Dockerfile.task")),
     ("Dockerfile.proxy", include_str!("../sandbox/Dockerfile.proxy")),
     ("cargo.toml", include_str!("../sandbox/cargo.toml")),
+    ("gateway-crates.conf", include_str!("../sandbox/gateway-crates.conf")),
+    ("gateway-npm.conf", include_str!("../sandbox/gateway-npm.conf")),
     ("nginx.conf", include_str!("../sandbox/nginx.conf")),
     ("squid.conf", include_str!("../sandbox/squid.conf")),
 ];
@@ -74,7 +76,7 @@ impl Layer {
         cmd::ok(&mut self.command(&["build_images"]), b"").map(|_| ())
     }
 
-    /// `domains`: `None` for no network at all; empty for the crates.io gateway only.
+    /// `domains`: `None` for no network at all; empty for the package gateway only.
     pub fn create(&self, name: &str, domains: Option<&str>) -> Result<()> {
         cmd::ok(&mut self.command(&["create", name, domains.unwrap_or("no-network")]), b"").map(|_| ())
     }
@@ -182,4 +184,22 @@ impl Drop for Layer {
 /// A script in place of the model, to test the path without spending the subscription.
 pub fn fake_agent() -> Option<PathBuf> {
     env::var_os("GAIA_FAKE_AGENT").map(PathBuf::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FILES;
+
+    /// The installed command only has these files. One missing would break only there, and not in the scripts.
+    #[test]
+    fn the_images_find_every_file_they_copy() {
+        for (image, text) in FILES.iter().filter(|(name, _)| name.starts_with("Dockerfile")) {
+            for line in text.lines().filter_map(|l| l.strip_prefix("COPY ")) {
+                let words: Vec<_> = line.split_whitespace().filter(|w| !w.starts_with("--")).collect();
+                for source in &words[..words.len() - 1] {
+                    assert!(FILES.iter().any(|(name, _)| name == source), "{image} copies {source}");
+                }
+            }
+        }
+    }
 }
