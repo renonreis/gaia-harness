@@ -5,6 +5,10 @@ the limits and the publishing; the agent writes inside a sandbox; a person decid
 
 For now there are the [sandbox](sandbox/README.md) and the base of the command, which only shows the version.
 
+- **[Architecture](docs/architecture.md):** the parts, the flow, the security and the accepted risks.
+- **[Decision records](docs/adr/README.md):** what was decided, and why.
+- **[Runbook](docs/runbook.md):** install, roll back, clean up and unblock CI.
+
 ## Development
 Requires `rustup`, which reads the Rust version from `rust-toolchain.toml`, and `cargo-deny`.
 
