@@ -1,10 +1,10 @@
 //! What each stage of the agent receives and returns. The instructions are in `stages/`, separate from the code, to be
 //! easy to change.
-use crate::Result;
 use crate::config::Effective;
 use crate::git::Changed;
 use crate::guard::{self, Risk};
 use crate::record::{Question, Task};
+use crate::{Result, cmd};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -83,7 +83,8 @@ impl Task {
     pub fn change(&self, state: &Path) -> Result<Option<Vec<u8>>> {
         let Some(run) = &self.change_run else { return Ok(None) };
         let file = state.join("runs").join(run).join("change.diff");
-        Ok(if file.is_file() { Some(fs::read(file)?) } else { None })
+        // An attempt may have changed nothing, and there is nothing to apply then.
+        Ok(if file.is_file() { Some(fs::read(file)?).filter(|d| !d.is_empty()) } else { None })
     }
 }
 
@@ -126,13 +127,16 @@ pub fn report_schema() -> String {
     .to_string()
 }
 
-pub fn plan_instructions(language: Option<&str>, standards: &str) -> String {
+pub fn plan_instructions(language: Option<&str>, standards: &str, preferences: &str) -> String {
     let mut all = format!("{PLAN}\n{PLAN_OUTPUT}");
     if let Some(language) = language {
         all += &format!("\n**Language of the contract:** {language}, whatever the language of the request.\n");
     }
     if !standards.is_empty() {
         all += &format!("\n# The owner's standards\n{standards}");
+    }
+    if !preferences.is_empty() {
+        all += &format!("\n# The owner's preferences\n{preferences}\n");
     }
     all
 }
@@ -215,7 +219,10 @@ pub fn change_problems(c: &Contract, r: &Report, files: &[Changed]) -> Vec<Strin
         let expected = planned.iter().any(|p| *p == f.path || (p.ends_with('/') && f.path.starts_with(p)));
         let explained = r.unplanned.iter().any(|u| u.path == f.path && !u.reason.trim().is_empty());
         if !expected && !explained {
-            all.push(format!("`{}` is not in the contract: undo it or give the reason in `unplanned`", f.path));
+            all.push(format!(
+                "`{}` is not in the contract: undo it or give the reason in `unplanned`",
+                cmd::name(&f.path)
+            ));
         }
     }
     for d in c.docs.iter().map(|d| d.trim_start_matches("./")) {
@@ -271,7 +278,7 @@ mod tests {
     }
 
     fn file(path: &str) -> Changed {
-        Changed { path: path.into(), status: 'M', mode: "100644".into(), lines: Some(1) }
+        Changed { path: path.into(), status: 'M', mode: "100644".into(), added: 1, removed: 0, binary: false }
     }
 
     fn answered() -> Vec<Question> {

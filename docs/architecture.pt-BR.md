@@ -1,0 +1,152 @@
+# Arquitetura
+
+[English](architecture.md) · **Português (Brasil)**
+
+Uma descrição curta, no formato [arc42](https://arc42.org), do que existe hoje. O que ainda não existe está marcado como
+**planejado**. Os motivos das escolhas principais estão nos [registros de decisão](adr/README.md) (em inglês); a operação
+do dia a dia está no [runbook](runbook.pt-BR.md).
+
+## Objetivo
+Levar uma tarefa até um pull request com um agente de código, deixando três coisas fora das mãos do agente: os limites, os
+checks e a publicação.
+
+| Qualidade | O que quer dizer aqui |
+|---|---|
+| Isolamento | O agente não lê os arquivos do computador nem alcança a rede além de uma lista curta |
+| Resultado verificável | Os checks rodam longe do agente, num sandbox limpo |
+| Fácil de desfazer | Uma versão ruim volta com um comando |
+| Sem dados pessoais | Tudo funciona sem configuração pessoal |
+
+## Limites
+- O sandbox precisa do Docker 28 ou mais novo. Ele roda contêineres Linux; as ferramentas em volta rodam no macOS e no
+  Linux.
+- O agente é o Claude Code, em versão fixa. A imagem tem as ferramentas de Rust, então as tarefas são de projetos Rust.
+- Uma tarefa por vez, iniciada à mão. As issues e os pull requests ficam no GitHub, pelo comando `gh`.
+
+## Contexto
+C4 nível 1: com quem e com o que o projeto conversa.
+
+```mermaid
+flowchart TB
+  person(["<b>Pessoa</b><br/>Aprova, responde e faz o merge"])
+  gaia["<b>gaia-harness</b><br/>Leva uma issue até um pull request,<br/>com um agente isolado"]
+  github["<b>GitHub</b><br/>Issues, código, pull requests e CI"]
+  model["<b>API do modelo</b><br/>api.anthropic.com"]
+  crates["<b>crates.io</b><br/>Pacotes de Rust"]
+  person -->|"roda uma tarefa, responde perguntas"| gaia
+  person -->|"marca issues como prontas, faz o merge"| github
+  gaia -->|"lê a issue, abre o pull request"| github
+  gaia -->|"pedidos do agente"| model
+  gaia -->|"baixa, só leitura"| crates
+```
+
+## Partes
+C4 nível 2: o que roda, e onde.
+
+```mermaid
+flowchart TB
+  person(["<b>Pessoa</b>"])
+  subgraph host["Computador"]
+    cli["<b>gaia</b><br/>Rust"]
+    record[("<b>Registro e logs</b><br/>~/.local/state/gaia")]
+    worktree["<b>Worktree</b><br/>uma por tarefa"]
+    layer["<b>Camada do sandbox</b><br/>Bash, dentro do binário"]
+  end
+  subgraph docker["Docker"]
+    agent["<b>Sandbox do agente</b><br/>Claude Code, com o token"]
+    diff["<b>Sandbox do diff</b><br/>git, sem rede"]
+    checks["<b>Sandbox dos checks</b><br/>sem token"]
+  end
+  github["<b>GitHub</b>"]
+  outside["<b>API do modelo e crates.io</b>"]
+  person --> cli
+  cli --- record
+  cli --> layer
+  layer -->|"cópia do projeto"| agent
+  agent -->|"arquivos alterados"| diff
+  diff -->|"mudança, como texto"| worktree
+  layer -->|"original e mudança"| checks
+  worktree -->|"push"| github
+  agent -->|"proxy"| outside
+  checks -->|"proxy, só crates.io"| outside
+```
+
+| Parte | Onde | Papel |
+|---|---|---|
+| Tarefa | `src/task.rs` | Pega a issue, passa pelas etapas e registra como cada uma terminou |
+| Etapas | `src/plan.rs`, `src/write.rs`, `src/publish.rs` | Contrato; código e checks; pull request e CI |
+| Instruções | `stages/` | O que o agente lê em cada etapa |
+| Conferência do contrato | `src/stage.rs` | Compara o que foi prometido com o que foi escrito |
+| Guardas | `src/guard.rs` | Textos, segredos, caminhos protegidos e risco |
+| Registro | `src/record.rs` | Um arquivo SQLite pra todos os projetos: tarefas, tentativas, custo, perguntas e correções |
+| Uso | `src/usage.rs` | Tempo, tokens, equivalente na API e ferramentas de cada etapa, pelo que o Claude Code informa |
+| Retenção | `src/keep.rs` | Cópias do projeto e worktrees |
+| Motor do sandbox | `src/layer.rs`, `src/agent.rs` | Chama a camada, limita o tempo e acompanha o agente |
+| Camada do sandbox | `sandbox/lib.sh` | Cinco operações: `create`, `copy_in`, `run_in`, `get_diff`, `destroy`. O único arquivo que conhece o Docker |
+| Testes de fuga | `sandbox/test.sh`, `sandbox/agent-escape.sh` | Provam o isolamento, por script e com um agente de verdade |
+| Versões | `scripts/version.sh` | Instala, guarda e volta |
+| Regras de commit e PR | `scripts/rules.sh` | Usadas pelo `gaia`, pelo hook do Git e pelo CI |
+| CI | `.github/workflows/` | `ci.yml` testa o código e avisa quando um documento muda sem o par; `rules.yml` confere títulos, textos e commits |
+
+## Fluxo de uma tarefa
+1. **Issue.** Precisa estar marcada como pronta pela pessoa e não pode ter sido editada depois. O texto aprovado vai pro
+   registro.
+2. **Planejar.** O agente lê uma cópia do projeto e escreve o contrato. O que ele altera é jogado fora. Uma decisão cara
+   vira pergunta, e a tarefa espera a resposta.
+3. **Escrever.** Num sandbox novo, o agente escreve o código, os testes e os documentos. Os arquivos alterados vão pra um
+   segundo sandbox, sem rede, que devolve a mudança como texto.
+4. **Conferir.** A mudança é comparada com o contrato. Um terceiro sandbox, sem o token e sem o modelo, roda os checks do
+   projeto. O que está errado volta pro agente, até o limite de tentativas.
+5. **Publicar.** O código calcula o risco e recusa segredos e atribuição a IA. Se houver arquivos protegidos, espera a
+   pessoa. Depois faz o commit, o push e abre o pull request, com os hooks desligados.
+6. **CI.** Uma falha pode voltar pro agente uma vez. Depois, a pessoa revisa e faz o merge.
+
+| Limite | Padrão | O que acontece ao chegar nele |
+|---|---|---|
+| Tempo do agente e dos checks | 30 minutos | Tudo é destruído e a tarefa para |
+| Tentativas | 3 | A tarefa para e mostra o que continuava errado |
+| Linhas alteradas | 400, sem os arquivos de lock | A tarefa para |
+| Correção depois do CI | 1 | A tarefa espera a pessoa |
+| Assinatura | - | A tarefa pausa e continua quando ela volta |
+
+Com um pull request já aberto, chegar a um limite faz a tarefa esperar em vez de parar: o que está no GitHub é da pessoa
+pra continuar. Uma worktree em que a pessoa mexeu nunca é trocada nem apagada sem `--force`.
+
+| Estado | Significado |
+|---|---|
+| `running` ou `interrupted` | Em andamento, ou o `gaia` morreu no meio. `gaia run` continua |
+| `waiting` | Uma pergunta, uma permissão ou algo que só a pessoa resolve |
+| `paused` | A assinatura acabou |
+| `failed` | Algo em volta do agente falhou, como a rede. `gaia run` tenta a etapa de novo |
+| `stopped` | Chegou a um limite. `gaia run` recomeça |
+| `done` ou `cancelled` | Pull request aberto com o CI passando, ou desistência |
+
+**Planejado:** um segundo agente como revisor, a publicação depois do merge e uma fila. Também vai dar pra usar mais de um
+agente na mesma tarefa, mas só quando a pessoa pedir ou aceitar uma sugestão. O padrão continua sendo um.
+
+## Segurança
+As camadas de proteção, e o que elas não cobrem, estão na [documentação do sandbox](../sandbox/README.pt-BR.md).
+
+- **O agente não é confiável.** O que sai do sandbox dele é dado: nunca é executado no computador.
+- **A mudança também não é confiável.** Ela é aplicada pelo Git com os hooks desligados, e os checks do projeto nunca
+  rodam no computador. Os atributos do Git também são ignorados: eles poderiam rodar um filtro da configuração da pessoa
+  ou esconder um arquivo da comparação. As regras do projeto são lidas do commit base, não da mudança.
+- **O pull request não é confiável.** O workflow que confere os commits vem da `main`, não do pull request.
+- **A `main` é protegida:** só pull requests com squash, atualizados com a `main`, com os checks obrigatórios passando e
+  sem exceção pra administradores.
+- **Segredos** ficam no Keychain do macOS ou num arquivo fora do repositório.
+
+## Riscos aceitos
+
+| Risco | Por que é aceito |
+|---|---|
+| O agente consegue ler o token do modelo | O Claude Code precisa dele. Ele só entra durante a tarefa, e a rede é restrita. Na dúvida, revogue |
+| Os contêineres dividem o kernel com o computador do Docker | Uma máquina virtual por sandbox isolaria mais. Veja o [ADR 1](adr/0001-docker-behind-a-replaceable-layer.md) |
+| O proxy filtra por nome, e o domínio do modelo fica em servidores compartilhados | Risco baixo: nos testes, só outro site do mesmo provedor foi alcançado |
+| Uma recusa do modelo termina a execução | O Claude Code trocaria de modelo sozinho. Isso está desligado, então o modelo do registro é o que respondeu |
+| `/work` não tem limite de disco | Falta conhecida |
+| O `gaia` usa o login da pessoa no GitHub | Um token restrito em `GH_TOKEN` diminui o alcance. Veja o [ADR 13](adr/0013-few-dependencies-and-github-through-gh.md) |
+| Uma mudança perigosa num arquivo comum sai como risco médio | Caminhos não explicam a intenção. Uma pessoa lê todo pull request |
+| Um defeito que só existe no macOS pode chegar à `main` | Veja o [ADR 8](adr/0008-macos-check-does-not-block.md) |
+
+**Sem prova:** projetos Rust grandes nos 3 GB de memória padrão, e a imagem em Intel ou AMD.

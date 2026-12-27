@@ -1,7 +1,7 @@
 //! Everything addressed to the person: warnings, questions at the terminal and the status.
 use crate::config::Personal;
 use crate::record::{Question, Record, Task};
-use crate::{Result, Stop, cmd, config, fail, git::Repo, keep};
+use crate::{Result, cmd, config, fail, git::Repo, keep, usage};
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::process::Command;
 
@@ -37,16 +37,30 @@ pub fn ask(q: &Question) -> Result<Option<String>> {
     if !io::stdin().is_terminal() {
         return Ok(None);
     }
-    println!("\n{}\n  Recommendation: {}", q.question, q.recommendation);
-    print!("Your answer (`r` accepts the recommendation; empty leaves it for later): ");
-    io::stdout().flush()?;
-    let mut line = String::new();
-    io::stdin().lock().read_line(&mut line)?;
-    Ok(match line.trim() {
-        "" => None,
-        "r" if q.kind == "contract" => Some(q.recommendation.clone()),
-        text => Some(text.to_string()),
-    })
+    say!("\n{}\n  Recommendation: {}", q.question, q.recommendation);
+    let hint = if q.kind == "contract" { "`r` accepts the recommendation" } else { "yes or no" };
+    loop {
+        print!("Your answer ({hint}; empty leaves it for later): ");
+        io::stdout().flush()?;
+        let mut line = String::new();
+        io::stdin().lock().read_line(&mut line)?;
+        match line.trim() {
+            "" => return Ok(None),
+            "r" if q.kind == "contract" => return Ok(Some(q.recommendation.clone())),
+            // A typo must not count as a no.
+            text if q.kind == "contract" || yes(text).is_some() => return Ok(Some(text.to_string())),
+            _ => (),
+        }
+    }
+}
+
+/// `None` when it is neither a yes nor a no.
+pub fn yes(text: &str) -> Option<bool> {
+    match text.trim().to_lowercase().as_str() {
+        "yes" | "y" | "sim" | "s" => Some(true),
+        "no" | "n" | "não" | "nao" => Some(false),
+        _ => None,
+    }
 }
 
 fn find(record: &Record, issue: u64) -> Result<Task> {
@@ -64,11 +78,14 @@ pub fn answer(issue: u64, text: &str) -> Result<()> {
     let Some(q) = open.next() else {
         return fail(format!("issue #{issue} has no open question"));
     };
+    if q.kind != "contract" && yes(text).is_none() {
+        return fail("this question needs a yes or a no");
+    }
     record.answer(q.id, text)?;
-    println!("Answered: {}", q.question);
+    say!("Answered: {}", q.question);
     match open.next() {
-        Some(next) => println!("Next question: {}\n  Recommendation: {}", next.question, next.recommendation),
-        None => println!("No more questions. Continue with: gaia run {issue}"),
+        Some(next) => say!("Next question: {}\n  Recommendation: {}", next.question, next.recommendation),
+        None => say!("No more questions. Continue with: gaia run {issue}"),
     }
     Ok(())
 }
@@ -85,15 +102,23 @@ pub fn cancel(issue: u64, force: bool) -> Result<()> {
     };
     let record = Record::open(&state)?;
     let mut t = find(&record, issue)?;
-    if keep::unsent(&state, &t)? && !force {
-        let path = keep::worktree(&state, &t);
-        return Err(Stop::Waiting(format!(
-            "{} has changes that were not sent. To lose them, use --force",
-            path.display()
-        )));
+    if force {
+        keep::forget(&state, &t)?;
+    } else {
+        keep::untouched(&state, &record, &t)?;
     }
     keep::discard(&state, &record, &mut t, "cancelled", "by the person")?;
-    println!("Issue #{issue} cancelled. Its logs stay, and a pull request already open stays open.");
+    say!("Issue #{issue} cancelled. Its logs stay, and a pull request already open stays open.");
+    Ok(())
+}
+
+/// What the whole task consumed.
+pub fn total(record: &Record, task: i64) -> Result<()> {
+    let (seconds, tokens, unknown) = record.total(task)?;
+    say!("\nTotal: {} of agent and checks. {tokens}", usage::time(seconds));
+    if unknown > 0 {
+        say!("Not included: {unknown} use(s) of the agent that did not say, such as an interrupted one.");
+    }
     Ok(())
 }
 
@@ -105,44 +130,49 @@ pub fn status(issue: Option<u64>) -> Result<()> {
     let shown = |t: &Task| if t.state == "running" && !running { "interrupted".to_string() } else { t.state.clone() };
     if let Some(issue) = issue {
         let t = find(&record, issue)?;
-        println!("#{} {}\nState: {} ({})", t.issue, t.title, shown(&t), t.stage);
-        println!("Time: {} min of agent and checks\nBase: {} {}", t.seconds.div_ceil(60), t.base, t.base_commit);
+        say!("#{} {}\nState: {} ({})", t.issue, t.title, shown(&t), t.stage);
+        say!("Base: {} {}", t.base, t.base_commit);
         for (name, value) in
             [("Reason", Some(t.reason.clone())), ("Risk", t.risk.clone()), ("Pull request", t.pr.clone())]
         {
             if let Some(value) = value.filter(|v| !v.is_empty()) {
-                println!("{name}: {value}");
+                say!("{name}: {value}");
             }
         }
         if let Some(contract) = t.contract_text() {
-            println!("\n{}\n", contract.trim());
+            say!("\n{}\n", contract.trim());
         }
         for q in record.questions(t.id)? {
-            println!("Question: {}\n  Recommendation: {}", q.question, q.recommendation);
-            println!("  Answer: {}", q.answer.as_deref().unwrap_or("(waiting)"));
+            say!("Question: {}\n  Recommendation: {}", q.question, q.recommendation);
+            say!("  Answer: {}", q.answer.as_deref().unwrap_or("(waiting)"));
         }
-        t.findings().iter().for_each(|f| println!("Found and not changed: {f}"));
+        t.findings().iter().for_each(|f| say!("Found and not changed: {f}"));
         for (correction, reason) in record.corrections(t.id)? {
-            println!("Correction: {correction}\n  Reason: {reason}");
+            say!("Correction: {correction}\n  Reason: {reason}");
         }
-        record.history(t.id)?.iter().for_each(|line| println!("  {line}"));
+        for step in record.history(t.id)? {
+            let agent = step.seconds.0.map_or("unknown time".into(), usage::time);
+            say!("\n{}\n  Agent: {agent}. Checks: {}", step.title, usage::time(step.seconds.1));
+            say!("  {}", step.tokens);
+            let logs = state.join("runs").join(&step.run);
+            match usage::tools(&logs.join("events.jsonl")) {
+                Some(tools) => tools.iter().for_each(|t| say!("  - {t}")),
+                None => say!("  - tools: unknown"),
+            }
+            step.detail.lines().for_each(|line| say!("  {line}"));
+            say!("  Logs: {}", logs.display());
+        }
+        total(&record, t.id)?;
         return Ok(());
     }
     let tasks = record.tasks()?;
     for t in &tasks {
         let extra = t.pr.clone().unwrap_or_else(|| t.reason.lines().next().unwrap_or_default().to_string());
-        println!(
-            "#{:<5} {:<12} {:<8} {:>3} min  {}  {extra}",
-            t.issue,
-            shown(t),
-            t.stage,
-            t.seconds.div_ceil(60),
-            t.title
-        );
+        say!("#{:<5} {:<12} {:<8} {:>3} min  {}  {extra}", t.issue, shown(t), t.stage, t.seconds.div_ceil(60), t.title);
     }
     if tasks.is_empty() {
-        println!("No tasks yet. Start one with: gaia run <issue>");
+        say!("No tasks yet. Start one with: gaia run <issue>");
     }
-    println!("\nLogs and record: {:.1} MB in {}", keep::size(&state) as f64 / 1e6, state.display());
+    say!("\nLogs and record: {:.1} MB in {}", keep::size(&state) as f64 / 1e6, state.display());
     Ok(())
 }

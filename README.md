@@ -1,9 +1,35 @@
 # gaia
 
-Under construction. A program that takes a task to a PR using a coding agent: the code controls the steps,
-the limits and the publishing; the agent writes inside a sandbox; a person decides and merges.
+**English** · [Português (Brasil)](README.pt-BR.md)
 
-For now there are the [sandbox](sandbox/README.md) and the base of the command, which only shows the version.
+A program that takes a task to a PR using a coding agent: the code controls the steps, the limits and the publishing;
+the agent writes inside a [sandbox](sandbox/README.md); a person decides and merges.
+
+This is the first version. It works on Rust projects hosted on GitHub, one task at a time.
+
+## Use
+Requires what the [sandbox](sandbox/README.md) requires, plus `git` 2.41 or newer and `gh`, logged in. In the
+project folder:
+
+```bash
+gaia run 12                    # takes issue 12 to a pull request; run it again to continue
+gaia status                    # every task; with a number, the details of one
+gaia answer 12 "keep the data" # answers a question that stopped the task
+gaia correct 12 "renamed the flag" --why "clearer for beginners"
+gaia cancel 12
+```
+
+- **You approve an issue by adding the label `ready` to it.** If the text changes later, it needs the label again.
+- The task stops at a limit and waits when a decision is yours. Nothing is merged.
+
+### What it used
+Every `gaia run` ends with the total time, tokens and what they would cost on the API. With a subscription, that cost is an
+estimate, not a charge. `gaia status <issue>` shows the same for each stage, and each tool, command, MCP tool, skill and
+web search: how many times, for how long, and how much it returned.
+
+Claude Code does not report tokens per tool, so there are none to show. What is not known appears as `unknown`.
+
+## Documentation
 
 - **[Architecture](docs/architecture.md):** the parts, the flow, the security and the accepted risks.
 - **[Decision records](docs/adr/README.md):** what was decided, and why.
@@ -21,9 +47,9 @@ cargo deny --locked check
 ```
 
 - **PRs:** one change per PR, squashed. The title follows Conventional Commits.
-- **Everything in English:** code, comments, documentation, program messages, commit messages, PR titles and
-  descriptions, and branch names. This is the default, and each project will be able to change the language in its
-  own configuration once `gaia` supports it. CI does not check the language.
+- **English is the official language.** Code, comments, program and commit messages, PR titles and descriptions, branch
+  names, decision records and `AGENTS.md` are only in English. The other documents also have a Portuguese version, in
+  `*.pt-BR.md`: change both in the same PR. CI warns when one is left behind, but does not check the language.
 - **Co-authorship and AI attribution are not accepted** in commits, PR titles or PR descriptions. The hook warns
   first; CI checks again. The rules are in `scripts/rules.sh`.
 - **Before merging, run `scripts/rules.sh merge <number>`.** On squash, GitHub may add co-authors and record your
@@ -45,8 +71,14 @@ In CI, the macOS test is only a warning, because GitHub may have no runner avail
 tests on this computer; if they fail, the current version stays in use.
 
 ## Configuration
-Whatever belongs to each person stays outside this repository, in `~/.config/gaia/`. Without that folder, everything
-works with neutral defaults. [This page](docs/configuration.md) has every option, including those of `gaia.toml`.
+[This page](docs/configuration.md) has every option, with its default and an example to copy.
+
+- **The project,** in `gaia.toml`. It is read from the base branch, so a task cannot change its own rules.
+- **You,** in `~/.config/gaia/`, outside this repository. Without that folder, everything works with neutral defaults.
+  - **`config.toml`:** your options, such as the model, the limits and the domains you allow.
+  - **`preferences.md`:** what you have already decided, whatever the project. The agent that plans follows it and does
+    not ask again.
+  - **`golden-paths/`:** one file per stack, such as `rust.md`. The agent gets only the ones the project uses.
 
 ## License
 [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), at your choice (`MIT OR Apache-2.0`).

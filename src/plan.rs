@@ -14,7 +14,11 @@ impl Harness {
             attempt += 1;
             let ask = Ask {
                 text: stage::request(&t.title, &t.request, t.contract_text().as_deref(), &questions, &feedback),
-                instructions: stage::plan_instructions(self.personal.contract_language.as_deref(), &rules.standards),
+                instructions: stage::plan_instructions(
+                    self.personal.contract_language.as_deref(),
+                    &rules.standards,
+                    &self.personal.preferences()?,
+                ),
                 schema: stage::contract_schema(),
                 tools: stage::PLAN_TOOLS,
             };
@@ -37,7 +41,7 @@ impl Harness {
                 feedback = problems.join("\n");
                 continue;
             };
-            println!("\n{}\n", c.contract.trim());
+            say!("\n{}\n", c.contract.trim());
             t.contract = Some(serde_json::to_string(&c)?);
             self.record.save(t)?;
             for q in &c.questions {

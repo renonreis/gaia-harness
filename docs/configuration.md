@@ -1,5 +1,7 @@
 # Configuration
 
+**English** · [Português (Brasil)](configuration.pt-BR.md)
+
 ## `gaia.toml`: the project's file, at the root of the repository
 - `base = "develop"`: branch to start from and to open the pull request against. Default: the default branch.
 - `language = "Portuguese"`: language of commits and pull requests. Default: English.

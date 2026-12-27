@@ -1,6 +1,8 @@
-//! The record of every task, in SQLite. It is what allows a task to continue after a crash.
+//! The record of every task of every project, in one SQLite file. It is what allows a task to continue after a crash.
+//! Only this module knows the database, so replacing it means rewriting this file.
+use crate::usage::Tokens;
 use crate::{Result, fail};
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -10,7 +12,7 @@ CREATE TABLE tasks (
   id INTEGER PRIMARY KEY, repo TEXT NOT NULL, issue INTEGER NOT NULL, title TEXT NOT NULL, request TEXT NOT NULL,
   state TEXT NOT NULL, stage TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', folder TEXT NOT NULL,
   base TEXT NOT NULL, base_commit TEXT NOT NULL, branch TEXT NOT NULL, contract TEXT, report TEXT,
-  risk TEXT, feedback TEXT NOT NULL DEFAULT '', change_run TEXT, approved_tree TEXT, seconds INTEGER NOT NULL DEFAULT 0,
+  risk TEXT, feedback TEXT NOT NULL DEFAULT '', change_run TEXT, approved_tree TEXT, tree TEXT, seconds INTEGER NOT NULL DEFAULT 0,
   head TEXT, pr TEXT, resumes_at INTEGER,
   created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE steps (
@@ -27,7 +29,10 @@ CREATE TABLE questions (
 CREATE TABLE corrections (
   id INTEGER PRIMARY KEY, task INTEGER NOT NULL REFERENCES tasks, correction TEXT NOT NULL, reason TEXT NOT NULL,
   created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
-PRAGMA user_version = 1;";
+PRAGMA user_version = 2;";
+
+/// From the first format, made before the first release.
+const FROM_1: &str = "ALTER TABLE tasks ADD COLUMN tree TEXT; PRAGMA user_version = 2;";
 
 #[derive(Debug, Clone, Default)]
 pub struct Task {
@@ -56,6 +61,8 @@ pub struct Task {
     pub change_run: Option<String>,
     /// Content the person allowed to send even though it touches protected paths.
     pub approved_tree: Option<String>,
+    /// Content that gaia left in the worktree. Anything else there belongs to the person.
+    pub tree: Option<String>,
     pub seconds: u64,
     pub head: Option<String>,
     pub pr: Option<String>,
@@ -72,20 +79,36 @@ pub struct Question {
     pub answer: Option<String>,
 }
 
+/// One attempt of a stage, with what it consumed.
+pub struct Step {
+    pub title: String,
+    pub run: String,
+    pub detail: String,
+    /// Time of the agent and of the checks.
+    pub seconds: (Option<u64>, u64),
+    pub tokens: Tokens,
+}
+
 /// What one use of the agent cost and how it went.
 #[derive(Debug, Clone, Default)]
 pub struct Usage {
     pub claude: Option<String>,
-    pub seconds: u64,
-    pub turns: u64,
-    pub tokens_in: u64,
-    pub tokens_cache_written: u64,
-    pub tokens_cache_read: u64,
-    pub tokens_out: u64,
-    pub api_equivalent_usd: f64,
+    pub seconds: Option<u64>,
+    pub turns: Option<u64>,
+    pub tokens: Tokens,
     /// How much of each subscription window was in use, from 0 to 1.
     pub five_hour: Option<f64>,
     pub seven_day: Option<f64>,
+}
+
+fn tokens(r: &Row, first: usize) -> rusqlite::Result<Tokens> {
+    Ok(Tokens {
+        input: r.get(first)?,
+        output: r.get(first + 1)?,
+        cache_written: r.get(first + 2)?,
+        cache_read: r.get(first + 3)?,
+        api_equivalent_usd: r.get(first + 4)?,
+    })
 }
 
 pub struct Record {
@@ -113,6 +136,7 @@ fn task(r: &Row) -> rusqlite::Result<Task> {
         feedback: r.get("feedback")?,
         change_run: r.get("change_run")?,
         approved_tree: r.get("approved_tree")?,
+        tree: r.get("tree")?,
         seconds: r.get("seconds")?,
         head: r.get("head")?,
         pr: r.get("pr")?,
@@ -125,11 +149,22 @@ impl Record {
         fs::create_dir_all(state)?;
         let path = state.join("gaia.db");
         let db = Connection::open(&path)?;
+        // Someone else writing, from another project, is a reason to wait and not to fail.
         db.busy_timeout(Duration::from_secs(10))?;
-        match db.query_row("PRAGMA user_version", [], |r| r.get(0))? {
-            0 => db.execute_batch(&format!("BEGIN;{SCHEMA}COMMIT;"))?,
-            1 => (),
-            v => return fail(format!("the record is in format {v}, from a newer gaia; update this one")),
+        // Whoever reads does not stop whoever writes. The file keeps this choice; if another gaia is making it right
+        // now, there is nothing left to do here.
+        let _ = db.query_row("PRAGMA journal_mode = WAL", [], |r| r.get::<_, String>(0));
+        let version = |db: &Connection| db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0));
+        if version(&db)? != 2 {
+            // Asked again with the file locked: another gaia may have just done this.
+            let change = Transaction::new_unchecked(&db, TransactionBehavior::Immediate)?;
+            match version(&change)? {
+                0 => change.execute_batch(SCHEMA)?,
+                1 => change.execute_batch(FROM_1)?,
+                2 => (),
+                v => return fail(format!("the record is in format {v}, from a newer gaia; update this one")),
+            }
+            change.commit()?;
         }
         Ok(Self { db, path })
     }
@@ -150,7 +185,7 @@ impl Record {
         Ok(())
     }
 
-    /// Everything that changes during a task, except the time, which has its own writer.
+    /// Everything that changes during a task, except the time and the tree, which have their own writers.
     pub fn save(&self, t: &Task) -> Result<()> {
         self.db.execute(
             "UPDATE tasks SET state = ?2, stage = ?3, reason = ?4, contract = ?5, report = ?6, risk = ?7, feedback = ?8,
@@ -166,6 +201,11 @@ impl Record {
 
     pub fn save_seconds(&self, task: i64, seconds: u64) -> Result<()> {
         self.db.execute("UPDATE tasks SET seconds = ?2 WHERE id = ?1", params![task, seconds])?;
+        Ok(())
+    }
+
+    pub fn save_tree(&self, task: i64, tree: &str) -> Result<()> {
+        self.db.execute("UPDATE tasks SET tree = ?2 WHERE id = ?1", params![task, tree])?;
         Ok(())
     }
 
@@ -197,11 +237,11 @@ impl Record {
                 u.claude,
                 u.seconds,
                 u.turns,
-                u.tokens_in,
-                u.tokens_cache_written,
-                u.tokens_cache_read,
-                u.tokens_out,
-                u.api_equivalent_usd,
+                u.tokens.input,
+                u.tokens.cache_written,
+                u.tokens.cache_read,
+                u.tokens.output,
+                u.tokens.api_equivalent_usd,
                 u.five_hour,
                 u.seven_day
             ],
@@ -276,15 +316,27 @@ impl Record {
         Ok(s.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Stage, attempt, outcome, time and API equivalent of each step.
-    pub fn history(&self, task: i64) -> Result<Vec<String>> {
+    pub fn history(&self, task: i64) -> Result<Vec<Step>> {
         let mut s = self.db.prepare(
-            "SELECT stage || ' ' || attempt || ': ' || coalesce(outcome, 'in progress') || ', ' || coalesce(seconds, 0)
-             || ' s, API equivalent US$ ' || printf('%.2f', coalesce(api_equivalent_usd, 0)) || ', ' || model || ' ' || effort
-             || ', run ' || run || CASE WHEN coalesce(detail, '') = '' THEN '' ELSE char(10) || '    ' ||
-             replace(detail, char(10), char(10) || '    ') END FROM steps WHERE task = ?1 ORDER BY id",
+            "SELECT stage || ' ' || attempt || ': ' || coalesce(outcome, 'in progress') || ', ' || model || ' ' || effort,
+             run, coalesce(detail, ''), seconds, (SELECT coalesce(sum(seconds), 0) FROM checks WHERE step = steps.id),
+             tokens_in, tokens_out, tokens_cache_written, tokens_cache_read, api_equivalent_usd
+             FROM steps WHERE task = ?1 ORDER BY id",
         )?;
-        Ok(s.query_map([task], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+        let step = |r: &Row| {
+            let seconds = (r.get(3)?, r.get(4)?);
+            Ok(Step { title: r.get(0)?, run: r.get(1)?, detail: r.get(2)?, seconds, tokens: tokens(r, 5)? })
+        };
+        Ok(s.query_map([task], step)?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Time of agent and checks, what the whole task consumed, and how many uses of the agent did not say.
+    pub fn total(&self, task: i64) -> Result<(u64, Tokens, u64)> {
+        let sql =
+            "SELECT (SELECT seconds FROM tasks WHERE id = ?1), count(*) - count(api_equivalent_usd), sum(tokens_in),
+                   sum(tokens_out), sum(tokens_cache_written), sum(tokens_cache_read), sum(api_equivalent_usd)
+                   FROM steps WHERE task = ?1";
+        Ok(self.db.query_row(sql, [task], |r| Ok((r.get(0)?, tokens(r, 2)?, r.get(1)?)))?)
     }
 
     pub fn corrections(&self, task: i64) -> Result<Vec<(String, String)>> {
@@ -296,6 +348,26 @@ impl Record {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_record_from_the_first_format_is_kept() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/record-1-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let old = SCHEMA.replace(" tree TEXT,", "").replace("user_version = 2", "user_version = 1");
+        let db = Connection::open(folder.join("gaia.db")).unwrap();
+        db.execute_batch(&old).unwrap();
+        db.execute_batch(
+            "INSERT INTO tasks (repo, issue, title, request, state, stage, folder, base, base_commit, branch)
+             VALUES ('o/r', 7, '', '', 'done', 'done', '', '', '', '')",
+        )
+        .unwrap();
+        drop(db);
+        let record = Record::open(&folder).unwrap();
+        let t = record.latest("o/r", 7).unwrap().unwrap();
+        record.save_tree(t.id, "abc").unwrap();
+        assert_eq!(Record::open(&folder).unwrap().latest("o/r", 7).unwrap().unwrap().tree.as_deref(), Some("abc"));
+        fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn only_the_agents_own_attempts_count_and_a_crash_is_noticed() {

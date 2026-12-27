@@ -4,6 +4,7 @@
 #   rules.sh title < title         the same, and requires Conventional Commits
 #   rules.sh commits <range>       applies "text" to each commit, including author and committer
 #   rules.sh secrets < text        rejects keys and tokens with a known format; does not repeat them
+#   rules.sh pairs <range>         warns about a document that changed without its version in the other language
 #   rules.sh merge <PR number>     run before merging: checks what GitHub is going to record
 set -euo pipefail
 
@@ -73,6 +74,21 @@ commits() {
   [ "$bad" = 0 ]
 }
 
+# Never fails: a typo in one language does not need a change in the other. The text is the one GitHub shows on the PR.
+pairs() {
+  local changed file other end=${1##*..}
+  changed=$(git diff --name-only "$1" -- '*.md')
+  while IFS= read -r file; do
+    case $file in
+      *.pt-BR.md) other=${file%.pt-BR.md}.md ;;
+      *) other=${file%.md}.pt-BR.md ;;
+    esac
+    if git cat-file -e "$end:$other" 2>/dev/null && ! grep -qxF "$other" <<< "$changed"; then
+      echo "::warning file=$file::$file changed, but $other did not"
+    fi
+  done <<< "$changed"
+}
+
 # On squash, GitHub adds co-authors on its own when the commit author and the account e-mail differ.
 # CI cannot see that text before the merge, and rejecting the message requires the Enterprise plan.
 merge() {
@@ -103,6 +119,7 @@ merge() {
 case "${1:-}" in
   text | title | secrets) "$1" ;;
   commits) shift; commits "$@" ;;
+  pairs) pairs "${2:?range required}" ;;
   merge) merge "${2:?PR number required}" ;;
-  *) sed -n '2,7s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,8s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 esac

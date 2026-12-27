@@ -12,8 +12,16 @@ fn check<T: serde::de::DeserializeOwned>(file: &str, section: &str) {
 
 #[test]
 fn every_option_is_in_its_section_with_an_example_that_loads() {
-    let (project, personal) = include_str!("../docs/configuration.md").split_once("\n## `config.toml`").unwrap();
-    check::<gaia::config::Project>("gaia.toml", project);
-    check::<gaia::config::Personal>("config.toml", personal);
-    assert!(include_str!("../README.md").contains("](docs/configuration.md)"), "the README has to link to the page");
+    let english = (include_str!("../docs/configuration.md"), include_str!("../README.md"), "](docs/configuration.md)");
+    let portuguese = (
+        include_str!("../docs/configuration.pt-BR.md"),
+        include_str!("../README.pt-BR.md"),
+        "](docs/configuration.pt-BR.md)",
+    );
+    for (page, readme, link) in [english, portuguese] {
+        let (project, personal) = page.split_once("\n## `config.toml`").unwrap();
+        check::<gaia::config::Project>("gaia.toml", project);
+        check::<gaia::config::Personal>("config.toml", personal);
+        assert!(readme.contains(link), "the README has to link to the page: {link}");
+    }
 }
