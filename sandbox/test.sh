@@ -1,7 +1,7 @@
 #!/bin/bash
 # Scripted escape test. Compares a loose container (control) with the sandbox and tests the limits.
 # Uses only fake bait and its own containers. Fails if anything escapes or if the control does not.
-# GAIA_GATEWAY=npm tests the other package gateway.
+# GAIA_STACK=web tests the image and the package gateway of web projects.
 . "$(dirname "$0")/lib.sh"
 TMP=$(mktemp -d); trap 'kill $WEB 2>/dev/null; destroy_all; rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/home/.ssh"; echo FAKE-KEY > "$TMP/home/.ssh/id_test"

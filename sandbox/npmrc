@@ -1,0 +1,2 @@
+# Goes to ~/.npmrc in the web image: npm and pnpm download through the sandbox gateway.
+registry=http://proxy:8082/

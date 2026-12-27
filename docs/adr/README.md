@@ -20,6 +20,7 @@ changes, a new record replaces the old one and says so.
 | [13](0013-few-dependencies-and-github-through-gh.md) | Few dependencies, and GitHub through `gh` |
 | [14](0014-one-sqlite-record-for-every-project.md) | One SQLite record for every project |
 | [15](0015-rust.md) | Rust |
+| [16](0016-one-sandbox-image-per-kind-of-project.md) | One sandbox image per kind of project |
 
 **Format:** context, decision, alternatives and consequences, in up to one page. Only list alternatives that were
 really considered.

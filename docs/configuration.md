@@ -6,7 +6,7 @@
 - `base = "develop"`: branch to start from and to open the pull request against. Default: the default branch, which is also where this option is read from. `gaia run --base` comes first.
 - `language = "Portuguese"`: language of commits and pull requests. Default: English.
 - `checks = ["npm test"]`: commands that have to pass, in order. Default: format, lint and tests with `cargo` in a Rust project; required in any other.
-- `domains = ["example.com"]`: domains the agent needs, besides the model and crates.io. This only asks: the task stops unless the person has each one in `allow_domains`. Default: none.
+- `domains = ["example.com"]`: domains the agent needs, besides the model and the packages (crates.io or npm). This only asks: the task stops unless the person has each one in `allow_domains`. Default: none.
 - `sensitive = ["src/auth/"]`: folders (ending in `/`) or files that make a change high risk, besides the built-in ones. Default: none.
 - `protected = ["scripts/"]`: folders or files whose changes wait for the person before being sent, and are high risk, besides the built-in ones. Default: none.
 - Limits, which can only lower the person's; a higher value has no effect. Default: the person's limit. `limits.minutes = 20`: time of agent and checks, all attempts together. `limits.attempts = 2`: times the code may be written before giving up; a failure in CI gets one more. `limits.lines = 200`: added and removed lines, binary files included, lock files aside.

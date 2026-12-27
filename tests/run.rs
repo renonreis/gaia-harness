@@ -364,6 +364,54 @@ fn a_file_name_cannot_hide_the_question_or_reuse_a_permission() {
     assert_eq!(w.gaia(&["run", "7"]).0, Some(3), "still waiting");
 }
 
+/// `install` takes the place of pnpm.
+fn web(name: &str, install: &str) -> World {
+    let w = World::new(name);
+    for (file, text) in [("package.json", "{}"), ("pnpm-lock.yaml", ""), (".gitignore", "node_modules/\n")] {
+        w.write(&format!("repo/{file}"), text);
+    }
+    w.commit("chore: web");
+    w.program("pnpm", &format!("W=$(cd \"$(dirname \"$0\")/..\"; pwd); echo \"pnpm $*\" >> \"$W/log\"; {install}"));
+    w
+}
+
+#[test]
+fn a_web_project_gets_its_own_sandbox_with_the_packages_installed() {
+    let w = web("run-web", "mkdir node_modules");
+    w.write("repo/check.sh", "test -d node_modules && test \"$(cat hello.txt)\" = hello\n");
+    w.commit("test: need the packages");
+    w.agent(&answer(CONTRACT), &format!("test -d node_modules && echo hello > hello.txt\n{}", answer(REPORT)));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(0), "{text}");
+    let install = "pnpm install --frozen-lockfile";
+    assert_eq!(w.log(), format!("{install} plan {install} execute {install}"));
+    assert_eq!(w.read("state/created"), "agent web\nagent web\nchecks web\n");
+    assert_eq!(w.git("origin.git", &["diff", "--name-only", "main", BRANCH]), "hello.txt");
+
+    let w = World::new("run-not-web");
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(0));
+    assert_eq!(w.read("state/created"), "agent rust\nagent rust\nchecks rust\n");
+}
+
+#[test]
+fn packages_that_do_not_install_stop_the_task_or_go_back_to_the_agent() {
+    let w = web("run-web-broken", "echo no such package; exit 1");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("no such package"), "{text}");
+    assert_eq!(w.log(), "pnpm install --frozen-lockfile", "the agent is not called");
+
+    // The change breaks it: the agent hears about it, and the other checks do not run without the packages.
+    let w = web("run-web-breaks", "! grep -q broken package.json");
+    let write = format!("echo hello > hello.txt; echo broken > package.json\n{}", answer(REPORT));
+    w.agent(&answer(CONTRACT), &write);
+    let (code, text) = w.gaia(&["run", "7", "--attempts", "2"]);
+    assert_eq!(code, Some(4), "{text}");
+    assert!(text.contains("the check `pnpm install --frozen-lockfile` failed"), "{text}");
+    assert!(!text.contains("sh check.sh"), "{text}");
+    assert_eq!(w.log().matches("execute").count(), 2, "it had the chance to fix it");
+}
+
 fn kill_while_writing(w: &World) {
     let mut child = w.start(&["run", "7"]);
     let start = Instant::now();

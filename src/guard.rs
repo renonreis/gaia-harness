@@ -10,7 +10,7 @@ const RULES: &str = include_str!("../scripts/rules.sh");
 const PROTECTED: [&str; 8] =
     [".github/", ".githooks/", ".claude/", "AGENTS.md", "CLAUDE.md", "gaia.toml", "deploy/", ".gitmodules"];
 
-const SENSITIVE: [&str; 13] = [
+const SENSITIVE: [&str; 15] = [
     "Cargo.toml",
     "Cargo.lock",
     "package.json",
@@ -18,6 +18,8 @@ const SENSITIVE: [&str; 13] = [
     "package-lock.json",
     "yarn.lock",
     "pnpm-workspace.yaml",
+    ".npmrc",
+    ".pnpmfile.cjs",
     "rust-toolchain.toml",
     "deny.toml",
     "build.rs",
@@ -163,6 +165,7 @@ mod tests {
             "src/auth/login.rs",
             "app/Dockerfile.web",
             "db/migrations/1.sql",
+            "packages/a/.npmrc",
             ".claude/settings.json",
         ] {
             assert_eq!(level(&[file("README.md"), file(path)], ""), Risk::High, "{path}");

@@ -24,7 +24,7 @@ impl Harness {
             };
             let mut contract = None;
             let problems = self.step(t, attempt, rules, |layer, step| {
-                let answer = self.agent(layer, step, &rules.domains, None, ask)?;
+                let answer = self.agent(layer, step, rules, None, ask)?;
                 Ok(match stage::read::<Contract>(answer) {
                     Err(e) => vec![e],
                     Ok(c) => {

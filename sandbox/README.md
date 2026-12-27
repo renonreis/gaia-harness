@@ -10,7 +10,7 @@ the macOS Keychain (service `gaia-claude`) or, on other systems, from the file i
 
 ```bash
 ./test.sh                                    # scripted escape, with a loose container as the control
-GAIA_GATEWAY=npm ./test.sh                   # the same, with npm in place of crates.io
+GAIA_STACK=web ./test.sh                     # the same, with the image and the packages of web projects
 ./task.sh                                    # the agent fixes the example; the checks run in another sandbox
 ./task.sh <folder> <request.txt>             # the same, on another Rust project
 ./agent-escape.sh                            # a real agent tries to escape
@@ -29,6 +29,7 @@ or is unavailable, the run ends. Only `agent-escape.sh` keeps the switch, becaus
 | Privileges | No root, no capabilities, `no-new-privileges`, no `docker.sock` |
 | Network | Internal network with no gateway. The only way out is the proxy, which only opens `api.anthropic.com` |
 | Packages | Read-only gateway with a fixed destination (`nginx.conf`): crates.io or npm, never both |
+| Web image | Node, pnpm and headless Chromium pinned and already inside. No browser is downloaded during a task |
 | Limits | CPU, memory, processes and time |
 | Token | Comes in through standard input, is removed from the logs and blocks the diff if it shows up there |
 | Checks | Another sandbox, with no token and no access to the model |

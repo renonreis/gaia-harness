@@ -20,7 +20,9 @@ checks e a publicação.
 ## Limites
 - O sandbox precisa do Docker 28 ou mais novo. Ele roda contêineres Linux; as ferramentas em volta rodam no macOS e no
   Linux.
-- O agente é o Claude Code, em versão fixa. A imagem tem as ferramentas de Rust, então as tarefas são de projetos Rust.
+- O agente é o Claude Code, em versão fixa. As tarefas são de projetos Rust ou web: há uma imagem pra cada
+  tipo, e os arquivos do projeto escolhem qual. Veja o
+  [ADR 16](adr/0016-one-sandbox-image-per-kind-of-project.md) (em inglês).
 - Uma tarefa por vez, iniciada à mão. As issues e os pull requests ficam no GitHub, pelo comando `gh`.
 
 ## Contexto
@@ -32,7 +34,7 @@ flowchart TB
   gaia["<b>gaia-harness</b><br/>Leva uma issue até um pull request,<br/>com um agente isolado"]
   github["<b>GitHub</b><br/>Issues, código, pull requests e CI"]
   model["<b>API do modelo</b><br/>api.anthropic.com"]
-  crates["<b>crates.io</b><br/>Pacotes de Rust"]
+  crates["<b>crates.io ou npm</b><br/>Pacotes"]
   person -->|"roda uma tarefa, responde perguntas"| gaia
   person -->|"marca issues como prontas, faz o merge"| github
   gaia -->|"lê a issue, abre o pull request"| github
@@ -58,7 +60,7 @@ flowchart TB
     checks["<b>Sandbox dos checks</b><br/>sem token"]
   end
   github["<b>GitHub</b>"]
-  outside["<b>API do modelo e crates.io</b>"]
+  outside["<b>API do modelo e pacotes</b>"]
   person --> cli
   cli --- record
   cli --> layer
@@ -68,7 +70,7 @@ flowchart TB
   layer -->|"original e mudança"| checks
   worktree -->|"push"| github
   agent -->|"proxy"| outside
-  checks -->|"proxy, só crates.io"| outside
+  checks -->|"proxy, só pacotes"| outside
 ```
 
 | Parte | Onde | Papel |
@@ -94,10 +96,12 @@ flowchart TB
    registro.
 2. **Planejar.** O agente lê uma cópia do projeto e escreve o contrato. O que ele altera é jogado fora. Uma decisão cara
    vira pergunta, e a tarefa espera a resposta.
-3. **Escrever.** Num sandbox novo, o agente escreve o código, os testes e os documentos. Os arquivos alterados vão pra um
-   segundo sandbox, sem rede, que devolve a mudança como texto.
-4. **Conferir.** A mudança é comparada com o contrato. Um terceiro sandbox, sem o token e sem o modelo, roda os checks do
-   projeto. O que está errado volta pro agente, até o limite de tentativas.
+3. **Escrever.** Num sandbox novo, já com os pacotes instalados se o projeto usa pnpm, o agente escreve
+   o código, os testes e os documentos. Os arquivos alterados vão pra um segundo sandbox, sem rede, que devolve a mudança
+   como texto.
+4. **Conferir.** A mudança é comparada com o contrato. Um terceiro sandbox, sem o token e sem o modelo,
+   instala os pacotes de novo e roda os checks do projeto. O que está errado volta pro agente, até o limite de
+   tentativas.
 5. **Publicar.** O código calcula o risco e recusa segredos e atribuição a IA. Se houver arquivos protegidos, espera a
    pessoa. Depois faz o commit, o push e abre o pull request, com os hooks desligados.
 6. **CI.** Uma falha pode voltar pro agente uma vez. Depois, a pessoa revisa e faz o merge.
@@ -150,4 +154,4 @@ As camadas de proteção, e o que elas não cobrem, estão na [documentação do
 | Uma mudança perigosa num arquivo comum sai como risco médio | Caminhos não explicam a intenção. Uma pessoa lê todo pull request |
 | Um defeito que só existe no macOS pode chegar à `main` | Veja o [ADR 8](adr/0008-macos-check-does-not-block.md) |
 
-**Sem prova:** projetos Rust grandes nos 3 GB de memória padrão, e a imagem em Intel ou AMD.
+**Sem prova:** projetos Rust grandes nos 3 GB de memória padrão, e as imagens em Intel ou AMD.
