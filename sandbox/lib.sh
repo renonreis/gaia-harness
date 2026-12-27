@@ -13,6 +13,7 @@ esac
 PROXY_IMAGE=${GAIA_PROXY_IMAGE:-gaia-proxy}
 DOMAINS=${GAIA_DOMAINS:-api.anthropic.com}   # what the agent can reach, besides the package gateway
 CPUS=${GAIA_CPUS:-2} MEMORY=${GAIA_MEMORY:-3g} PIDS=${GAIA_PIDS:-512}
+DIFF=${GAIA_DIFF:-20}                      # MB: the largest change that leaves the sandbox
 KEYCHAIN=${GAIA_KEYCHAIN:-gaia-claude}     # Keychain service that holds the token
 RUN=${GAIA_RUN:-$(date +%Y%m%d-%H%M%S)-$$}   # a caller that runs one operation per process keeps the same run
 N=$PREFIX-$RUN                          # every resource created starts with this
@@ -80,13 +81,16 @@ run_in() { local s=$N-$1 d=$2; shift 2; docker exec -i -w "$d" "$s" "$@"; }
 
 # get_diff <name> <original tar>: the diff is made in another sandbox, with no network. The agent cannot
 # reach the git that compares, and none of its files are opened on the host. Installed packages are left out on both sides.
+# Exits with 3 when the change is too large: the caller keeps it in memory.
 get_diff() {
   local d=$1-diff g='git -c user.name=gaia -c user.email=gaia@localhost -c core.hooksPath=/dev/null'
   create "$d" no-network
   copy_in "$d" /work/a < "$2" && run_in "$d" /work/a find . -name node_modules -prune -exec rm -rf {} + </dev/null &&
   run_in "$d" /work/a sh -c "git init -q && $g add -A && $g commit -qm base && mv .git /work/git" </dev/null &&
   docker exec "$N-$1" tar -C /work/repo --exclude=./target --exclude=./.git --exclude=node_modules -cf - . | copy_in "$d" /work/b &&
-  run_in "$d" /work/b sh -c "export GIT_DIR=/work/git GIT_WORK_TREE=/work/b; $g add -A && $g diff --cached --binary" </dev/null
+  run_in "$d" /work/b sh -c "export GIT_DIR=/work/git GIT_WORK_TREE=/work/b; $g add -A && $g diff --cached --binary > /work/diff || exit 1
+    [ \$(stat -c %s /work/diff) -le $((DIFF * 1048576)) ] || { echo 'the change is larger than $DIFF MB' >&2; exit 3; }
+    cat /work/diff" </dev/null
   local r=$?; destroy "$d"; return $r
 }
 

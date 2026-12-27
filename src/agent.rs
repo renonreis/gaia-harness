@@ -5,7 +5,7 @@ use crate::usage::Tokens;
 use crate::{Result, Stop, cmd, fail};
 use serde_json::Value;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::Stdio;
 
@@ -123,6 +123,9 @@ pub fn run(layer: &Layer, r: &Request) -> (Usage, Result<Value>) {
     (events.usage, result)
 }
 
+/// The events are kept on this computer and each line is read into memory. Real runs print a few MB.
+const OUTPUT: u64 = 100 << 20;
+
 fn follow(layer: &Layer, r: &Request, events: &mut Events) -> Result<()> {
     let folder = layer.folder();
     let write = |name: &str, text: &str| -> Result<PathBuf> {
@@ -142,7 +145,7 @@ fn follow(layer: &Layer, r: &Request, events: &mut Events) -> Result<()> {
     let mut log = File::create(folder.join("events.jsonl"))?;
     let mut stop = Ok(());
     if let Some(output) = child.stdout.take() {
-        let mut output = BufReader::new(output);
+        let mut output = BufReader::new(output.take(OUTPUT));
         let mut line = Vec::new();
         while output.read_until(b'\n', &mut line)? > 0 {
             log.write_all(&line)?;
@@ -153,6 +156,10 @@ fn follow(layer: &Layer, r: &Request, events: &mut Events) -> Result<()> {
                 }
             }
             line.clear();
+        }
+        if output.get_ref().limit() == 0 {
+            stop = Err(Stop::Limit(format!("the agent printed more than {} MB", OUTPUT >> 20)));
+            layer.destroy(r.sandbox)?;
         }
     }
     child.wait()?;

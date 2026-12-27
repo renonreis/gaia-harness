@@ -30,7 +30,7 @@ or is unavailable, the run ends. Only `agent-escape.sh` keeps the switch, becaus
 | Network | Internal network with no gateway. The only way out is the proxy, which only opens `api.anthropic.com` |
 | Packages | Read-only gateway with a fixed destination (`nginx.conf`): crates.io or npm, never both |
 | Web image | Node, pnpm and headless Chromium pinned and already inside. No browser is downloaded during a task |
-| Limits | CPU, memory, processes and time |
+| Limits | CPU, memory, processes, time and size of the change |
 | Token | Comes in through standard input, is removed from the logs and blocks the diff if it shows up there |
 | Checks | Another sandbox, with no token and no access to the model |
 

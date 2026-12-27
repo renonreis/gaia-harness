@@ -107,7 +107,12 @@ impl Layer {
 
     pub fn get_diff(&self, name: &str, original: &Path) -> Result<Vec<u8>> {
         let original = original.to_string_lossy();
-        cmd::ok(&mut self.command(&["get_diff", name, &original]), b"")
+        let output = cmd::run(&mut self.command(&["get_diff", name, &original]), b"")?;
+        match output.status.code() {
+            Some(0) => Ok(output.stdout),
+            Some(3) => Err(Stop::Limit(cmd::tail(&output.stderr, 1))),
+            _ => fail(format!("get_diff failed ({}): {}", output.status, cmd::tail(&output.stderr, 15))),
+        }
     }
 
     pub fn destroy(&self, name: &str) -> Result<()> {

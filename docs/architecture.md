@@ -107,6 +107,8 @@ flowchart TB
 | Time of agent and checks | 30 minutes | Everything is destroyed and the task stops |
 | Attempts | 3 | The task stops, with what was still wrong |
 | Changed lines | 400, without lock files | The task stops |
+| Size of the change | 20 MB | The task stops, before the change reaches this computer |
+| What the agent prints | 100 MB | The task stops |
 | Correction after CI | 1 | The task waits for the person |
 | Subscription | - | The task pauses and continues when it comes back |
 

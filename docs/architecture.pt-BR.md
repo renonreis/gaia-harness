@@ -111,6 +111,8 @@ flowchart TB
 | Tempo do agente e dos checks | 30 minutos | Tudo é destruído e a tarefa para |
 | Tentativas | 3 | A tarefa para e mostra o que continuava errado |
 | Linhas alteradas | 400, sem os arquivos de lock | A tarefa para |
+| Tamanho da mudança | 20 MB | A tarefa para, antes de a mudança chegar neste computador |
+| O que o agente imprime | 100 MB | A tarefa para |
 | Correção depois do CI | 1 | A tarefa espera a pessoa |
 | Assinatura | - | A tarefa pausa e continua quando ela volta |
 
