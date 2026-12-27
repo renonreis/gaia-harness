@@ -63,11 +63,19 @@ pub fn yes(text: &str) -> Option<bool> {
     }
 }
 
-fn find(record: &Record, issue: u64) -> Result<Task> {
+fn search(record: &Record, issue: u64) -> Result<Option<Task>> {
     let folder = Repo::here()?.0.to_string_lossy().into_owned();
-    match record.tasks()?.into_iter().find(|t| t.issue == issue && t.folder == folder) {
+    Ok(record.tasks()?.into_iter().find(|t| t.issue == issue && t.folder == folder))
+}
+
+fn missing(issue: u64) -> String {
+    format!("there is no task for issue #{issue} in this project")
+}
+
+fn find(record: &Record, issue: u64) -> Result<Task> {
+    match search(record, issue)? {
         Some(t) => Ok(t),
-        None => fail(format!("there is no task for issue #{issue} in this project")),
+        None => fail(missing(issue)),
     }
 }
 
@@ -129,7 +137,9 @@ pub fn status(issue: Option<u64>) -> Result<()> {
     let running = keep::lock(&state)?.is_none();
     let shown = |t: &Task| if t.state == "running" && !running { "interrupted".to_string() } else { t.state.clone() };
     if let Some(issue) = issue {
-        let t = find(&record, issue)?;
+        let Some(t) = search(&record, issue)? else {
+            return fail(format!("{}. Start one with: gaia run {issue}", missing(issue)));
+        };
         say!("#{} {}\nState: {} ({})", t.issue, t.title, shown(&t), t.stage);
         say!("Base: {} {}", t.base, t.base_commit);
         for (name, value) in
