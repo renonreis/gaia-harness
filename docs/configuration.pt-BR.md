@@ -3,19 +3,21 @@
 [English](configuration.md) · **Português (Brasil)**
 
 ## `gaia.toml`: o arquivo do projeto, na raiz do repositório
-- `base = "develop"`: branch de onde o trabalho parte e para onde vai o pull request. Padrão: a branch padrão.
+- `base = "develop"`: branch de onde o trabalho parte e para onde vai o pull request. Padrão: a branch padrão, que também é de onde esta opção é lida. `gaia run --base` vem primeiro.
 - `language = "Portuguese"`: idioma dos commits e pull requests. Padrão: inglês.
 - `checks = ["npm test"]`: comandos que precisam passar, em ordem. Padrão: formato, lint e testes com `cargo` em um projeto Rust; obrigatório em qualquer outro.
 - `domains = ["example.com"]`: domínios de que o agente precisa, além do modelo e do crates.io. Isto só pede: a tarefa para se a pessoa não tiver cada um deles em `allow_domains`. Padrão: nenhum.
 - `sensitive = ["src/auth/"]`: pastas (terminadas em `/`) ou arquivos que tornam uma mudança de risco alto, além dos que já vêm no programa. Padrão: nenhum.
-- `protected = ["scripts/"]`: pastas ou arquivos cujas mudanças esperam a pessoa antes de serem enviadas, além dos que já vêm no programa. Padrão: nenhum.
-- Limites, que só podem diminuir os da pessoa; um valor maior não tem efeito. Padrão: o limite da pessoa. `limits.minutes = 20`: tempo do agente e dos checks, somando todas as tentativas. `limits.attempts = 2`: quantas vezes o código pode ser escrito antes de desistir. `limits.lines = 200`: linhas adicionadas e removidas, sem contar os arquivos de lock.
+- `protected = ["scripts/"]`: pastas ou arquivos cujas mudanças esperam a pessoa antes de serem enviadas e são de risco alto, além dos que já vêm no programa. Padrão: nenhum.
+- Limites, que só podem diminuir os da pessoa; um valor maior não tem efeito. Padrão: o limite da pessoa. `limits.minutes = 20`: tempo do agente e dos checks, somando todas as tentativas. `limits.attempts = 2`: quantas vezes o código pode ser escrito antes de desistir; uma falha no CI ganha mais uma. `limits.lines = 200`: linhas adicionadas e removidas, contando os binários e sem contar os arquivos de lock.
 
 ## `config.toml`: o arquivo pessoal, em `~/.config/gaia/`
+A mesma pasta pode ter `preferences.md` e `golden-paths/`, explicados no [README](../README.pt-BR.md#configuração).
+
 - `model = "claude-opus-5-6"`: modelo que o agente usa. Padrão: o do exemplo.
 - `effort = "high"`: quanto o modelo pensa, como na opção `--effort` do Claude Code. Padrão: `medium`.
 - `contract_language = "Portuguese"`: idioma do contrato e das perguntas dele. Padrão: o idioma da issue.
 - `ready_label = "approved"`: etiqueta que marca uma issue como pronta. Padrão: `ready`.
 - `allow_domains = ["example.com"]`: domínios que um projeto pode usar, se pedir. Padrão: nenhum.
 - `notify = ["notify-send", "gaia"]`: comando que recebe cada aviso como último argumento. Padrão: uma notificação no macOS, nada nos outros sistemas.
-- Limites, para todos os projetos; estes podem passar do padrão. `limits.minutes = 60`: tempo do agente e dos checks, somando todas as tentativas. Padrão: 30. `limits.attempts = 5`: quantas vezes o código pode ser escrito antes de desistir. Padrão: 3. `limits.lines = 500`: linhas adicionadas e removidas, sem contar os arquivos de lock. Padrão: 400.
+- Limites, para todos os projetos; estes podem passar do padrão. Em uma tarefa, `gaia run --minutes`, `--attempts` e `--lines` só podem diminuí-los. `limits.minutes = 60`: tempo do agente e dos checks, somando todas as tentativas. Padrão: 30. `limits.attempts = 5`: quantas vezes o código pode ser escrito antes de desistir; uma falha no CI ganha mais uma. Padrão: 3. `limits.lines = 500`: linhas adicionadas e removidas, contando os binários e sem contar os arquivos de lock. Padrão: 400.
