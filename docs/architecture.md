@@ -80,6 +80,7 @@ flowchart TB
 | Record | `src/record.rs` | One SQLite file for every project: tasks, attempts, cost, questions and corrections |
 | Usage | `src/usage.rs` | Time, tokens, API equivalent and tools of each stage, from what Claude Code reports |
 | Retention | `src/keep.rs` | Copies of the project and worktrees |
+| GitHub login | `src/login.rs` | Gives the restricted token to `gh` and to the Git commands that reach GitHub, and to nothing else |
 | Sandbox driver | `src/layer.rs`, `src/agent.rs` | Calls the layer, limits the time and follows the agent |
 | Sandbox layer | `sandbox/lib.sh` | Five operations: `create`, `copy_in`, `run_in`, `get_diff`, `destroy`. The only file that knows Docker |
 | Escape tests | `sandbox/test.sh`, `sandbox/agent-escape.sh` | Prove the isolation, by script and with a real agent |
@@ -143,7 +144,7 @@ The layers of protection, and what they do not cover, are in the [sandbox docume
 | The proxy filters by name, and the model's domain is on shared servers | Low risk: in the tests, only another site of the same provider was reachable |
 | A refusal by the model ends the run | Claude Code would switch to another model by itself. That is turned off, so the model on record is the one that answered |
 | `/work` has no disk limit | Known gap |
-| `gaia` uses the person's GitHub login | A restricted token in `GH_TOKEN` reduces it. See [ADR 13](adr/0013-few-dependencies-and-github-through-gh.md) |
+| Without a GitHub token, `gaia` uses the person's login | It says so every time. The [runbook](runbook.md#the-github-token) explains how to restrict it |
 | A dangerous change in an ordinary file comes out as medium risk | Paths do not explain intent. A person reads every pull request |
 | A macOS-only bug can reach `main` | See [ADR 8](adr/0008-macos-check-does-not-block.md) |
 

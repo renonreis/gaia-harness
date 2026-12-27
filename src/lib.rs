@@ -16,6 +16,7 @@ pub mod github;
 pub mod guard;
 pub mod keep;
 pub mod layer;
+pub mod login;
 pub mod person;
 mod plan;
 mod publish;

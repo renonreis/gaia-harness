@@ -1,6 +1,6 @@
 //! Git on the host. The worktree receives what the agent wrote, so nothing in it is executed: hooks are off, and its
 //! files are only read through Git.
-use crate::{Result, cmd, fail};
+use crate::{Result, cmd, fail, login};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -25,12 +25,12 @@ const NO_ATTRIBUTES: &str = "--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4
 
 impl Repo {
     pub fn here() -> Result<Self> {
-        let top = cmd::text(Command::new("git").args(["rev-parse", "--show-toplevel"]))?;
+        let top = cmd::text(cmd::new("git").args(["rev-parse", "--show-toplevel"]))?;
         Ok(Self(top.into()))
     }
 
     pub fn git(&self, args: &[&str]) -> Command {
-        let mut c = Command::new("git");
+        let mut c = cmd::new("git");
         c.arg(NO_ATTRIBUTES);
         for option in [
             "core.hooksPath=/dev/null",
@@ -53,10 +53,22 @@ impl Repo {
         cmd::text(&mut self.git(args))
     }
 
+    /// A command that reaches the server of this repository, `owner/name`. With a token, only the token is used.
+    fn server(&self, name: &str, command: &str, options: &[&str], refs: &str) -> Command {
+        let Some(token) = login::token() else {
+            return self.git(&[&[command], options, &["origin", refs]].concat());
+        };
+        let url = login::url(name);
+        let mut c = self.git(&[]);
+        login::git(&mut c, token, &url);
+        c.arg(command).args(options).args([&url, refs]);
+        c
+    }
+
     /// Latest commit of a branch on the server.
-    pub fn fetch(&self, branch: &str) -> Result<String> {
+    pub fn fetch(&self, name: &str, branch: &str) -> Result<String> {
         let refs = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
-        self.text(&["fetch", "--quiet", "--no-tags", "origin", &refs])?;
+        cmd::text(&mut self.server(name, "fetch", &["--quiet", "--no-tags", "--no-recurse-submodules"], &refs))?;
         self.text(&["rev-parse", "--verify", &format!("refs/remotes/origin/{branch}^{{commit}}")])
     }
 
@@ -184,16 +196,17 @@ impl Repo {
         self.text(&["rev-parse", "HEAD"])
     }
 
-    pub fn push(&self, branch: &str, expected: Option<&str>) -> Result<()> {
+    pub fn push(&self, name: &str, branch: &str, expected: Option<&str>) -> Result<()> {
         // It only replaces what gaia itself sent before: if someone else pushed, it fails.
         let lease = format!("--force-with-lease=refs/heads/{branch}:{}", expected.unwrap_or_default());
-        self.text(&["push", "--quiet", "--no-verify", &lease, "origin", &format!("HEAD:refs/heads/{branch}")])?;
+        let refs = format!("HEAD:refs/heads/{branch}");
+        cmd::text(&mut self.server(name, "push", &["--quiet", "--no-verify", &lease], &refs))?;
         Ok(())
     }
 
     /// Commit of the branch on the server, if it is there.
-    pub fn remote(&self, branch: &str) -> Result<Option<String>> {
-        let line = self.text(&["ls-remote", "origin", &format!("refs/heads/{branch}")])?;
+    pub fn remote(&self, name: &str, branch: &str) -> Result<Option<String>> {
+        let line = cmd::text(&mut self.server(name, "ls-remote", &[], &format!("refs/heads/{branch}")))?;
         Ok(line.split_whitespace().next().map(String::from))
     }
 }

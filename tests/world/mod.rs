@@ -1,6 +1,7 @@
 //! A project with its server, GitHub, sandbox and agent, all fake: nothing leaves the test folder.
 use crate::common::{self, Folder, project};
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output};
 
@@ -28,6 +29,8 @@ impl World {
             fs::create_dir_all(w.path(d)).unwrap();
         }
         fs::copy(project().join("tests/fake/gh"), w.path("bin/gh")).unwrap();
+        // The real one would answer with the person's token.
+        w.program("security", "cat \"$(dirname \"$0\")/keychain\"");
         // In case the test runs on macOS without a configuration: no real warning shows up.
         fs::copy("/bin/echo", w.path("bin/osascript")).unwrap();
         w.write("gh/issue.json", ISSUE);
@@ -54,6 +57,12 @@ impl World {
         let p = self.path(p);
         fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(p, text).unwrap();
+    }
+
+    /// A program that only `gaia` finds, before the real one.
+    pub fn program(&self, name: &str, text: &str) {
+        self.write(&format!("bin/{name}"), &format!("#!/bin/bash\n{text}\n"));
+        fs::set_permissions(self.path(&format!("bin/{name}")), fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     pub fn read(&self, p: &str) -> String {

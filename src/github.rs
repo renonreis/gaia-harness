@@ -1,6 +1,6 @@
-//! GitHub, through the `gh` command, which already has the person's login. The agent has no access to it.
+//! GitHub, through the `gh` command, with a restricted token or the person's login. The agent has no access to it.
 use crate::git::Repo;
-use crate::{Result, Stop, cmd, fail};
+use crate::{Result, Stop, cmd, fail, login};
 use serde_json::Value;
 use std::process::Command;
 
@@ -25,8 +25,11 @@ const ISSUE: &str = "query($owner: String!, $name: String!, $n: Int!) { viewer {
       ... on RenamedTitleEvent { createdAt } } } } } }";
 
 fn gh(repo: &Repo, args: &[&str]) -> Command {
-    let mut c = Command::new("gh");
+    let mut c = cmd::new("gh");
     c.args(args).current_dir(&repo.0).env("GH_PROMPT_DISABLED", "1").env("NO_COLOR", "1");
+    if let Some(token) = login::token() {
+        c.env("GH_TOKEN", token);
+    }
     c
 }
 
@@ -36,11 +39,25 @@ fn json(command: &mut Command) -> Result<Value> {
 
 /// `owner/name` and the default branch.
 pub fn repository(repo: &Repo) -> Result<(String, String)> {
-    let v = json(&mut gh(repo, &["repo", "view", "--json", "nameWithOwner,defaultBranchRef"]))?;
+    let v = json(&mut gh(repo, &["repo", "view", "--json", "nameWithOwner,defaultBranchRef"])).map_err(|e| {
+        let hint = "The GitHub token may have expired, or may not reach this repository. See the runbook";
+        Stop::Failed(if login::token().is_some() { format!("{e}\n{hint}") } else { e.to_string() })
+    })?;
     match (v["nameWithOwner"].as_str(), v["defaultBranchRef"]["name"].as_str()) {
         (Some(name), Some(branch)) => Ok((name.into(), branch.into())),
         _ => fail("GitHub did not say which repository this is"),
     }
+}
+
+/// What the person should know about the login that is in use.
+pub fn login_warning(repo: &Repo, name: &str) -> Result<Option<String>> {
+    if login::token().is_none() {
+        return Ok(Some(
+            "using your own GitHub login, which reaches everything you can. See the runbook to restrict it".into(),
+        ));
+    }
+    let answer = cmd::text(&mut gh(repo, &["api", "--include", &format!("repos/{name}")]))?;
+    Ok(login::warning(&answer, login::today()?))
 }
 
 /// The issue, only if the person marked it as ready and nothing changed after that.

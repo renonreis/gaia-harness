@@ -81,6 +81,7 @@ flowchart TB
 | Registro | `src/record.rs` | Um arquivo SQLite pra todos os projetos: tarefas, tentativas, custo, perguntas e correções |
 | Uso | `src/usage.rs` | Tempo, tokens, equivalente na API e ferramentas de cada etapa, pelo que o Claude Code informa |
 | Retenção | `src/keep.rs` | Cópias do projeto e worktrees |
+| Login no GitHub | `src/login.rs` | Entrega o token restrito ao `gh` e aos comandos do Git que falam com o GitHub, e a mais ninguém |
 | Motor do sandbox | `src/layer.rs`, `src/agent.rs` | Chama a camada, limita o tempo e acompanha o agente |
 | Camada do sandbox | `sandbox/lib.sh` | Cinco operações: `create`, `copy_in`, `run_in`, `get_diff`, `destroy`. O único arquivo que conhece o Docker |
 | Testes de fuga | `sandbox/test.sh`, `sandbox/agent-escape.sh` | Provam o isolamento, por script e com um agente de verdade |
@@ -145,7 +146,7 @@ As camadas de proteção, e o que elas não cobrem, estão na [documentação do
 | O proxy filtra por nome, e o domínio do modelo fica em servidores compartilhados | Risco baixo: nos testes, só outro site do mesmo provedor foi alcançado |
 | Uma recusa do modelo termina a execução | O Claude Code trocaria de modelo sozinho. Isso está desligado, então o modelo do registro é o que respondeu |
 | `/work` não tem limite de disco | Falta conhecida |
-| O `gaia` usa o login da pessoa no GitHub | Um token restrito em `GH_TOKEN` diminui o alcance. Veja o [ADR 13](adr/0013-few-dependencies-and-github-through-gh.md) |
+| Sem um token do GitHub, o `gaia` usa o login da pessoa | Ele avisa toda vez. O [runbook](runbook.pt-BR.md#o-token-do-github) explica como restringir |
 | Uma mudança perigosa num arquivo comum sai como risco médio | Caminhos não explicam a intenção. Uma pessoa lê todo pull request |
 | Um defeito que só existe no macOS pode chegar à `main` | Veja o [ADR 8](adr/0008-macos-check-does-not-block.md) |
 

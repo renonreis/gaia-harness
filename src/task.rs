@@ -4,7 +4,7 @@ use crate::config::{self, Effective, Limits, Personal, Project};
 use crate::git::Repo;
 use crate::layer::Layer;
 use crate::record::{Record, Task};
-use crate::{Result, Stop, agent, cmd, fail, github, guard, keep, person};
+use crate::{Result, Stop, agent, cmd, fail, github, guard, keep, login, person};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::thread::sleep;
@@ -53,6 +53,12 @@ pub fn run(options: Options) -> Result<bool> {
     let repo = Repo::here()?;
     recover(&state, &record)?;
     let (name, default_branch) = github::repository(&repo)?;
+    if let Some(warning) = github::login_warning(&repo, &name)? {
+        eprintln!("gaia: {warning}");
+        if login::token().is_some() {
+            person::notify(&personal, &warning);
+        }
+    }
     let h = Harness { state, record, personal, repo, name, default_branch, options, _lock: lock };
     keep::finished_worktrees(&h.record)?;
     let mut task = h.pick()?;
@@ -104,7 +110,7 @@ impl Harness {
         let base = match base {
             Some(base) => base,
             None => {
-                let text = self.repo.show(&self.repo.fetch(&self.default_branch)?, "gaia.toml")?;
+                let text = self.repo.show(&self.repo.fetch(&self.name, &self.default_branch)?, "gaia.toml")?;
                 toml::from_str::<Project>(&text.unwrap_or_default())?.base.unwrap_or(self.default_branch.clone())
             }
         };
@@ -112,7 +118,7 @@ impl Harness {
         let mut t = Task {
             repo: self.name.clone(),
             issue: number,
-            base_commit: self.repo.fetch(&base)?,
+            base_commit: self.repo.fetch(&self.name, &base)?,
             base,
             branch: branch(number, &issue.title, earlier),
             title: issue.title,

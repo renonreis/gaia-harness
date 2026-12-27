@@ -59,7 +59,7 @@ docker network ls -q --filter "label=gaia=$RUN" | xargs docker network rm
 
 Os registros em `~/.local/state/gaia/runs/<run>` não são tocados.
 
-## Trocar o token
+## Trocar o token do modelo
 1. Crie o token novo com `claude setup-token`. **Não testado aqui.**
 2. Guarde. O comando pede o valor, então ele não fica no histórico do terminal:
 
@@ -75,6 +75,33 @@ Os registros em `~/.local/state/gaia/runs/<run>` não são tocados.
    ```
 4. Rode o `sandbox/task.sh`, que usa a assinatura, pra confirmar que funciona.
 5. Revogue o token antigo na sua conta do Claude. **Não testado aqui.**
+
+## O token do GitHub
+Com ele, o `gaia` só alcança os repositórios que você escolher. Sem ele, o `gaia` usa o seu próprio login, que alcança tudo.
+
+1. No GitHub, crie um token de acesso pessoal do tipo **fine-grained**, com data de validade e só com os repositórios dos seus
+   projetos:
+
+   | Permissão | Acesso |
+   |---|---|
+   | Contents, Pull requests | Leitura e escrita |
+   | Issues, Actions, Commit statuses | Leitura |
+
+   Não inclua Workflows. Assim o GitHub recusa uma mudança em `.github/workflows/`, e essa você mesmo envia.
+2. Guarde. O comando pede o valor:
+
+   ```bash
+   security add-generic-password -U -a "$USER" -s gaia-github -w
+   ```
+
+   Em outros sistemas, salve num arquivo que só você leia e ponha o caminho em `GAIA_GITHUB_TOKEN_FILE`. Um `GH_TOKEN` já
+   definido vem antes dos dois.
+3. Rode qualquer tarefa. O aviso sobre o seu próprio login some.
+
+O `gaia` avisa quando faltam 14 dias ou menos. Pra trocar o token, repita os passos e apague o antigo no GitHub.
+
+O `gaia` só entrega o token ao `gh` e aos comandos do Git que falam com o GitHub. Eles vão por HTTPS, mesmo que o `origin` use
+SSH, e a sua configuração do Git não muda.
 
 ## O CI travou
 ```bash

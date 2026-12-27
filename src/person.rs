@@ -3,19 +3,18 @@ use crate::config::Personal;
 use crate::record::{Question, Record, Task};
 use crate::{Result, cmd, config, fail, git::Repo, keep, usage};
 use std::io::{self, BufRead, IsTerminal, Write};
-use std::process::Command;
 
 /// Warns that something is waiting. A failure here never gets in the way of the task.
 pub fn notify(personal: &Personal, text: &str) {
     let text: String = text.chars().take(200).collect();
     let mut command = match personal.notify.split_first() {
         Some((program, args)) => {
-            let mut c = Command::new(program);
+            let mut c = cmd::new(program);
             c.args(args);
             c
         }
         None if cfg!(target_os = "macos") => {
-            let mut c = Command::new("osascript");
+            let mut c = cmd::new("osascript");
             // The text goes as an argument, so nothing in it can become a command.
             c.args([
                 "-e",
