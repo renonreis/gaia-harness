@@ -73,36 +73,14 @@ In CI, the macOS test is only a warning, because GitHub may have no runner avail
 tests on this computer; if they fail, the current version stays in use.
 
 ## Configuration
-**The project,** in `gaia.toml`. It is read from the base branch, so a task cannot change its own rules:
+[This page](docs/configuration.md) has every option, with its default and an example to copy.
 
-```toml
-checks = ["cargo fmt --check", "cargo test --locked"]  # without it, a Rust project gets format, lint and tests
-base = "main"                       # without it, the default branch
-language = "English"                # of commits and pull requests
-sensitive = ["src/payments/"]       # always high risk
-protected = ["sandbox/"]            # not sent before you allow it
-domains = ["example.com"]           # asks for access; only you can allow it
-limits = { minutes = 20, lines = 300 }  # can only lower yours
-```
-
-**You,** in `~/.config/gaia/`, outside this repository. Without that folder, everything works with neutral defaults:
-
-```toml
-# config.toml
-model = "claude-opus-5-6"
-effort = "medium"
-contract_language = "Portuguese"    # without it, the language of the issue
-ready_label = "ready"
-allow_domains = ["example.com"]
-notify = ["my-command"]             # gets the warning as an argument; without it, macOS shows a notification
-limits = { minutes = 30, attempts = 3, lines = 400 }
-```
-
-Two more things in that folder go to the agent:
-
-- **`preferences.md`:** what you have already decided, whatever the project. The agent that plans follows it and does not
-  ask again.
-- **`golden-paths/`:** one file per stack, such as `rust.md`. Only the ones the project uses.
+- **The project,** in `gaia.toml`. It is read from the base branch, so a task cannot change its own rules.
+- **You,** in `~/.config/gaia/`, outside this repository. Without that folder, everything works with neutral defaults.
+  - **`config.toml`:** your options, such as the model, the limits and the domains you allow.
+  - **`preferences.md`:** what you have already decided, whatever the project. The agent that plans follows it and does
+    not ask again.
+  - **`golden-paths/`:** one file per stack, such as `rust.md`. The agent gets only the ones the project uses.
 
 ## License
 [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), at your choice (`MIT OR Apache-2.0`).
