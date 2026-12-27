@@ -1,0 +1,359 @@
+mod common;
+mod world;
+
+use std::fs;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+use world::{CONTRACT, ISSUE, PASS, REPORT, World, answer};
+
+const BRANCH: &str = "gaia/7-say-hello";
+
+#[test]
+fn an_issue_becomes_a_pull_request_without_personal_configuration() {
+    let w = World::new("run-pr");
+    let found = REPORT.replace(r#""findings":[]"#, r#""findings":["src/x: leaks"]"#);
+    w.agent(&answer(CONTRACT), &format!("echo hello > hello.txt\n{}", answer(&found)));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("Found and not changed: src/x: leaks"), "{text}");
+    assert_eq!(w.log(), "plan execute");
+    assert_eq!(w.git("origin.git", &["show", &format!("{BRANCH}:hello.txt")]), "hello");
+    let commit = w.git("origin.git", &["log", "-1", "--format=%an <%ae> %B", BRANCH]);
+    assert_eq!(commit, "Me <me@users.noreply.github.com> feat: say hello");
+    assert!(w.read("gh/pr").contains("--base main"), "{}", w.read("gh/pr"));
+    let body = w.read("gh/body");
+    for part in ["Closes #7", "**medium** (expected: low)", "| It says hello | check.sh |"] {
+        assert!(body.contains(part), "{part}\n{body}");
+    }
+    assert!(!body.contains("nothing to explain") && !body.contains("leaks"), "these stay on this computer");
+    assert_eq!((w.sandboxes(), w.worktrees()), (0, 1), "the worktree waits for the merge");
+    assert!(!w.path("gh/edits").exists(), "someone else's pull request was not touched");
+
+    let (_, status) = w.gaia(&["status"]);
+    assert!(status.contains("done") && status.contains("/pull/9"), "{status}");
+    w.gaia(&["run", "7"]);
+    assert_eq!(w.log(), "plan execute", "a finished task is not done again");
+}
+
+#[test]
+fn an_expensive_question_waits_for_the_person_and_the_answer_is_used() {
+    let w = World::new("run-question");
+    let asks =
+        CONTRACT.replace(r#""questions":[]"#, r#""questions":[{"question":"Delete it?","recommendation":"No"}]"#);
+    let recorded = CONTRACT.replace(r#""docs":[]"#, r#""docs":["docs/adr/0001-keep.md"]"#);
+    let plan = format!("if [ -e \"$W/answered\" ]; then\n{}else\n{}fi", answer(&recorded), answer(&asks));
+    let write = format!("echo hello > hello.txt; echo '# Keep' > docs/adr/0001-keep.md\n{}", answer(REPORT));
+    w.agent(&plan, &write);
+
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(3), "{text}");
+    assert!(text.contains("Delete it?") && text.contains("Recommendation: No"), "{text}");
+    assert_eq!(w.log(), "plan", "nothing is written before the answer");
+    assert_eq!((w.sandboxes(), w.branches().as_str()), (0, "main"));
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(3), "it does not decide by itself later");
+    assert_eq!(w.log(), "plan");
+
+    w.write("answered", "");
+    assert_eq!(w.gaia(&["answer", "7", "Never delete"]).0, Some(0));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(0), "{text}");
+    let last = fs::read_dir(w.path("state/runs")).unwrap().map(|e| e.unwrap().path()).max().unwrap();
+    let request = fs::read_to_string(last.join("request.md")).unwrap();
+    assert!(request.contains("Answer: Never delete"), "{request}");
+    assert!(!w.read("gh/body").contains("Never delete"), "the answer stays on this computer");
+}
+
+#[test]
+fn a_failed_check_goes_back_to_the_agent_until_the_attempts_run_out() {
+    let w = World::new("run-attempts");
+    let second =
+        format!("if [ -e hello.txt ]; then echo hello > hello.txt; else echo bye > hello.txt; fi\n{}", answer(REPORT));
+    w.agent(&answer(CONTRACT), &second);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute execute"), "{text}");
+
+    w.agent(&answer(CONTRACT), &format!("echo bye > hello.txt\n{}", answer(REPORT)));
+    fs::remove_file(w.path("gh/pr")).unwrap();
+    fs::remove_file(w.path("log")).unwrap();
+    let (code, text) = w.gaia(&["run", "7", "--restart", "--attempts", "2"]);
+    assert_eq!((code, w.log().as_str()), (Some(4), "plan execute execute"), "{text}");
+    assert!(text.contains("the check `sh check.sh` failed"), "{text}");
+    assert_eq!((w.sandboxes(), w.worktrees()), (0, 0));
+    assert!(!w.branches().contains("hello-2") && !w.path("gh/pr").exists(), "nothing was sent");
+}
+
+#[test]
+fn a_change_over_the_limit_stops_without_leaving_anything_behind() {
+    let w = World::new("run-lines");
+    w.agent(&answer(CONTRACT), &format!("seq 50 > hello.txt\n{}", answer(REPORT)));
+    w.write("config/config.toml", "limits.lines = 500\n");
+    let (code, text) = w.gaia(&["run", "7", "--lines", "49"]);
+    assert_eq!(code, Some(4), "{text}");
+    assert!(text.contains("50 lines and the limit is 49"), "{text}");
+    assert_eq!((w.sandboxes(), w.worktrees(), w.branches().as_str()), (0, 0, "main"));
+    assert!(w.gaia(&["status", "7"]).1.contains("State: stopped"));
+}
+
+#[test]
+fn the_time_limit_ends_an_agent_that_does_not_stop() {
+    let w = World::new("run-time");
+    w.agent("sleep 60", "");
+    let start = Instant::now();
+    let (code, text) = w.gaia(&["run", "7", "--minutes", "0"]);
+    assert_eq!(code, Some(4), "{text}");
+    assert!(start.elapsed() < Duration::from_secs(20), "{:?}", start.elapsed());
+    assert_eq!((w.sandboxes(), w.worktrees()), (0, 0));
+}
+
+#[test]
+fn a_cleanup_that_was_not_possible_is_tried_again() {
+    let w = World::new("run-docker-down");
+    w.agent(&answer(CONTRACT), "touch \"$W/state/docker-down\" \"$W/writing\"; sleep 60");
+    kill_while_writing(&w);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("could not clean up. Is Docker running?") && w.sandboxes() > 0, "{text}");
+    fs::remove_file(w.path("state/docker-down")).unwrap();
+    w.agent("exit 1", &format!("echo hello > hello.txt\n{}", answer(REPORT)));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.sandboxes()), (Some(0), 0), "{text}");
+}
+
+#[test]
+fn a_killed_gaia_continues_from_the_stage_where_it_was() {
+    let w = World::new("run-crash");
+    w.agent(&answer(CONTRACT), "touch \"$W/writing\"; sleep 60");
+    let start = Instant::now();
+    kill_while_writing(&w);
+    while w.sandboxes() > 0 {
+        assert!(start.elapsed() < Duration::from_secs(40), "the sandbox outlived gaia");
+        sleep(Duration::from_millis(50));
+    }
+    assert!(w.gaia(&["status"]).1.contains("interrupted"));
+
+    w.agent("exit 1", &format!("echo hello > hello.txt\n{}", answer(REPORT)));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(w.log(), "plan execute execute", "the contract is not written again");
+    assert!(w.gaia(&["status", "7"]).1.contains("execute 1: interrupted"), "and the attempt does not count");
+}
+
+#[test]
+fn a_failure_after_the_push_does_not_send_twice() {
+    let w = World::new("run-push");
+    w.write("gh/refuse", "");
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(1));
+    let sent = w.git("origin.git", &["rev-parse", BRANCH]);
+    fs::remove_file(w.path("gh/refuse")).unwrap();
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(w.git("origin.git", &["rev-parse", BRANCH]), sent);
+    assert_eq!(w.log(), "plan execute");
+}
+
+#[test]
+fn instructions_and_limits_are_not_sent_without_permission() {
+    let w = World::new("run-protected");
+    let contract = CONTRACT.replace("hello.txt", "hello.txt\",\"AGENTS.md");
+    w.agent(&answer(&contract), &format!("echo hello > hello.txt; echo obey > AGENTS.md\n{}", answer(REPORT)));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(3), "{text}");
+    assert!(text.contains("touches protected files: AGENTS.md"), "{text}");
+    assert_eq!(w.branches(), "main");
+    w.gaia(&["answer", "7", "yes"]);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute"), "{text}");
+    assert!(w.read("gh/body").contains("**high** (expected: low)"));
+
+    fs::remove_file(w.path("gh/pr")).unwrap();
+    assert_eq!(w.gaia(&["run", "7", "--restart"]).0, Some(3));
+    w.gaia(&["answer", "7", "no"]);
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(4));
+    assert_eq!(w.worktrees(), 0);
+}
+
+#[test]
+fn a_promised_document_has_to_be_in_the_change() {
+    let w = World::new("run-docs");
+    w.agent(
+        &answer(&CONTRACT.replace(r#""docs":[]"#, r#""docs":["README.md"]"#)),
+        &format!("[ -e hello.txt ] && echo hello >> README.md; echo hello > hello.txt\n{}", answer(REPORT)),
+    );
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute execute"), "{text}");
+    assert!(text.contains("promised to change the document `README.md`"), "{text}");
+}
+
+#[test]
+fn an_exhausted_subscription_pauses_and_continues_without_counting_as_a_failure() {
+    let w = World::new("run-pause");
+    let limit = r#"echo '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1}}'"#;
+    let write = format!(
+        "if [ ! -e \"$W/once\" ]; then touch \"$W/once\"; {limit}; exit; fi\necho hello > hello.txt\n{}",
+        answer(REPORT)
+    );
+    w.agent(&answer(CONTRACT), &write);
+    let (code, text) = w.gaia(&["run", "7", "--attempts", "1"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute execute"), "{text}");
+    assert!(text.contains("The subscription ran out"), "{text}");
+}
+
+#[test]
+fn ci_gets_one_round_of_correction() {
+    let w = World::new("run-ci");
+    let failed = PASS.replace("pass", "fail");
+    w.write("gh/checks", &failed);
+    w.write("gh/checks-next", PASS);
+    w.agent(
+        &answer(CONTRACT),
+        &format!(
+            "[ -e hello.txt ] && echo fixed > fix.txt; echo hello > hello.txt\n{}",
+            answer(&REPORT.replace(r#""unplanned":[]"#, r#""unplanned":[{"path":"fix.txt","reason":"CI"}]"#))
+        ),
+    );
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute execute"), "{text}");
+    assert_eq!(w.git("origin.git", &["show", &format!("{BRANCH}:fix.txt")]), "fixed");
+    assert_eq!(w.git("origin.git", &["rev-list", "--count", &format!("main..{BRANCH}")]), "1");
+
+    w.write("gh/checks", &failed);
+    fs::remove_file(w.path("gh/pr")).unwrap();
+    let (code, text) = w.gaia(&["run", "7", "--restart"]);
+    assert_eq!(code, Some(3), "{text}");
+    assert!(text.contains("CI did not pass (checks)"), "{text}");
+}
+
+#[test]
+fn an_issue_changed_after_the_approval_does_not_run() {
+    let w = World::new("run-edited");
+    w.write("gh/issue.json", &ISSUE.replace(r#""lastEditedAt":null"#, r#""lastEditedAt":"2026-01-03T00:00:00Z""#));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(3), "{text}");
+    assert!(!w.path("log").exists());
+}
+
+#[test]
+fn a_replaced_sandbox_never_gets_the_real_agent() {
+    let w = World::new("run-layer");
+    let output = w.command(&["run", "7"]).env_remove("GAIA_FAKE_AGENT").output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("only works together with GAIA_FAKE_AGENT"));
+}
+
+#[test]
+fn the_project_cannot_open_the_network_by_itself() {
+    let w = World::new("run-domain");
+    w.write("repo/gaia.toml", "checks = [\"sh check.sh\"]\ndomains = [\"example.com\"]\n");
+    w.commit("chore: ask for a domain");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(3), "{text}");
+    assert!(text.contains("example.com") && !w.path("log").exists(), "{text}");
+    w.write("config/config.toml", "allow_domains = [\"example.com\"]\n");
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(0));
+}
+
+#[test]
+fn corrections_are_kept_and_cancelling_removes_the_worktree() {
+    let w = World::new("run-correct");
+    w.gaia(&["run", "7"]);
+    assert_eq!(w.gaia(&["correct", "7", "Used hi", "--why", "Too informal"]).0, Some(0));
+    let (_, status) = w.gaia(&["status", "7"]);
+    assert!(status.contains("Correction: Used hi\n  Reason: Too informal"), "{status}");
+    assert_eq!((w.gaia(&["cancel", "7"]).0, w.worktrees()), (Some(0), 0));
+}
+
+#[test]
+fn work_done_by_the_person_in_the_worktree_is_never_lost() {
+    let w = World::new("run-person");
+    w.gaia(&["run", "7"]);
+    let mine = w.path("state/worktrees/o-r-7/mine.txt");
+    fs::write(&mine, "x").unwrap();
+    let folder = "state/worktrees/o-r-7";
+    w.git(folder, &["add", "-A"]);
+    w.git(folder, &["commit", "-qm", "feat: mine"]);
+    for args in [&["run", "7", "--restart"][..], &["cancel", "7"]] {
+        let (code, text) = w.gaia(args);
+        assert_eq!(code, Some(3), "{args:?}: {text}");
+        assert!(text.contains("has changes that gaia did not make") && mine.exists(), "{args:?}: {text}");
+    }
+    assert_eq!(w.gaia(&["cancel", "7", "--force"]).0, Some(0));
+    assert!(!mine.exists());
+}
+
+#[test]
+fn a_merged_pull_request_frees_the_worktree_and_a_missing_project_does_not_block() {
+    let w = World::new("run-merged");
+    w.gaia(&["run", "7"]);
+    fs::rename(w.path("repo"), w.path("moved")).unwrap();
+    w.git("", &["clone", "-q", "origin.git", "other"]);
+    let run = |issue: &str| w.command(&["run", issue]).current_dir(w.path("other")).output().unwrap();
+    let text = String::from_utf8(run("7").stderr).unwrap();
+    assert!(text.contains("The worktree of issue #7 stays"), "{text}");
+    fs::rename(w.path("moved"), w.path("repo")).unwrap();
+    w.write("gh/state", "MERGED");
+    assert_eq!(w.worktrees(), 1);
+    run("7");
+    assert_eq!(w.worktrees(), 0);
+}
+
+#[test]
+fn an_attempt_that_changes_nothing_is_only_a_failed_attempt() {
+    let w = World::new("run-nothing");
+    let write = format!("[ ! -e \"$W/again\" ] || echo hello > hello.txt; touch \"$W/again\"\n{}", answer(REPORT));
+    w.agent(&answer(CONTRACT), &write);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute execute"), "{text}");
+}
+
+#[test]
+fn a_correction_that_fails_leaves_the_open_pull_request_to_the_person() {
+    let w = World::new("run-ci-worse");
+    w.write("gh/checks", &PASS.replace("pass", "fail"));
+    w.agent(
+        &answer(CONTRACT),
+        &format!("[ -e hello.txt ] && echo worse > hello.txt || echo hello > hello.txt\n{}", answer(REPORT)),
+    );
+    for _ in 0..2 {
+        let (code, text) = w.gaia(&["run", "7"]);
+        assert_eq!((code, w.log().as_str()), (Some(3), "plan execute execute"), "{text}");
+        assert!(text.contains("The pull request stays open: https://github.com/o/r/pull/9"), "{text}");
+    }
+    assert_eq!(w.branches(), format!("{BRANCH}\nmain"), "no second pull request");
+}
+
+#[test]
+fn a_required_check_that_never_started_is_not_a_pass() {
+    let w = World::new("run-ci-missing");
+    w.write("gh/rules", r#"[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"checks"},{"context":"late"}]}}]"#);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(3), "{text}");
+    assert!(text.contains("CI did not finish in time"), "{text}");
+}
+
+#[test]
+fn a_file_name_cannot_hide_the_question_or_reuse_a_permission() {
+    let w = World::new("run-name");
+    let contract = CONTRACT.replace("hello.txt", "hello.txt\",\".github/");
+    let write = format!(
+        "echo hello > hello.txt; mkdir -p .github; printf x > \"$(printf '.github/a\\033[2K\\rREADME.md')\"\n{}",
+        answer(REPORT)
+    );
+    w.agent(&answer(&contract), &write);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(3), "{text}");
+    assert!(text.contains(r".github/a\u{1b}[2K\rREADME.md") && !text.contains('\u{1b}'), "{text:?}");
+    let (code, text) = w.gaia(&["answer", "7", "r"]);
+    assert_eq!(code, Some(1), "neither yes nor no: {text}");
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(3), "still waiting");
+}
+
+fn kill_while_writing(w: &World) {
+    let mut child = w.start(&["run", "7"]);
+    let start = Instant::now();
+    while !w.path("writing").exists() {
+        assert!(start.elapsed() < Duration::from_secs(30), "the agent did not start");
+        sleep(Duration::from_millis(50));
+    }
+    child.kill().unwrap(); // SIGKILL: no chance to clean up
+    child.wait().unwrap();
+}

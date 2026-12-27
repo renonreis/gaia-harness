@@ -1,0 +1,20 @@
+#!/bin/bash
+# GitHub made of files, in the folder $FAKE_GH.
+set -eu
+cd "$FAKE_GH"
+case "$1 $2" in
+  'repo view') echo '{"nameWithOwner":"o/r","defaultBranchRef":{"name":"main"}}' ;;
+  'api graphql') cat issue.json ;;
+  'api repos/o/r/rules/branches/main') cat rules 2>/dev/null || echo '[]' ;;
+  'pr list') 
+    # Someone else's pull request, from a copy of the repository, with the same branch name.
+    other='{"url":"https://github.com/o/r/pull/99","state":"OPEN","number":99,"isCrossRepository":true}'
+    [ ! -e pr ] || other="$other,{\"url\":\"https://github.com/o/r/pull/9\",\"state\":\"$(cat state 2>/dev/null || echo OPEN)\",\"number\":9,\"isCrossRepository\":false}"
+    echo "[$other]" ;;
+  'pr create') [ ! -e refuse ] || { echo "no connection" >&2; exit 1; }; echo "$*" > pr; cat > body; echo https://github.com/o/r/pull/9 ;;
+  'pr edit') echo "$*" >> edits; cat > body ;;
+  # Each answer is used once; the last one stays.
+  'pr checks') cat checks; [ ! -e checks-next ] || mv checks-next checks ;;
+  'run view') echo "log of the failure" ;;
+  *) echo "unexpected: $*" >&2; exit 1 ;;
+esac

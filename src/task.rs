@@ -1,0 +1,315 @@
+//! A task from the issue to the pull request. Each stage starts from what is in the record, so running the same
+//! command again continues from where it stopped, after an answer, a pause or a crash.
+use crate::config::{self, Effective, Limits, Personal, Project};
+use crate::git::Repo;
+use crate::layer::Layer;
+use crate::record::{Record, Task};
+use crate::{Result, Stop, agent, cmd, fail, github, guard, keep, person};
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
+use std::thread::sleep;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const MODEL: &str = "claude-opus-5-6";
+const EFFORT: &str = "medium";
+
+#[derive(Default)]
+pub struct Options {
+    pub issue: u64,
+    pub base: Option<String>,
+    pub limits: Limits,
+    pub restart: bool,
+}
+
+pub(crate) struct Harness {
+    pub state: PathBuf,
+    pub record: Record,
+    pub personal: Personal,
+    pub repo: Repo,
+    pub name: String,
+    pub default_branch: String,
+    options: Options,
+    _lock: File,
+}
+
+/// What the base commit says about the project.
+pub(crate) struct Rules {
+    pub project: Project,
+    pub limits: Effective,
+    pub domains: String,
+    pub standards: String,
+    /// Folder where the project keeps its decision records.
+    pub records: Option<String>,
+}
+
+/// `true` when the task ended in a pull request with the checks passing.
+pub fn run(options: Options) -> Result<bool> {
+    let state = config::state_folder()?;
+    let Some(lock) = keep::lock(&state)? else {
+        return fail("another task is running; see `gaia status`");
+    };
+    let personal = Personal::load(config::personal_folder())?;
+    let record = Record::open(&state)?;
+    let repo = Repo::here()?;
+    recover(&state, &record)?;
+    let (name, default_branch) = github::repository(&repo)?;
+    let h = Harness { state, record, personal, repo, name, default_branch, options, _lock: lock };
+    keep::finished_worktrees(&h.record)?;
+    let mut task = h.pick()?;
+    let done = h.finish(&mut task);
+    keep::old_copies(&h.state, &h.record)?;
+    done
+}
+
+/// Destroys what a dead `gaia` left behind: only the runs that this record knows and that never ended.
+fn recover(state: &Path, record: &Record) -> Result<()> {
+    for (step, run) in record.unfinished()? {
+        eprintln!("gaia was interrupted during run {run}; cleaning up its sandboxes");
+        // Without Docker, the step stays open in the record and the cleanup is tried again next time.
+        Layer::new(state, &run)?
+            .destroy_all()
+            .or_else(|e| fail(format!("could not clean up. Is Docker running? {e}")))?;
+        record.end_step(step, "interrupted", "")?;
+    }
+    Ok(())
+}
+
+impl Harness {
+    /// The task to continue, or a new one.
+    fn pick(&self) -> Result<Task> {
+        let number = self.options.issue;
+        let label = self.personal.ready_label.as_deref().unwrap_or("ready");
+        let issue = github::ready_issue(&self.repo, &self.name, number, label)?;
+        guard::rule("secrets", &issue.body)
+            .map_err(|e| Stop::Waiting(format!("the issue seems to have a secret: {e}")))?;
+        let latest = self.record.latest(&self.name, number)?;
+        if let Some(mut t) = latest {
+            let same = t.title == issue.title && t.request == issue.body;
+            let why = match t.state.as_str() {
+                _ if self.options.restart => "starting over, as asked",
+                "stopped" => "it had stopped; starting over",
+                "cancelled" => "it had been cancelled; starting over",
+                _ if !same => "the issue changed and was approved again; starting over",
+                _ => {
+                    say!("Continuing issue #{number} from the stage: {}", t.stage);
+                    return Ok(t);
+                }
+            };
+            keep::untouched(&self.state, &self.record, &t)?;
+            say!("Issue #{number}: {why}");
+            keep::discard(&self.state, &self.record, &mut t, "cancelled", why)?;
+        }
+        let base = self.options.base.clone();
+        let base = match base {
+            Some(base) => base,
+            None => {
+                let text = self.repo.show(&self.repo.fetch(&self.default_branch)?, "gaia.toml")?;
+                toml::from_str::<Project>(&text.unwrap_or_default())?.base.unwrap_or(self.default_branch.clone())
+            }
+        };
+        let earlier = self.record.tasks()?.iter().filter(|t| t.repo == self.name && t.issue == number).count();
+        let mut t = Task {
+            repo: self.name.clone(),
+            issue: number,
+            base_commit: self.repo.fetch(&base)?,
+            base,
+            branch: branch(number, &issue.title, earlier),
+            title: issue.title,
+            request: issue.body,
+            state: "running".into(),
+            stage: "plan".into(),
+            folder: self.repo.0.to_string_lossy().into_owned(),
+            ..Task::default()
+        };
+        self.record.add_task(&mut t)?;
+        Ok(t)
+    }
+
+    /// Goes through the stages and records how it ended.
+    fn finish(&self, t: &mut Task) -> Result<bool> {
+        loop {
+            (t.state, t.reason, t.resumes_at) = ("running".into(), String::new(), None);
+            self.record.save(t)?;
+            let result = self.advance(t).map_err(|stop| match (stop, &t.pr) {
+                // What is already on GitHub is for the person to continue, not something to start over.
+                (Stop::Limit(why), Some(pr)) => Stop::Waiting(format!("{why}\nThe pull request stays open: {pr}")),
+                (stop, _) => stop,
+            });
+            let Err(stop) = result else {
+                (t.state, t.stage) = ("done".into(), "done".into());
+                self.record.save(t)?;
+                let pr = t.pr.clone().unwrap_or_default();
+                let text = format!("Issue #{}: the pull request is ready to review. {pr}", t.issue);
+                say!("\n{text}");
+                person::notify(&self.personal, &text);
+                return Ok(true);
+            };
+            t.reason = stop.to_string();
+            match &stop {
+                Stop::Paused(resumes_at) => {
+                    (t.state, t.resumes_at) = ("paused".into(), *resumes_at);
+                    self.record.save(t)?;
+                    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                    let Some(at) = resumes_at else {
+                        person::notify(&self.personal, &format!("Issue #{}: the subscription ran out", t.issue));
+                        return Err(stop);
+                    };
+                    let wait = at.saturating_sub(now);
+                    say!("The subscription ran out. It comes back in {} min; waiting.", wait.div_ceil(60));
+                    sleep(Duration::from_secs(wait));
+                    continue;
+                }
+                Stop::Waiting(_) => t.state = "waiting".into(),
+                Stop::Limit(_) => {
+                    let reason = t.reason.clone();
+                    keep::discard(&self.state, &self.record, t, "stopped", &reason)?;
+                }
+                // The stage can be tried again: what failed was around the agent.
+                Stop::Failed(_) => t.state = "failed".into(),
+            }
+            self.record.save(t)?;
+            person::notify(&self.personal, &format!("Issue #{} {}: {}", t.issue, t.state, t.reason));
+            return Err(stop);
+        }
+    }
+
+    fn advance(&self, t: &mut Task) -> Result<()> {
+        let rules = self.rules(t)?;
+        loop {
+            match t.stage.as_str() {
+                "plan" => self.plan(t, &rules)?,
+                "execute" | "fix" => self.execute(t, &rules)?,
+                "publish" => self.publish(t, &rules)?,
+                "ci" => self.ci(t)?,
+                _ => return Ok(()),
+            }
+            self.record.save(t)?;
+        }
+    }
+
+    fn rules(&self, t: &Task) -> Result<Rules> {
+        let has = |path: &str| Ok::<_, Stop>(!self.repo.text(&["ls-tree", &t.base_commit, path])?.is_empty());
+        let stacks: Vec<&str> = if has("Cargo.toml")? { vec!["rust"] } else { vec![] }
+            .into_iter()
+            .chain(has("package.json")?.then_some("web"))
+            .collect();
+        let text = self.repo.show(&t.base_commit, "gaia.toml")?;
+        let project = Project::parse(text.as_deref(), stacks.contains(&"rust"))?;
+        let mut records = None;
+        for folder in ["docs/adr/", "docs/decisions/", "adr/"] {
+            if records.is_none() && has(folder)? {
+                records = Some(folder.to_string());
+            }
+        }
+        Ok(Rules {
+            limits: config::limits(self.personal.limits, project.limits, self.options.limits),
+            domains: config::domains(&self.personal, &project)?,
+            standards: self.personal.standards(&stacks)?,
+            project,
+            records,
+        })
+    }
+
+    /// One recorded run: its own sandboxes, watched by the time limit and destroyed at the end. `work` returns what
+    /// the attempt did wrong; with nothing wrong, it passed.
+    pub(crate) fn step(
+        &self,
+        t: &Task,
+        attempt: u64,
+        rules: &Rules,
+        work: impl FnOnce(&Layer, i64) -> Result<Vec<String>>,
+    ) -> Result<Vec<String>> {
+        let run = self.record.new_run()?;
+        let layer = Layer::new(&self.state, &run)?;
+        say!("== {} {attempt} (run {run})", t.stage);
+        layer.build()?;
+        let step = self.record.start_step(t, attempt, &run, self.model(), self.effort())?;
+        // The time already spent comes from the record: a crash does not give it back.
+        let before = self.record.latest(&t.repo, t.issue)?.map_or(0, |t| t.seconds);
+        let (saver, id) = (Record::open(&self.state)?, t.id);
+        let save = move |s| drop(saver.save_seconds(id, s));
+        let limit = Duration::from_secs(rules.limits.minutes * 60);
+        let result = layer.watch(Duration::from_secs(before), limit, save, || {
+            fs::write(layer.folder().join("original.tar"), self.repo.archive(&t.base_commit)?)?;
+            work(&layer, step)
+        });
+        layer.destroy_all()?;
+        let (outcome, detail) = match &result {
+            Ok(problems) if problems.is_empty() => ("passed", String::new()),
+            Ok(problems) => ("failed", problems.join("\n")),
+            Err(Stop::Limit(e)) => ("limit", e.clone()),
+            Err(Stop::Paused(_)) => ("paused", String::new()),
+            Err(Stop::Waiting(e)) => ("waiting", e.clone()),
+            Err(Stop::Failed(e)) => ("error", e.clone()),
+        };
+        self.record.end_step(step, outcome, &cmd::tail(detail.as_bytes(), 30))?;
+        result
+    }
+
+    fn model(&self) -> &str {
+        self.personal.model.as_deref().unwrap_or(MODEL)
+    }
+
+    fn effort(&self) -> &str {
+        self.personal.effort.as_deref().unwrap_or(EFFORT)
+    }
+
+    /// Prepares the sandbox with the project and runs the agent in it.
+    pub(crate) fn agent(
+        &self,
+        layer: &Layer,
+        step: i64,
+        domains: &str,
+        change: Option<&[u8]>,
+        ask: Ask,
+    ) -> Result<serde_json::Value> {
+        const REPO: &str = "/work/repo";
+        layer.create("agent", Some(domains))?;
+        layer.copy_in("agent", REPO, &fs::read(layer.folder().join("original.tar"))?)?;
+        let base = "git init -q && git add -A && git -c user.name=base -c user.email=base@localhost commit -qm base";
+        layer.must("agent", REPO, &["sh", "-c", base], b"")?;
+        if let Some(change) = change {
+            layer.must("agent", REPO, &["git", "apply", "--whitespace=nowarn", "-"], change)?;
+        }
+        let request = agent::Request {
+            sandbox: "agent",
+            text: &ask.text,
+            instructions: &ask.instructions,
+            schema: &ask.schema,
+            model: self.model(),
+            effort: self.effort(),
+            tools: ask.tools,
+        };
+        let (usage, answer) = agent::run(layer, &request);
+        self.record.save_usage(step, &usage)?;
+        answer
+    }
+}
+
+pub(crate) struct Ask {
+    pub text: String,
+    pub instructions: String,
+    pub schema: String,
+    pub tools: &'static str,
+}
+
+fn branch(issue: u64, title: &str, earlier: usize) -> String {
+    let words: String = title.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { ' ' }).collect();
+    let mut name = format!("gaia/{issue}");
+    for word in words.split_whitespace().take(5) {
+        name = format!("{name}-{word}");
+    }
+    if earlier > 0 { format!("{name}-{}", earlier + 1) } else { name }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_branch_name_is_safe_and_does_not_repeat() {
+        assert_eq!(
+            super::branch(7, "Fix: the \"status\" command; rm -rf $HOME now", 0),
+            "gaia/7-fix-the-status-command-rm"
+        );
+        assert_eq!(super::branch(7, "Çã", 1), "gaia/7-2");
+    }
+}
