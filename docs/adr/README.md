@@ -14,6 +14,12 @@ changes, a new record replaces the old one and says so.
 | [7](0007-pull-request-target-in-one-file.md) | `pull_request_target` in a single file |
 | [8](0008-macos-check-does-not-block.md) | The macOS check does not block the merge |
 | [9](0009-mit-or-apache-2.md) | MIT or Apache 2.0 |
+| [10](0010-the-sandbox-layer-goes-inside-the-command.md) | The sandbox layer goes inside the command |
+| [11](0011-the-record-decides-where-a-task-continues.md) | The record decides where a task continues |
+| [12](0012-the-change-sets-the-risk.md) | The change sets the risk |
+| [13](0013-few-dependencies-and-github-through-gh.md) | Few dependencies, and GitHub through `gh` |
+| [14](0014-one-sqlite-record-for-every-project.md) | One SQLite record for every project |
+| [15](0015-rust.md) | Rust |
 
 **Format:** context, decision, alternatives and consequences, in up to one page. Only list alternatives that were
 really considered.

@@ -102,6 +102,12 @@ impl Personal {
         Ok(p)
     }
 
+    /// What the owner already decided, whatever the project. It goes to the agent that plans.
+    pub fn preferences(&self) -> Result<String> {
+        let file = self.folder.as_ref().map(|f| f.join("preferences.md")).filter(|f| f.is_file());
+        Ok(file.map(fs::read_to_string).transpose()?.unwrap_or_default().trim().to_string())
+    }
+
     /// The owner's standards for the stacks this project uses. The agent does not get the others.
     pub fn standards(&self, stacks: &[&str]) -> Result<String> {
         let mut all = String::new();

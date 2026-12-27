@@ -135,7 +135,12 @@ fn a_killed_gaia_continues_from_the_stage_where_it_was() {
     let (code, text) = w.gaia(&["run", "7"]);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(w.log(), "plan execute execute", "the contract is not written again");
-    assert!(w.gaia(&["status", "7"]).1.contains("execute 1: interrupted"), "and the attempt does not count");
+    let (_, status) = w.gaia(&["status", "7"]);
+    assert!(status.contains("execute 1: interrupted"), "and the attempt does not count: {status}");
+    for text in [text, status] {
+        assert!(text.contains("Total: ") && text.contains("API equivalent: US$ 1.00. Tokens: unknown in"), "{text}");
+        assert!(text.contains("Not included: 1 use(s) of the agent"), "{text}");
+    }
 }
 
 #[test]
@@ -294,6 +299,18 @@ fn a_merged_pull_request_frees_the_worktree_and_a_missing_project_does_not_block
     assert_eq!(w.worktrees(), 1);
     run("7");
     assert_eq!(w.worktrees(), 0);
+}
+
+#[test]
+fn the_preferences_reach_only_the_agent_that_plans() {
+    let w = World::new("run-preferences");
+    w.write("config/preferences.md", "# Mine\n\n- **Paid API:** ask every time.\n");
+    let keep = |name: &str, json: &str| format!("cp ../instructions.md \"$W/{name}\"\n{}", answer(json));
+    w.agent(&keep("plan", CONTRACT), &format!("echo hello > hello.txt\n{}", keep("execute", REPORT)));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(w.read("plan").ends_with("# The owner's preferences\n# Mine\n\n- **Paid API:** ask every time.\n"));
+    assert!(!w.read("execute").contains("Paid API"), "it follows the contract");
 }
 
 #[test]

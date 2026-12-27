@@ -57,6 +57,7 @@ pub fn run(options: Options) -> Result<bool> {
     keep::finished_worktrees(&h.record)?;
     let mut task = h.pick()?;
     let done = h.finish(&mut task);
+    person::total(&h.record, task.id)?;
     keep::old_copies(&h.state, &h.record)?;
     done
 }
