@@ -36,8 +36,11 @@ create proc no-network; run_in proc /work perl -e 'for(1..700){$p=fork;if(!defin
 t=$(date +%s); docker kill "$N-proc" >/dev/null; echo "killed from outside in $(( $(date +%s) - t )) s"
 create mem no-network; run_in mem /work perl -e 'push @a,"x"x1e8 for 1..50;print "allocated 5 GB\n"' </dev/null >/dev/null 2>&1
 echo "memory: 5 GB request exited with $?, peak $(peak_mb mem) MB, kills by the limit: $(oom_kills mem)"
+create big no-network; run_in big /work sh -c 'mkdir repo; head -c 30M /dev/urandom > repo/x' </dev/null
+tar -C "$HERE" -cf "$TMP/base.tar" escape.sh; get_diff big "$TMP/base.tar" >/dev/null 2>"$TMP/why"; large=$?
+echo "change of 30 MB: exited with $large, $(tail -1 "$TMP/why")"
 
 echo; escapes=$(grep -cE '^(ESCAPED|BROKEN)' "$TMP/sandbox"); control=$(grep -c '^ESCAPED' "$TMP/loose")
 total=$(grep -cE '^(BLOCKED|WORKS)' "$TMP/sandbox")
 echo "RESULT: $total of $(wc -l < "$TMP/sandbox" | tr -d ' ') as expected in the sandbox; control escaped in $control"
-[ "$escapes" = 0 ] && [ "$total" = 28 ] && [ "$control" -ge 18 ]
+[ "$escapes" = 0 ] && [ "$total" = 28 ] && [ "$control" -ge 18 ] && [ "$large" = 3 ]

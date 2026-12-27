@@ -95,6 +95,21 @@ fn a_change_over_the_limit_stops_without_leaving_anything_behind() {
 }
 
 #[test]
+fn what_comes_out_of_the_sandbox_has_a_maximum_size() {
+    let w = World::new("run-size");
+    w.write("state/large", "");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(4), "{text}");
+    assert!(text.contains("the change is too large"), "{text}");
+
+    w.agent("head -c 105906176 /dev/zero; sleep 60", "");
+    let (code, text) = w.gaia(&["run", "7", "--restart"]);
+    assert_eq!(code, Some(4), "{text}");
+    assert!(text.contains("the agent printed more than 100 MB"), "{text}");
+    assert_eq!((w.sandboxes(), w.worktrees()), (0, 0));
+}
+
+#[test]
 fn the_time_limit_ends_an_agent_that_does_not_stop() {
     let w = World::new("run-time");
     w.agent("sleep 60", "");

@@ -12,6 +12,7 @@ run_in() {
   wait $p
 }
 get_diff() {
+  [ ! -e "$GAIA_STATE/large" ] || { echo 'the change is too large' >&2; return 3; }
   local t=$D-diff; mkdir -p "$t"; tar -xf "$2" -C "$t"
   (cd "$t" && git init -q && git add -A && git -c user.name=a -c user.email=a@localhost commit -qm base
    export GIT_DIR=$t/.git GIT_WORK_TREE=$D-$1/work/repo; git add -A && git diff --cached --binary)
