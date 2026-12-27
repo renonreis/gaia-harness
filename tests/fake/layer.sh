@@ -11,6 +11,7 @@ run_in() {
   set -m; (cd "$s$d" && exec sh -c 'echo $$ >> "$0" && exec "$@"' "$s/pids" "$@") <&0 & p=$!
   wait $p
 }
+disk() { [ ! -e "$GAIA_STATE/disk" ] || { echo "no disk left" >&2; return "$(cat "$GAIA_STATE/disk")"; }; }
 get_diff() {
   [ ! -e "$GAIA_STATE/large" ] || { echo 'the change is too large' >&2; return 3; }
   local t=$D-diff; mkdir -p "$t"; tar -xf "$2" -C "$t"

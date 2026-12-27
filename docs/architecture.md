@@ -107,6 +107,7 @@ flowchart TB
 | Time of agent and checks | 30 minutes | Everything is destroyed and the task stops |
 | Attempts | 3 | The task stops, with what was still wrong |
 | Changed lines | 400, without lock files | The task stops |
+| Disk | 5 GB for each sandbox, and 10 GB free on this computer | The task stops. With less than that free before a stage, it waits |
 | Size of the change | 20 MB | The task stops, before the change reaches this computer |
 | What the agent prints | 100 MB | The task stops |
 | Correction after CI | 1 | The task waits for the person |
@@ -147,7 +148,7 @@ The layers of protection, and what they do not cover, are in the [sandbox docume
 | Containers share the kernel with the Docker host | A virtual machine per sandbox would isolate more. See [ADR 1](adr/0001-docker-behind-a-replaceable-layer.md) |
 | The proxy filters by name, and the model's domain is on shared servers | Low risk: in the tests, only another site of the same provider was reachable |
 | A refusal by the model ends the run | Claude Code would switch to another model by itself. That is turned off, so the model on record is the one that answered |
-| `/work` has no disk limit | Known gap |
+| The disk limit is a check every second, not a wall | It is for accidents. A file hidden on purpose can fill the disk for a while. Docker needs more privileges to give a volume a fixed size |
 | Without a GitHub token, `gaia` uses the person's login | It says so every time. The [runbook](runbook.md#the-github-token) explains how to restrict it |
 | A dangerous change in an ordinary file comes out as medium risk | Paths do not explain intent. A person reads every pull request |
 | A macOS-only bug can reach `main` | See [ADR 8](adr/0008-macos-check-does-not-block.md) |

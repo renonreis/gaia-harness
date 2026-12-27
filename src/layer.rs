@@ -1,4 +1,4 @@
-//! The sandbox, seen from the program: create, copy in, run in, take the diff out and destroy.
+//! The sandbox, seen from the program: create, copy in, run in, take the diff out, check the disk and destroy.
 //!
 //! The work is done by `sandbox/lib.sh`, the layer that the escape tests prove. It goes inside the binary, so the
 //! installed command does not depend on this repository.
@@ -6,6 +6,7 @@ use crate::{Result, Stop, cmd, fail};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
@@ -107,11 +108,21 @@ impl Layer {
 
     pub fn get_diff(&self, name: &str, original: &Path) -> Result<Vec<u8>> {
         let original = original.to_string_lossy();
-        let output = cmd::run(&mut self.command(&["get_diff", name, &original]), b"")?;
+        self.limited(&["get_diff", name, &original])
+    }
+
+    /// Whether the disk is within the limits, for the sandboxes of this run and for this computer.
+    pub fn disk(&self) -> Result<()> {
+        self.limited(&["disk"]).map(|_| ())
+    }
+
+    /// An operation that ends with 3 when what it found is over a limit.
+    fn limited(&self, args: &[&str]) -> Result<Vec<u8>> {
+        let output = cmd::run(&mut self.command(args), b"")?;
         match output.status.code() {
             Some(0) => Ok(output.stdout),
             Some(3) => Err(Stop::Limit(cmd::tail(&output.stderr, 1))),
-            _ => fail(format!("get_diff failed ({}): {}", output.status, cmd::tail(&output.stderr, 15))),
+            _ => fail(format!("{} failed ({}): {}", args[0], output.status, cmd::tail(&output.stderr, 15))),
         }
     }
 
@@ -140,8 +151,8 @@ impl Layer {
         Ok(cmd::run(&mut self.command(&["has_token", &file.to_string_lossy()]), b"")?.status.success())
     }
 
-    /// Runs `work` while watching the time already spent on the task. When it runs out, everything in this run is
-    /// destroyed, which ends whatever was running. `save` receives the total from time to time.
+    /// Runs `work` while watching the disk and the time already spent on the task. Over a limit, everything in this
+    /// run is destroyed, which ends whatever was running. `save` receives the total time from time to time.
     pub fn watch<T>(
         &self,
         before: Duration,
@@ -157,15 +168,18 @@ impl Layer {
             }
         }
         let start = Instant::now();
-        let (done, expired) = (AtomicBool::new(false), AtomicBool::new(false));
-        let (over, late) = (&done, &expired);
+        let (done, reached) = (AtomicBool::new(false), OnceLock::new());
+        let (over, reason) = (&done, &reached);
         let result = thread::scope(|s| {
             s.spawn(move || {
                 let mut last = before.as_secs();
                 while !over.load(Ordering::Relaxed) {
                     let total = before + start.elapsed();
                     if total >= limit {
-                        late.store(true, Ordering::Relaxed);
+                        let minutes = limit.as_secs() / 60;
+                        let _ = reason.set(format!("the limit of {minutes} minute(s) for this task was reached"));
+                    }
+                    if reason.get().is_some() {
                         // Again and again: a sandbox may have been in the middle of being created.
                         let _ = self.destroy_all();
                     }
@@ -177,14 +191,27 @@ impl Layer {
                 }
                 save((before + start.elapsed()).as_secs());
             });
+            s.spawn(move || {
+                let mut failures = 0;
+                while !over.load(Ordering::Relaxed) && reason.get().is_none() {
+                    match self.disk() {
+                        Ok(()) => failures = 0,
+                        Err(Stop::Limit(why)) => drop(reason.set(why)),
+                        // A sandbox may be starting or ending. If it goes on, something is in the way of the check.
+                        Err(_) if failures < 5 => failures += 1,
+                        Err(e) => drop(reason.set(format!("the disk could not be checked: {e}"))),
+                    }
+                    for _ in 0..10 {
+                        if !over.load(Ordering::Relaxed) {
+                            thread::sleep(Duration::from_millis(100));
+                        }
+                    }
+                }
+            });
             let _done = Done(over);
             work()
         });
-        if expired.load(Ordering::Relaxed) {
-            let minutes = limit.as_secs() / 60;
-            return Err(Stop::Limit(format!("the limit of {minutes} minute(s) for this task was reached")));
-        }
-        result
+        reached.into_inner().map_or(result, |why| Err(Stop::Limit(why)))
     }
 }
 

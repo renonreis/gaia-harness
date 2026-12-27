@@ -1,5 +1,5 @@
-# Sandbox layer. Callers only need five operations:
-#   create, copy_in, run_in, get_diff and destroy.
+# Sandbox layer. Callers only need six operations:
+#   create, copy_in, run_in, get_diff, disk and destroy.
 # Replacing Docker with another engine means rewriting this file.
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -13,6 +13,7 @@ esac
 PROXY_IMAGE=${GAIA_PROXY_IMAGE:-gaia-proxy}
 DOMAINS=${GAIA_DOMAINS:-api.anthropic.com}   # what the agent can reach, besides the package gateway
 CPUS=${GAIA_CPUS:-2} MEMORY=${GAIA_MEMORY:-3g} PIDS=${GAIA_PIDS:-512}
+DISK=${GAIA_DISK:-5120} DISK_FREE=${GAIA_DISK_FREE:-10240}   # MB: what one sandbox may use, and what must stay free
 DIFF=${GAIA_DIFF:-20}                      # MB: the largest change that leaves the sandbox
 KEYCHAIN=${GAIA_KEYCHAIN:-gaia-claude}     # Keychain service that holds the token
 RUN=${GAIA_RUN:-$(date +%Y%m%d-%H%M%S)-$$}   # a caller that runs one operation per process keeps the same run
@@ -94,6 +95,22 @@ get_diff() {
   local r=$?; destroy "$d"; return $r
 }
 
+# disk: exits with 3 and the reason when a sandbox of this run uses too much, or too little is left. Docker has no such
+# limit for a volume, so the caller asks all the time. It is for accidents: see the README for what it does not catch.
+disk() {
+  local all s used blocks size
+  # The disk of this computer. What Docker reports can be many seconds old.
+  enough "$(df -Pm "$HERE" | awk 'NR == 2 { print $4 }')" || return
+  all=$(docker ps --filter "label=$PREFIX=$RUN" --format '{{.Names}}') || return 1
+  for s in $(grep -v -- '-proxy$' <<< "$all"); do
+    read -r used blocks size < <(within 20 docker exec "$s" sh -c 'echo $(du -skx /work 2>/dev/null | cut -f1) $(stat -fc "%a %S" /work)')
+    [ -n "$size" ] || return 1
+    [ $((used / 1024)) -le "$DISK" ] || { echo "the sandbox used more than $DISK MB of disk" >&2; return 3; }
+    enough $((blocks * size / 1048576)) || return   # Docker may be on another disk
+  done
+}
+enough() { [ "${1:-0}" -ge "$DISK_FREE" ] || { echo "less than $DISK_FREE MB of disk is free on this computer" >&2; return 3; }; }
+
 destroy() {
   docker rm -fv "$N-$1" "$N-$1-proxy" >/dev/null 2>&1
   docker network rm "$N-$1-internal" "$N-$1-egress" >/dev/null 2>&1; true
@@ -111,6 +128,7 @@ destroy_all() {
 
 # --- helpers ---
 
+within() { perl -e 'alarm shift; exec @ARGV' "$@"; }   # <seconds> <command...>
 pack() { COPYFILE_DISABLE=1 tar --no-xattrs -C "$1" --exclude ./target --exclude ./.git -cf - .; }
 access_summary() { docker logs "$N-$1-proxy" 2>/dev/null | awk '{print $2,$3,$4,$5}' | sort | uniq -c; }
 peak_mb() { echo $(( $(docker exec "$N-$1" cat /sys/fs/cgroup/memory.peak) / 1048576 )); }
@@ -129,7 +147,7 @@ agent() {
   [ -n "${GAIA_FAKE_AGENT:-}" ] && { run_in "$1" /work/repo sh -s < "$GAIA_FAKE_AGENT" 2>&1; return; }
   [ -n "$(token)" ] || die "no token: store it in the Keychain (service $KEYCHAIN) or set GAIA_TOKEN_FILE"
   { token; echo; cat "$2"; } |
-  perl -e 'alarm shift; exec @ARGV' "${GAIA_TIMEOUT:-1800}" \
+  within "${GAIA_TIMEOUT:-1800}" \
     docker exec -i -w /work/repo -e CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=$off -e CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK=$off \
       "$N-$1" sh -c '
       IFS= read -r CLAUDE_CODE_OAUTH_TOKEN; export CLAUDE_CODE_OAUTH_TOKEN

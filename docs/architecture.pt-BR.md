@@ -111,6 +111,7 @@ flowchart TB
 | Tempo do agente e dos checks | 30 minutos | Tudo é destruído e a tarefa para |
 | Tentativas | 3 | A tarefa para e mostra o que continuava errado |
 | Linhas alteradas | 400, sem os arquivos de lock | A tarefa para |
+| Disco | 5 GB por sandbox, e 10 GB livres neste computador | A tarefa para. Com menos que isso livre antes de uma etapa, ela espera |
 | Tamanho da mudança | 20 MB | A tarefa para, antes de a mudança chegar neste computador |
 | O que o agente imprime | 100 MB | A tarefa para |
 | Correção depois do CI | 1 | A tarefa espera a pessoa |
@@ -151,7 +152,7 @@ As camadas de proteção, e o que elas não cobrem, estão na [documentação do
 | Os contêineres dividem o kernel com o computador do Docker | Uma máquina virtual por sandbox isolaria mais. Veja o [ADR 1](adr/0001-docker-behind-a-replaceable-layer.md) |
 | O proxy filtra por nome, e o domínio do modelo fica em servidores compartilhados | Risco baixo: nos testes, só outro site do mesmo provedor foi alcançado |
 | Uma recusa do modelo termina a execução | O Claude Code trocaria de modelo sozinho. Isso está desligado, então o modelo do registro é o que respondeu |
-| `/work` não tem limite de disco | Falta conhecida |
+| O limite de disco é uma conferência a cada segundo, não uma parede | Serve pra acidentes. Um arquivo escondido de propósito pode encher o disco por um tempo. O Docker precisa de mais privilégios pra dar tamanho fixo a um volume |
 | Sem um token do GitHub, o `gaia` usa o login da pessoa | Ele avisa toda vez. O [runbook](runbook.pt-BR.md#o-token-do-github) explica como restringir |
 | Uma mudança perigosa num arquivo comum sai como risco médio | Caminhos não explicam a intenção. Uma pessoa lê todo pull request |
 | Um defeito que só existe no macOS pode chegar à `main` | Veja o [ADR 8](adr/0008-macos-check-does-not-block.md) |

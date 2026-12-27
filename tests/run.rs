@@ -121,6 +121,35 @@ fn the_time_limit_ends_an_agent_that_does_not_stop() {
 }
 
 #[test]
+fn without_space_on_the_disk_the_task_waits_before_it_starts() {
+    let w = World::new("run-no-space");
+    w.write("state/disk", "3");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(3), "{text}");
+    assert!(text.contains("no disk left. Free some space"), "{text}");
+    assert!(!w.path("log").exists() && !w.path("state/created").exists(), "nothing was created");
+
+    fs::remove_file(w.path("state/disk")).unwrap();
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute"), "{text}");
+}
+
+#[test]
+fn a_full_disk_or_one_that_cannot_be_checked_ends_the_agent() {
+    let w = World::new("run-disk");
+    for (exit, reason) in [("3", "no disk left"), ("1", "the disk could not be checked")] {
+        w.agent(&format!("echo {exit} > \"$W/state/disk\"; sleep 60"), "");
+        let start = Instant::now();
+        let (code, text) = w.gaia(&["run", "7", "--restart"]);
+        assert_eq!(code, Some(4), "{text}");
+        assert!(text.contains(reason), "{text}");
+        assert!(start.elapsed() < Duration::from_secs(40), "{:?}", start.elapsed());
+        assert_eq!((w.sandboxes(), w.worktrees()), (0, 0));
+        fs::remove_file(w.path("state/disk")).unwrap();
+    }
+}
+
+#[test]
 fn a_cleanup_that_was_not_possible_is_tried_again() {
     let w = World::new("run-docker-down");
     w.agent(&answer(CONTRACT), "touch \"$W/state/docker-down\" \"$W/writing\"; sleep 60");

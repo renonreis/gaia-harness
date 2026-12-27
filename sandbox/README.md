@@ -30,7 +30,7 @@ or is unavailable, the run ends. Only `agent-escape.sh` keeps the switch, becaus
 | Network | Internal network with no gateway. The only way out is the proxy, which only opens `api.anthropic.com` |
 | Packages | Read-only gateway with a fixed destination (`nginx.conf`): crates.io or npm, never both |
 | Web image | Node, pnpm and headless Chromium pinned and already inside. No browser is downloaded during a task |
-| Limits | CPU, memory, processes, time and size of the change |
+| Limits | CPU, memory, processes, time, disk and size of the change |
 | Token | Comes in through standard input, is removed from the logs and blocks the diff if it shows up there |
 | Checks | Another sandbox, with no token and no access to the model |
 
@@ -47,5 +47,7 @@ each one. A task can still install any public package; the project's own rules d
 - The agent can read the model token. With it, the agent can use the API through the allowed domain, including
   tools that reach the web from the model's servers.
 - The container shares the kernel with the Docker VM.
-- `/work` has no disk limit.
+- The disk limit is a check that `gaia` makes every second, not a wall, and it is for accidents. A file hidden on purpose,
+  such as one deleted while still open, does not count for its sandbox. Only the free space of the computer shows it, and
+  a fast one can go past that before everything is destroyed. The scripts in this folder do not make this check.
 - Removing the token from the logs looks for the exact text, not for encoded versions.
