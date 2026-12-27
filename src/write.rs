@@ -33,7 +33,7 @@ impl Harness {
                 tools: stage::EXECUTE_TOOLS,
             };
             let problems = self.step(t, done + 1, rules, |layer, step| {
-                let answer = self.agent(layer, step, &rules.domains, change.as_deref(), ask)?;
+                let answer = self.agent(layer, step, rules, change.as_deref(), ask)?;
                 let report = match stage::read::<Report>(answer) {
                     Ok(r) => r,
                     Err(e) => return Ok(vec![e]),
@@ -125,11 +125,10 @@ impl Harness {
         // A repository of its own: inside another one, `git apply` would silently skip files.
         layer.must("checks", REPO, &["git", "init", "-q"], b"")?;
         layer.must("checks", REPO, &["git", "apply", "--whitespace=nowarn", "-"], diff)?;
-        for (i, check) in rules.project.checks.iter().enumerate() {
+        let checks = rules.install.into_iter().chain(rules.project.checks.iter().map(String::as_str));
+        for (i, check) in checks.enumerate() {
             let start = Instant::now();
-            // Only the end is kept: a check may print without stopping, and the output stays in memory here.
-            let keep = "sh -c \"$1\" 2>&1 | tail -c 1000000";
-            let output = layer.run_in("checks", REPO, &["bash", "-o", "pipefail", "-c", keep, "_", check], b"")?;
+            let output = layer.shell("checks", REPO, check)?;
             let (passed, seconds) = (output.status.success(), start.elapsed().as_secs());
             say!("{} {check} ({seconds} s)", if passed { "ok  " } else { "FAIL" });
             self.record.add_check(step, check, passed, seconds)?;
@@ -137,6 +136,9 @@ impl Harness {
             fs::write(layer.folder().join(format!("check-{}.log", i + 1)), &log)?;
             if !passed {
                 problems.push(format!("the check `{check}` failed:\n{}", cmd::tail(&log, 60)));
+                if rules.install == Some(check) {
+                    break; // Without the packages, every other check would only repeat it.
+                }
             }
         }
         Ok(problems)

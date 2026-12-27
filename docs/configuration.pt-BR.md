@@ -6,7 +6,7 @@
 - `base = "develop"`: branch de onde o trabalho parte e para onde vai o pull request. Padrão: a branch padrão, que também é de onde esta opção é lida. `gaia run --base` vem primeiro.
 - `language = "Portuguese"`: idioma dos commits e pull requests. Padrão: inglês.
 - `checks = ["npm test"]`: comandos que precisam passar, em ordem. Padrão: formato, lint e testes com `cargo` em um projeto Rust; obrigatório em qualquer outro.
-- `domains = ["example.com"]`: domínios de que o agente precisa, além do modelo e do crates.io. Isto só pede: a tarefa para se a pessoa não tiver cada um deles em `allow_domains`. Padrão: nenhum.
+- `domains = ["example.com"]`: domínios de que o agente precisa, além do modelo e dos pacotes (crates.io ou npm). Isto só pede: a tarefa para se a pessoa não tiver cada um deles em `allow_domains`. Padrão: nenhum.
 - `sensitive = ["src/auth/"]`: pastas (terminadas em `/`) ou arquivos que tornam uma mudança de risco alto, além dos que já vêm no programa. Padrão: nenhum.
 - `protected = ["scripts/"]`: pastas ou arquivos cujas mudanças esperam a pessoa antes de serem enviadas e são de risco alto, além dos que já vêm no programa. Padrão: nenhum.
 - Limites, que só podem diminuir os da pessoa; um valor maior não tem efeito. Padrão: o limite da pessoa. `limits.minutes = 20`: tempo do agente e dos checks, somando todas as tentativas. `limits.attempts = 2`: quantas vezes o código pode ser escrito antes de desistir; uma falha no CI ganha mais uma. `limits.lines = 200`: linhas adicionadas e removidas, contando os binários e sem contar os arquivos de lock.

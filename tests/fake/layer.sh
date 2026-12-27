@@ -3,7 +3,7 @@
 D=$GAIA_STATE/fake/$N
 
 build_images() { :; }
-create() { mkdir -p "$D-$1/work"; }
+create() { echo "$1 $GAIA_STACK" >> "$GAIA_STATE/created"; mkdir -p "$D-$1/work"; }
 copy_in() { mkdir -p "$D-$1$2" && tar -xf - -C "$D-$1$2"; }
 # Each command gets its own process group, so that destroying the sandbox also ends its children.
 run_in() {

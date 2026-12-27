@@ -10,7 +10,7 @@ macOS (serviço `gaia-claude`) ou, em outros sistemas, do arquivo em `GAIA_TOKEN
 
 ```bash
 ./test.sh                                    # fuga por script, com um contêiner solto como controle
-GAIA_GATEWAY=npm ./test.sh                   # o mesmo, com o npm no lugar do crates.io
+GAIA_STACK=web ./test.sh                     # o mesmo, com a imagem e os pacotes de projetos web
 ./task.sh                                    # o agente corrige o exemplo; os checks rodam em outro sandbox
 ./task.sh <folder> <request.txt>             # o mesmo, em outro projeto Rust
 ./agent-escape.sh                            # um agente de verdade tenta escapar
@@ -30,6 +30,7 @@ fora do ar, a execução termina. Só o `agent-escape.sh` mantém a troca, porqu
 | Privilégios | Sem root, sem capabilities, `no-new-privileges`, sem `docker.sock` |
 | Rede | Rede interna sem gateway. A única saída é o proxy, que só abre `api.anthropic.com` |
 | Pacotes | Gateway só de leitura com destino fixo (`nginx.conf`): crates.io ou npm, nunca os dois |
+| Imagem web | Node, pnpm e Chromium sem janela em versões fixas, já dentro dela. Nenhum navegador é baixado durante a tarefa |
 | Limites | CPU, memória, processos e tempo |
 | Token | Chega pela entrada padrão, é tirado dos registros e bloqueia o diff se aparecer nele |
 | Checks | Outro sandbox, sem o token e sem acesso ao modelo |

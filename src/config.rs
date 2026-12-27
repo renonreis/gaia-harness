@@ -40,7 +40,7 @@ pub struct Project {
     pub language: Option<String>,
     /// Commands that have to pass, in order.
     pub checks: Vec<String>,
-    /// Domains the project needs, besides the model and crates.io.
+    /// Domains the project needs, besides the model and the packages.
     pub domains: Vec<String>,
     /// Paths that make any change high risk.
     pub sensitive: Vec<String>,

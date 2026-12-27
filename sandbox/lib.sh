@@ -4,10 +4,14 @@
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PREFIX=${GAIA_PREFIX:-gaia}
-TASK_IMAGE=${GAIA_TASK_IMAGE:-gaia-task}
+# What the project is made of. It chooses the image and where packages come from.
+case ${GAIA_STACK:-rust} in
+  rust) DOCKERFILE=Dockerfile.task TASK_IMAGE=${GAIA_TASK_IMAGE:-gaia-task} GATEWAY=crates ;;
+  web) DOCKERFILE=Dockerfile.web TASK_IMAGE=${GAIA_TASK_IMAGE:-gaia-web} GATEWAY=npm ;;
+  *) echo "ERROR: GAIA_STACK is rust or web" >&2; exit 1 ;;
+esac
 PROXY_IMAGE=${GAIA_PROXY_IMAGE:-gaia-proxy}
 DOMAINS=${GAIA_DOMAINS:-api.anthropic.com}   # what the agent can reach, besides the package gateway
-GATEWAY=${GAIA_GATEWAY:-crates}            # where packages come from: crates or npm
 CPUS=${GAIA_CPUS:-2} MEMORY=${GAIA_MEMORY:-3g} PIDS=${GAIA_PIDS:-512}
 KEYCHAIN=${GAIA_KEYCHAIN:-gaia-claude}     # Keychain service that holds the token
 RUN=${GAIA_RUN:-$(date +%Y%m%d-%H%M%S)-$$}   # a caller that runs one operation per process keeps the same run
@@ -17,7 +21,7 @@ STATE=${GAIA_STATE:-$HOME/.local/state/gaia}/runs/$RUN
 die() { echo "ERROR: $*" >&2; exit 1; }
 
 build_images() {
-  docker build -q -t "$TASK_IMAGE" -f "$HERE/Dockerfile.task" "$HERE" >/dev/null &&
+  docker build -q -t "$TASK_IMAGE" -f "$HERE/$DOCKERFILE" "$HERE" >/dev/null &&
   docker build -q -t "$PROXY_IMAGE" -f "$HERE/Dockerfile.proxy" "$HERE" >/dev/null || die "image build failed"
 }
 
@@ -75,13 +79,13 @@ copy_in() { docker exec -i "$N-$1" sh -c 'mkdir -p "$1" && tar -xf - -C "$1"' _ 
 run_in() { local s=$N-$1 d=$2; shift 2; docker exec -i -w "$d" "$s" "$@"; }
 
 # get_diff <name> <original tar>: the diff is made in another sandbox, with no network. The agent cannot
-# reach the git that compares, and none of its files are opened on the host.
+# reach the git that compares, and none of its files are opened on the host. Installed packages are left out on both sides.
 get_diff() {
   local d=$1-diff g='git -c user.name=gaia -c user.email=gaia@localhost -c core.hooksPath=/dev/null'
   create "$d" no-network
-  copy_in "$d" /work/a < "$2" &&
+  copy_in "$d" /work/a < "$2" && run_in "$d" /work/a find . -name node_modules -prune -exec rm -rf {} + </dev/null &&
   run_in "$d" /work/a sh -c "git init -q && $g add -A && $g commit -qm base && mv .git /work/git" </dev/null &&
-  docker exec "$N-$1" tar -C /work/repo --exclude=./target --exclude=./.git -cf - . | copy_in "$d" /work/b &&
+  docker exec "$N-$1" tar -C /work/repo --exclude=./target --exclude=./.git --exclude=node_modules -cf - . | copy_in "$d" /work/b &&
   run_in "$d" /work/b sh -c "export GIT_DIR=/work/git GIT_WORK_TREE=/work/b; $g add -A && $g diff --cached --binary" </dev/null
   local r=$?; destroy "$d"; return $r
 }

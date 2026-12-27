@@ -38,6 +38,10 @@ pub(crate) struct Rules {
     pub limits: Effective,
     pub domains: String,
     pub standards: String,
+    /// Which sandbox the project gets.
+    pub stack: &'static str,
+    /// Installs the packages the project locked, before the agent or the checks need them.
+    pub install: Option<&'static str>,
     /// Folder where the project keeps its decision records.
     pub records: Option<String>,
 }
@@ -73,7 +77,7 @@ fn recover(state: &Path, record: &Record) -> Result<()> {
     for (step, run) in record.unfinished()? {
         eprintln!("gaia was interrupted during run {run}; cleaning up its sandboxes");
         // Without Docker, the step stays open in the record and the cleanup is tried again next time.
-        Layer::new(state, &run)?
+        Layer::new(state, &run, "rust")?
             .destroy_all()
             .or_else(|e| fail(format!("could not clean up. Is Docker running? {e}")))?;
         record.end_step(step, "interrupted", "")?;
@@ -212,6 +216,8 @@ impl Harness {
             limits: config::limits(self.personal.limits, project.limits, self.options.limits),
             domains: config::domains(&self.personal, &project)?,
             standards: self.personal.standards(&stacks)?,
+            stack: if stacks == ["web"] { "web" } else { "rust" },
+            install: (stacks == ["web"] && has("pnpm-lock.yaml")?).then_some("pnpm install --frozen-lockfile"),
             project,
             records,
         })
@@ -227,7 +233,7 @@ impl Harness {
         work: impl FnOnce(&Layer, i64) -> Result<Vec<String>>,
     ) -> Result<Vec<String>> {
         let run = self.record.new_run()?;
-        let layer = Layer::new(&self.state, &run)?;
+        let layer = Layer::new(&self.state, &run, rules.stack)?;
         say!("== {} {attempt} (run {run})", t.stage);
         layer.build()?;
         let step = self.record.start_step(t, attempt, &run, self.model(), self.effort())?;
@@ -266,17 +272,25 @@ impl Harness {
         &self,
         layer: &Layer,
         step: i64,
-        domains: &str,
+        rules: &Rules,
         change: Option<&[u8]>,
         ask: Ask,
     ) -> Result<serde_json::Value> {
         const REPO: &str = "/work/repo";
-        layer.create("agent", Some(domains))?;
+        layer.create("agent", Some(&rules.domains))?;
         layer.copy_in("agent", REPO, &fs::read(layer.folder().join("original.tar"))?)?;
         let base = "git init -q && git add -A && git -c user.name=base -c user.email=base@localhost commit -qm base";
         layer.must("agent", REPO, &["sh", "-c", base], b"")?;
         if let Some(change) = change {
             layer.must("agent", REPO, &["git", "apply", "--whitespace=nowarn", "-"], change)?;
+        }
+        if let Some(install) = rules.install {
+            let output = layer.shell("agent", REPO, install)?;
+            fs::write(layer.folder().join("install.log"), &output.stdout)?;
+            // With a change of the agent in place, the failure may be its own, and it is the one to fix it.
+            if !output.status.success() && change.is_none() {
+                return fail(format!("`{install}` failed:\n{}", cmd::tail(&output.stdout, 20)));
+            }
         }
         let request = agent::Request {
             sandbox: "agent",

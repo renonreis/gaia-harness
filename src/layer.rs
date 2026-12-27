@@ -10,13 +10,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
-const FILES: [(&str, &str); 8] = [
+const FILES: [(&str, &str); 10] = [
     ("lib.sh", include_str!("../sandbox/lib.sh")),
     ("Dockerfile.task", include_str!("../sandbox/Dockerfile.task")),
+    ("Dockerfile.web", include_str!("../sandbox/Dockerfile.web")),
     ("Dockerfile.proxy", include_str!("../sandbox/Dockerfile.proxy")),
     ("cargo.toml", include_str!("../sandbox/cargo.toml")),
     ("gateway-crates.conf", include_str!("../sandbox/gateway-crates.conf")),
     ("gateway-npm.conf", include_str!("../sandbox/gateway-npm.conf")),
+    ("npmrc", include_str!("../sandbox/npmrc")),
     ("nginx.conf", include_str!("../sandbox/nginx.conf")),
     ("squid.conf", include_str!("../sandbox/squid.conf")),
 ];
@@ -25,13 +27,15 @@ pub struct Layer {
     script: PathBuf,
     state: PathBuf,
     run: String,
+    /// `rust` or `web`: which image, and where packages come from.
+    stack: &'static str,
     /// Destroys everything from this run when `gaia` ends, even if it is killed.
     reaper: Option<Child>,
 }
 
 impl Layer {
     /// Prepares the layer for one run. Nothing is created until `create`.
-    pub fn new(state: &Path, run: &str) -> Result<Self> {
+    pub fn new(state: &Path, run: &str, stack: &'static str) -> Result<Self> {
         let script = match env::var_os("GAIA_LAYER") {
             // Another layer has not been proven to isolate anything, so it never gets the real agent or the token.
             Some(_) if fake_agent().is_none() => {
@@ -47,7 +51,7 @@ impl Layer {
                 folder.join("lib.sh")
             }
         };
-        let mut layer = Self { script, state: state.to_path_buf(), run: run.to_string(), reaper: None };
+        let mut layer = Self { script, state: state.to_path_buf(), run: run.to_string(), stack, reaper: None };
         fs::create_dir_all(layer.folder())?;
         // It waits for the end of its input, which the system closes when `gaia` dies for any reason. It is in its
         // own process group so that Ctrl-C does not reach it.
@@ -68,7 +72,7 @@ impl Layer {
         if !args.is_empty() {
             c.args(["-c", r#". "$0" && "$@""#]).arg(&self.script).args(args);
         }
-        c.env("GAIA_RUN", &self.run).env("GAIA_STATE", &self.state);
+        c.env("GAIA_RUN", &self.run).env("GAIA_STATE", &self.state).env("GAIA_STACK", self.stack);
         c
     }
 
@@ -92,6 +96,13 @@ impl Layer {
     /// The same, for commands that cannot fail.
     pub fn must(&self, name: &str, folder: &str, command: &[&str], input: &[u8]) -> Result<()> {
         cmd::ok(&mut self.command(&[&["run_in", name, folder], command].concat()), input).map(|_| ())
+    }
+
+    /// A command line of the project. Only the end of what it prints is kept: it may print without stopping, and the
+    /// output stays in memory here.
+    pub fn shell(&self, name: &str, folder: &str, line: &str) -> Result<Output> {
+        let keep = "sh -c \"$1\" 2>&1 | tail -c 1000000";
+        self.run_in(name, folder, &["bash", "-o", "pipefail", "-c", keep, "_", line], b"")
     }
 
     pub fn get_diff(&self, name: &str, original: &Path) -> Result<Vec<u8>> {
