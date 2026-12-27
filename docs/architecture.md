@@ -94,9 +94,11 @@ flowchart TB
 2. **Plan.** The agent reads a copy of the project and writes the contract. Whatever it changes is thrown away. An
    expensive decision becomes a question, and the task waits for the answer.
 3. **Write.** In a new sandbox, with the packages of a pnpm project already installed, the agent writes the code, the
-   tests and the documents. The changed files go to a second sandbox, with no network, which returns the change as text.
+   tests and the documents. It runs only the checks related to the change, one heavy command at a time, and says how it
+   saw each new test fail. The changed files go to a second sandbox, with no network, which returns the change as text.
 4. **Check.** The change is compared with the contract. A third sandbox, without the token and without the model,
-   installs the packages again and runs the project's checks. What is wrong goes back to the agent, up to the limit of
+   installs the packages again and runs all of the project's checks. Only this run counts; what the agent says about its
+   tests goes to the pull request marked as not verified. What is wrong goes back to the agent, up to the limit of
    attempts.
 5. **Publish.** Code computes the risk and refuses secrets and AI attribution. If there are protected files, it waits
    for the person. Then it commits, pushes and opens the pull request, with hooks turned off.

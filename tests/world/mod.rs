@@ -11,7 +11,7 @@ pub struct World {
 
 pub const ISSUE: &str = r#"{"data":{"viewer":{"login":"me"},"repository":{"issue":{"title":"Say hello","body":"Say hello in hello.txt.","state":"OPEN","lastEditedAt":null,"labels":{"nodes":[{"name":"ready"}]},"timelineItems":{"nodes":[{"__typename":"LabeledEvent","createdAt":"2026-01-02T00:00:00Z","actor":{"login":"me"},"label":{"name":"ready"}}]}}}}}"#;
 pub const CONTRACT: &str = r##"{"contract":"# Say hello\n\n## Questions\nNone.","risk":"low","criteria":["it says hello"],"files":["hello.txt"],"docs":[],"docs_reason":"nothing to explain","questions":[],"rollback":"","success_signal":""}"##;
-pub const REPORT: &str = r#"{"title":"feat: say hello","summary":"It says hello now.","criteria":[{"criterion":"It says hello","test":"check.sh"}],"decisions":[],"unplanned":[],"findings":[]}"#;
+pub const REPORT: &str = r#"{"title":"feat: say hello","summary":"It says hello now.","criteria":[{"criterion":"It says hello","test":"check.sh"}],"proofs":[{"test":"check.sh","broken":"wrote bye","failed":"expected hello | got bye"}],"proof_notes":["no test for the README: only text"],"decisions":[],"unplanned":[],"findings":[]}"#;
 pub const PASS: &str = r#"[{"name":"checks","bucket":"pass","link":"https://github.com/o/r/actions/runs/1/job/2"}]"#;
 
 /// Shell lines with which the fake agent hands in its answer.
