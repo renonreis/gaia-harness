@@ -6,7 +6,8 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PREFIX=${GAIA_PREFIX:-gaia}
 TASK_IMAGE=${GAIA_TASK_IMAGE:-gaia-task}
 PROXY_IMAGE=${GAIA_PROXY_IMAGE:-gaia-proxy}
-DOMAINS=${GAIA_DOMAINS:-api.anthropic.com}   # what the agent can reach, besides the crates.io gateway
+DOMAINS=${GAIA_DOMAINS:-api.anthropic.com}   # what the agent can reach, besides the package gateway
+GATEWAY=${GAIA_GATEWAY:-crates}            # where packages come from: crates or npm
 CPUS=${GAIA_CPUS:-2} MEMORY=${GAIA_MEMORY:-3g} PIDS=${GAIA_PIDS:-512}
 KEYCHAIN=${GAIA_KEYCHAIN:-gaia-claude}     # Keychain service that holds the token
 RUN=${GAIA_RUN:-$(date +%Y%m%d-%H%M%S)-$$}   # a caller that runs one operation per process keeps the same run
@@ -20,7 +21,7 @@ build_images() {
   docker build -q -t "$PROXY_IMAGE" -f "$HERE/Dockerfile.proxy" "$HERE" >/dev/null || die "image build failed"
 }
 
-# create <name> <"domains" | "" | no-network>: with "", only the crates.io gateway
+# create <name> <"domains" | "" | no-network>: with "", only the package gateway
 create() {
   local s=$N-$1 net=none env=()
   if [ "$2" != no-network ]; then
@@ -31,10 +32,10 @@ create() {
     docker network create --label "$PREFIX=$RUN" "$s-egress" >/dev/null &&
     docker run -d --name "$s-proxy" --label "$PREFIX=$RUN" --network "$s-egress" --read-only --tmpfs /tmp:size=16m \
       --cap-drop ALL --security-opt no-new-privileges --memory 128m --memory-swap 128m --cpus 0.5 --pids-limit 64 \
-      -e DOMAINS="$2" "$PROXY_IMAGE" >/dev/null &&
+      -e DOMAINS="$2" -e GATEWAY="$GATEWAY" "$PROXY_IMAGE" >/dev/null &&
     docker network connect --alias proxy "$net" "$s-proxy" || die "network or proxy did not start"
     env=(-e HTTPS_PROXY=http://proxy:3128 -e HTTP_PROXY=http://proxy:3128 -e http_proxy=http://proxy:3128
-         -e NO_PROXY=proxy -e no_proxy=proxy)
+         -e NO_PROXY=proxy,localhost,127.0.0.1 -e no_proxy=proxy,localhost,127.0.0.1)
   fi
   docker run -d --init --name "$s" --label "$PREFIX=$RUN" --network "$net" --read-only \
     --tmpfs /tmp:size=256m -v /work --user task --cap-drop ALL --security-opt no-new-privileges \
