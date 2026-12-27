@@ -62,7 +62,7 @@ impl Layer {
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut c = Command::new("bash");
+        let mut c = cmd::new("bash");
         if !args.is_empty() {
             c.args(["-c", r#". "$0" && "$@""#]).arg(&self.script).args(args);
         }

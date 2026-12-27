@@ -2,7 +2,6 @@
 use crate::git::Changed;
 use crate::{Result, cmd, fail};
 use serde::{Deserialize, Serialize};
-use std::process::Command;
 
 /// The same rules the hook and CI use.
 const RULES: &str = include_str!("../scripts/rules.sh");
@@ -49,7 +48,7 @@ impl std::fmt::Display for Risk {
 
 /// `kind`: `text`, `title` or `secrets`. The error says what was found, without repeating a secret.
 pub fn rule(kind: &str, text: &str) -> std::result::Result<(), String> {
-    match cmd::run(Command::new("bash").args(["-c", RULES, "rules.sh", kind]), text.as_bytes()) {
+    match cmd::run(cmd::new("bash").args(["-c", RULES, "rules.sh", kind]), text.as_bytes()) {
         Ok(output) if output.status.success() => Ok(()),
         Ok(output) => Err(String::from_utf8_lossy(&output.stderr).trim().to_string()),
         Err(e) => Err(e.to_string()),

@@ -1,7 +1,16 @@
 //! Runs other programs without a shell in between.
-use crate::{Result, fail};
+use crate::{Result, fail, login};
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
+
+/// Every program starts here, without the GitHub token that whoever called `gaia` may have set.
+pub fn new(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut c = Command::new(program);
+    for name in login::VARIABLES {
+        c.env_remove(name);
+    }
+    c
+}
 
 /// Runs the command with `input` on standard input and waits for it.
 pub fn run(command: &mut Command, input: &[u8]) -> Result<Output> {

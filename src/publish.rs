@@ -24,10 +24,10 @@ impl Harness {
         for (kind, text) in [("title", &report.title), ("text", &body), ("secrets", &body)] {
             guard::rule(kind, text).or_else(|e| fail(format!("the pull request was refused: {e}")))?;
         }
-        match self.repo.remote(&t.branch)? {
+        match self.repo.remote(&self.name, &t.branch)? {
             // Sent before a crash, without time to write it down.
             Some(sent)
-                if self.repo.fetch(&t.branch)? == sent
+                if self.repo.fetch(&self.name, &t.branch)? == sent
                     && self.repo.text(&["rev-parse", &format!("{sent}^{{tree}}")])? == tree =>
             {
                 t.head = Some(sent);
@@ -37,7 +37,7 @@ impl Harness {
             }
             _ => {
                 let new = worktree.commit(&report.title)?;
-                worktree.push(&t.branch, t.head.as_deref())?;
+                worktree.push(&self.name, &t.branch, t.head.as_deref())?;
                 t.head = Some(new);
             }
         }

@@ -20,6 +20,8 @@ gaia cancel 12
 ```
 
 - **You approve an issue by adding the label `ready` to it.** If the text changes later, it needs the label again.
+- **Give it a GitHub token restricted to your project.** Without one, it uses your own login, and says so. The
+  [runbook](docs/runbook.md#the-github-token) explains how.
 - The task stops at a limit and waits when a decision is yours. Nothing is merged.
 
 ### What it used
