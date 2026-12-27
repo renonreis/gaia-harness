@@ -6,6 +6,7 @@
 - `base = "develop"`: branch to start from and to open the pull request against. Default: the default branch, which is also where this option is read from. `gaia run --base` comes first.
 - `language = "Portuguese"`: language of commits and pull requests. Default: English.
 - `checks = ["npm test"]`: commands that have to pass, in order. Default: format, lint and tests with `cargo` in a Rust project; required in any other.
+- `visual_checks = ["Visual regression"]`: names of the CI checks that compare images, as they appear in the pull request. When only these fail, the task waits for the person and the agent does not try to fix it. They have to pass even if GitHub does not require them, so a name that never shows up also makes the task wait. Default: none.
 - `domains = ["example.com"]`: domains the agent needs, besides the model and the packages (crates.io or npm). This only asks: the task stops unless the person has each one in `allow_domains`. Default: none.
 - `sensitive = ["src/auth/"]`: folders (ending in `/`) or files that make a change high risk, besides the built-in ones. Default: none.
 - `protected = ["scripts/"]`: folders or files whose changes wait for the person before being sent, and are high risk, besides the built-in ones. Default: none.

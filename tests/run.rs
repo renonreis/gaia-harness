@@ -272,6 +272,52 @@ fn ci_gets_one_round_of_correction() {
     assert!(text.contains("CI did not pass (checks)"), "{text}");
 }
 
+/// Answer of GitHub for these checks, each with its result.
+fn checks(all: &[(&str, &str)]) -> String {
+    let one = |(name, bucket): &(&str, &str)| format!(r#"{{"name":"{name}","bucket":"{bucket}","link":""}}"#);
+    format!("[{}]", all.iter().map(one).collect::<Vec<_>>().join(","))
+}
+
+#[test]
+fn when_only_the_visual_check_fails_the_person_decides() {
+    let w = World::new("run-visual");
+    w.write("repo/gaia.toml", "checks = [\"sh check.sh\"]\nvisual_checks = [\"Images\"]\n");
+    w.commit("chore: name the visual check");
+    w.agent(
+        &answer(CONTRACT),
+        &format!("[ -e hello.txt ] && date >> hello.md; echo hello > hello.txt\n{}", {
+            answer(&REPORT.replace(r#""unplanned":[]"#, r#""unplanned":[{"path":"hello.md","reason":"CI"}]"#))
+        }),
+    );
+    // GitHub does not require it, and it counts anyway.
+    w.write(
+        "gh/rules",
+        r#"[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"tests"}]}}]"#,
+    );
+    for bucket in ["fail", "cancel", "fail"] {
+        w.write("gh/checks", &checks(&[("tests", "pass"), ("Images", bucket)]));
+        let (code, text) = w.gaia(&["run", "7"]);
+        assert_eq!((code, w.log().as_str()), (Some(3), "plan execute"), "{text}");
+        assert!(text.contains("only the visual check did not pass (Images)"), "{text}");
+    }
+    // It never showed up.
+    w.write("gh/checks", &checks(&[("tests", "pass")]));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(3), "{text}");
+    assert!(text.contains("CI did not finish in time"), "{text}");
+
+    // With another failure, the agent still has its correction. What is left is for the person again.
+    w.write("gh/checks", &checks(&[("tests", "fail"), ("Images", "fail")]));
+    w.write("gh/checks-next", &checks(&[("tests", "pass"), ("Images", "fail")]));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(3), "plan execute execute"), "{text}");
+    assert!(text.contains("CI failed: tests, Images") && text.contains("only the visual check"), "{text}");
+
+    w.write("gh/checks", &checks(&[("tests", "pass"), ("Images", "pass")]));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute execute"), "{text}");
+}
+
 #[test]
 fn an_issue_changed_after_the_approval_does_not_run() {
     let w = World::new("run-edited");
@@ -389,6 +435,15 @@ fn a_required_check_that_never_started_is_not_a_pass() {
     let (code, text) = w.gaia(&["run", "7"]);
     assert_eq!(code, Some(3), "{text}");
     assert!(text.contains("CI did not finish in time"), "{text}");
+
+    // The same, with the older kind of protection.
+    fs::remove_file(w.path("gh/rules")).unwrap();
+    w.write("gh/branch", r#"{"protection":{"required_status_checks":{"contexts":["checks","late"]}}}"#);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(3), "{text}");
+    assert!(text.contains("CI did not finish in time"), "{text}");
+    w.write("gh/checks", &checks(&[("checks", "pass"), ("late", "pass"), ("optional", "fail")]));
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(0), "only the required ones hold the task");
 }
 
 #[test]

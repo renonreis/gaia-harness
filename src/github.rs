@@ -135,41 +135,46 @@ pub fn edit_pull_request(repo: &Repo, url: &str, title: &str, body: &str) -> Res
 }
 
 /// The checks that count: the ones the base branch requires. If it requires none, as when it is another pull request,
-/// the ones the default branch requires. If nothing is required anywhere, all of them.
-pub fn checks(repo: &Repo, url: &str, name: &str, branches: [&str; 2]) -> Result<Vec<Check>> {
-    let read = |only: &[&str]| -> Result<Vec<Check>> {
-        let args = [&["pr", "checks", url, "--json", "name,bucket,link"], only].concat();
-        // The exit code also says that something failed or is pending; what matters is the list.
-        let output = cmd::run(&mut gh(repo, &args), b"")?;
-        let list = serde_json::from_slice::<Value>(&output.stdout).unwrap_or_default();
-        let text = |c: &Value, k: &str| c[k].as_str().unwrap_or_default().to_string();
-        let all = list.as_array().into_iter().flatten();
-        Ok(all.map(|c| Check { name: text(c, "name"), bucket: text(c, "bucket"), link: text(c, "link") }).collect())
-    };
+/// the ones the default branch requires. If nothing is required anywhere, all of them. The ones in `also` always count.
+pub fn checks(repo: &Repo, url: &str, name: &str, branches: [&str; 2], also: &[String]) -> Result<Vec<Check>> {
+    // The exit code also says that something failed or is pending; what matters is the list.
+    let output = cmd::run(&mut gh(repo, &["pr", "checks", url, "--json", "name,bucket,link"]), b"")?;
+    let list = serde_json::from_slice::<Value>(&output.stdout).unwrap_or_default();
+    let text = |c: &Value, k: &str| c[k].as_str().unwrap_or_default().to_string();
+    let all = list.as_array().into_iter().flatten();
+    let all: Vec<_> =
+        all.map(|c| Check { name: text(c, "name"), bucket: text(c, "bucket"), link: text(c, "link") }).collect();
+
+    let mut names = vec![];
     for branch in branches {
-        let rules = json(&mut gh(repo, &["api", &format!("repos/{name}/rules/branches/{branch}")]))?;
-        let names = required(&rules);
-        if !names.is_empty() {
-            return Ok(only(read(&[])?, &names));
+        if names.is_empty() {
+            let rules = json(&mut gh(repo, &["api", &format!("repos/{name}/rules/branches/{branch}")]))?;
+            let older = json(&mut gh(repo, &["api", &format!("repos/{name}/branches/{branch}")]))?;
+            names = required(&rules, &older);
         }
     }
-    // The older kind of protection is not in the rules, only in this answer.
-    let required = read(&["--required"])?;
-    if required.is_empty() { read(&[]) } else { Ok(required) }
+    if names.is_empty() {
+        names = all.iter().map(|c| c.name.clone()).collect();
+    }
+    names.extend_from_slice(also);
+    Ok(only(all, &names))
 }
 
-fn required(rules: &Value) -> Vec<&str> {
+/// GitHub has two kinds of protection, and a branch may have both: the rules, and the older one, which comes with it.
+fn required(rules: &Value, branch: &Value) -> Vec<String> {
     let rules = rules.as_array().into_iter().flatten().filter(|r| r["type"] == "required_status_checks");
     let lists = rules.filter_map(|r| r["parameters"]["required_status_checks"].as_array());
-    lists.flatten().filter_map(|c| c["context"].as_str()).collect()
+    let older = branch["protection"]["required_status_checks"]["contexts"].as_array().into_iter().flatten();
+    let names = lists.flatten().map(|c| &c["context"]).chain(older);
+    names.filter_map(|n| n.as_str().map(String::from)).collect()
 }
 
 /// A required check that did not show up counts as pending, even if none did.
-fn only(all: Vec<Check>, names: &[&str]) -> Vec<Check> {
+fn only(all: Vec<Check>, names: &[String]) -> Vec<Check> {
     let missing = names.iter().filter(|n| !all.iter().any(|c| c.name == **n));
     let missing: Vec<Check> =
         missing.map(|n| Check { name: n.to_string(), bucket: "pending".into(), link: String::new() }).collect();
-    all.into_iter().filter(|c| names.contains(&c.name.as_str())).chain(missing).collect()
+    all.into_iter().filter(|c| names.contains(&c.name)).chain(missing).collect()
 }
 
 /// End of the log of a job that failed. It is text produced by the project: data, not instructions.
@@ -211,8 +216,11 @@ mod tests {
         let check = |name: &str, bucket: &str| Check { name: name.into(), bucket: bucket.into(), link: String::new() };
         let list = json!([{"context": "test"}, {"context": "late"}]);
         let rules = json!([{"type": "deletion"}, {"type": "required_status_checks", "parameters": {"required_status_checks": list}}]);
-        let names = required(&rules);
+        let older = json!({"protection": {"required_status_checks": {"contexts": ["test", "late"]}}});
+        let names = required(&rules, &json!({}));
         assert_eq!(names, ["test", "late"]);
+        assert_eq!(required(&json!([]), &older), names, "the older protection");
+        assert_eq!(required(&rules, &older).len(), 4, "both");
         let all = vec![check("test", "pass"), check("optional", "pending")];
         assert_eq!(only(all, &names), [check("test", "pass"), check("late", "pending")]);
         assert_eq!(only(vec![], &names), [check("test", "pending"), check("late", "pending")]);

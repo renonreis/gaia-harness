@@ -40,6 +40,8 @@ pub struct Project {
     pub language: Option<String>,
     /// Commands that have to pass, in order.
     pub checks: Vec<String>,
+    /// CI checks that compare images. When only these fail, the person looks at them, not the agent.
+    pub visual_checks: Vec<String>,
     /// Domains the project needs, besides the model and the packages.
     pub domains: Vec<String>,
     /// Paths that make any change high risk.
