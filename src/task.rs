@@ -235,6 +235,11 @@ impl Harness {
         let run = self.record.new_run()?;
         let layer = Layer::new(&self.state, &run, rules.stack)?;
         say!("== {} {attempt} (run {run})", t.stage);
+        // Before anything is created. The task waits: what was already done is still good when there is space again.
+        layer.disk().map_err(|e| match e {
+            Stop::Limit(why) => Stop::Waiting(format!("{why}. Free some space and run it again")),
+            e => e,
+        })?;
         layer.build()?;
         let step = self.record.start_step(t, attempt, &run, self.model(), self.effort())?;
         // The time already spent comes from the record: a crash does not give it back.

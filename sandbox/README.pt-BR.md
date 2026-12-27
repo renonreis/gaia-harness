@@ -31,7 +31,7 @@ fora do ar, a execução termina. Só o `agent-escape.sh` mantém a troca, porqu
 | Rede | Rede interna sem gateway. A única saída é o proxy, que só abre `api.anthropic.com` |
 | Pacotes | Gateway só de leitura com destino fixo (`nginx.conf`): crates.io ou npm, nunca os dois |
 | Imagem web | Node, pnpm e Chromium sem janela em versões fixas, já dentro dela. Nenhum navegador é baixado durante a tarefa |
-| Limites | CPU, memória, processos, tempo e tamanho da mudança |
+| Limites | CPU, memória, processos, tempo, disco e tamanho da mudança |
 | Token | Chega pela entrada padrão, é tirado dos registros e bloqueia o diff se aparecer nele |
 | Checks | Outro sandbox, sem o token e sem acesso ao modelo |
 
@@ -49,5 +49,7 @@ projeto.
 - O agente consegue ler o token do modelo. Com ele, pode usar a API pelo domínio liberado, inclusive ferramentas que
   acessam a web a partir dos servidores do modelo.
 - O contêiner divide o kernel com a VM do Docker.
-- `/work` não tem limite de disco.
+- O limite de disco é uma conferência que o `gaia` faz a cada segundo, não uma parede, e serve pra acidentes. Um arquivo
+  escondido de propósito, como um apagado e ainda aberto, não conta pro seu sandbox. Só o espaço livre do computador
+  mostra ele, e um rápido pode passar disso antes de tudo ser destruído. Os scripts desta pasta não fazem essa conferência.
 - A retirada do token dos registros procura o texto exato, não versões codificadas.
