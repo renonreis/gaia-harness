@@ -26,6 +26,13 @@ fn an_issue_becomes_a_pull_request_without_personal_configuration() {
         assert!(body.contains(part), "{part}\n{body}");
     }
     assert!(!body.contains("nothing to explain") && !body.contains("leaks"), "these stay on this computer");
+    let proof = "The checks did not verify this part.\n\n| Test | How it was broken | What failed |\n|---|---|---|\n\
+                 | check.sh | wrote bye | expected hello \\| got bye |\n\n- no test for the README: only text\n";
+    assert!(body.contains(proof), "{body}");
+    for run in fs::read_dir(w.path("state/runs")).unwrap() {
+        let told = fs::read_to_string(run.unwrap().path().join("instructions.md")).unwrap();
+        assert!(told.contains("It has 5 CPUs and 7g of memory"), "both stages know the limits of the layer: {told}");
+    }
     assert_eq!((w.sandboxes(), w.worktrees()), (0, 1), "the worktree waits for the merge");
     assert!(!w.path("gh/edits").exists(), "someone else's pull request was not touched");
 

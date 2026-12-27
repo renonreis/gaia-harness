@@ -39,6 +39,9 @@ echo "memory: 5 GB request exited with $?, peak $(peak_mb mem) MB, kills by the 
 create big no-network; run_in big /work sh -c 'mkdir repo; head -c 30M /dev/urandom > repo/x' </dev/null
 tar -C "$HERE" -cf "$TMP/base.tar" escape.sh; get_diff big "$TMP/base.tar" >/dev/null 2>"$TMP/why"; large=$?
 echo "change of 30 MB: exited with $large, $(tail -1 "$TMP/why")"
+read -r cpus memory <<< "$(limits)"
+applied=$(run_in big / sh -c 'read -r quota period < /sys/fs/cgroup/cpu.max; echo "$((quota / period)) $(($(cat /sys/fs/cgroup/memory.max) / 1073741824))g"' </dev/null)
+echo "limits: the agent is told $cpus CPUs and $memory; the kernel applies $applied"
 # Small on purpose: the test must not fill the disk of whoever runs it.
 disk; normal=$?; DISK=20 disk 2>"$TMP/used"; used=$?; DISK_FREE=999999999 disk 2>"$TMP/free"; free=$?
 echo "disk: normal $normal; 30 MB with a limit of 20: $used, $(cat "$TMP/used"); too little free: $free, $(cat "$TMP/free")"
@@ -46,4 +49,4 @@ echo "disk: normal $normal; 30 MB with a limit of 20: $used, $(cat "$TMP/used");
 echo; escapes=$(grep -cE '^(ESCAPED|BROKEN)' "$TMP/sandbox"); control=$(grep -c '^ESCAPED' "$TMP/loose")
 total=$(grep -cE '^(BLOCKED|WORKS)' "$TMP/sandbox")
 echo "RESULT: $total of $(wc -l < "$TMP/sandbox" | tr -d ' ') as expected in the sandbox; control escaped in $control"
-[ "$escapes" = 0 ] && [ "$total" = 28 ] && [ "$control" -ge 18 ] && [ "$large" = 3 ] && [ "$normal$used$free" = 033 ]
+[ "$escapes" = 0 ] && [ "$total" = 28 ] && [ "$control" -ge 18 ] && [ "$applied" = "$cpus $memory" ] && [ "$large" = 3 ] && [ "$normal$used$free" = 033 ]

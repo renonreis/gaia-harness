@@ -1,5 +1,5 @@
-# Sandbox layer. Callers only need six operations:
-#   create, copy_in, run_in, get_diff, disk and destroy.
+# Sandbox layer. Callers only need seven operations:
+#   create, limits, copy_in, run_in, get_diff, disk and destroy.
 # Replacing Docker with another engine means rewriting this file.
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -49,6 +49,9 @@ create() {
     ${env[@]+"${env[@]}"} "$TASK_IMAGE" sleep infinity >/dev/null || die "sandbox did not start"
   verify "$1" "$net"
 }
+
+# CPUs and memory of a sandbox, from the same values that `create` uses. Inside it, tools show the whole machine.
+limits() { echo "$CPUS $MEMORY"; }
 
 # Without the protections in place, everything stops. Checks what Docker applied, not what was requested.
 verify() {

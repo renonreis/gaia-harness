@@ -4,7 +4,7 @@ use crate::config::{self, Effective, Limits, Personal, Project};
 use crate::git::Repo;
 use crate::layer::Layer;
 use crate::record::{Record, Task};
-use crate::{Result, Stop, agent, cmd, fail, github, guard, keep, login, person};
+use crate::{Result, Stop, agent, cmd, fail, github, guard, keep, login, person, stage};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::thread::sleep;
@@ -300,7 +300,7 @@ impl Harness {
         let request = agent::Request {
             sandbox: "agent",
             text: &ask.text,
-            instructions: &ask.instructions,
+            instructions: &format!("{}\n{}", stage::sandbox(&layer.limits()?), ask.instructions),
             schema: &ask.schema,
             model: self.model(),
             effort: self.effort(),

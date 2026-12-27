@@ -1,4 +1,4 @@
-//! The sandbox, seen from the program: create, copy in, run in, take the diff out, check the disk and destroy.
+//! The sandbox, seen from the program: create, limits, copy in, run in, take the diff out, check the disk and destroy.
 //!
 //! The work is done by `sandbox/lib.sh`, the layer that the escape tests prove. It goes inside the binary, so the
 //! installed command does not depend on this repository.
@@ -123,6 +123,15 @@ impl Layer {
             Some(0) => Ok(output.stdout),
             Some(3) => Err(Stop::Limit(cmd::tail(&output.stderr, 1))),
             _ => fail(format!("{} failed ({}): {}", args[0], output.status, cmd::tail(&output.stderr, 15))),
+        }
+    }
+
+    /// CPUs and memory of a sandbox, as the layer sets them.
+    pub fn limits(&self) -> Result<(String, String)> {
+        let text = cmd::text(&mut self.command(&["limits"]))?;
+        match text.split_once(' ') {
+            Some((cpus, memory)) => Ok((cpus.into(), memory.into())),
+            None => fail(format!("the layer did not say its limits: {text:?}")),
         }
     }
 
