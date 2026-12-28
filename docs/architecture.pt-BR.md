@@ -86,7 +86,7 @@ flowchart TB
 | Retenção | `src/keep.rs` | Cópias do projeto e worktrees |
 | Login no GitHub | `src/login.rs` | Entrega o token restrito ao `gh` e aos comandos do Git que falam com o GitHub, e a mais ninguém |
 | Motor do sandbox | `src/layer.rs`, `src/agent.rs` | Chama a camada, limita o tempo e acompanha o agente |
-| Camada do sandbox | `sandbox/lib.sh` | Cinco operações: `create`, `copy_in`, `run_in`, `get_diff`, `destroy`. O único arquivo que conhece o Docker |
+| Camada do sandbox | `sandbox/lib.sh` | Oito operações: `create`, `limits`, `copy_in`, `run_in`, `get_diff`, `disk`, `host_disk`, `destroy`. O único arquivo que conhece o Docker |
 | Testes de fuga | `sandbox/test.sh`, `sandbox/agent-escape.sh` | Provam o isolamento, por script e com um agente de verdade |
 | Versões | `scripts/version.sh` | Instala, guarda e volta |
 | Regras de commit e PR | `scripts/rules.sh` | Usadas pelo `gaia`, pelo hook do Git e pelo CI |
@@ -113,6 +113,12 @@ flowchart TB
    dizer se uma imagem deve mudar. A mensagem traz as imagens que mudaram e as novas. Depois, a
    pessoa revisa e faz o merge. O próximo `gaia run` dessa issue vê o merge, antes de olhar a issue, e termina a tarefa.
 
+**O que o sandbox tem do Git.** Os arquivos do commit base e, pros checks que comparam com a última versão publicada, os
+da última release de cada família de tags, como `v` ou `@me/pkg@`. O sandbox faz um repositório novo com eles: um commit
+por release, com a tag, e um pra base. O resto do histórico, as mensagens, os remotos, os hooks, a configuração e as
+credenciais ficam de fora. A diferença é feita em outro sandbox, só com os arquivos, então o que o agente fizer nesse
+repositório não muda nada fora dele. As tags vêm do servidor pra `refs/gaia/tags` e não mexem nas suas.
+
 **Ajuste.** Com `gaia correct --apply`, o que a pessoa pede vira uma tarefa nova na mesma branch, a partir do último
 commit do pull request, e passa pelas etapas 2 a 6. O contrato e a diferença são só do ajuste, e os limites abaixo
 contam do zero em cada um. Publicar põe mais um commit e uma seção no texto do pull request, e para se a branch mudou
@@ -124,7 +130,7 @@ no [ADR 17](adr/0017-an-adjustment-is-a-new-task-on-the-same-branch.md).
 | Tempo do agente e dos checks | 30 minutos | Tudo é destruído e a tarefa para |
 | Tentativas | 3 | A tarefa para e mostra o que continuava errado |
 | Linhas alteradas | 400, sem os arquivos de lock | A tarefa para |
-| Disco | 5 GB por sandbox, e 10 GB livres neste computador | A tarefa para. Com menos que isso livre antes de uma etapa, ela espera |
+| Disco | 5 GB por sandbox, e 10 GB livres neste computador | A tarefa para. Com menos que isso livre antes de uma etapa, ela espera. Sem resposta sobre um sandbox por 30 segundos, ela para, e rodar de novo continua da mesma etapa |
 | Tamanho da mudança | 20 MB | A tarefa para, antes de a mudança chegar neste computador |
 | O que o agente imprime | 100 MB | A tarefa para |
 | Correção depois do CI | 1 | A tarefa espera a pessoa |
@@ -165,7 +171,7 @@ As camadas de proteção, e o que elas não cobrem, estão na [documentação do
 | Os contêineres dividem o kernel com o computador do Docker | Uma máquina virtual por sandbox isolaria mais. Veja o [ADR 1](adr/0001-docker-behind-a-replaceable-layer.md) |
 | O proxy filtra por nome, e o domínio do modelo fica em servidores compartilhados | Risco baixo: nos testes, só outro site do mesmo provedor foi alcançado |
 | Uma recusa do modelo termina a execução | O Claude Code trocaria de modelo sozinho. Isso está desligado, então o modelo do registro é o que respondeu |
-| O limite de disco é uma conferência a cada segundo, não uma parede | Serve pra acidentes. Um arquivo escondido de propósito pode encher o disco por um tempo. O Docker precisa de mais privilégios pra dar tamanho fixo a um volume |
+| O limite de disco é uma conferência a cada segundo, não uma parede | Serve pra acidentes. Um arquivo escondido de propósito pode encher o disco por um tempo, e um sandbox sem resposta também, por até 30 segundos. O espaço livre deste computador é conferido à parte, o tempo todo. O Docker precisa de mais privilégios pra dar tamanho fixo a um volume |
 | Sem um token do GitHub, o `gaia` usa o login da pessoa | Ele avisa toda vez. O [runbook](runbook.pt-BR.md#o-token-do-github) explica como restringir |
 | Uma mudança perigosa num arquivo comum sai como risco médio | Caminhos não explicam a intenção. Uma pessoa lê todo pull request |
 | Um defeito que só existe no macOS pode chegar à `main` | Veja o [ADR 8](adr/0008-macos-check-does-not-block.md) |

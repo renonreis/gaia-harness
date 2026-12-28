@@ -90,3 +90,35 @@ fn attributes_and_odd_lines_do_not_hide_content_or_run_a_filter() {
     let added = w.added(&base).unwrap();
     assert!(added.contains("\n++ key\n") && added.contains("key2\n"), "{added}");
 }
+
+#[test]
+fn the_last_release_is_the_one_git_describe_finds() {
+    let folder = Folder::new("git-releases");
+    let (repo, _) = start(&folder);
+    let commit = |name: &str| {
+        fs::write(repo.0.join("a.txt"), name).unwrap();
+        git(&repo, &["commit", "-qam", name]);
+    };
+    let tag = |name: &str| git(&repo, &["update-ref", &format!("refs/gaia/tags/{name}"), "HEAD"]);
+    let same = |name: &str| git(&repo, &["tag", name]);
+    assert_eq!(repo.releases("HEAD").unwrap(), []);
+    for name in ["v0.9.0", "v0.10.0", "app@1.0.0"] {
+        commit(name);
+        tag(name);
+        same(name);
+    }
+    git(&repo, &["checkout", "-qb", "other"]);
+    commit("app@2.0.0");
+    tag("app@2.0.0"); // not in the history of the base
+    git(&repo, &["checkout", "-q", "-"]);
+    commit("now");
+
+    let releases = repo.releases("HEAD").unwrap();
+    let names: Vec<&str> = releases.iter().map(|r| r.tag.as_str()).collect();
+    assert_eq!(names, ["v0.10.0", "app@1.0.0"], "the nearest at the end");
+    for (family, name) in [("*", "app@1.0.0"), ("v*", "v0.10.0")] {
+        let found = git(&repo, &["describe", "--tags", "--abbrev=0", &format!("--match={family}")]);
+        assert_eq!(found.trim(), name);
+    }
+    assert!(repo.pack(&releases).unwrap().starts_with(b"PACK"));
+}

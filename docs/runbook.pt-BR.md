@@ -39,6 +39,8 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
   cancelar ou recomeçar.
 - **"changed while the adjustment was being made":** alguém enviou um commit pro pull request, e nada do ajuste foi
   enviado. Peça de novo com `gaia correct ... --apply`; ele parte do commit novo.
+- **"the disk could not be checked":** por 30 segundos, nem o sandbox nem o Docker disseram quanto disco ele usa. Veja se
+  o Docker está funcionando e rode de novo: a tarefa continua da mesma etapa. O que o agente fez nessa tentativa se perde.
 - **Sobrou uma worktree:** ela fica até o pull request receber merge ou ser fechado, e o próximo `gaia run` a remove. Pra
   remover agora, `gaia cancel <issue>`.
 - **"has changes that gaia did not make":** você mexeu na worktree, e o `gaia` não toca nela. Envie ou copie o que quiser

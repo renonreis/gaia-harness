@@ -125,9 +125,8 @@ impl Harness {
         let mut problems = Vec::new();
         const REPO: &str = "/work/repo";
         layer.create("checks", Some(""))?;
-        layer.copy_in("checks", REPO, &fs::read(layer.folder().join("original.tar"))?)?;
         // A repository of its own: inside another one, `git apply` would silently skip files.
-        layer.must("checks", REPO, &["git", "init", "-q"], b"")?;
+        self.repository(layer, "checks", REPO, &rules.releases)?;
         layer.must("checks", REPO, &["git", "apply", "--whitespace=nowarn", "-"], diff)?;
         let checks = rules.install.into_iter().chain(rules.project.checks.iter().map(String::as_str));
         for (i, check) in checks.enumerate() {

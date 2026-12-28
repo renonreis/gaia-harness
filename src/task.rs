@@ -2,7 +2,7 @@
 //! command again continues from where it stopped, after an answer, a pause or a crash.
 use crate::adjust::Adjustment;
 use crate::config::{self, Effective, Limits, Personal, Project};
-use crate::git::Repo;
+use crate::git::{Release, Repo};
 use crate::layer::Layer;
 use crate::record::{Record, Task};
 use crate::{Result, Stop, agent, cmd, fail, github, guard, keep, login, person, stage};
@@ -43,6 +43,8 @@ pub(crate) struct Rules {
     pub stack: &'static str,
     /// Installs the packages the project locked, before the agent or the checks need them.
     pub install: Option<&'static str>,
+    /// The last releases before the base commit, for the checks that compare with them.
+    pub releases: Vec<Release>,
     /// Folder where the project keeps its decision records.
     pub records: Option<String>,
     /// What was asked for, if this task changes a pull request that is already open.
@@ -106,7 +108,7 @@ fn recover(state: &Path, record: &Record) -> Result<()> {
 
 impl Harness {
     fn go(&self, mut t: Task) -> Result<bool> {
-        let done = self.finish(&mut t);
+        let done = self.repo.fetch_tags(&self.name).and_then(|()| self.finish(&mut t));
         self.end(&t, done)
     }
 
@@ -280,6 +282,7 @@ impl Harness {
             standards: self.personal.standards(&stacks)?,
             stack: if stacks == ["web"] { "web" } else { "rust" },
             install: (stacks == ["web"] && has("pnpm-lock.yaml")?).then_some("pnpm install --frozen-lockfile"),
+            releases: self.repo.releases(&t.base_commit)?,
             project,
             records,
             adjustment,
@@ -299,7 +302,7 @@ impl Harness {
         let layer = Layer::new(&self.state, &run, rules.stack)?;
         say!("== {} {attempt} (run {run})", t.stage);
         // Before anything is created. The task waits: what was already done is still good when there is space again.
-        layer.disk().map_err(|e| match e {
+        layer.host_disk().map_err(|e| match e {
             Stop::Limit(why) => Stop::Waiting(format!("{why}. Free some space and run it again")),
             e => e,
         })?;
@@ -335,6 +338,31 @@ impl Harness {
         self.personal.effort.as_deref().unwrap_or(EFFORT)
     }
 
+    /// The project in a sandbox, in a repository made there: one commit for each of the last releases, with its tag,
+    /// and one for the base. Nothing of the repository on this computer goes in, only files and the names of the tags.
+    pub(crate) fn repository(&self, layer: &Layer, name: &str, folder: &str, releases: &[Release]) -> Result<()> {
+        // The arguments are the format of the hashes and, for each release, the type of the tag, the tree and the name.
+        const START: &str = r#"set -e
+            as_base() { git -c user.name=base -c user.email=base@localhost "$@"; }
+            git init -q --object-format="$1"; shift
+            [ $# = 0 ] || git index-pack --stdin >/dev/null
+            while [ $# -gt 0 ]; do
+                last=$(as_base commit-tree "$2" ${last:+-p "$last"} -m "release $3")
+                if [ "$1" = annotated ]; then as_base tag -a -m "release $3" -- "$3" "$last"; else git tag -- "$3" "$last"; fi
+                shift 3
+            done
+            [ -z "$last" ] || git update-ref HEAD "$last"
+            git add -A && as_base commit -q --allow-empty -m base"#;
+        layer.copy_in(name, folder, &fs::read(layer.folder().join("original.tar"))?)?;
+        let format = self.repo.text(&["rev-parse", "--show-object-format"])?;
+        let mut command = vec!["sh", "-c", START, "_", &format];
+        for r in releases {
+            command.extend([if r.annotated { "annotated" } else { "plain" }, &r.tree, &r.tag]);
+        }
+        let pack = if releases.is_empty() { Vec::new() } else { self.repo.pack(releases)? };
+        layer.must(name, folder, &command, &pack)
+    }
+
     /// Prepares the sandbox with the project and runs the agent in it.
     pub(crate) fn agent(
         &self,
@@ -346,9 +374,7 @@ impl Harness {
     ) -> Result<serde_json::Value> {
         const REPO: &str = "/work/repo";
         layer.create("agent", Some(&rules.domains))?;
-        layer.copy_in("agent", REPO, &fs::read(layer.folder().join("original.tar"))?)?;
-        let base = "git init -q && git add -A && git -c user.name=base -c user.email=base@localhost commit -qm base";
-        layer.must("agent", REPO, &["sh", "-c", base], b"")?;
+        self.repository(layer, "agent", REPO, &rules.releases)?;
         if let Some(change) = change {
             layer.must("agent", REPO, &["git", "apply", "--whitespace=nowarn", "-"], change)?;
         }

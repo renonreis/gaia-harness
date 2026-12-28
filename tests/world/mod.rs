@@ -102,6 +102,7 @@ impl World {
             ("GAIA_FAKE_AGENT", self.path("agent.sh")),
             ("FAKE_GH", self.path("gh")),
             ("GAIA_POLL_MS", Path::new("1").into()),
+            ("GAIA_DISK_PATIENCE_MS", Path::new("4000").into()),
         ] {
             c.env(name, value);
         }

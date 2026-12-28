@@ -19,6 +19,28 @@ pub struct Changed {
     pub binary: bool,
 }
 
+/// A release that the history of a commit has.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Release {
+    pub tag: String,
+    /// The project as it was released.
+    pub tree: String,
+    /// `git describe` does not see the others unless it is asked to.
+    pub annotated: bool,
+}
+
+/// What comes before the version in the name of a tag: `v` in `v1.2.0`, `@me/pkg2@` in `@me/pkg2@1.2.0`.
+fn family(tag: &str) -> &str {
+    let start = tag.rfind(['@', '/']).map_or(0, |i| i + 1);
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+    let version = tag[start..].char_indices().find(|(i, c)| {
+        let mut before = tag[start..start + i].chars().rev();
+        let last = before.next();
+        c.is_ascii_digit() && (!word(last) || last == Some('v') && !word(before.next()))
+    });
+    version.map_or(tag, |(i, _)| &tag[..start + i])
+}
+
 /// The tree with no files. Reading attributes from it turns off what `.gitattributes` could do on the host: run a
 /// filter from the person's configuration, or hide a file from the comparison.
 const NO_ATTRIBUTES: &str = "--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -70,6 +92,47 @@ impl Repo {
         let refs = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
         cmd::text(&mut self.server(name, "fetch", &["--quiet", "--no-tags", "--no-recurse-submodules"], &refs))?;
         self.text(&["rev-parse", "--verify", &format!("refs/remotes/origin/{branch}^{{commit}}")])
+    }
+
+    /// Copies the tags of the server to a place of their own. The person's tags stay as they are.
+    pub fn fetch_tags(&self, name: &str) -> Result<()> {
+        let options = ["--quiet", "--no-tags", "--prune", "--no-recurse-submodules"];
+        cmd::text(&mut self.server(name, "fetch", &options, "+refs/tags/*:refs/gaia/tags/*")).map(|_| ())
+    }
+
+    /// The last release of each family of tags that this commit includes, the nearest at the end. The last one is what
+    /// `git describe` finds, with or without `--match`: the one with the fewest commits after it.
+    pub fn releases(&self, commit: &str) -> Result<Vec<Release>> {
+        let format = format!("--format=%(ahead-behind:{commit}) %(objecttype) %(refname:strip=3)");
+        let tags =
+            self.text(&["for-each-ref", "--merged", commit, "--sort=version:refname", &format, "refs/gaia/tags"])?;
+        let mut last: Vec<(u64, &str, &str)> = Vec::new();
+        for line in tags.lines() {
+            // "ahead behind type name". Nothing in the tag is missing from the commit, so the first is always 0.
+            let mut fields = line.splitn(4, ' ').skip(1);
+            let (Some(Ok(after)), Some(kind), Some(tag)) =
+                (fields.next().map(str::parse), fields.next(), fields.next())
+            else {
+                return fail(format!("could not read the tags: {line:?}"));
+            };
+            match last.iter_mut().find(|(_, _, t)| family(t) == family(tag)) {
+                Some(found) if after <= found.0 => *found = (after, kind, tag),
+                Some(_) => {}
+                None => last.push((after, kind, tag)),
+            }
+        }
+        last.sort_by_key(|(after, ..)| std::cmp::Reverse(*after));
+        let release = |(_, kind, tag): (u64, &str, &str)| {
+            let tree = self.text(&["rev-parse", "--verify", &format!("refs/gaia/tags/{tag}^{{tree}}")])?;
+            Ok(Release { tag: tag.into(), tree, annotated: kind == "tag" })
+        };
+        last.into_iter().map(release).collect()
+    }
+
+    /// The files of these releases, as a pack: no commit, message or author goes with them.
+    pub fn pack(&self, releases: &[Release]) -> Result<Vec<u8>> {
+        let trees: String = releases.iter().map(|r| format!("{}\n", r.tree)).collect();
+        cmd::ok(&mut self.git(&["pack-objects", "--stdout", "--quiet", "--revs"]), trees.as_bytes())
     }
 
     /// Contents of a file in a commit, or nothing if it is not there.
@@ -225,5 +288,22 @@ impl Repo {
     pub fn remote(&self, name: &str, branch: &str) -> Result<Option<String>> {
         let line = cmd::text(&mut self.server(name, "ls-remote", &[], &format!("refs/heads/{branch}")))?;
         Ok(line.split_whitespace().next().map(String::from))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_name_of_a_tag_is_told_apart_from_its_version() {
+        for (tag, family) in [
+            ("v1.2.0", "v"),
+            ("1.2.0-beta.1", ""),
+            ("@me/pkg2@1.2.0", "@me/pkg2@"),
+            ("pkg2-v1.2.0", "pkg2-v"),
+            ("node-18/v1.2", "node-18/v"),
+            ("latest", "latest"),
+        ] {
+            assert_eq!(super::family(tag), family, "{tag}");
+        }
     }
 }

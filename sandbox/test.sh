@@ -43,10 +43,15 @@ read -r cpus memory <<< "$(limits)"
 applied=$(run_in big / sh -c 'read -r quota period < /sys/fs/cgroup/cpu.max; echo "$((quota / period)) $(($(cat /sys/fs/cgroup/memory.max) / 1073741824))g"' </dev/null)
 echo "limits: the agent is told $cpus CPUs and $memory; the kernel applies $applied"
 # Small on purpose: the test must not fill the disk of whoever runs it.
-disk; normal=$?; DISK=20 disk 2>"$TMP/used"; used=$?; DISK_FREE=999999999 disk 2>"$TMP/free"; free=$?
+disk; normal=$?; DISK=20 disk 2>"$TMP/used"; used=$?; DISK_FREE=999999999 host_disk 2>"$TMP/free"; free=$?
 echo "disk: normal $normal; 30 MB with a limit of 20: $used, $(cat "$TMP/used"); too little free: $free, $(cat "$TMP/free")"
+destroy big; create busy no-network; run_in busy /work sh -c 'head -c 30M /dev/urandom > x' </dev/null
+docker exec -d "$N-busy" perl -e 'for(1..700){$p=fork;last if !defined $p;if(!$p){sleep 60;exit}}sleep 60'; sleep 2
+answer=$(docker exec "$N-busy" true 2>&1) && busy=no || busy=yes
+disk; full=$?; DISK=20 disk 2>/dev/null; full=$full$?
+echo "disk with no process free ($busy: $answer): normal and over the limit: $full"
 
 echo; escapes=$(grep -cE '^(ESCAPED|BROKEN)' "$TMP/sandbox"); control=$(grep -c '^ESCAPED' "$TMP/loose")
 total=$(grep -cE '^(BLOCKED|WORKS)' "$TMP/sandbox")
 echo "RESULT: $total of $(wc -l < "$TMP/sandbox" | tr -d ' ') as expected in the sandbox; control escaped in $control"
-[ "$escapes" = 0 ] && [ "$total" = 28 ] && [ "$control" -ge 18 ] && [ "$applied" = "$cpus $memory" ] && [ "$large" = 3 ] && [ "$normal$used$free" = 033 ]
+[ "$escapes" = 0 ] && [ "$total" = 28 ] && [ "$control" -ge 18 ] && [ "$applied" = "$cpus $memory" ] && [ "$large" = 3 ] && [ "$normal$used$free$busy$full" = 033yes03 ]

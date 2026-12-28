@@ -1,5 +1,5 @@
-# Sandbox layer. Callers only need seven operations:
-#   create, limits, copy_in, run_in, get_diff, disk and destroy.
+# Sandbox layer. Callers only need eight operations:
+#   create, limits, copy_in, run_in, get_diff, disk, host_disk and destroy.
 # Replacing Docker with another engine means rewriting this file.
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -98,21 +98,42 @@ get_diff() {
   local r=$?; destroy "$d"; return $r
 }
 
-# disk: exits with 3 and the reason when a sandbox of this run uses too much, or too little is left. Docker has no such
-# limit for a volume, so the caller asks all the time. It is for accidents: see the README for what it does not catch.
+# host_disk: exits with 3 and the reason when too little is left on this computer. It does not ask Docker: what Docker
+# reports can be many seconds old, and it may be the one in trouble.
+host_disk() { enough "$(df -Pm "$HERE" | awk 'NR == 2 { print $4 }')"; }
+
+# disk: exits with 3 and the reason when a sandbox of this run uses too much, and with 1 when there is no answer. Docker
+# has no such limit for a volume, so the caller asks all the time. It is for accidents: see the README for what it does
+# not catch.
 disk() {
-  local all s used blocks size
-  # The disk of this computer. What Docker reports can be many seconds old.
-  enough "$(df -Pm "$HERE" | awk 'NR == 2 { print $4 }')" || return
+  local all s answer used left
   all=$(docker ps --filter "label=$PREFIX=$RUN" --format '{{.Names}}') || return 1
   for s in $(grep -v -- '-proxy$' <<< "$all"); do
-    read -r used blocks size < <(within 20 docker exec "$s" sh -c 'echo $(du -skx /work 2>/dev/null | cut -f1) $(stat -fc "%a %S" /work)')
-    [ -n "$size" ] || return 1
-    [ $((used / 1024)) -le "$DISK" ] || { echo "the sandbox used more than $DISK MB of disk" >&2; return 3; }
-    enough $((blocks * size / 1048576)) || return   # Docker may be on another disk
+    # When it cannot start a process, Docker says so on the standard output, where the numbers would be.
+    answer=$(within 20 docker exec "$s" sh -c 'echo $(du -skx /work 2>/dev/null | cut -f1) $(stat -fc "%a %S" /work)' 2>&1)
+    if [[ $answer =~ ^([0-9]+)\ ([0-9]+)\ ([0-9]+)$ ]]; then
+      used=$((BASH_REMATCH[1] / 1024)) left=$((BASH_REMATCH[2] * BASH_REMATCH[3] / 1048576))
+    else
+      used=$(volume_mb "$s") left=
+      number "$used" || { echo "the sandbox did not say how much disk it uses: $(tail -1 <<< "${answer:-no answer}")" >&2; return 1; }
+    fi
+    [ "$used" -le "$DISK" ] || { echo "the sandbox used more than $DISK MB of disk" >&2; return 3; }
+    [ -z "$left" ] || enough "$left" || return   # Docker may be on another disk
   done
 }
-enough() { [ "${1:-0}" -ge "$DISK_FREE" ] || { echo "less than $DISK_FREE MB of disk is free on this computer" >&2; return 3; }; }
+# The same from outside: Docker measures the volume by itself. It works when the agent left no process free in there.
+volume_mb() {
+  local v; v=$(docker inspect -f '{{range .Mounts}}{{.Name}}{{end}}' "$1" 2>/dev/null) || return
+  within 20 docker system df -v --format '{{range .Volumes}}{{.Name}} {{.Size}}{{println}}{{end}}' 2>/dev/null |
+    awk -v v="$v" 'BEGIN { b["B"] = 1; b["kB"] = 1e3; b["MB"] = 1e6; b["GB"] = 1e9; b["TB"] = 1e12 }
+      $1 == v && match($2, /^[0-9]+(\.[0-9]+)?/) && (u = substr($2, RLENGTH + 1)) in b {
+        printf "%d", substr($2, 1, RLENGTH) * b[u] / 1048576 }'
+}
+number() { [[ ${1:-} =~ ^[0-9]+$ ]]; }
+enough() {
+  number "${1:-}" || { echo "the free disk of this computer could not be read" >&2; return 1; }
+  [ "$1" -ge "$DISK_FREE" ] || { echo "less than $DISK_FREE MB of disk is free on this computer" >&2; return 3; }
+}
 
 destroy() {
   docker rm -fv "$N-$1" "$N-$1-proxy" >/dev/null 2>&1

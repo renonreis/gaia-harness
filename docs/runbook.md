@@ -39,6 +39,8 @@ what it wrote, and `check-*.log` the checks.
   how to cancel or start over.
 - **"changed while the adjustment was being made":** someone sent a commit to the pull request, and nothing of the
   adjustment was sent. Ask for it again with `gaia correct ... --apply`; it starts from the new commit.
+- **"the disk could not be checked":** for 30 seconds, neither the sandbox nor Docker said how much disk it uses. See if
+  Docker is working and run it again: it continues from the same stage. What the agent did in that attempt is lost.
 - **A worktree was left behind:** it stays until the pull request is merged or closed, and the next `gaia run` removes
   it. To remove it now, `gaia cancel <issue>`.
 - **"has changes that gaia did not make":** you worked in the worktree, and `gaia` does not touch it. Send or copy what you
