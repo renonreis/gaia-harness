@@ -22,6 +22,7 @@ changes, a new record replaces the old one and says so.
 | [15](0015-rust.md) | Rust |
 | [16](0016-one-sandbox-image-per-kind-of-project.md) | One sandbox image per kind of project |
 | [17](0017-an-adjustment-is-a-new-task-on-the-same-branch.md) | An adjustment is a new task on the same branch |
+| [18](0018-a-blind-reviewer-whose-proof-the-code-weighs.md) | A blind reviewer, whose proof the code weighs |
 
 **Format:** context, decision, alternatives and consequences, in up to one page. Only list alternatives that were
 really considered.

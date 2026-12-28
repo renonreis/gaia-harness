@@ -22,6 +22,7 @@ pub mod person;
 mod plan;
 mod publish;
 pub mod record;
+pub mod review;
 pub mod stage;
 pub mod task;
 pub mod usage;

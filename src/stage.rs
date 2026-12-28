@@ -120,13 +120,13 @@ impl Task {
     }
 }
 
-fn object(fields: &[(&str, Value)]) -> Value {
+pub(crate) fn object(fields: &[(&str, Value)]) -> Value {
     let names: Vec<&str> = fields.iter().map(|f| f.0).collect();
     let fields: serde_json::Map<String, Value> = fields.iter().map(|(n, v)| (n.to_string(), v.clone())).collect();
     json!({"type": "object", "properties": fields, "required": names, "additionalProperties": false})
 }
 
-fn list(item: Value) -> Value {
+pub(crate) fn list(item: Value) -> Value {
     json!({"type": "array", "items": item})
 }
 
