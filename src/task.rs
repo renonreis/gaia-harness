@@ -219,17 +219,10 @@ impl Harness {
             (t.state, t.reason, t.resumes_at) = ("running".into(), String::new(), None);
             self.record.save(t)?;
             // What is already on GitHub is for the person to continue, not something to start over.
-            let result = match (self.advance(t), &t.pr) {
-                (Err(Stop::Limit(why)), Some(pr)) => {
-                    Err(Stop::Waiting(format!("{why}\nThe pull request stays open: {pr}")))
-                }
-                // Running it again would find no time again.
-                (Err(Stop::Time(why)), Some(pr)) => Err(Stop::Waiting(format!(
-                    "{why}\nThe pull request stays open: {pr}\nTo go on, {}",
-                    self.way_out(t)?
-                ))),
-                (result, _) => result,
-            };
+            let result = self.advance(t).map_err(|stop| match (stop, &t.pr) {
+                (Stop::Limit(why), Some(pr)) => Stop::Waiting(format!("{why}\nThe pull request stays open: {pr}")),
+                (stop, _) => stop,
+            });
             let Err(stop) = result else {
                 (t.state, t.stage) = ("done".into(), "done".into());
                 self.record.save(t)?;
@@ -275,17 +268,34 @@ impl Harness {
 
     fn advance(&self, t: &mut Task) -> Result<()> {
         let rules = self.rules(t)?;
-        loop {
-            match t.stage.as_str() {
-                "plan" => self.plan(t, &rules)?,
-                "execute" | "fix" => self.execute(t, &rules)?,
-                "review" => self.review(t, &rules)?,
-                "publish" => self.publish(t, &rules)?,
-                "ci" => self.ci(t, &rules.project.visual_checks)?,
-                "done" => return Ok(()),
-                other => return fail(format!("the stage `{other}` is not from this version of gaia")),
+        while t.stage != "done" {
+            match (self.advance_one(t, &rules), &t.pr) {
+                (Err(Stop::Time(why)), Some(pr)) => {
+                    let all = config::limits(self.personal.limits, rules.project.limits, Limits::default()).minutes;
+                    let used = self.record.latest(&t.repo, t.issue)?.map_or(0, |t| t.seconds);
+                    let next = if used < all * 60 {
+                        format!("There is time without the lower --minutes. To go on: gaia run {}", t.issue)
+                    } else {
+                        // Running it again would find no time again.
+                        format!("To go on, {}", self.way_out(t)?)
+                    };
+                    return Err(Stop::Waiting(format!("{why}\nThe pull request stays open: {pr}\n{next}")));
+                }
+                (result, _) => result?,
             }
             self.record.save(t)?;
+        }
+        Ok(())
+    }
+
+    fn advance_one(&self, t: &mut Task, rules: &Rules) -> Result<()> {
+        match t.stage.as_str() {
+            "plan" => self.plan(t, rules),
+            "execute" | "fix" => self.execute(t, rules),
+            "review" => self.review(t, rules),
+            "publish" => self.publish(t, rules),
+            "ci" => self.ci(t, &rules.project.visual_checks),
+            other => fail(format!("the stage `{other}` is not from this version of gaia")),
         }
     }
 

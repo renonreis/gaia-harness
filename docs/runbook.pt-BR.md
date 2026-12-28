@@ -61,7 +61,8 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
   como recomeçar, ou pedir de novo se há um pull request aberto, e como desistir.
 - **"the limit of ... minute(s) for this task was reached", com um pull request aberto:** não sobrou tempo pra escrever, por
   exemplo, o conserto de uma falha no CI. Rodar de novo não chama o agente. Peça o que falta com `gaia correct ... --apply`,
-  que tem o seu próprio limite de tempo.
+  que tem o seu próprio limite de tempo. Se foi só um `--minutes` menor que acabou, a mensagem diz isso: o `gaia run
+  <issue>` sem ele continua.
 - **"has changes that gaia did not make":** você mexeu na worktree, e o `gaia` não toca nela. Envie ou copie o que quiser
   guardar. O `gaia cancel <issue> --force` apaga a worktree e a branch local dela.
 - **"could not clean up":** abra o Docker e rode de novo.

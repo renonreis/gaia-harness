@@ -2,6 +2,8 @@ mod common;
 mod world;
 
 use std::fs;
+use std::process::Stdio;
+use std::time::Instant;
 use world::{CONTRACT, PASS, REPORT, World, answer, review};
 
 const ALONE: &str = r#"{"findings":[{"file":"hello.txt","line":1,"severity":"blocks","problem":"It says bye","case":"Read it","proof":"ran","evidence":"cat hello.txt: bye","security":false}],"decisions":[],"undeclared":[],"false_claims":[],"withdrawn":[]}"#;
@@ -315,6 +317,46 @@ fn a_review_that_stopped_at_a_lower_limit_does_not_get_all_of_the_higher_one() {
     let (code, text) = w.gaia(&RUN);
     assert_eq!((code, w.log().as_str()), (Some(0), "plan execute execute"), "{text}");
     assert_eq!(text.matches("Up to 10 minute(s) for this review").count(), 1, "{text}");
+}
+
+#[test]
+fn a_task_that_only_stopped_at_a_lower_limit_is_run_again() {
+    let w = World::new("stage-lowered");
+    almost_out_of_time(&w, &RUN);
+    w.used(300);
+    w.reviewer(&review("[]"));
+    w.write("gh/checks", &PASS.replace("pass", "fail"));
+    let (code, text) = w.gaia(&["run", "7", "--minutes", "5"]);
+    assert_eq!((code, w.log().as_str()), (Some(3), "plan execute"), "{text}");
+    assert!(text.contains("without the lower --minutes. To go on: gaia run 7\n"), "{text}");
+    assert!(!text.contains("gaia correct"), "{text}");
+    w.write("gh/checks", PASS);
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute execute"), "{text}");
+}
+
+#[test]
+fn a_pause_does_not_give_the_review_another_ten_minutes() {
+    let w = World::new("stage-window");
+    almost_out_of_time(&w, &RUN);
+    w.used(1800);
+    let paused = r#"echo "{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"status\":\"rejected\",\"resetsAt\":$(($(date +%s) + 5))}}""#;
+    w.reviewer(&format!(
+        "[ ! -e \"$W/paused\" ] || {{ touch \"$W/writing\"; sleep 60; }}\ntouch \"$W/paused\"\n{paused}"
+    ));
+    let mut command = w.command(&RUN);
+    let child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let start = Instant::now();
+    while !w.gaia(&["status", "7"]).1.contains("State: paused") {
+        assert!(start.elapsed().as_secs() < 30, "it did not pause");
+    }
+    // The subscription comes back when the ten minutes, counted from the start of this run, have one second left.
+    w.used(2399);
+    let output = child.wait_with_output().unwrap();
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    assert_eq!(output.status.code(), Some(3), "{text}");
+    assert!(text.contains("The subscription ran out.") && text.contains("1 time(s) so far"), "{text}");
+    assert!(w.gaia(&["status", "7"]).1.contains("the limit of 40 minute(s)"), "{text}");
 }
 
 #[test]

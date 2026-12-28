@@ -61,7 +61,8 @@ what it wrote, `check-*.log` the checks, and `review.json` what the reviewer fou
   also says how to start over, or to ask again if a pull request is open, and how to give up.
 - **"the limit of ... minute(s) for this task was reached", with a pull request open:** there is no time left to write, for
   example, the fix of a failure in CI. Running it again does not call the agent. Ask for what is missing with `gaia correct
-  ... --apply`, which has its own limit of time.
+  ... --apply`, which has its own limit of time. If only a lower `--minutes` ended it, the message says so: `gaia run
+  <issue>` without it goes on.
 - **"has changes that gaia did not make":** you worked in the worktree, and `gaia` does not touch it. Send or copy what you
   want to keep. `gaia cancel <issue> --force` deletes the worktree and its local branch.
 - **"could not clean up":** start Docker and run it again.
