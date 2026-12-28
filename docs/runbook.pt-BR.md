@@ -37,6 +37,8 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
 - **Você fez o merge do pull request com a tarefa esperando:** o `gaia run <issue>` vê o merge e termina a tarefa como
   concluída, mesmo com a issue fechada ou com commits de outra pessoa. Se você fechou sem merge, o `gaia` explica como
   cancelar ou recomeçar.
+- **"changed while the adjustment was being made":** alguém enviou um commit pro pull request, e nada do ajuste foi
+  enviado. Peça de novo com `gaia correct ... --apply`; ele parte do commit novo.
 - **Sobrou uma worktree:** ela fica até o pull request receber merge ou ser fechado, e o próximo `gaia run` a remove. Pra
   remover agora, `gaia cancel <issue>`.
 - **"has changes that gaia did not make":** você mexeu na worktree, e o `gaia` não toca nela. Envie ou copie o que quiser

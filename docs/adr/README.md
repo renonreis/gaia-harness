@@ -21,6 +21,7 @@ changes, a new record replaces the old one and says so.
 | [14](0014-one-sqlite-record-for-every-project.md) | One SQLite record for every project |
 | [15](0015-rust.md) | Rust |
 | [16](0016-one-sandbox-image-per-kind-of-project.md) | One sandbox image per kind of project |
+| [17](0017-an-adjustment-is-a-new-task-on-the-same-branch.md) | An adjustment is a new task on the same branch |
 
 **Format:** context, decision, alternatives and consequences, in up to one page. Only list alternatives that were
 really considered.

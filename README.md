@@ -15,7 +15,7 @@ project folder:
 gaia run 12                    # takes issue 12 to a pull request; run it again to continue
 gaia status                    # every task; with a number, the details of one
 gaia answer 12 "keep the data" # answers a question that stopped the task
-gaia correct 12 "renamed the flag" --why "clearer for beginners"
+gaia correct 12 "rename the flag to --quiet" --why "clearer for beginners" --apply
 gaia cancel 12
 ```
 
@@ -23,6 +23,18 @@ gaia cancel 12
 - **Give it a GitHub token restricted to your project.** Without one, it uses your own login, and says so. The
   [runbook](docs/runbook.md#the-github-token) explains how.
 - The task stops at a limit and waits when a decision is yours. Nothing is merged.
+
+### When the result needs an adjustment
+`gaia correct <issue> "<what>" --why "<reason>" --apply` has it done in the open pull request: a new contract about the
+adjustment alone, the same sandbox, comparison and checks, and one more commit. It starts from what the pull request has
+on GitHub now, so commits from other people stay, and nothing is ever replaced. It needs the task to be waiting or done,
+with no open question. If the pull request was merged or closed, has conflicts, or changes in the meantime, `gaia` stops
+and says why.
+
+Each adjustment has the same limits of time, attempts and lines as a task, counted from zero. An issue with adjustments can
+use more in total than one without.
+
+Without `--apply`, the correction is only recorded, for example after you changed it yourself.
 
 ### What it used
 Every `gaia run` ends with the total time, tokens and what they would cost on the API. With a subscription, that cost is an

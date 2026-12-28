@@ -5,6 +5,7 @@
 use crate::{Result, Stop, fail};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use std::{env, fs, io};
 
 pub const MODEL_DOMAIN: &str = "api.anthropic.com";
@@ -165,6 +166,12 @@ fn home(rest: &str) -> Option<PathBuf> {
 
 pub fn personal_folder() -> Option<PathBuf> {
     env::var_os("GAIA_CONFIG").map(PathBuf::from).or_else(|| home(".config/gaia"))
+}
+
+/// Between two looks at something on GitHub.
+pub fn poll() -> Duration {
+    let set = std::env::var("GAIA_POLL_MS").ok().and_then(|v| v.parse().ok());
+    Duration::from_millis(set.unwrap_or(20_000))
 }
 
 pub fn state_folder() -> Result<PathBuf> {

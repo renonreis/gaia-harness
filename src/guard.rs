@@ -38,6 +38,13 @@ pub enum Risk {
     High,
 }
 
+impl Risk {
+    /// From the record.
+    pub fn read(name: &str) -> Option<Self> {
+        serde_json::from_value(name.into()).ok()
+    }
+}
+
 impl std::fmt::Display for Risk {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str(match self {

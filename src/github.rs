@@ -120,10 +120,29 @@ pub fn pull_request(repo: &Repo, branch: &str) -> Result<Option<(String, String)
     Ok(latest.and_then(|p| Some((p["url"].as_str()?.into(), p["state"].as_str()?.into()))))
 }
 
-/// `OPEN`, `MERGED` or `CLOSED`.
-pub fn state(repo: &Repo, url: &str) -> Result<String> {
-    let v = json(&mut gh(repo, &["pr", "view", url, "--json", "state"]))?;
-    v["state"].as_str().map_or_else(|| fail(format!("GitHub did not say if {url} is open")), |s| Ok(s.into()))
+pub struct PullRequest {
+    /// `OPEN`, `MERGED` or `CLOSED`.
+    pub state: String,
+    /// `MERGEABLE`, `CONFLICTING` or `UNKNOWN`.
+    pub mergeable: String,
+    pub head: String,
+    pub title: String,
+    pub body: String,
+}
+
+pub fn view(repo: &Repo, url: &str) -> Result<PullRequest> {
+    let v = json(&mut gh(repo, &["pr", "view", url, "--json", "state,mergeable,headRefOid,title,body"]))?;
+    let text = |k: &str| match v[k].as_str() {
+        Some(text) => Ok(text.replace('\r', "")),
+        None => fail(format!("GitHub did not say the `{k}` of {url}")),
+    };
+    Ok(PullRequest {
+        state: text("state")?,
+        mergeable: text("mergeable")?,
+        head: text("headRefOid")?,
+        title: text("title")?,
+        body: text("body")?,
+    })
 }
 
 pub fn open_pull_request(repo: &Repo, base: &str, branch: &str, title: &str, body: &str) -> Result<String> {

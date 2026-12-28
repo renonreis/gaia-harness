@@ -159,9 +159,14 @@ pub fn status(issue: Option<u64>) -> Result<()> {
         for (correction, reason) in record.corrections(t.id)? {
             say!("Correction: {correction}\n  Reason: {reason}");
         }
-        for step in record.history(t.id)? {
+        let mut parts = record.earlier(&t)?;
+        let adjusts = !parts.is_empty();
+        parts.push(t.clone());
+        let steps = parts.iter().map(|part| record.history(part.id)).collect::<Result<Vec<_>>>()?;
+        for (i, step) in steps.into_iter().enumerate().flat_map(|(i, all)| all.into_iter().map(move |s| (i, s))) {
             let agent = step.seconds.0.map_or("unknown time".into(), usage::time);
-            say!("\n{}\n  Agent: {agent}. Checks: {}", step.title, usage::time(step.seconds.1));
+            let part = if !adjusts { String::new() } else { format!(" (part {} of {})", i + 1, parts.len()) };
+            say!("\n{}{part}\n  Agent: {agent}. Checks: {}", step.title, usage::time(step.seconds.1));
             say!("  {}", step.tokens);
             let logs = state.join("runs").join(&step.run);
             match usage::tools(&logs.join("events.jsonl")) {

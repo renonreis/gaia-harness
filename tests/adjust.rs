@@ -1,0 +1,253 @@
+//! `gaia correct --apply`: an adjustment in a pull request that is already open.
+mod common;
+mod world;
+
+use std::fs;
+use world::{CONTRACT, ISSUE, PASS, REPORT, World, answer};
+
+const BRANCH: &str = "gaia/7-say-hello";
+const ADJUST: [&str; 6] = ["correct", "7", "Also say bye", "--why", "it is polite", "--apply"];
+
+/// The request of the last run of the agent.
+fn told(w: &World, file: &str) -> String {
+    let runs = fs::read_dir(w.path("state/runs")).unwrap().map(|e| e.unwrap().path());
+    fs::read_to_string(runs.max().unwrap().join(file)).unwrap()
+}
+
+fn commits(w: &World) -> String {
+    w.git("origin.git", &["log", "--reverse", "--format=%s", &format!("main..{BRANCH}")]).replace('\n', " | ")
+}
+
+/// Someone else, in another copy of the project.
+fn push_as_someone_else(w: &World, message: &str) {
+    if !w.path("other").exists() {
+        w.git("", &["clone", "-q", "origin.git", "other"]);
+        w.git("other", &["config", "user.name", "Other"]);
+        w.git("other", &["config", "user.email", "other@users.noreply.github.com"]);
+    }
+    w.git("other", &["fetch", "-q"]);
+    w.git("other", &["switch", "-qC", "work", &format!("origin/{BRANCH}")]);
+    w.write("other/approved.txt", message);
+    w.git("other", &["add", "-A"]);
+    w.git("other", &["commit", "-qm", message]);
+    w.git("other", &["push", "-q", "origin", &format!("HEAD:{BRANCH}")]);
+}
+
+/// The first run ends with the pull request open. From then on, the agent says bye.
+fn open(name: &str) -> World {
+    let w = World::new(name);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(0), "{text}");
+    w.agent(&answer(&contract()), &format!("echo bye > bye.txt\n{}", answer(&report())));
+    w
+}
+
+fn contract() -> String {
+    CONTRACT.replace("it says hello", "it says bye").replace(r#"["hello.txt"]"#, r#"["bye.txt"]"#)
+}
+
+fn report() -> String {
+    REPORT.replace("feat: say hello", "feat: say bye").replace("It says hello now.", "It also says bye.")
+}
+
+#[test]
+fn an_adjustment_adds_a_commit_after_what_the_pull_request_has_now() {
+    let w = open("adjust");
+    push_as_someone_else(&w, "test: approve the images");
+    w.write("gh/body", "Text the person edited.\n\nCloses #7.\n");
+    let (code, text) = w.gaia(&ADJUST);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute plan execute"), "{text}");
+    assert_eq!(commits(&w), "feat: say hello | test: approve the images | feat: say bye");
+    let files = w.git("origin.git", &["ls-tree", "--name-only", BRANCH]);
+    assert!(files.contains("bye.txt") && files.contains("hello.txt") && files.contains("approved.txt"), "{files}");
+
+    let request = told(&w, "request.md");
+    for part in
+        ["<adjustment>\nAlso say bye\n\nWhy: it is polite\n", "<earlier_contract>\n# Say hello", "Files that may"]
+    {
+        assert!(request.contains(part), "{part}\n{request}");
+    }
+    assert!(told(&w, "instructions.md").contains("# Adjustment"));
+
+    let body = w.read("gh/body");
+    assert!(body.starts_with("Text the person edited.\n\nCloses #7.\n\n<!-- adjustment after"), "{body}");
+    assert!(body.contains("## Adjustment: feat: say bye\nIt also says bye.\n"), "{body}");
+    assert!(!body.contains("polite"), "what the person wrote stays on this computer");
+    assert!(w.read("gh/edits").contains("--title feat: say hello"), "the title of the pull request is not changed");
+    assert_eq!((w.sandboxes(), w.worktrees()), (0, 1));
+
+    let (_, status) = w.gaia(&["status", "7"]);
+    for part in ["State: done", "Correction: Also say bye", "(part 1 of 2)", "(part 2 of 2)", "US$ 2.00"] {
+        assert!(status.contains(part), "{part}\n{status}");
+    }
+
+    // Another one goes after it, and the merge ends everything.
+    w.agent(
+        &answer(&contract()),
+        &format!("echo again > bye.txt\n{}", answer(&report().replace("bye\"", "it again\""))),
+    );
+    let (code, text) = w.gaia(&ADJUST);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(commits(&w).ends_with("feat: say bye | feat: say it again"), "{}", commits(&w));
+    assert_eq!(w.read("gh/body").matches("## Adjustment").count(), 2);
+    w.write("gh/state", "MERGED");
+    w.write("gh/issue.json", &ISSUE.replace("OPEN", "CLOSED"));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.worktrees()), (Some(0), 0), "{text}");
+}
+
+#[test]
+fn without_apply_a_correction_is_only_recorded() {
+    let w = open("adjust-only-record");
+    let (code, text) = w.gaia(&ADJUST[..5]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute"), "{text}");
+    assert_eq!(commits(&w), "feat: say hello");
+    assert!(w.gaia(&["status", "7"]).1.contains("Correction: Also say bye\n  Reason: it is polite"));
+}
+
+#[test]
+fn an_adjustment_that_cannot_go_in_stops_before_the_agent_and_says_why() {
+    let w = World::new("adjust-refused");
+    let refused = |code: i32, why: &str| {
+        let (got, text) = w.gaia(&ADJUST);
+        assert_eq!(got, Some(code), "{text}");
+        assert!(text.contains(why), "{why}\n{text}");
+    };
+    refused(1, "there is no task for issue #7");
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(0));
+    for (file, value, why) in [
+        ("gh/state", "MERGED", "already merged. Open a new issue"),
+        ("gh/state", "CLOSED", "is closed"),
+        ("gh/mergeable", "CONFLICTING", "has conflicts with its base"),
+        ("gh/mergeable", "UNKNOWN", "did not say yet"),
+    ] {
+        w.write(file, value);
+        refused(3, why);
+        fs::remove_file(w.path(file)).unwrap();
+    }
+    w.write("gh/issue.json", &ISSUE.replace("in hello.txt.", "in another file."));
+    refused(3, "changed since this work started");
+    w.write("gh/issue.json", ISSUE);
+    let worktree = "state/worktrees/o-r-7";
+    w.write(&format!("{worktree}/hello.txt"), "mine\n");
+    refused(3, "changes that gaia did not make");
+    assert_eq!(w.read(&format!("{worktree}/hello.txt")), "mine\n");
+    assert_eq!((w.log().as_str(), commits(&w).as_str()), ("plan execute", "feat: say hello"));
+    // Nothing of this is left in the record: the task is the same one, still done.
+    assert_eq!(w.gaia(&["status"]).1.matches("#7 ").count(), 1);
+    // What the person did there and sent is not lost, so it does not stop anything.
+    w.git(worktree, &["commit", "-qam", "fix: mine"]);
+    w.git(worktree, &["push", "-q", "origin", &format!("HEAD:{BRANCH}")]);
+    w.agent(
+        &answer(&contract()),
+        &format!("grep -q mine hello.txt && echo hello > hello.txt; echo bye > bye.txt\n{}", {
+            answer(&report().replace(r#""unplanned":[]"#, r#""unplanned":[{"path":"hello.txt","reason":"back"}]"#))
+        }),
+    );
+    let (code, text) = w.gaia(&ADJUST);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(commits(&w), "feat: say hello | fix: mine | feat: say bye");
+}
+
+#[test]
+fn a_commit_that_arrives_during_the_adjustment_is_never_replaced() {
+    let w = open("adjust-race");
+    // A copy of the project ready to send, which the agent sets off while it works.
+    push_as_someone_else(&w, "test: first");
+    w.write("other/late.txt", "late");
+    w.git("other", &["add", "-A"]);
+    w.git("other", &["commit", "-qm", "test: late"]);
+    let push = format!("git -C \"$W/other\" push -q origin HEAD:{BRANCH}");
+    w.agent(&answer(&contract()), &format!("{push}; echo bye > bye.txt\n{}", answer(&report())));
+    let (code, text) = w.gaia(&ADJUST);
+    assert_eq!(code, Some(3), "{text}");
+    assert!(text.contains("changed while the adjustment was being made, so nothing was sent"), "{text}");
+    assert_eq!(commits(&w), "feat: say hello | test: first | test: late");
+    assert!(!w.read("gh/body").contains("Adjustment"));
+
+    let (code, text) = w.gaia(&ADJUST);
+    assert_eq!(code, Some(0), "asked again, it starts from the new commit: {text}");
+    assert_eq!(commits(&w), "feat: say hello | test: first | test: late | feat: say bye");
+}
+
+#[test]
+fn a_failed_ci_gets_one_more_commit_instead_of_replacing_the_first() {
+    let w = open("adjust-ci");
+    w.write("gh/checks", &PASS.replace("pass", "fail"));
+    w.write("gh/checks-next", PASS);
+    let write = format!("[ -e bye.txt ] && echo fixed > fix.txt; echo bye > bye.txt\n{}", {
+        answer(&report().replace(r#""unplanned":[]"#, r#""unplanned":[{"path":"fix.txt","reason":"CI"}]"#))
+    });
+    w.agent(&answer(&contract()), &write);
+    let (code, text) = w.gaia(&ADJUST);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute plan execute execute"), "{text}");
+    assert_eq!(commits(&w), "feat: say hello | feat: say bye | feat: say bye");
+    assert_eq!(w.git("origin.git", &["show", &format!("{BRANCH}:fix.txt")]), "fixed");
+    assert_eq!(w.read("gh/body").matches("## Adjustment").count(), 1, "the section is replaced, not repeated");
+}
+
+#[test]
+fn the_pull_request_cannot_change_the_rules_of_its_own_adjustment() {
+    let w = open("adjust-rules");
+    push_as_someone_else(&w, "test: first");
+    w.write("other/gaia.toml", "checks = [\"true\"]\n");
+    w.git("other", &["commit", "-qam", "chore: skip the checks"]);
+    w.git("other", &["push", "-q", "origin", &format!("HEAD:{BRANCH}")]);
+    w.agent(
+        &answer(&contract()),
+        &format!("echo broken > hello.txt; echo bye > bye.txt\n{}", {
+            answer(&report().replace(r#""unplanned":[]"#, r#""unplanned":[{"path":"hello.txt","reason":"r"}]"#))
+        }),
+    );
+    let (code, text) = w.gaia(&ADJUST);
+    assert_eq!(code, Some(3), "with the pull request open, a limit waits for the person: {text}");
+    assert!(text.contains("the check `sh check.sh` failed") && text.contains("3 attempt(s) were not enough"), "{text}");
+    assert_eq!(commits(&w), "feat: say hello | test: first | chore: skip the checks");
+}
+
+#[test]
+fn a_question_about_the_adjustment_waits_and_gaia_run_continues_it() {
+    let w = open("adjust-question");
+    let asks = contract()
+        .replace(r#""questions":[]"#, r#""questions":[{"question":"In which language?","recommendation":"R"}]"#);
+    let recorded = contract().replace(r#""docs":[]"#, r#""docs":["docs/adr/0001-bye.md"]"#);
+    let plan = format!("if [ -e \"$W/answered\" ]; then\n{}else\n{}fi", answer(&recorded), answer(&asks));
+    w.agent(&plan, &format!("echo bye > bye.txt; echo '# Bye' > docs/adr/0001-bye.md\n{}", answer(&report())));
+    let (code, text) = w.gaia(&ADJUST);
+    assert_eq!(code, Some(3), "{text}");
+    assert!(text.contains("In which language?"), "{text}");
+    let (code, text) = w.gaia(&ADJUST);
+    assert_eq!(code, Some(3), "{text}");
+    assert!(text.contains("has an open question"), "{text}");
+    w.write("answered", "");
+    assert_eq!(w.gaia(&["answer", "7", "Portuguese"]).0, Some(0));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(commits(&w), "feat: say hello | feat: say bye");
+    assert!(told(&w, "request.md").contains("Answer: Portuguese"));
+
+    // The next one knows it too, with every contract before it.
+    w.agent(&answer(&contract()), &format!("echo again > bye.txt\n{}", answer(&report())));
+    let (code, text) = w.gaia(&ADJUST);
+    assert_eq!(code, Some(0), "{text}");
+    let request = told(&w, "request.md");
+    assert!(
+        request.contains("before the adjustment, so do not ask it again:\n- In which language?\n  Answer: Portuguese")
+    );
+    let earlier = request.split("<earlier_contract>").nth(1).unwrap();
+    assert_eq!(earlier.matches("# Say hello").count(), 2, "{request}");
+}
+
+#[test]
+fn a_failure_after_the_push_does_not_send_the_adjustment_twice() {
+    let w = open("adjust-crash");
+    w.write("gh/no-edit", "");
+    let (code, text) = w.gaia(&ADJUST);
+    assert_eq!(code, Some(1), "{text}");
+    assert_eq!(commits(&w), "feat: say hello | feat: say bye");
+    fs::remove_file(w.path("gh/no-edit")).unwrap();
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute plan execute"), "{text}");
+    assert_eq!(commits(&w), "feat: say hello | feat: say bye");
+    assert_eq!(w.read("gh/body").matches("## Adjustment").count(), 1);
+}

@@ -1,9 +1,9 @@
 //! The last stages: commit, push, pull request and CI. The agent takes no part in them.
+use crate::git::Repo;
 use crate::record::{Question, Task};
 use crate::task::{Harness, Rules};
-use crate::{Result, Stop, cmd, fail, github, guard, keep, person, stage};
+use crate::{Result, Stop, cmd, config, fail, github, guard, keep, person, stage};
 use std::thread::sleep;
-use std::time::Duration;
 
 impl Harness {
     /// Commit, push and pull request. It can stop at any point and be done again.
@@ -18,12 +18,28 @@ impl Harness {
 
         let (risk, reasons) =
             guard::risk(&files, &worktree.added(&t.base_commit)?, &rules.project.sensitive, &rules.project.protected);
-        let risk = risk.max(contract.risk);
+        let before = rules.adjustment.as_ref().and_then(|a| a.risk);
+        let risk = risk.max(contract.risk).max(before.unwrap_or(guard::Risk::Low));
         t.risk = Some(risk.to_string());
-        let body = stage::pull_request(t.issue, &contract, &report, risk, &reasons);
+        let body = match rules.adjustment {
+            Some(_) => stage::adjustment(&contract, &report, risk, &reasons),
+            None => stage::pull_request(t.issue, &contract, &report, risk, &reasons),
+        };
         for (kind, text) in [("title", &report.title), ("text", &body), ("secrets", &body)] {
             guard::rule(kind, text).or_else(|e| fail(format!("the pull request was refused: {e}")))?;
         }
+        let url = if rules.adjustment.is_some() {
+            self.publish_adjustment(t, &worktree, &tree, &report.title, &body)?
+        } else {
+            self.publish_new(t, &worktree, &tree, &report.title, &body)?
+        };
+        say!("Pull request: {url} (risk: {risk})");
+        report.findings.iter().for_each(|f| say!("Found and not changed: {f}"));
+        (t.pr, t.stage) = (Some(url), "ci".into());
+        Ok(())
+    }
+
+    fn publish_new(&self, t: &mut Task, worktree: &Repo, tree: &str, title: &str, body: &str) -> Result<String> {
         match self.repo.remote(&self.name, &t.branch)? {
             // Sent before a crash, without time to write it down.
             Some(sent)
@@ -36,24 +52,20 @@ impl Harness {
                 return Err(Stop::Waiting(format!("the branch {} has commits that gaia did not make", t.branch)));
             }
             _ => {
-                let new = worktree.commit(&report.title)?;
+                let new = worktree.commit(title)?;
                 worktree.push(&self.name, &t.branch, t.head.as_deref())?;
                 t.head = Some(new);
             }
         }
         self.record.save(t)?;
-        let url = match github::pull_request(&self.repo, &t.branch)? {
+        match github::pull_request(&self.repo, &t.branch)? {
             Some((url, state)) if state == "OPEN" => {
-                github::edit_pull_request(&self.repo, &url, &report.title, &body)?;
-                url
+                github::edit_pull_request(&self.repo, &url, title, body)?;
+                Ok(url)
             }
-            Some((url, state)) => return Err(Stop::Waiting(format!("{url} is {}", state.to_lowercase()))),
-            None => github::open_pull_request(&self.repo, &t.base, &t.branch, &report.title, &body)?,
-        };
-        say!("Pull request: {url} (risk: {risk})");
-        report.findings.iter().for_each(|f| say!("Found and not changed: {f}"));
-        (t.pr, t.stage) = (Some(url), "ci".into());
-        Ok(())
+            Some((url, state)) => Err(Stop::Waiting(format!("{url} is {}", state.to_lowercase()))),
+            None => github::open_pull_request(&self.repo, &t.base, &t.branch, title, body),
+        }
     }
 
     /// Instructions, limits and CI are not sent before the person looks. The permission is for this content only.
@@ -83,10 +95,9 @@ impl Harness {
     /// Waits for CI. It does not count as time of the task: nothing of ours is running.
     pub(crate) fn ci(&self, t: &mut Task, visual: &[String]) -> Result<()> {
         let url = t.pr.clone().unwrap_or_default();
-        let pause = std::env::var("GAIA_POLL_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(20_000);
         say!("Waiting for CI");
         for round in 0..90 {
-            sleep(Duration::from_millis(pause));
+            sleep(config::poll());
             let checks = github::checks(&self.repo, &url, &self.name, [&t.base, &self.default_branch], visual)?;
             let failed: Vec<_> = checks.iter().filter(|c| c.bucket == "fail" || c.bucket == "cancel").collect();
             let pending = checks.iter().any(|c| c.bucket == "pending");

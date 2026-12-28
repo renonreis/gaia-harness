@@ -208,6 +208,19 @@ impl Repo {
         Ok(())
     }
 
+    /// The content of the worktree as one more commit after this one.
+    pub fn commit_after(&self, last: &str, message: &str) -> Result<String> {
+        self.text(&["reset", "--quiet", "--soft", last])?;
+        self.commit(message)
+    }
+
+    /// Only adds to the branch. If someone else sent something in the meantime, the server refuses it.
+    pub fn push_after(&self, name: &str, branch: &str) -> Result<()> {
+        let refs = format!("HEAD:refs/heads/{branch}");
+        cmd::text(&mut self.server(name, "push", &["--quiet", "--no-verify", "--no-force"], &refs))?;
+        Ok(())
+    }
+
     /// Commit of the branch on the server, if it is there.
     pub fn remote(&self, name: &str, branch: &str) -> Result<Option<String>> {
         let line = cmd::text(&mut self.server(name, "ls-remote", &[], &format!("refs/heads/{branch}")))?;

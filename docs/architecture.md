@@ -75,6 +75,7 @@ flowchart TB
 |---|---|---|
 | Task | `src/task.rs` | Picks up the issue, goes through the stages and records how each one ended |
 | Stages | `src/plan.rs`, `src/write.rs`, `src/publish.rs` | Contract; code and checks; pull request and CI |
+| Adjustment | `src/adjust.rs` | Starts a task from a pull request that is already open, and adds a commit to it |
 | Instructions | `stages/` | What the agent reads in each stage |
 | Contract checks | `src/stage.rs` | Compares what was promised with what was written |
 | Guards | `src/guard.rs` | Texts, secrets, protected paths and risk |
@@ -109,6 +110,13 @@ flowchart TB
    person reviews and merges. The next `gaia run` of that issue sees the merge, before it looks at the issue, and ends
    the task.
 
+**Adjustment.** With `gaia correct --apply`, what the person asks for becomes a new task on the same branch, from the
+latest commit of the pull request, and goes through the stages 2 to 6. The contract and the difference are about the
+adjustment alone, and the limits below count from zero for each one. Publishing adds a commit and a section to the text
+of the pull request, and stops if the branch changed in the meantime. The project's rules come from the last commit that
+the pull request shares with its base. The reasons are in [ADR
+17](adr/0017-an-adjustment-is-a-new-task-on-the-same-branch.md).
+
 | Limit | Default | When it is reached |
 |---|---|---|
 | Time of agent and checks | 30 minutes | Everything is destroyed and the task stops |
@@ -141,7 +149,7 @@ The layers of protection, and what they do not cover, are in the [sandbox docume
 - **The agent is not trusted.** Whatever comes out of its sandbox is data: it is never executed on the host.
 - **The change is not trusted either.** It is applied by Git with hooks off, and the project's checks never run on the
   host. Git attributes are ignored too: they could run a filter from the person's configuration or hide a file from the
-  comparison. The project's rules are read from the base commit, not from the change.
+  comparison. The project's rules are read from the base branch, not from the change.
 - **The pull request is not trusted.** The workflow that checks commits comes from `main`, not from the pull request.
 - **`main` is protected:** squashed pull requests only, up to date with `main`, with the required checks passing and
   no exceptions for administrators.
