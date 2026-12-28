@@ -24,6 +24,7 @@ changes, a new record replaces the old one and says so.
 | [17](0017-an-adjustment-is-a-new-task-on-the-same-branch.md) | An adjustment is a new task on the same branch |
 | [18](0018-a-blind-reviewer-whose-proof-the-code-weighs.md) | A blind reviewer, whose proof the code weighs |
 | [19](0019-a-review-may-go-over-the-limit-of-time.md) | A review may go over the limit of time, when the person asks |
+| [20](0020-a-serious-finding-goes-back-to-the-author-once.md) | A serious finding goes back to the author, once |
 
 **Format:** context, decision, alternatives and consequences, in up to one page. Only list alternatives that were
 really considered.

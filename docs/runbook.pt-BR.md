@@ -24,8 +24,8 @@ scripts/version.sh rollback
 Funciona mesmo que a versão nova não abra. A versão ruim continua guardada, pra investigação. Rodar de novo volta mais uma
 versão.
 
-Antes de voltar pra uma versão sem a revisão, termine ou cancele as tarefas que o `gaia status` mostra na etapa `review`.
-A versão antiga não conhece essa etapa e as dá como concluídas, sem pull request.
+Antes de voltar pra uma versão sem a revisão, termine ou cancele as tarefas que o `gaia status` mostra na etapa `review`
+ou `rework`. Uma versão antiga não conhece essas etapas, e as primeiras as dão como concluídas, sem pull request.
 
 ## Uma tarefa parou
 ```bash
@@ -47,7 +47,8 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
 - **Sobrou uma worktree:** ela fica até o pull request receber merge ou ser fechado, e o próximo `gaia run` a remove. Pra
   remover agora, `gaia cancel <issue>`.
 - **"the review found ... serious problem(s)":** esse conteúdo não foi enviado. O `gaia status <issue>` mostra cada achado,
-  com a prova. Rodar de novo dá a mesma resposta, porque o conteúdo é o mesmo.
+  com a prova. Rodar de novo dá a mesma resposta, porque o conteúdo é o mesmo. Antes de parar, o autor tem uma rodada pra
+  corrigir, mostrada como `rework`, a não ser que seja de segurança. A mensagem diz como ela terminou.
   - **Ainda sem pull request:** deixe a issue mais clara e aprove de novo, ou recomece com `--restart`.
   - **Com um pull request aberto,** como em um ajuste ou depois de uma falha no CI: ele fica como estava. Peça o que falta
     com `gaia correct ... --apply`, que parte dele. Não use `--restart` nem mude a issue: os dois começam do zero e abrem
@@ -61,7 +62,8 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
   como recomeçar, ou pedir de novo se há um pull request aberto, e como desistir.
 - **"the limit of ... minute(s) for this task was reached", com um pull request aberto:** não sobrou tempo pra escrever, por
   exemplo, o conserto de uma falha no CI. Rodar de novo não chama o agente. Peça o que falta com `gaia correct ... --apply`,
-  que tem o seu próprio limite de tempo.
+  que tem o seu próprio limite de tempo. Se foi só um `--minutes` menor que acabou, a mensagem diz isso: o `gaia run
+  <issue>` sem ele continua.
 - **"has changes that gaia did not make":** você mexeu na worktree, e o `gaia` não toca nela. Envie ou copie o que quiser
   guardar. O `gaia cancel <issue> --force` apaga a worktree e a branch local dela.
 - **"could not clean up":** abra o Docker e rode de novo.

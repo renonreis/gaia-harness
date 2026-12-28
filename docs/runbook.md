@@ -25,7 +25,8 @@ It works even if the new version does not start. The bad version stays saved, fo
 goes back one more version.
 
 Before going back to a version without the review, finish or cancel the tasks that `gaia status` shows in the stage
-`review`. The older version does not know that stage and calls them done, with no pull request.
+`review` or `rework`. An older version does not know those stages, and the first ones call them done, with no pull
+request.
 
 ## A task stopped
 ```bash
@@ -47,7 +48,8 @@ what it wrote, `check-*.log` the checks, and `review.json` what the reviewer fou
 - **A worktree was left behind:** it stays until the pull request is merged or closed, and the next `gaia run` removes
   it. To remove it now, `gaia cancel <issue>`.
 - **"the review found ... serious problem(s)":** this content was not sent. `gaia status <issue>` has each finding, with its
-  proof. Running it again gives the same answer, because the content is the same.
+  proof. Running it again gives the same answer, because the content is the same. Before it stops, the author gets one
+  round to correct it, shown as `rework`, unless it is about security. The message says how that ended.
   - **No pull request yet:** make the issue clearer and approve it again, or start over with `--restart`.
   - **With a pull request open,** as in an adjustment or after a failure in CI: it stays as it was. Ask for what is missing
     with `gaia correct ... --apply`, which starts from it. Do not use `--restart` or change the issue: both start from zero
@@ -61,7 +63,8 @@ what it wrote, `check-*.log` the checks, and `review.json` what the reviewer fou
   also says how to start over, or to ask again if a pull request is open, and how to give up.
 - **"the limit of ... minute(s) for this task was reached", with a pull request open:** there is no time left to write, for
   example, the fix of a failure in CI. Running it again does not call the agent. Ask for what is missing with `gaia correct
-  ... --apply`, which has its own limit of time.
+  ... --apply`, which has its own limit of time. If only a lower `--minutes` ended it, the message says so: `gaia run
+  <issue>` without it goes on.
 - **"has changes that gaia did not make":** you worked in the worktree, and `gaia` does not touch it. Send or copy what you
   want to keep. `gaia cancel <issue> --force` deletes the worktree and its local branch.
 - **"could not clean up":** start Docker and run it again.

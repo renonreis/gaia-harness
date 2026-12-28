@@ -44,6 +44,8 @@ pub enum Stop {
     Time(String),
     /// The subscription ran out. Holds when it comes back, in seconds since 1970.
     Paused(Option<u64>),
+    /// The agent worked until the end and has nothing to hand in. What fails around it is `Failed`.
+    GaveUp(String),
     Failed(String),
 }
 
@@ -56,7 +58,9 @@ pub fn fail<T>(text: impl Into<String>) -> Result<T> {
 impl std::fmt::Display for Stop {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
-            Self::Waiting(text) | Self::Limit(text) | Self::Time(text) | Self::Failed(text) => f.write_str(text),
+            Self::Waiting(text) | Self::Limit(text) | Self::Time(text) | Self::GaveUp(text) | Self::Failed(text) => {
+                f.write_str(text)
+            }
             Self::Paused(_) => f.write_str("the subscription limit was reached"),
         }
     }

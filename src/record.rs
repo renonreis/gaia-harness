@@ -44,7 +44,7 @@ pub struct Task {
     pub request: String,
     /// `running`, `waiting`, `paused`, `stopped`, `done` or `cancelled`.
     pub state: String,
-    /// `plan`, `execute`, `fix`, `review`, `publish`, `ci` or `done`.
+    /// `plan`, `execute`, `fix`, `review`, `rework`, `publish`, `ci` or `done`.
     pub stage: String,
     pub reason: String,
     /// The person's clone, which owns the worktree.
@@ -291,15 +291,21 @@ impl Record {
         Ok(())
     }
 
-    /// Steps that never ended: `gaia` died in the middle of them, and their sandboxes may still be there.
-    pub fn unfinished(&self) -> Result<Vec<(i64, String)>> {
-        let mut s = self.db.prepare("SELECT id, run FROM steps WHERE ended IS NULL")?;
-        Ok(s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
+    /// Steps that never ended: `gaia` died in the middle of them, and their sandboxes may still be there. With each one,
+    /// how it ended: what the task goes on with may already be there.
+    pub fn unfinished(&self) -> Result<Vec<(i64, String, &'static str)>> {
+        let sql = "SELECT s.id, run, coalesce(change_run = run AND feedback = '', 0)
+                   FROM steps s JOIN tasks t ON t.id = s.task WHERE ended IS NULL";
+        let mut s = self.db.prepare(sql)?;
+        let step = |r: &Row| Ok((r.get(0)?, r.get(1)?, if r.get(2)? { "passed" } else { "interrupted" }));
+        Ok(s.query_map([], step)?.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Attempts that count: a crash or a pause of the subscription is not the agent's failure.
+    /// Attempts that count: a crash or a pause of the subscription is not the agent's failure. The author corrects a
+    /// finding only once, so there a limit, or an end without an answer, counts too.
     pub fn attempts(&self, task: i64, stage: &str) -> Result<u64> {
-        let sql = "SELECT count(*) FROM steps WHERE task = ?1 AND stage = ?2 AND outcome IN ('passed', 'failed')";
+        let sql = "SELECT count(*) FROM steps WHERE task = ?1 AND stage = ?2
+                   AND (outcome IN ('passed', 'failed') OR (stage = 'rework' AND outcome IN ('limit', 'gave up')))";
         Ok(self.db.query_row(sql, params![task, stage], |r| r.get(0))?)
     }
 
@@ -314,6 +320,12 @@ impl Record {
         let sql = "SELECT outcome = 'out of time' FROM steps WHERE task = ?1 AND stage = 'review'
                    AND outcome IN ('passed', 'failed', 'out of time') ORDER BY id DESC LIMIT 1";
         Ok(self.db.query_row(sql, [task], |r| r.get(0)).optional()?.unwrap_or(false))
+    }
+
+    /// How the last attempt of a stage ended.
+    pub fn last_outcome(&self, task: i64, stage: &str) -> Result<Option<String>> {
+        let sql = "SELECT outcome FROM steps WHERE task = ?1 AND stage = ?2 ORDER BY id DESC LIMIT 1";
+        Ok(self.db.query_row(sql, params![task, stage], |r| r.get(0)).optional()?.flatten())
     }
 
     pub fn add_check(&self, step: i64, command: &str, passed: bool, seconds: u64) -> Result<()> {
@@ -433,7 +445,10 @@ mod tests {
         }
         assert_eq!(record.attempts(t.id, "execute").unwrap(), 2);
         let crashed = record.start_step(&t, 3, "r3", "m", "e").unwrap();
-        assert_eq!(record.unfinished().unwrap(), [(crashed, "r3".to_string())]);
+        assert_eq!(record.unfinished().unwrap(), [(crashed, "r3".to_string(), "interrupted")]);
+        t.change_run = Some("r3".into());
+        record.save(&t).unwrap();
+        assert_eq!(record.unfinished().unwrap()[0].2, "passed", "its result was already kept");
 
         // What is saved is what another run of gaia reads.
         (t.state, t.pr, t.resumes_at) = ("paused".into(), Some("url".into()), Some(9));

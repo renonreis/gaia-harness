@@ -105,9 +105,13 @@ flowchart TB
    again and runs all of the project's checks. Only this run counts; what the agent says about its tests goes to the
    pull request marked as not verified. What is wrong goes back to the agent, up to the limit of attempts.
 5. **Review.** Another agent, in a new sandbox, looks for what the checks do not see. It sees the change before it sees
-   what the author says, and whatever it changes is thrown away. A serious finding with proof makes the task wait for the
-   person, before anything is sent. The rest is shown in the terminal and in `gaia status`, and does not stop the task. The
-   review is only good for the exact content that it saw: anything else is reviewed again before the push.
+   what the author says, and whatever it changes is thrown away. A serious finding with proof goes back to the author once
+   for each task, and what changes is compared, checked and reviewed again, by a reviewer that does not know about it. If
+   one is still there, the task waits for the person, before anything is sent. One about security waits at once: the
+   author writes the texts that become public. If the correction does not pass or has no time, the checked code is kept. See
+   [ADR 20](adr/0020-a-serious-finding-goes-back-to-the-author-once.md). The rest is shown in the terminal and in `gaia
+   status`, and does not stop the task. The review is only good for the exact content that it saw: anything else is reviewed again before the push. What
+   stopped a content keeps stopping it for the whole task, even if the author hands it in again with another text.
 6. **Publish.** Code computes the risk and refuses secrets and AI attribution. If there are protected files, it waits
    for the person. Then it commits, pushes and opens the pull request, with hooks turned off.
 7. **CI.** One failure may go back to the agent once, and what changes is checked and reviewed again. If only a visual check fails, it goes to the person instead: whether
@@ -152,7 +156,7 @@ continue. A worktree where the person changed something is never replaced or rem
 | `stopped` | A limit was reached. `gaia run` starts over |
 | `done` or `cancelled` | Pull request open with CI passing, or given up |
 
-**Planned:** sending a serious finding back to the author once, asking about a decision that the review found, the review in
+**Planned:** asking about a decision that the review found, the review in
 the text of the pull request, publishing after the merge, and a queue. More than one agent on the same task
 will also be possible, but only when the person asks for it or accepts a suggestion. The default stays at one.
 
