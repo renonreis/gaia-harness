@@ -352,6 +352,11 @@ fn when_only_the_visual_check_fails_the_person_decides() {
         assert_eq!((code, w.log().as_str()), (Some(3), "plan execute"), "{text}");
         assert!(text.contains("only the visual check did not pass (Images)"), "{text}");
     }
+    assert!(w.gaia(&["status", "7"]).1.contains("does not say which images are new"), "it does not guess");
+    w.write("gh/log", "x  Error: A snapshot doesn't exist at /w/a.png, writing actual.\nx    Snapshot: b.png\n");
+    let images = "Existing images that changed (1): b.png\nNew images (1): a.png\n";
+    assert!(w.gaia(&["run", "7"]).1.contains(images) && w.gaia(&["status", "7"]).1.contains(images));
+
     // It never showed up.
     w.write("gh/checks", &checks(&[("tests", "pass")]));
     let (code, text) = w.gaia(&["run", "7"]);
@@ -441,6 +446,47 @@ fn a_merged_pull_request_frees_the_worktree_and_a_missing_project_does_not_block
     assert_eq!(w.worktrees(), 1);
     run("7");
     assert_eq!(w.worktrees(), 0);
+}
+
+#[test]
+fn a_merge_ends_the_task_before_the_issue_is_looked_at() {
+    let w = World::new("run-merged-waiting");
+    w.write("gh/checks", &PASS.replace("pass", "cancel"));
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(3));
+
+    w.write("gh/state", "CLOSED");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(3), "{text}");
+    assert!(text.contains("closed without a merge") && text.contains("gaia cancel 7"), "{text}");
+    assert_eq!(w.worktrees(), 1, "the person decides what happens to it");
+
+    // Someone else also sent a commit, and the merge closed the issue.
+    w.git("repo", &["fetch", "-q", "origin"]);
+    w.git("repo", &["switch", "-qc", "other", &format!("origin/{BRANCH}")]);
+    w.git("repo", &["commit", "-q", "--allow-empty", "-m", "test: approve the images"]);
+    w.git("repo", &["push", "-q", "origin", &format!("HEAD:{BRANCH}")]);
+    w.write("gh/state", "MERGED");
+    w.write("gh/issue.json", &ISSUE.replace("OPEN", "CLOSED"));
+    for _ in 0..2 {
+        let (code, text) = w.gaia(&["run", "7"]);
+        assert_eq!((code, w.log().as_str()), (Some(0), "plan execute"), "{text}");
+        assert!(text.contains("the pull request was merged, so the task is done"), "{text}");
+        assert_eq!(w.worktrees(), 0);
+    }
+    let (_, status) = w.gaia(&["status", "7"]);
+    assert!(status.contains("State: done (done)") && !status.contains("Reason"), "{status}");
+}
+
+#[test]
+fn a_cancelled_task_stays_cancelled_after_the_merge() {
+    let w = World::new("run-merged-cancelled");
+    w.gaia(&["run", "7"]);
+    w.gaia(&["cancel", "7"]);
+    w.write("gh/state", "MERGED");
+    w.write("gh/issue.json", &ISSUE.replace("OPEN", "CLOSED"));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(3), "{text}");
+    assert!(w.gaia(&["status", "7"]).1.contains("State: cancelled"));
 }
 
 #[test]

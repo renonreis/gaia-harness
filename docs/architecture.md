@@ -105,7 +105,9 @@ flowchart TB
 5. **Publish.** Code computes the risk and refuses secrets and AI attribution. If there are protected files, it waits
    for the person. Then it commits, pushes and opens the pull request, with hooks turned off.
 6. **CI.** One failure may go back to the agent once. If only a visual check fails, it goes to the person instead: whether
-   an image should change is not for the agent to say. Then the person reviews and merges.
+   an image should change is not for the agent to say. The message has the images that changed and the new ones. Then the
+   person reviews and merges. The next `gaia run` of that issue sees the merge, before it looks at the issue, and ends
+   the task.
 
 | Limit | Default | When it is reached |
 |---|---|---|

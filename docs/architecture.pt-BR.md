@@ -109,7 +109,8 @@ flowchart TB
 5. **Publicar.** O código calcula o risco e recusa segredos e atribuição a IA. Se houver arquivos protegidos, espera a
    pessoa. Depois faz o commit, o push e abre o pull request, com os hooks desligados.
 6. **CI.** Uma falha pode voltar pro agente uma vez. Se só um check visual falhar, vai pra pessoa: não cabe ao agente
-   dizer se uma imagem deve mudar. Depois, a pessoa revisa e faz o merge.
+   dizer se uma imagem deve mudar. A mensagem traz as imagens que mudaram e as novas. Depois, a
+   pessoa revisa e faz o merge. O próximo `gaia run` dessa issue vê o merge, antes de olhar a issue, e termina a tarefa.
 
 | Limite | Padrão | O que acontece ao chegar nele |
 |---|---|---|
