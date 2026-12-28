@@ -100,7 +100,7 @@ impl Harness {
                 fs::remove_file(file)?;
             }
             keep::forget(&self.state, t)?;
-            return Err(Stop::Waiting(
+            return Err(Stop::Refused(
                 "the model token showed up in the change. Revoke it and look at the logs".into(),
             ));
         }

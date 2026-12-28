@@ -48,7 +48,8 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
   remover agora, `gaia cancel <issue>`.
 - **"the review found ... serious problem(s)":** esse conteúdo não foi enviado. O `gaia status <issue>` mostra cada achado,
   com a prova. Rodar de novo dá a mesma resposta, porque o conteúdo é o mesmo. Antes de parar, o autor tem uma rodada pra
-  corrigir, mostrada como `rework`, a não ser que seja de segurança. A mensagem diz como ela terminou.
+  corrigir, mostrada como `rework`, a não ser que seja de segurança. A mensagem diz como ela terminou. Se um
+  `--minutes` menor não deixou tempo pra ela, o `gaia run <issue>` sem ele ainda faz a correção.
   - **Ainda sem pull request:** deixe a issue mais clara e aprove de novo, ou recomece com `--restart`.
   - **Com um pull request aberto,** como em um ajuste ou depois de uma falha no CI: ele fica como estava. Peça o que falta
     com `gaia correct ... --apply`, que parte dele. Não use `--restart` nem mude a issue: os dois começam do zero e abrem

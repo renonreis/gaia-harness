@@ -142,6 +142,7 @@ the pull request shares with its base. The reasons are in [ADR
 | Size of the change | 20 MB | The task stops, before the change reaches this computer |
 | What the agent prints | 100 MB | The task stops |
 | Correction after CI | 1 | The task waits for the person |
+| Correction after the review | 1, and none for security | The task waits for the person, with the checked code kept. Being cut by time, or by something around the agent, does not use it. See [ADR 21](adr/0021-what-uses-up-the-round-of-the-author.md) |
 | Subscription | - | The task pauses and continues when it comes back |
 
 With a pull request already open, reaching a limit makes the task wait instead: what is on GitHub is for the person to

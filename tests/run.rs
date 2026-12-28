@@ -140,7 +140,7 @@ fn without_space_on_the_disk_the_task_waits_before_it_starts() {
     w.write("state/disk", "3");
     let (code, text) = w.gaia(&["run", "7"]);
     assert_eq!(code, Some(3), "{text}");
-    assert!(text.contains("no disk left. Free some space"), "{text}");
+    assert!(text.contains("free on this computer. Free some space"), "{text}");
     assert!(!w.path("log").exists() && !w.path("state/created").exists(), "nothing was created");
 
     fs::remove_file(w.path("state/disk")).unwrap();

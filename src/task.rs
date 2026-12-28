@@ -220,7 +220,9 @@ impl Harness {
             self.record.save(t)?;
             // What is already on GitHub is for the person to continue, not something to start over.
             let result = self.advance(t).map_err(|stop| match (stop, &t.pr) {
-                (Stop::Limit(why), Some(pr)) => Stop::Waiting(format!("{why}\nThe pull request stays open: {pr}")),
+                (Stop::Limit(why) | Stop::NoSpace(why), Some(pr)) => {
+                    Stop::Waiting(format!("{why}\nThe pull request stays open: {pr}"))
+                }
                 (stop, _) => stop,
             });
             let Err(stop) = result else {
@@ -247,8 +249,8 @@ impl Harness {
                     sleep(Duration::from_secs(wait));
                     continue;
                 }
-                Stop::Waiting(_) => t.state = "waiting".into(),
-                Stop::Limit(_) | Stop::Time(_) => {
+                Stop::Waiting(_) | Stop::Refused(_) => t.state = "waiting".into(),
+                Stop::Limit(_) | Stop::NoSpace(_) | Stop::Time(_) => {
                     let reason = t.reason.clone();
                     keep::discard(&self.state, &self.record, t, "stopped", &reason)?;
                 }
@@ -389,6 +391,8 @@ impl Harness {
             Ok(problems) if problems.is_empty() => ("passed", String::new()),
             Ok(problems) => ("failed", problems.join("\n")),
             Err(Stop::Limit(e)) => ("limit", e.clone()),
+            Err(Stop::NoSpace(e)) => ("no space", e.clone()),
+            Err(Stop::Refused(e)) => ("refused", e.clone()),
             Err(Stop::Time(e)) => ("out of time", e.clone()),
             Err(Stop::Paused(_)) => ("paused", String::new()),
             Err(Stop::Waiting(e)) => ("waiting", e.clone()),

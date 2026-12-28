@@ -494,23 +494,30 @@ fn what_stopped_a_change_still_does_when_the_author_hands_in_the_same() {
 
 #[test]
 fn only_an_end_that_is_the_agents_own_uses_its_round() {
-    for (name, subtype, rounds) in
-        [("rework-gave-up", "error_max_structured_output_retries", 1), ("rework-error", "error_during_execution", 2)]
-    {
-        let w = World::new(name);
+    let ends = |subtype: &str| format!(r#"echo '{{"type":"result","subtype":"{subtype}","is_error":true}}'; exit"#);
+    let refuses = r#"echo '{"type":"system","subtype":"model_refusal_no_fallback"}'; sleep 60"#;
+    let leaks = format!("echo MODEL-TOKEN > hello.txt\n{}exit", answer(REPORT));
+    for (name, end, uses, says) in [
+        ("gave-up", ends("error_max_structured_output_retries"), true, ""),
+        ("error", ends("error_during_execution"), false, "error_during_execution"),
+        ("refused", refuses.into(), true, "claude-opus-5-6 refused the request"),
+        ("token", leaks, true, "gaia: the model token showed up in the change. Revoke it"),
+        ("used-disk", "touch \"$W/state/used\"; sleep 60".into(), true, "the sandbox used more than"),
+        ("full-disk", "echo 3 > \"$W/state/disk\"; sleep 60".into(), false, "Free some space and run it again"),
+    ] {
+        let w = World::new(&format!("rework-{name}"));
         w.reviewer(&review(SERIOUS));
-        let failed = format!(r#"echo '{{"type":"result","subtype":"{subtype}","is_error":true}}'"#);
-        let write = format!("[ ! -e hello.txt ] || {{ {failed}; exit; }}\necho hello > hello.txt\n{}", answer(REPORT));
+        let write = format!("if [ -e hello.txt ]; then\n{end}\nfi\necho hello > hello.txt\n{}", answer(REPORT));
         w.agent(&answer(CONTRACT), &write);
-        let texts = [w.gaia(&RUN), w.gaia(&RUN)];
-        assert_eq!(w.log().matches("execute").count(), 1 + rounds, "{texts:?}");
-        for (code, text) in texts {
-            assert_eq!(code, Some(if rounds == 1 { 3 } else { 1 }), "{text}");
-            assert_eq!(
-                text.contains("the code from before it, which is kept.\nThen start over"),
-                rounds == 1,
-                "{text}"
-            );
+        for round in 1..3 {
+            let (code, text) = w.gaia(&RUN);
+            for file in ["used", "disk"] {
+                let _ = fs::remove_file(w.path("state").join(file));
+            }
+            let kept = "the code from before it, which is kept.\nThen start over";
+            assert_eq!((code == Some(3), text.contains(kept)), (uses || name == "full-disk", uses), "{name}: {text}");
+            assert!(text.contains(says) || (uses && round == 2), "{name}: {text}");
+            assert_eq!(w.log().matches("execute").count(), if uses { 2 } else { 1 + round }, "{name}: {text}");
         }
     }
 }

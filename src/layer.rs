@@ -160,7 +160,8 @@ impl Layer {
     }
 
     pub fn has_token(&self, file: &Path) -> Result<bool> {
-        if fake_agent().is_some() {
+        // The fake agent never has the real one. Only the layer of the tests knows another.
+        if fake_agent().is_some() && env::var_os("GAIA_LAYER").is_none() {
             return Ok(false);
         }
         Ok(cmd::run(&mut self.command(&["has_token", &file.to_string_lossy()]), b"")?.status.success())
@@ -207,12 +208,17 @@ impl Layer {
             });
             // Apart, so that a slow answer about a sandbox does not delay the check of this computer.
             for check in [Self::host_disk, Self::disk] {
+                // Both also say it when the disk of this computer, or of Docker, is what ran out.
+                let full = |why: String| match why.ends_with("free on this computer") {
+                    true => Stop::NoSpace(why),
+                    false => Stop::Limit(why),
+                };
                 s.spawn(move || {
                     let mut good = Instant::now();
                     while !over.load(Ordering::Relaxed) && reason.get().is_none() {
                         match check(self) {
                             Ok(()) => good = Instant::now(),
-                            Err(e @ Stop::Limit(_)) => drop(reason.set(e)),
+                            Err(Stop::Limit(why)) => drop(reason.set(full(why))),
                             // A sandbox may be starting or ending, or too busy to answer.
                             Err(_) if good.elapsed() < patience => {}
                             // Not a limit: the task can continue from this stage.

@@ -38,8 +38,12 @@ pub fn version() -> String {
 pub enum Stop {
     /// A person has to answer or look at something.
     Waiting(String),
+    /// The same, because of what the agent did: it refused, or the token of the model is in the change.
+    Refused(String),
     /// A limit was reached.
     Limit(String),
+    /// No free disk on this computer, which is not a limit of the agent.
+    NoSpace(String),
     /// The limit of time, which the review treats apart: the code is already written and checked.
     Time(String),
     /// The subscription ran out. Holds when it comes back, in seconds since 1970.
@@ -58,9 +62,13 @@ pub fn fail<T>(text: impl Into<String>) -> Result<T> {
 impl std::fmt::Display for Stop {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
-            Self::Waiting(text) | Self::Limit(text) | Self::Time(text) | Self::GaveUp(text) | Self::Failed(text) => {
-                f.write_str(text)
-            }
+            Self::Waiting(text)
+            | Self::Refused(text)
+            | Self::NoSpace(text)
+            | Self::Limit(text)
+            | Self::Time(text)
+            | Self::GaveUp(text)
+            | Self::Failed(text) => f.write_str(text),
             Self::Paused(_) => f.write_str("the subscription limit was reached"),
         }
     }

@@ -77,7 +77,7 @@ fn main() -> ExitCode {
     ExitCode::from(match stop {
         Stop::Failed(_) | Stop::GaveUp(_) => 1,
         // 2 is a wrong command line.
-        Stop::Waiting(_) | Stop::Paused(_) => 3,
-        Stop::Limit(_) | Stop::Time(_) => 4,
+        Stop::Waiting(_) | Stop::Refused(_) | Stop::Paused(_) => 3,
+        Stop::Limit(_) | Stop::NoSpace(_) | Stop::Time(_) => 4,
     })
 }
