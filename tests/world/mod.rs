@@ -21,6 +21,13 @@ pub fn answer(json: &str) -> String {
     )
 }
 
+/// What the fake reviewer hands in, twice, when these are its findings. It costs nothing, to be told apart.
+pub fn review(findings: &str) -> String {
+    let lists = r#""decisions":[],"undeclared":[],"false_claims":[],"withdrawn":[]"#;
+    let answer = answer(&format!(r#"{{"findings":{findings},{lists}}}"#)).replace("0.5", "0");
+    format!("echo '{{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s-1\"}}'\n{answer}")
+}
+
 #[allow(dead_code)] // not every test file uses everything
 impl World {
     pub fn new(name: &str) -> Self {
@@ -45,6 +52,7 @@ impl World {
         w.write("repo/README.md", "# Project\n");
         w.write("repo/docs/adr/README.md", "# Records\n");
         w.commit("chore: start");
+        w.reviewer(&review("[]"));
         w.agent(&answer(CONTRACT), &format!("echo hello > hello.txt\n{}", answer(REPORT)));
         w
     }
@@ -85,9 +93,38 @@ impl World {
     pub fn agent(&self, plan: &str, execute: &str) {
         let w = self.folder.0.display();
         let text = format!(
-            "W='{w}'\nif grep -q '^# Execute' ../instructions.md; then\n echo execute >> \"$W/log\"\n{execute}\nelse\n echo plan >> \"$W/log\"\n{plan}\nfi\n"
+            "W='{w}'\nif grep -q '^# Review' ../instructions.md; then . \"$W/reviewer.sh\"; exit; fi\nif grep -q '^# Execute' ../instructions.md; then\n echo execute >> \"$W/log\"\n{execute}\nelse\n echo plan >> \"$W/log\"\n{plan}\nfi\n"
         );
         self.write("agent.sh", &text);
+    }
+
+    /// Shell lines for both answers of the reviewer. How many times it worked is in `reviews`, apart from the log.
+    pub fn reviewer(&self, lines: &str) {
+        self.write("reviewer.sh", &format!("[ -n \"$GAIA_RESUME\" ] || echo review >> \"$W/reviews\"\n{lines}"));
+    }
+
+    pub fn reviews(&self) -> usize {
+        fs::read_to_string(self.path("reviews")).map_or(0, |t| t.lines().count())
+    }
+
+    /// Where each use of the agent that wrote, or of the one that reviewed, left its logs, in order.
+    pub fn runs(&self, reviewer: bool) -> Vec<PathBuf> {
+        let mut all: Vec<_> = fs::read_dir(self.path("state/runs")).unwrap().map(|e| e.unwrap().path()).collect();
+        all.retain(|run| fs::read_to_string(run.join("instructions.md")).unwrap().contains("\n# Review\n") == reviewer);
+        all.sort();
+        all
+    }
+
+    /// Kills gaia once the agent creates the file `writing`: no chance to clean up.
+    pub fn kill_while_writing(&self, args: &[&str]) {
+        let mut child = self.start(args);
+        let start = std::time::Instant::now();
+        while !self.path("writing").exists() {
+            assert!(start.elapsed().as_secs() < 30, "the agent did not start");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        child.kill().unwrap();
+        child.wait().unwrap();
     }
 
     pub fn command(&self, args: &[&str]) -> Command {

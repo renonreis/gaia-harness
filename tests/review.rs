@@ -2,7 +2,7 @@ mod common;
 mod world;
 
 use std::fs;
-use world::{World, answer};
+use world::{CONTRACT, PASS, REPORT, World, answer, review};
 
 const ALONE: &str = r#"{"findings":[{"file":"hello.txt","line":1,"severity":"blocks","problem":"It says bye","case":"Read it","proof":"ran","evidence":"cat hello.txt: bye","security":false}],"decisions":[],"undeclared":[],"false_claims":[],"withdrawn":[]}"#;
 const COMPARED: &str = r#"{"findings":[],"decisions":[],"undeclared":[],"false_claims":[{"claim":"It says hello","evidence":"It says bye","security":false}],"withdrawn":[]}"#;
@@ -135,4 +135,94 @@ fn a_folder_of_any_kind_of_project_can_be_the_base() {
     assert_eq!(w.read("files"), "app\ngaia.toml\nhello.txt\nimage.png\npackage.json\nbase\n");
     assert_eq!(w.read("state/reviews/created"), "review web\n", "the files choose the sandbox");
     assert!(!w.path("before/.git").exists());
+}
+
+const RUN: [&str; 2] = ["run", "7"];
+const SERIOUS: &str = r#"[{"file":"hello.txt","line":1,"severity":"blocks","problem":"It leaks a name","case":"Read it","proof":"ran","evidence":"cat hello.txt","security":false}]"#;
+
+#[test]
+fn a_serious_and_proved_finding_stops_the_task_before_the_push() {
+    let w = World::new("stage-blocks");
+    w.write("config/config.toml", &format!("notify = [\"{}\"]\n", w.path("bin/notice").display()));
+    w.program("notice", "echo \"$*\" >> \"$(dirname \"$0\")/../notices\"");
+    w.reviewer(&review(SERIOUS));
+    for _ in 0..2 {
+        let (code, text) = w.gaia(&RUN);
+        assert_eq!(code, Some(3), "{text}");
+        assert!(text.contains("nothing was sent.\n1. hello.txt:1: It leaks a name"), "{text}");
+        assert_eq!((w.branches().as_str(), w.path("gh/pr").exists(), w.sandboxes()), ("main", false, 0));
+    }
+    assert_eq!((w.log().as_str(), w.reviews()), ("plan execute", 1), "the same content is not reviewed again");
+    let (_, status) = w.gaia(&["status", "7"]);
+    for part in
+        ["State: waiting (review)", "review 1: failed", "1. SERIOUS, seen running. hello.txt:1", "cat hello.txt"]
+    {
+        assert!(status.contains(part), "{part}\n{status}");
+    }
+
+    // What is about security only shows up on this terminal.
+    w.reviewer(&review(&SERIOUS.replace("false", "true")));
+    let (code, text) = w.gaia(&["run", "7", "--restart"]);
+    assert_eq!(code, Some(3), "{text}");
+    assert!(text.contains("SECURITY. hello.txt:1: It leaks a name"), "{text}");
+    let notices = w.read("notices");
+    let last = &notices[notices.rfind("Issue #7").unwrap()..];
+    assert!(last.contains("1. a security problem") && !last.contains("leaks"), "{last}");
+}
+
+#[test]
+fn a_doubt_is_shown_and_does_not_stop_the_task() {
+    let w = World::new("stage-doubt");
+    w.reviewer(&review(&SERIOUS.replace("\"ran\"", "\"doubt\"")));
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("0 of them serious and proved\n1. minor or not proved, a doubt."), "{text}");
+    assert!(!w.read("gh/body").contains("leaks"));
+    let run = w.runs(true).pop().unwrap();
+    let read = |name: &str| fs::read_to_string(run.join(name)).unwrap();
+    assert!(read("request.md").contains("# Say hello") && !read("request.md").contains("It says hello now."));
+    assert!(read("request-2.md").contains("feat: say hello\n\nIt says hello now.\n\nCloses #7."), "the whole text");
+}
+
+#[test]
+fn an_interrupted_review_starts_again_and_the_code_does_not() {
+    let w = World::new("stage-crash");
+    w.reviewer("touch \"$W/writing\"; sleep 60");
+    w.kill_while_writing(&RUN);
+    // The second time, the subscription runs out between the two answers.
+    let out = r#"echo '{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"limit"}'"#;
+    w.reviewer(&format!("if [ -n \"$GAIA_RESUME\" ]; then {out}; exit; fi\n{}", review("[]")));
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!(code, Some(3), "{text}");
+    assert!(w.gaia(&["status", "7"]).1.contains("State: paused (review)"));
+    w.reviewer(&review("[]"));
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.log().as_str(), w.reviews()), (Some(0), "plan execute", 3), "{text}");
+}
+
+#[test]
+fn a_review_is_only_good_for_the_content_it_saw() {
+    let w = World::new("stage-content");
+    w.write("gh/refuse", "");
+    assert_eq!(w.gaia(&RUN).0, Some(1));
+    assert_eq!(w.gaia(&RUN).0, Some(1));
+    assert_eq!(w.reviews(), 1, "publishing again does not need another one");
+    // The task is already past the review, and something changed what it is about to send.
+    let diff = w.runs(false).pop().unwrap().join("change.diff");
+    fs::write(&diff, fs::read_to_string(&diff).unwrap().replace("+hello", "+other")).unwrap();
+    w.reviewer(&review(SERIOUS));
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.reviews()), (Some(3), 2), "{text}");
+
+    // The fix of a failure in CI is another content.
+    let w = World::new("stage-ci");
+    w.write("gh/checks", &PASS.replace("pass", "fail"));
+    w.write("gh/checks-next", PASS);
+    let report = REPORT.replace(r#""unplanned":[]"#, r#""unplanned":[{"path":"fix.txt","reason":"CI"}]"#);
+    w.agent(
+        &answer(CONTRACT),
+        &format!("[ -e hello.txt ] && echo x > fix.txt; echo hello > hello.txt\n{}", answer(&report)),
+    );
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.log().as_str(), w.reviews()), (Some(0), "plan execute execute", 2), "{text}");
 }

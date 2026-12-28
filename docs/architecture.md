@@ -76,7 +76,7 @@ flowchart TB
 | Task | `src/task.rs` | Picks up the issue, goes through the stages and records how each one ended |
 | Stages | `src/plan.rs`, `src/write.rs`, `src/publish.rs` | Contract; code and checks; pull request and CI |
 | Adjustment | `src/adjust.rs` | Starts a task from a pull request that is already open, and adds a commit to it |
-| Review | `src/review.rs` | The blind reviewer: its sandbox, its two answers and what may stop a change. [`gaia review`](runbook.md#try-the-reviewer-alone) runs it alone. **Planned** as a stage of the task. See [ADR 18](adr/0018-a-blind-reviewer-whose-proof-the-code-weighs.md) |
+| Review | `src/review.rs` | The blind reviewer: its sandbox, its two answers and what may stop a change. [`gaia review`](runbook.md#try-the-reviewer-alone) runs it alone. See [ADR 18](adr/0018-a-blind-reviewer-whose-proof-the-code-weighs.md) |
 | Instructions | `stages/` | What the agent reads in each stage |
 | Contract checks | `src/stage.rs` | Compares what was promised with what was written |
 | Guards | `src/guard.rs` | Texts, secrets, protected paths and risk |
@@ -104,9 +104,13 @@ flowchart TB
    the attempt counts. If it does, a third sandbox, without the token and without the model, installs the packages
    again and runs all of the project's checks. Only this run counts; what the agent says about its tests goes to the
    pull request marked as not verified. What is wrong goes back to the agent, up to the limit of attempts.
-5. **Publish.** Code computes the risk and refuses secrets and AI attribution. If there are protected files, it waits
+5. **Review.** Another agent, in a new sandbox, looks for what the checks do not see. It sees the change before it sees
+   what the author says, and whatever it changes is thrown away. A serious finding with proof makes the task wait for the
+   person, before anything is sent. The rest is shown in the terminal and in `gaia status`, and does not stop the task. The
+   review is only good for the exact content that it saw: anything else is reviewed again before the push.
+6. **Publish.** Code computes the risk and refuses secrets and AI attribution. If there are protected files, it waits
    for the person. Then it commits, pushes and opens the pull request, with hooks turned off.
-6. **CI.** One failure may go back to the agent once. If only a visual check fails, it goes to the person instead: whether
+7. **CI.** One failure may go back to the agent once, and what changes is checked and reviewed again. If only a visual check fails, it goes to the person instead: whether
    an image should change is not for the agent to say. The message has the images that changed and the new ones. Then the
    person reviews and merges. The next `gaia run` of that issue sees the merge, before it looks at the issue, and ends
    the task.
@@ -119,7 +123,7 @@ files alone, so nothing the agent does to that repository leaves it. The tags co
 and do not touch yours.
 
 **Adjustment.** With `gaia correct --apply`, what the person asks for becomes a new task on the same branch, from the
-latest commit of the pull request, and goes through the stages 2 to 6. The contract and the difference are about the
+latest commit of the pull request, and goes through the stages 2 to 7. The contract and the difference are about the
 adjustment alone, and the limits below count from zero for each one. Publishing adds a commit and a section to the text
 of the pull request, and stops if the branch changed in the meantime. The project's rules come from the last commit that
 the pull request shares with its base. The reasons are in [ADR
@@ -127,7 +131,7 @@ the pull request shares with its base. The reasons are in [ADR
 
 | Limit | Default | When it is reached |
 |---|---|---|
-| Time of agent and checks | 30 minutes | Everything is destroyed and the task stops |
+| Time of agent, checks and review | 30 minutes | Everything is destroyed and the task stops |
 | Attempts | 3 | The task stops, with what was still wrong |
 | Changed lines | 400, without lock files | The task stops |
 | Disk | 5 GB for each sandbox, and 10 GB free on this computer | The task stops. With less than that free before a stage, it waits. With no answer about a sandbox for 30 seconds, it stops, and running it again continues from the same stage |
@@ -148,7 +152,8 @@ continue. A worktree where the person changed something is never replaced or rem
 | `stopped` | A limit was reached. `gaia run` starts over |
 | `done` or `cancelled` | Pull request open with CI passing, or given up |
 
-**Planned:** the review of each change before the push, publishing after the merge, and a queue. More than one agent on the same task
+**Planned:** sending a serious finding back to the author once, asking about a decision that the review found, the review in
+the text of the pull request, publishing after the merge, and a queue. More than one agent on the same task
 will also be possible, but only when the person asks for it or accepts a suggestion. The default stays at one.
 
 ## Security

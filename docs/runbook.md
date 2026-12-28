@@ -24,6 +24,9 @@ scripts/version.sh rollback
 It works even if the new version does not start. The bad version stays saved, for investigation. Running it again
 goes back one more version.
 
+Before going back to a version without the review, finish or cancel the tasks that `gaia status` shows in the stage
+`review`. The older version does not know that stage and calls them done, with no pull request.
+
 ## A task stopped
 ```bash
 gaia status <issue>      # why it stopped, what was asked, and the run of each attempt
@@ -31,7 +34,7 @@ gaia run <issue>         # continues, or starts over if it had reached a limit
 ```
 
 The logs of each attempt are in `~/.local/state/gaia/runs/<run>`: `events.jsonl` has what the agent did, `change.diff`
-what it wrote, and `check-*.log` the checks.
+what it wrote, `check-*.log` the checks, and `review.json` what the reviewer found.
 
 - **`interrupted`:** `gaia` died in the middle. Running it again cleans up what was left and continues.
 - **You merged the pull request while the task was waiting:** `gaia run <issue>` sees the merge and ends the task as done,
@@ -43,6 +46,9 @@ what it wrote, and `check-*.log` the checks.
   Docker is working and run it again: it continues from the same stage. What the agent did in that attempt is lost.
 - **A worktree was left behind:** it stays until the pull request is merged or closed, and the next `gaia run` removes
   it. To remove it now, `gaia cancel <issue>`.
+- **"the review found ... serious problem(s)":** nothing was sent. `gaia status <issue>` has each finding, with its proof.
+  Running it again gives the same answer, because the content is the same. If you agree, make the issue clearer and
+  approve it again, or start over with `--restart`. If you do not, the change is in `change.diff`, for you to send by hand.
 - **"has changes that gaia did not make":** you worked in the worktree, and `gaia` does not touch it. Send or copy what you
   want to keep. `gaia cancel <issue> --force` deletes the worktree and its local branch.
 - **"could not clean up":** start Docker and run it again.

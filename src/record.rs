@@ -44,7 +44,7 @@ pub struct Task {
     pub request: String,
     /// `running`, `waiting`, `paused`, `stopped`, `done` or `cancelled`.
     pub state: String,
-    /// `plan`, `execute`, `publish`, `ci` or `done`.
+    /// `plan`, `execute`, `fix`, `review`, `publish`, `ci` or `done`.
     pub stage: String,
     pub reason: String,
     /// The person's clone, which owns the worktree.

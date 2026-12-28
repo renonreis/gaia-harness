@@ -24,6 +24,9 @@ scripts/version.sh rollback
 Funciona mesmo que a versão nova não abra. A versão ruim continua guardada, pra investigação. Rodar de novo volta mais uma
 versão.
 
+Antes de voltar pra uma versão sem a revisão, termine ou cancele as tarefas que o `gaia status` mostra na etapa `review`.
+A versão antiga não conhece essa etapa e as dá como concluídas, sem pull request.
+
 ## Uma tarefa parou
 ```bash
 gaia status <issue>      # por que parou, o que foi perguntado e a execução de cada tentativa
@@ -31,7 +34,7 @@ gaia run <issue>         # continua, ou recomeça se tinha chegado a um limite
 ```
 
 Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `events.jsonl` tem o que o agente fez,
-`change.diff` o que ele escreveu, e `check-*.log` os checks.
+`change.diff` o que ele escreveu, `check-*.log` os checks, e `review.json` o que o revisor achou.
 
 - **`interrupted`:** o `gaia` morreu no meio. Rodar de novo limpa o que sobrou e continua.
 - **Você fez o merge do pull request com a tarefa esperando:** o `gaia run <issue>` vê o merge e termina a tarefa como
@@ -43,6 +46,9 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
   o Docker está funcionando e rode de novo: a tarefa continua da mesma etapa. O que o agente fez nessa tentativa se perde.
 - **Sobrou uma worktree:** ela fica até o pull request receber merge ou ser fechado, e o próximo `gaia run` a remove. Pra
   remover agora, `gaia cancel <issue>`.
+- **"the review found ... serious problem(s)":** nada foi enviado. O `gaia status <issue>` mostra cada achado, com a prova.
+  Rodar de novo dá a mesma resposta, porque o conteúdo é o mesmo. Se você concorda, deixe a issue mais clara e aprove de
+  novo, ou recomece com `--restart`. Se não concorda, a mudança está no `change.diff`, pra você enviar à mão.
 - **"has changes that gaia did not make":** você mexeu na worktree, e o `gaia` não toca nela. Envie ou copie o que quiser
   guardar. O `gaia cancel <issue> --force` apaga a worktree e a branch local dela.
 - **"could not clean up":** abra o Docker e rode de novo.
