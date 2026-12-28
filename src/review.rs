@@ -287,10 +287,11 @@ impl Harness {
             })?;
         }
         let kept = |q: &Question| q.answer.as_deref().and_then(person::yes) == Some(true);
-        if !self.ask(t, "security")?.iter().all(kept) {
-            let way = self.way_out(t)?;
+        if self.ask(t, "security")?.iter().any(Question::refused) {
+            let (issue, way) = (t.issue, self.way_out(t)?);
             return Err(Stop::Waiting(format!(
-                "you did not accept a decision about security, so it was not sent.\nThen {way}"
+                "you did not accept a decision about security, so it was not sent. The checked code is kept.\nTo accept \
+                 it after all: gaia answer {issue} yes\nOr {way}"
             )));
         }
         if self.ask(t, "review")?.iter().all(kept) || self.record.attempts(t.id, "revise")? > 0 {

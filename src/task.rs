@@ -399,7 +399,7 @@ impl Harness {
             Ok(problems) => ("failed", problems.join("\n")),
             Err(Stop::Limit(e)) => ("limit", e.clone()),
             Err(Stop::NoSpace(e)) => ("no space", e.clone()),
-            Err(Stop::Refused(e)) => ("refused", e.clone()),
+            Err(Stop::Refused(e)) => ("refused", e.trim_end_matches(agent::REWRITE).into()),
             Err(Stop::Time(e)) => ("out of time", e.clone()),
             Err(Stop::Paused(_)) => ("paused", String::new()),
             Err(Stop::Waiting(e)) => ("waiting", e.clone()),

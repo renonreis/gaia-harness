@@ -1,7 +1,7 @@
 //! The record of every task of every project, in one SQLite file. It is what allows a task to continue after a crash.
 //! Only this module knows the database, so replacing it means rewriting this file.
 use crate::usage::Tokens;
-use crate::{Result, fail};
+use crate::{Result, fail, person};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -83,6 +83,11 @@ impl Question {
     /// Whether the agents get the answer. What is about security stays with the person.
     pub fn told(&self) -> bool {
         self.kind == "contract" || self.kind == "review"
+    }
+
+    /// A no about security, which the person may still change.
+    pub fn refused(&self) -> bool {
+        self.kind == "security" && self.answer.as_deref().is_some_and(|a| person::yes(a) != Some(true))
     }
 }
 

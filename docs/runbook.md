@@ -26,7 +26,8 @@ goes back one more version.
 
 Before going back to a version without the review, finish or cancel the tasks that `gaia status` shows in the stage
 `review` or `rework`. An older version does not know those stages, and the first ones call them done, with no pull
-request.
+request. Before going back to one without the questions about decisions, do the same with the tasks in `revise` or with
+one of those questions open: it ignores them, and sends the change.
 
 ## A task stopped
 ```bash
@@ -58,9 +59,10 @@ what it wrote, `check-*.log` the checks, and `review.json` what the reviewer fou
   - **Never copy a finding about security to the issue or the pull request:** they may be public. A correction stays on this
     computer, but the text of the pull request is written from it: say what to do, not what the weakness is.
   - **If you do not agree,** the change is in `change.diff`, for you to send by hand.
-- **"The change decided this, and it was yours":** nothing was sent yet. `gaia answer <issue> yes` keeps the decision, and
-  anything else is what you want instead: the author does it once, shown as `revise`, and it is checked and reviewed again.
-  Then `gaia run <issue>`. About security, the answer is only yes or no, and with a no the task waits.
+- **"The change decided this, and it was yours":** nothing was sent yet. `gaia answer <issue> yes` keeps the decision. Or
+  say what you want instead: the author does it once, shown as `revise`, and it is checked and reviewed again.
+  Then `gaia run <issue>`. About security, the answer is only yes or no. With a no the task waits, and a yes
+  is still accepted later.
 - **"the time ran out during the review":** the code is written and checked, and it is kept. `gaia run <issue>` continues from
   the review, with up to 10 more minutes only for it: nothing is written or checked again. If they also end, the task waits
   again, and nothing adds time by itself. Each time uses more of the subscription, so from the second one on the message

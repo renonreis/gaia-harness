@@ -50,11 +50,11 @@ fn a_yes_sends_what_was_reviewed_and_a_no_is_not_enough() {
     {
         assert!(text.contains(part), "{part}\n{text}");
     }
-    for wrong in ["no", "não", "r", ""] {
+    for wrong in ["no", "No.", "Nope", "sim, pode manter", "r", ""] {
         let (code, text) = w.gaia(&["answer", "7", wrong]);
         assert!(code == Some(1) && text.contains("or what you want instead"), "{wrong}: {text}");
     }
-    answered(&w, &["yes"]);
+    answered(&w, &["Yes."]);
     let (code, text) = w.gaia(&RUN);
     assert_eq!((code, w.log().as_str(), w.reviews()), (Some(0), "plan execute", 1), "{text}");
 }
@@ -105,7 +105,7 @@ fn what_the_person_did_not_want_is_never_sent() {
 #[test]
 fn without_time_for_the_answer_the_task_waits_and_does_it_later() {
     let w = world("decision-time", "echo x > fix.txt");
-    answered(&w, &["Say it louder"]);
+    answered(&w, &["não, use fix.txt"]);
     let (code, text) = w.gaia(&["run", "7", "--minutes", "0"]);
     assert_eq!((code, w.log().as_str()), (Some(3), "plan execute"), "{text}");
     assert!(text.contains("no time for what you asked for") && text.contains("To go on: gaia run 7"), "{text}");
@@ -114,23 +114,68 @@ fn without_time_for_the_answer_the_task_waits_and_does_it_later() {
 }
 
 #[test]
-fn a_decision_about_security_stays_with_the_person() {
-    for (accepts, code) in [("no", 3), ("yes", 0)] {
-        let w = world(&format!("decision-secret-{accepts}"), "echo x > fix.txt");
-        w.write("config/config.toml", &format!("notify = [\"{}\"]\n", w.path("bin/notice").display()));
-        w.program("notice", "echo \"$*\" >> \"$(dirname \"$0\")/../notices\"");
-        w.reviewer(&deciding(&[("It says hello", false), ("It opens a door", true)]));
-        let (_, text) = w.gaia(&RUN);
-        assert!(text.contains("yours: It opens a door"), "it comes first: {text}");
-        assert_eq!(w.read("notices"), "Issue #7 waiting: there is a question about security. See: gaia status 7\n");
-        assert_eq!(w.gaia(&["answer", "7", "Close it"]).0, Some(1));
-        answered(&w, &[accepts, "Say it louder"]);
-        let (ended, text) = w.gaia(&RUN);
-        assert_eq!(ended, Some(code), "{text}");
-        assert_eq!(text.contains("you did not accept a decision about security"), code == 3, "{text}");
-        assert_eq!(w.log().matches("execute").count(), if code == 3 { 1 } else { 2 }, "{text}");
-        assert!(!told(&w, false).contains("door") && !told(&w, true).contains("door"));
-    }
+fn a_decision_about_security_stays_with_the_person_who_may_still_accept_it() {
+    let w = world("decision-secret", "echo x > fix.txt");
+    w.write("config/config.toml", &format!("notify = [\"{}\"]\n", w.path("bin/notice").display()));
+    w.program("notice", "echo \"$*\" >> \"$(dirname \"$0\")/../notices\"");
+    w.reviewer(&deciding(&[("It says hello", false), ("It opens a door", true)]));
+    let (_, text) = w.gaia(&RUN);
+    assert!(text.contains("yours: It opens a door"), "it comes first: {text}");
+    assert_eq!(w.read("notices"), "Issue #7 waiting: there is a question about security. See: gaia status 7\n");
+    assert_eq!(w.gaia(&["answer", "7", "Close it"]).0, Some(1));
+    let (code, text) = w.gaia(&["answer", "7", "No."]);
+    assert!(code == Some(0) && text.contains("To accept it after all: gaia answer 7 yes"), "{text}");
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.log().as_str(), w.branches().as_str()), (Some(3), "plan execute", "main"), "{text}");
+    assert!(text.contains("after all: gaia answer 7 yes\nOr start over with: gaia run 7 --restart"), "{text}");
+    // It was a mistake: nothing that was done is lost.
+    answered(&w, &["yes", "Say it louder"]);
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.log().as_str(), w.reviews()), (Some(0), "plan execute execute", 2), "{text}");
+    assert!(!told(&w, false).contains("door") && !told(&w, true).contains("door"));
+    assert!(!w.read("notices").contains("door"));
+
+    // With a pull request open, the way out works even with the other question still open.
+    w.agent(&answer(&CONTRACT.replace("hello.txt", "bye.txt")), &format!("echo bye > bye.txt\n{}", answer(REPORT)));
+    let adjust = ["correct", "7", "Say bye", "--why", "polite", "--apply"];
+    assert_eq!(w.gaia(&adjust).0, Some(3));
+    let (_, text) = w.gaia(&adjust);
+    assert!(text.contains("has an open question"), "{text}");
+    assert_eq!(w.gaia(&["answer", "7", "no"]).0, Some(0));
+    let (_, text) = w.gaia(&RUN);
+    assert!(
+        text.contains("Or ask for the adjustment again, from what the pull request has now: gaia correct"),
+        "{text}"
+    );
+    w.reviewer(&review("[]"));
+    let (code, text) = w.gaia(&adjust);
+    assert_eq!(code, Some(0), "{text}");
+}
+
+#[test]
+fn an_interruption_loses_no_question_and_no_round() {
+    let w = world("decision-crash", "touch \"$W/writing\"; sleep 60");
+    w.reviewer(&deciding(&[("It says hello", false), ("It is a file", false)]));
+    // As if gaia had died between the two questions.
+    w.gaia(&["status"]);
+    let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+    let second = "(SELECT count(*) FROM questions) = 1 BEGIN SELECT RAISE(ABORT, 'cut'); END";
+    record.execute_batch(&format!("CREATE TRIGGER cut BEFORE INSERT ON questions WHEN {second}")).unwrap();
+    let (code, text) = w.gaia(&RUN);
+    assert!(code == Some(1) && text.contains("cut"), "{text}");
+    record.execute_batch("DROP TRIGGER cut").unwrap();
+    answered(&w, &["yes", "Say it in fix.txt too"]);
+
+    // Killed in the middle, and then without subscription.
+    w.kill_while_writing(&RUN);
+    let out = r#"echo '{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"limit"}'"#;
+    w.agent("", out);
+    let (code, text) = w.gaia(&RUN);
+    assert!(code == Some(3) && w.gaia(&["status", "7"]).1.contains("State: paused (revise)"), "{text}");
+    w.agent("", &format!("echo x > fix.txt\n{}", answer(REPORT)));
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.log().matches("execute").count(), w.reviews()), (Some(0), 4, 2), "{text}");
+    assert!(w.git("origin.git", &["ls-tree", "--name-only", "gaia/7-say-hello"]).contains("fix.txt"));
 }
 
 #[test]
@@ -160,7 +205,8 @@ fn a_refusal_with_a_pull_request_open_does_not_ask_to_change_the_issue() {
         let (code, text) = w.gaia(&["correct", "7", "Say bye", "--why", "polite", "--apply"]);
         assert_eq!(code, Some(3), "{text}");
         assert!(text.contains("refused the request (no category)\n") && text.contains("gaia correct 7"), "{text}");
-        assert!(!text.contains("Rewrite the issue"), "{text}");
+        let (_, status) = w.gaia(&["status", "7"]);
+        assert!(status.contains("refused the request") && !(text + &status).contains("Rewrite the issue"), "{status}");
         w.agent(refuses, "");
     }
 }

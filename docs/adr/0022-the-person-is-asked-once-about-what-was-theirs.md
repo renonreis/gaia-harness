@@ -8,11 +8,14 @@ person: they go against the request, change what nobody asked for, or are hard t
 
 ## Decision
 When the review lets the change pass, the task asks about all of them before anything is sent. A yes keeps the decision,
-and the same review counts. Anything else is what the person wants instead: the author gets one round for it, apart from
+and the same review counts. An answer that says what to do instead gives the author one round for it, apart from
 the one for a serious finding, and what it writes is checked and reviewed again. Both agents get the answers.
 
+A short answer that does not say what to do, or that may mean two things, is not taken: the person is asked again.
+
 It asks once for each task or adjustment. If that round does not get there, the earlier content is kept, but not sent.
-A decision about security is only accepted or not: it never goes to the agents, nor to the notice.
+A decision about security is only accepted or not: it never goes to the agents, nor to the notice. A no makes the task
+wait, and can still become a yes, because a slip of the keyboard must not throw checked code away.
 
 ## Alternatives
 | Alternative | Why not |

@@ -51,29 +51,69 @@ pub fn ask(q: &Question) -> Result<Option<String>> {
             "" => return Ok(None),
             "r" if q.kind == "contract" => return Ok(Some(q.recommendation.clone())),
             // A typo must not count as a no.
-            text if wrong(q, text).is_none() => return Ok(Some(text.to_string())),
-            _ => (),
+            text => match wrong(q, text) {
+                None => return Ok(Some(text.to_string())),
+                Some(why) => say!("{why}"),
+            },
         }
+    }
+}
+
+/// What a short answer means. Punctuation, case and spaces do not matter.
+#[derive(PartialEq)]
+enum Reply {
+    Yes,
+    No,
+    /// Neither: for example a yes that goes on, which may be a yes or something else.
+    Unclear,
+    /// Something to be done.
+    Other,
+}
+
+fn reply(text: &str) -> Reply {
+    const YES: [&str; 4] = ["yes", "y", "sim", "s"];
+    const NO: [&str; 11] = ["no", "n", "nope", "nah", "not", "don", "never", "não", "nao", "nunca", "nem"];
+    const AGREES: [&str; 8] = ["yep", "yeah", "yup", "ok", "okay", "sure", "claro", "certo"];
+    // With only these around it, an answer to "Keep it?" still does not say what to do.
+    const SMALL: &str = " i do t want keep it this that as is way at all please thanks thank you quero gosto pode deixa \
+                         deixar manter mantém mantem mantenha isso assim como está esta de jeito nenhum por favor obrigado \
+                         obrigada ";
+    let text = text.to_lowercase();
+    let words: Vec<_> = text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let any = |list: &[&str]| words.iter().any(|w| list.contains(w));
+    let small = |w: &&str| SMALL.contains(&format!(" {w} ")) || [&YES[..], &NO, &AGREES].concat().contains(w);
+    match words.first() {
+        None => Reply::Unclear,
+        _ if words.iter().all(|w| YES.contains(w)) => Reply::Yes,
+        _ if words.iter().all(small) => {
+            if any(&NO) && !any(&YES) && !any(&AGREES) {
+                Reply::No
+            } else {
+                Reply::Unclear
+            }
+        }
+        Some(first) if YES.contains(first) || AGREES.contains(first) => Reply::Unclear,
+        // One or two letters are a typo.
+        _ if text.trim().chars().count() < 3 => Reply::Unclear,
+        _ => Reply::Other,
     }
 }
 
 /// Why an answer cannot be used, if it cannot.
 fn wrong(q: &Question, text: &str) -> Option<&'static str> {
-    match (q.kind.as_str(), yes(text)) {
-        ("contract", _) | (_, Some(true)) => None,
-        // One or two letters are a typo, or a no in some way.
-        ("review", no) => (no.is_some() || text.trim().chars().count() < 3)
-            .then_some("this needs a yes, which keeps it, or what you want instead"),
-        (_, None) => Some("this question needs a yes or a no"),
-        _ => None,
+    match (q.kind.as_str(), reply(text)) {
+        ("contract", _) | (_, Reply::Yes) | ("review", Reply::Other) => None,
+        ("review", _) => Some("this needs only a yes, which keeps it, or what you want instead"),
+        (_, Reply::No) => None,
+        _ => Some("this question needs a yes or a no"),
     }
 }
 
 /// `None` when it is neither a yes nor a no.
 pub fn yes(text: &str) -> Option<bool> {
-    match text.trim().to_lowercase().as_str() {
-        "yes" | "y" | "sim" | "s" => Some(true),
-        "no" | "n" | "não" | "nao" => Some(false),
+    match reply(text) {
+        Reply::Yes => Some(true),
+        Reply::No => Some(false),
         _ => None,
     }
 }
@@ -97,8 +137,9 @@ fn find(record: &Record, issue: u64) -> Result<Task> {
 pub fn answer(issue: u64, text: &str) -> Result<()> {
     let record = Record::open(&config::state_folder()?)?;
     let t = find(&record, issue)?;
-    let mut open = record.questions(t.id)?.into_iter().filter(|q| q.answer.is_none());
-    let Some(q) = open.next() else {
+    // A no about security only makes the task wait, so it can still be accepted, and it comes before the others.
+    let next = || Ok::<_, crate::Stop>(record.questions(t.id)?.into_iter().find(|q| q.refused() || q.answer.is_none()));
+    let Some(q) = next()? else {
         return fail(format!("issue #{issue} has no open question"));
     };
     if let Some(why) = wrong(&q, text) {
@@ -106,7 +147,8 @@ pub fn answer(issue: u64, text: &str) -> Result<()> {
     }
     record.answer(q.id, text)?;
     say!("Answered: {}", q.question);
-    match open.next() {
+    match next()? {
+        Some(q) if q.refused() => say!("The task waits. To accept it after all: gaia answer {issue} yes"),
         Some(next) => say!("Next question: {}\n  Recommendation: {}", next.question, next.recommendation),
         None => say!("No more questions. Continue with: gaia run {issue}"),
     }
@@ -208,4 +250,43 @@ pub fn status(issue: Option<u64>) -> Result<()> {
     }
     say!("\nLogs and record: {:.1} MB in {}", keep::size(&state) as f64 / 1e6, state.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_is_never_taken_for_its_opposite() {
+        for text in ["yes", "Yes.", " SIM! ", "y", "s", "\"yes\"", "yes, yes"] {
+            assert!(reply(text) == Reply::Yes, "{text}");
+        }
+        for text in
+            ["No.", "no!", "Nope", "não", "NÃO...", "nao", "n", "no, thanks", "Não quero isso.", "don't keep it"]
+        {
+            assert!(reply(text) == Reply::No, "{text}");
+        }
+        for text in [
+            "sim, pode manter",
+            "yes, but in blue",
+            "Yes please",
+            "ok",
+            "Yeah, fine",
+            "keep it",
+            "pode manter",
+            "claro!",
+            "yes and no",
+            "não, sim",
+            "r",
+            "",
+            "?!",
+        ] {
+            assert!(reply(text) == Reply::Unclear, "{text}");
+        }
+        for text in
+            ["não, use azul", "No, greet in Portuguese", "Use blue", "keep the old name", "mantenha o nome antigo"]
+        {
+            assert!(reply(text) == Reply::Other, "{text}");
+        }
+    }
 }
