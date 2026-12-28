@@ -43,7 +43,7 @@ impl Harness {
                 let diff = layer.get_diff("agent", &layer.folder().join("original.tar"))?;
                 fs::write(&file, &diff)?;
                 layer.destroy("agent")?;
-                let (mut problems, others) = self.review(t, layer, rules, &contract, &report, &diff)?;
+                let (mut problems, others) = self.compare(t, layer, rules, &contract, &report, &diff)?;
                 if problems.is_empty() {
                     problems = self.checks(layer, step, rules, &diff)?;
                 } else {
@@ -57,7 +57,7 @@ impl Harness {
                 new.report = Some(serde_json::to_string(&report)?);
                 new.feedback = problems.join("\n");
                 if problems.is_empty() {
-                    new.stage = "publish".into();
+                    new.stage = "review".into();
                 }
                 self.record.save(&new)?;
                 Ok(problems)
@@ -75,7 +75,7 @@ impl Harness {
     }
 
     /// Compares what was written with what was promised. Everything here reads the change, without running it.
-    fn review(
+    fn compare(
         &self,
         t: &Task,
         layer: &Layer,

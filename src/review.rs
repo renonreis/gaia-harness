@@ -2,6 +2,7 @@
 //! It answers twice in one session. What its answer is worth is decided here, not by its text.
 use crate::git::{self, Repo};
 use crate::layer::Layer;
+use crate::publish::Draft;
 use crate::record::{Task, Usage};
 use crate::stage::{self, list, object};
 use crate::task::{self, Harness, REPO, Rules};
@@ -76,7 +77,94 @@ pub struct Review {
     pub withdrawn: Vec<Withdrawn>,
 }
 
+/// A review as it stays with the logs of its run, with what it is about: the content, and the attempt that the content
+/// and the author's text came from. For anything else, it is worth nothing.
+#[derive(Serialize, Deserialize)]
+struct Kept {
+    tree: String,
+    change: Option<String>,
+    review: Review,
+}
+
+/// The review of a run, if it had one. A file cut short by a crash is the same as none.
+pub fn of_run(folder: &Path) -> Option<Review> {
+    kept(folder).map(|k| k.review)
+}
+
+fn kept(folder: &Path) -> Option<Kept> {
+    serde_json::from_slice(&fs::read(folder.join("review.json")).ok()?).ok()
+}
+
+impl std::fmt::Display for Review {
+    /// Everything, for the terminal of the person.
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let blocking = self.blocking();
+        write!(f, "Review: {} finding(s), {} of them serious and proved", self.findings.len(), blocking.len())?;
+        let mark = |security: bool| if security { "SECURITY. " } else { "" };
+        for (x, n) in self.findings.iter().zip(1..) {
+            let how = match x.proof {
+                Proof::Ran => "seen running",
+                Proof::Read => "read in the code",
+                Proof::Doubt => "a doubt",
+            };
+            let level = if blocking.contains(&n) { "SERIOUS" } else { "minor or not proved" };
+            let place = format!("{}:{}", cmd::name(&x.file), x.line);
+            write!(f, "\n{n}. {level}, {how}. {}{place}: {}", mark(x.security), x.problem)?;
+            write!(f, "\n   Case: {}\n   Evidence: {}", x.case, x.evidence)?;
+            for w in self.withdrawn.iter().filter(|w| w.finding == n) {
+                write!(f, "\n   Withdrawn: {}", w.reason)?;
+            }
+        }
+        for (d, n) in self.decisions.iter().zip(1..) {
+            let whose = if d.person { "Decision that was yours" } else { "Decision" };
+            let hidden = if self.undeclared.contains(&n) { ", which the author does not mention" } else { "" };
+            write!(f, "\n- {whose}{hidden}. {}{} ({})", mark(d.security), d.decision, d.place)?;
+            write!(f, "\n   Recommendation: {}", d.recommendation)?;
+        }
+        for c in &self.false_claims {
+            write!(f, "\n- Not true, from the author. {}{}\n   Evidence: {}", mark(c.security), c.claim, c.evidence)?;
+        }
+        Ok(())
+    }
+}
+
 impl Review {
+    /// An error if the change may not be sent. The text may also go to the person as a notice, through any service, so
+    /// it only points at what is about security.
+    pub(crate) fn allows(&self, t: &Task, rules: &Rules) -> Result<()> {
+        let blocking = self.blocking();
+        if blocking.is_empty() {
+            return Ok(());
+        }
+        let (issue, count) = (t.issue, format!("the review found {} serious problem(s)", blocking.len()));
+        let mut all = match &t.pr {
+            None => format!("{count}, so nothing was sent."),
+            Some(pr) => format!("{count}, so this new content was not sent. The pull request stays open: {pr}"),
+        };
+        for n in blocking {
+            let x = &self.findings[n - 1];
+            let what = if x.security {
+                "a security problem".into()
+            } else {
+                format!("{}:{}: {}", cmd::name(&x.file), x.line, x.problem)
+            };
+            all += &format!("\n{n}. {what}");
+        }
+        all += &format!("\nRead it all with: gaia status {issue}\nThen ");
+        // Starting over would leave this pull request behind and open another one.
+        let again = |what: &str| {
+            format!(
+                "ask for {what}, from what the pull request has now: gaia correct {issue} \"...\" --why \"...\" --apply"
+            )
+        };
+        all += &match (&t.pr, &rules.adjustment) {
+            (None, _) => format!("start over with: gaia run {issue} --restart"),
+            (_, Some(_)) => again("the adjustment again"),
+            (_, None) => again("the fix of what failed in CI"),
+        };
+        Err(Stop::Waiting(all))
+    }
+
     /// Numbers of the findings that stop the change: serious, proved, and still there after the author's text.
     pub fn blocking(&self) -> Vec<usize> {
         let proved =
@@ -119,7 +207,68 @@ fn schema() -> String {
     .to_string()
 }
 
+/// Several uses of the agent as one, for the record. What one of them did not say is left out.
+fn sum(uses: &[Usage]) -> Usage {
+    let mut all = Usage::default();
+    let add = |a: &mut Option<u64>, b: Option<u64>| *a = a.map_or(b, |a| Some(a + b.unwrap_or(0)));
+    for u in uses.iter().cloned() {
+        add(&mut all.seconds, u.seconds);
+        add(&mut all.turns, u.turns);
+        add(&mut all.tokens.input, u.tokens.input);
+        add(&mut all.tokens.output, u.tokens.output);
+        add(&mut all.tokens.cache_written, u.tokens.cache_written);
+        add(&mut all.tokens.cache_read, u.tokens.cache_read);
+        let (a, b) = (all.tokens.api_equivalent_usd, u.tokens.api_equivalent_usd);
+        all.tokens.api_equivalent_usd = a.map_or(b, |a| Some(a + b.unwrap_or(0.0)));
+        (all.claude, all.session) = (u.claude.or(all.claude), u.session.or(all.session));
+        (all.five_hour, all.seven_day) = (u.five_hour.or(all.five_hour), u.seven_day.or(all.seven_day));
+    }
+    all
+}
+
 impl Harness {
+    /// The stage between the checks and the push. A review of this same content is used again, never repeated.
+    pub(crate) fn review(&self, t: &mut Task, rules: &Rules) -> Result<()> {
+        let draft = self.draft(t, rules)?;
+        let review = match self.reviewed(t, &draft.tree)? {
+            Some(review) => review,
+            None => self.review_now(t, rules, &draft)?,
+        };
+        review.allows(t, rules)?;
+        t.stage = "publish".into();
+        Ok(())
+    }
+
+    /// The review of exactly this content and this text of the author, if there is one.
+    pub(crate) fn reviewed(&self, t: &Task, tree: &str) -> Result<Option<Review>> {
+        let runs = self.record.history(t.id)?.into_iter().rev();
+        let mut all = runs.filter_map(|step| kept(&self.state.join("runs").join(step.run)));
+        Ok(all.find(|k| k.tree == tree && k.change == t.change_run).map(|k| k.review))
+    }
+
+    fn review_now(&self, t: &Task, rules: &Rules, draft: &Draft) -> Result<Review> {
+        let questions = self.record.questions(t.id)?;
+        let mut told = stage::request(&t.title, &t.request, Some(&t.contract()?.shown()), &questions, "");
+        if rules.adjustment.is_some() {
+            told += &format!("{}{}", stage::ADJUSTED, rules.adjusting());
+        }
+        let report = format!("{}\n\n{}", draft.report.title, draft.body);
+        let change = t.change(&self.state)?.unwrap_or_default();
+        let mut done = None;
+        self.step(t, self.record.attempts(t.id, "review")? + 1, rules, |layer, step| {
+            let mut uses = Vec::new();
+            let result = self.blind_review(layer, rules, &change, &told, &report, &mut uses);
+            self.record.save_usage(step, &sum(&uses))?;
+            let kept = Kept { tree: draft.tree.clone(), change: t.change_run.clone(), review: result? };
+            fs::write(layer.folder().join("review.json"), serde_json::to_vec_pretty(&kept)?)?;
+            say!("{}", kept.review);
+            let problems = kept.review.blocking().iter().map(|n| format!("finding {n} stops the task")).collect();
+            done = Some(kept.review);
+            Ok(problems)
+        })?;
+        done.map_or_else(|| fail("the review did not end"), Ok)
+    }
+
     /// `told` is what was asked for and agreed on; `report` is what the author says. What each use of the agent cost
     /// goes to `uses`, also when the review fails.
     pub(crate) fn blind_review(

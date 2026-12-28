@@ -8,10 +8,9 @@ use world::{CONTRACT, ISSUE, PASS, REPORT, World, answer};
 const BRANCH: &str = "gaia/7-say-hello";
 const ADJUST: [&str; 6] = ["correct", "7", "Also say bye", "--why", "it is polite", "--apply"];
 
-/// The request of the last run of the agent.
+/// The request of the last run of the agent that wrote.
 fn told(w: &World, file: &str) -> String {
-    let runs = fs::read_dir(w.path("state/runs")).unwrap().map(|e| e.unwrap().path());
-    fs::read_to_string(runs.max().unwrap().join(file)).unwrap()
+    fs::read_to_string(w.runs(false).pop().unwrap().join(file)).unwrap()
 }
 
 fn commits(w: &World) -> String {
@@ -68,6 +67,15 @@ fn an_adjustment_adds_a_commit_after_what_the_pull_request_has_now() {
         assert!(request.contains(part), "{part}\n{request}");
     }
     assert!(told(&w, "instructions.md").contains("# Adjustment"));
+
+    let review = w.runs(true).pop().unwrap();
+    let read = |name: &str| fs::read_to_string(review.join(name)).unwrap();
+    let blind = read("request.md");
+    for part in ["the person asked for what is in <adjustment>", "\nAlso say bye\n", "# Say hello", "+bye"] {
+        assert!(blind.contains(part), "{part}\n{blind}");
+    }
+    assert!(!blind.contains("+hello") && !blind.contains("It also says bye."), "only the adjustment: {blind}");
+    assert!(read("request-2.md").contains("## Adjustment: feat: say bye\nIt also says bye."));
 
     let body = w.read("gh/body");
     assert!(body.starts_with("Text the person edited.\n\nCloses #7.\n\n<!-- adjustment after"), "{body}");

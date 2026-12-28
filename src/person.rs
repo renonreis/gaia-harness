@@ -1,7 +1,7 @@
 //! Everything addressed to the person: warnings, questions at the terminal and the status.
 use crate::config::Personal;
 use crate::record::{Question, Record, Task};
-use crate::{Result, cmd, config, fail, git::Repo, keep, usage};
+use crate::{Result, cmd, config, fail, git::Repo, keep, review, usage};
 use std::io::{self, BufRead, IsTerminal, Write};
 
 /// Warns that something is waiting. A failure here never gets in the way of the task.
@@ -172,6 +172,9 @@ pub fn status(issue: Option<u64>) -> Result<()> {
             match usage::tools(&logs.join("events.jsonl")) {
                 Some(tools) => tools.iter().for_each(|t| say!("  - {t}")),
                 None => say!("  - tools: unknown"),
+            }
+            if let Some(review) = review::of_run(&logs) {
+                review.to_string().lines().for_each(|line| say!("  {line}"));
             }
             step.detail.lines().for_each(|line| say!("  {line}"));
             say!("  Logs: {}", logs.display());

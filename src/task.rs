@@ -258,9 +258,11 @@ impl Harness {
             match t.stage.as_str() {
                 "plan" => self.plan(t, &rules)?,
                 "execute" | "fix" => self.execute(t, &rules)?,
+                "review" => self.review(t, &rules)?,
                 "publish" => self.publish(t, &rules)?,
                 "ci" => self.ci(t, &rules.project.visual_checks)?,
-                _ => return Ok(()),
+                "done" => return Ok(()),
+                other => return fail(format!("the stage `{other}` is not from this version of gaia")),
             }
             self.record.save(t)?;
         }

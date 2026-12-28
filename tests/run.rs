@@ -2,19 +2,11 @@ mod common;
 mod world;
 
 use std::fs;
-use std::path::PathBuf;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 use world::{CONTRACT, ISSUE, PASS, REPORT, World, answer};
 
 const BRANCH: &str = "gaia/7-say-hello";
-
-/// Where each attempt left what it received and what it did, in order.
-fn run_folders(w: &World) -> Vec<PathBuf> {
-    let mut all: Vec<_> = fs::read_dir(w.path("state/runs")).unwrap().map(|e| e.unwrap().path()).collect();
-    all.sort();
-    all
-}
 
 #[test]
 fn an_issue_becomes_a_pull_request_without_personal_configuration() {
@@ -73,7 +65,7 @@ fn an_expensive_question_waits_for_the_person_and_the_answer_is_used() {
     assert_eq!(w.gaia(&["answer", "7", "Never delete"]).0, Some(0));
     let (code, text) = w.gaia(&["run", "7"]);
     assert_eq!(code, Some(0), "{text}");
-    let last = fs::read_dir(w.path("state/runs")).unwrap().map(|e| e.unwrap().path()).max().unwrap();
+    let last = w.runs(false).pop().unwrap();
     let request = fs::read_to_string(last.join("request.md")).unwrap();
     assert!(request.contains("Answer: Never delete"), "{request}");
     assert!(!w.read("gh/body").contains("Never delete"), "the answer stays on this computer");
@@ -227,7 +219,7 @@ fn the_agent_and_the_checks_find_the_last_release_and_nothing_else_of_the_reposi
 fn a_cleanup_that_was_not_possible_is_tried_again() {
     let w = World::new("run-docker-down");
     w.agent(&answer(CONTRACT), "touch \"$W/state/docker-down\" \"$W/writing\"; sleep 60");
-    kill_while_writing(&w);
+    w.kill_while_writing(&["run", "7"]);
     let (code, text) = w.gaia(&["run", "7"]);
     assert_eq!(code, Some(1), "{text}");
     assert!(text.contains("could not clean up. Is Docker running?") && w.sandboxes() > 0, "{text}");
@@ -242,7 +234,7 @@ fn a_killed_gaia_continues_from_the_stage_where_it_was() {
     let w = World::new("run-crash");
     w.agent(&answer(CONTRACT), "touch \"$W/writing\"; sleep 60");
     let start = Instant::now();
-    kill_while_writing(&w);
+    w.kill_while_writing(&["run", "7"]);
     while w.sandboxes() > 0 {
         assert!(start.elapsed() < Duration::from_secs(40), "the sandbox outlived gaia");
         sleep(Duration::from_millis(50));
@@ -306,7 +298,7 @@ fn a_change_that_does_not_match_the_contract_goes_back_without_running_the_check
     assert_eq!((code, w.log().as_str()), (Some(0), "plan execute execute"), "{text}");
     assert!(text.contains("promised to change the document `README.md`"), "{text}");
     assert_eq!(text.matches("ok   sh check.sh").count(), 1, "only the complete change is worth the time: {text}");
-    let told = fs::read_to_string(run_folders(&w).pop().unwrap().join("request.md")).unwrap();
+    let told = fs::read_to_string(w.runs(false).pop().unwrap().join("request.md")).unwrap();
     assert!(told.contains("the checks did not run") && told.contains("have to change:\n- README.md\n"), "{told}");
     let shown = "Documents that have to change: README.md";
     assert!(text.contains(shown) && w.gaia(&["status", "7"]).1.contains(shown), "and so does the person: {text}");
@@ -338,9 +330,9 @@ fn a_contract_has_to_name_each_document_and_not_only_its_folder() {
     w.agent(&plan, &format!("echo hello > hello.txt\n{}", answer(REPORT)));
     let (code, text) = w.gaia(&["run", "7"]);
     assert_eq!((code, w.log().as_str()), (Some(0), "plan plan execute"), "{text}");
-    let last = |name: &str| fs::read_to_string(run_folders(&w).pop().unwrap().join(name)).unwrap();
+    let last = |name: &str| fs::read_to_string(w.runs(false).pop().unwrap().join(name)).unwrap();
     assert!(last("request.md").ends_with("- none\n\n</contract>\n"), "{}", last("request.md"));
-    let second = fs::read_to_string(run_folders(&w)[1].join("request.md")).unwrap();
+    let second = fs::read_to_string(w.runs(false)[1].join("request.md")).unwrap();
     assert!(second.contains("`docs/adr` is a folder"), "{second}");
 }
 
@@ -640,13 +632,17 @@ fn a_web_project_gets_its_own_sandbox_with_the_packages_installed() {
     let (code, text) = w.gaia(&["run", "7"]);
     assert_eq!(code, Some(0), "{text}");
     let install = "pnpm install --frozen-lockfile";
-    assert_eq!(w.log(), format!("{install} plan {install} execute {install}"));
-    assert_eq!(w.read("state/created"), "agent web\nagent web\nchecks web\n");
+    assert_eq!(
+        w.log(),
+        format!("{install} plan {install} execute {install} {install}"),
+        "for the checks and for the reviewer too"
+    );
+    assert_eq!(w.read("state/created"), "agent web\nagent web\nchecks web\nreview web\n");
     assert_eq!(w.git("origin.git", &["diff", "--name-only", "main", BRANCH]), "hello.txt");
 
     let w = World::new("run-not-web");
     assert_eq!(w.gaia(&["run", "7"]).0, Some(0));
-    assert_eq!(w.read("state/created"), "agent rust\nagent rust\nchecks rust\n");
+    assert_eq!(w.read("state/created"), "agent rust\nagent rust\nchecks rust\nreview rust\n");
 }
 
 #[test]
@@ -667,15 +663,4 @@ fn packages_that_do_not_install_stop_the_task_or_go_back_to_the_agent() {
     assert!(text.contains("the check `pnpm install --frozen-lockfile` failed"), "{text}");
     assert!(!text.contains("sh check.sh"), "{text}");
     assert_eq!(w.log().matches("execute").count(), 2, "it had the chance to fix it");
-}
-
-fn kill_while_writing(w: &World) {
-    let mut child = w.start(&["run", "7"]);
-    let start = Instant::now();
-    while !w.path("writing").exists() {
-        assert!(start.elapsed() < Duration::from_secs(30), "the agent did not start");
-        sleep(Duration::from_millis(50));
-    }
-    child.kill().unwrap(); // SIGKILL: no chance to clean up
-    child.wait().unwrap();
 }

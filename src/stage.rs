@@ -194,6 +194,11 @@ pub fn sandbox((cpus, memory): &(String, String)) -> String {
     SANDBOX.replace("@CPUS@", cpus).replace("@MEMORY@", memory)
 }
 
+/// Tells whoever reviews an adjustment what the texts about it are.
+pub const ADJUSTED: &str = "\nThe pull request of this request is already open, and the person asked for what is in \
+    <adjustment>. It wins over the request and over <earlier_contract> where they differ. The contract and the \
+    difference are about the adjustment alone.\n";
+
 /// The request goes in as text to be read, delimited, because anyone may have written part of it.
 pub fn request(title: &str, body: &str, contract: Option<&str>, questions: &[Question], feedback: &str) -> String {
     let mut all = format!("<request>\n# {title}\n\n{body}\n</request>\n");

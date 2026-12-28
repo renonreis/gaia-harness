@@ -78,7 +78,7 @@ flowchart TB
 | Tarefa | `src/task.rs` | Pega a issue, passa pelas etapas e registra como cada uma terminou |
 | Etapas | `src/plan.rs`, `src/write.rs`, `src/publish.rs` | Contrato; código e checks; pull request e CI |
 | Ajuste | `src/adjust.rs` | Começa uma tarefa a partir de um pull request já aberto e põe mais um commit nele |
-| Revisão | `src/review.rs` | O revisor às cegas: o sandbox, as duas respostas e o que pode parar uma mudança. O [`gaia review`](runbook.pt-BR.md#testar-só-o-revisor) roda só ele. **Planejado** como etapa da tarefa. Veja o [ADR 18](adr/0018-a-blind-reviewer-whose-proof-the-code-weighs.md) |
+| Revisão | `src/review.rs` | O revisor às cegas: o sandbox, as duas respostas e o que pode parar uma mudança. O [`gaia review`](runbook.pt-BR.md#testar-só-o-revisor) roda só ele. Veja o [ADR 18](adr/0018-a-blind-reviewer-whose-proof-the-code-weighs.md) |
 | Instruções | `stages/` | O que o agente lê em cada etapa |
 | Conferência do contrato | `src/stage.rs` | Compara o que foi prometido com o que foi escrito |
 | Guardas | `src/guard.rs` | Textos, segredos, caminhos protegidos e risco |
@@ -108,9 +108,13 @@ flowchart TB
    bate, um terceiro sandbox, sem o token e sem o modelo, instala os pacotes de novo e roda todos os checks do
    projeto. Só essa rodada vale; o que o agente diz sobre os testes dele vai pro pull request marcado como não
    conferido. O que está errado volta pro agente, até o limite de tentativas.
-5. **Publicar.** O código calcula o risco e recusa segredos e atribuição a IA. Se houver arquivos protegidos, espera a
+5. **Revisar.** Outro agente, em um sandbox novo, procura o que os checks não veem. Ele vê a mudança antes de ver o que o
+   autor diz, e o que ele altera é jogado fora. Um achado grave e provado faz a tarefa esperar a pessoa, antes de
+   qualquer envio. O resto aparece no terminal e no `gaia status`, e não para a tarefa. A revisão só vale pro conteúdo
+   exato que ela viu: qualquer outro é revisado de novo antes do push.
+6. **Publicar.** O código calcula o risco e recusa segredos e atribuição a IA. Se houver arquivos protegidos, espera a
    pessoa. Depois faz o commit, o push e abre o pull request, com os hooks desligados.
-6. **CI.** Uma falha pode voltar pro agente uma vez. Se só um check visual falhar, vai pra pessoa: não cabe ao agente
+7. **CI.** Uma falha pode voltar pro agente uma vez, e o que mudar passa pelos checks e pela revisão de novo. Se só um check visual falhar, vai pra pessoa: não cabe ao agente
    dizer se uma imagem deve mudar. A mensagem traz as imagens que mudaram e as novas. Depois, a
    pessoa revisa e faz o merge. O próximo `gaia run` dessa issue vê o merge, antes de olhar a issue, e termina a tarefa.
 
@@ -121,14 +125,14 @@ credenciais ficam de fora. A diferença é feita em outro sandbox, só com os ar
 repositório não muda nada fora dele. As tags vêm do servidor pra `refs/gaia/tags` e não mexem nas suas.
 
 **Ajuste.** Com `gaia correct --apply`, o que a pessoa pede vira uma tarefa nova na mesma branch, a partir do último
-commit do pull request, e passa pelas etapas 2 a 6. O contrato e a diferença são só do ajuste, e os limites abaixo
+commit do pull request, e passa pelas etapas 2 a 7. O contrato e a diferença são só do ajuste, e os limites abaixo
 contam do zero em cada um. Publicar põe mais um commit e uma seção no texto do pull request, e para se a branch mudou
 nesse meio-tempo. As regras do projeto vêm do último commit que o pull request tem em comum com a base. Os motivos estão
 no [ADR 17](adr/0017-an-adjustment-is-a-new-task-on-the-same-branch.md).
 
 | Limite | Padrão | O que acontece ao chegar nele |
 |---|---|---|
-| Tempo do agente e dos checks | 30 minutos | Tudo é destruído e a tarefa para |
+| Tempo do agente, dos checks e da revisão | 30 minutos | Tudo é destruído e a tarefa para |
 | Tentativas | 3 | A tarefa para e mostra o que continuava errado |
 | Linhas alteradas | 400, sem os arquivos de lock | A tarefa para |
 | Disco | 5 GB por sandbox, e 10 GB livres neste computador | A tarefa para. Com menos que isso livre antes de uma etapa, ela espera. Sem resposta sobre um sandbox por 30 segundos, ela para, e rodar de novo continua da mesma etapa |
@@ -149,7 +153,8 @@ pra continuar. Uma worktree em que a pessoa mexeu nunca é trocada nem apagada s
 | `stopped` | Chegou a um limite. `gaia run` recomeça |
 | `done` ou `cancelled` | Pull request aberto com o CI passando, ou desistência |
 
-**Planejado:** a revisão de cada mudança antes do push, a publicação depois do merge e uma fila. Também vai dar pra usar mais de um
+**Planejado:** devolver um achado grave ao autor uma vez, perguntar sobre uma decisão que a revisão encontrou, a revisão no
+texto do pull request, a publicação depois do merge e uma fila. Também vai dar pra usar mais de um
 agente na mesma tarefa, mas só quando a pessoa pedir ou aceitar uma sugestão. O padrão continua sendo um.
 
 ## Segurança

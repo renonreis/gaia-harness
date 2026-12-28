@@ -1,30 +1,52 @@
 //! The last stages: commit, push, pull request and CI. The agent takes no part in them.
-use crate::git::Repo;
+use crate::git::{Changed, Repo};
 use crate::record::{Question, Task};
 use crate::task::{Harness, Rules};
 use crate::{Result, Stop, cmd, config, fail, github, guard, keep, person, stage};
 use std::thread::sleep;
 
+/// What is about to be sent.
+pub(crate) struct Draft {
+    pub worktree: Repo,
+    pub files: Vec<Changed>,
+    /// Names the content of the worktree.
+    pub tree: String,
+    pub risk: guard::Risk,
+    pub report: stage::Report,
+    pub body: String,
+}
+
 impl Harness {
-    /// Commit, push and pull request. It can stop at any point and be done again.
-    pub(crate) fn publish(&self, t: &mut Task, rules: &Rules) -> Result<()> {
+    /// Puts the change in the worktree and writes the text of the pull request about it.
+    pub(crate) fn draft(&self, t: &Task, rules: &Rules) -> Result<Draft> {
         let (contract, report) = (t.contract()?, t.report()?);
         let Some(diff) = t.change(&self.state)? else {
             return fail("the change of this task is no longer in the logs; run it again with --restart");
         };
         let (worktree, files) = keep::prepare(&self.state, &self.record, t, &diff)?;
         let tree = worktree.tree()?;
-        self.allow_protected(t, &guard::protected(&files, &rules.project.protected), &tree)?;
-
         let (risk, reasons) =
             guard::risk(&files, &worktree.added(&t.base_commit)?, &rules.project.sensitive, &rules.project.protected);
         let before = rules.adjustment.as_ref().and_then(|a| a.risk);
         let risk = risk.max(contract.risk).max(before.unwrap_or(guard::Risk::Low));
-        t.risk = Some(risk.to_string());
         let body = match rules.adjustment {
             Some(_) => stage::adjustment(&contract, &report, risk, &reasons),
             None => stage::pull_request(t.issue, &contract, &report, risk, &reasons),
         };
+        Ok(Draft { worktree, files, tree, risk, report, body })
+    }
+
+    /// Commit, push and pull request. It can stop at any point and be done again.
+    pub(crate) fn publish(&self, t: &mut Task, rules: &Rules) -> Result<()> {
+        let Draft { worktree, files, tree, risk, report, body } = self.draft(t, rules)?;
+        // Whatever brought the task here, nothing leaves without a review of exactly this content.
+        let Some(review) = self.reviewed(t, &tree)? else {
+            t.stage = "review".into();
+            return Ok(());
+        };
+        review.allows(t, rules)?;
+        self.allow_protected(t, &guard::protected(&files, &rules.project.protected), &tree)?;
+        t.risk = Some(risk.to_string());
         for (kind, text) in [("title", &report.title), ("text", &body), ("secrets", &body)] {
             guard::rule(kind, text).or_else(|e| fail(format!("the pull request was refused: {e}")))?;
         }
