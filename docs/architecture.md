@@ -76,6 +76,7 @@ flowchart TB
 | Task | `src/task.rs` | Picks up the issue, goes through the stages and records how each one ended |
 | Stages | `src/plan.rs`, `src/write.rs`, `src/publish.rs` | Contract; code and checks; pull request and CI |
 | Adjustment | `src/adjust.rs` | Starts a task from a pull request that is already open, and adds a commit to it |
+| Review | `src/review.rs` | What the blind reviewer answers, and what may stop a change. **Planned** as a stage of the task. See [ADR 18](adr/0018-a-blind-reviewer-whose-proof-the-code-weighs.md) |
 | Instructions | `stages/` | What the agent reads in each stage |
 | Contract checks | `src/stage.rs` | Compares what was promised with what was written |
 | Guards | `src/guard.rs` | Texts, secrets, protected paths and risk |
@@ -147,7 +148,7 @@ continue. A worktree where the person changed something is never replaced or rem
 | `stopped` | A limit was reached. `gaia run` starts over |
 | `done` or `cancelled` | Pull request open with CI passing, or given up |
 
-**Planned:** a second agent as a reviewer, publishing after the merge, and a queue. More than one agent on the same task
+**Planned:** the review of each change before the push, publishing after the merge, and a queue. More than one agent on the same task
 will also be possible, but only when the person asks for it or accepts a suggestion. The default stays at one.
 
 ## Security
