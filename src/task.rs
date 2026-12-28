@@ -263,6 +263,9 @@ impl Harness {
                 Stop::Failed(_) | Stop::GaveUp(_) if t.stage == "review" => {
                     format!("the review failed. See: gaia status {}", t.issue)
                 }
+                _ if self.record.questions(t.id)?.iter().any(|q| q.kind == "security" && q.answer.is_none()) => {
+                    format!("there is a question about security. See: gaia status {}", t.issue)
+                }
                 _ => t.reason.clone(),
             };
             person::notify(&self.personal, &format!("Issue #{} {}: {why}", t.issue, t.state));
@@ -281,6 +284,10 @@ impl Harness {
                         None => format!("To go on, {}", self.way_out(t)?),
                     };
                     return Err(Stop::Waiting(format!("{why}\nThe pull request stays open: {pr}\n{next}")));
+                }
+                (Err(Stop::Refused(why)), Some(pr)) => {
+                    let (why, next) = (why.trim_end_matches(agent::REWRITE), self.way_out(t)?);
+                    return Err(Stop::Waiting(format!("{why}\nThe pull request stays open: {pr}\nTo go on, {next}")));
                 }
                 (result, _) => result?,
             }
@@ -302,7 +309,7 @@ impl Harness {
             "plan" => self.plan(t, rules),
             "execute" | "fix" => self.execute(t, rules),
             "review" => self.review(t, rules),
-            "rework" => self.rework(t, rules),
+            "rework" | "revise" => self.rework(t, rules),
             "publish" => self.publish(t, rules),
             "ci" => self.ci(t, &rules.project.visual_checks),
             other => fail(format!("the stage `{other}` is not from this version of gaia")),

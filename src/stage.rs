@@ -205,7 +205,7 @@ pub fn request(title: &str, body: &str, contract: Option<&str>, questions: &[Que
     if let Some(contract) = contract {
         all += &format!("\n<contract>\n{contract}\n</contract>\n");
     }
-    let answered = questions.iter().filter_map(|q| Some((q, q.answer.as_ref()?))).filter(|(q, _)| q.kind == "contract");
+    let answered = questions.iter().filter_map(|q| Some((q, q.answer.as_ref()?))).filter(|(q, _)| q.told());
     let answers: String = answered.map(|(q, a)| format!("- {}\n  Answer: {a}\n", q.question)).collect();
     if !answers.is_empty() {
         all += &format!("\nThe person already answered. This is decided, so do not ask it again:\n{answers}");

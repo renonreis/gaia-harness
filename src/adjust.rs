@@ -28,7 +28,7 @@ impl Adjustment {
         };
         let mut answers = String::new();
         for q in earlier.iter().map(|t| record.questions(t.id)).collect::<Result<Vec<_>>>()?.concat() {
-            if let ("contract", Some(answer)) = (q.kind.as_str(), &q.answer) {
+            if let (true, Some(answer)) = (q.told(), &q.answer) {
                 answers += &format!("- {}\n  Answer: {answer}\n", q.question);
             }
         }

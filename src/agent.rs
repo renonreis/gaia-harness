@@ -22,6 +22,9 @@ pub struct Request<'a> {
     pub resume: Option<&'a str>,
 }
 
+/// The way out of a refusal while there is no pull request. After that, the issue is not to be touched.
+pub const REWRITE: &str = ". Rewrite the issue or do it by hand";
+
 /// What the events have said so far.
 #[derive(Default)]
 struct Events {
@@ -44,9 +47,7 @@ impl Events {
         let subtype = e["subtype"].as_str().unwrap_or_default();
         if subtype.starts_with("model_refusal") {
             let kind = e["api_refusal_category"].as_str().unwrap_or("no category");
-            return Err(Stop::Refused(format!(
-                "{model} refused the request ({kind}). Rewrite the issue or do it by hand"
-            )));
+            return Err(Stop::Refused(format!("{model} refused the request ({kind}){REWRITE}")));
         }
         match e["type"].as_str().unwrap_or_default() {
             "system" if subtype == "init" => {
@@ -189,12 +190,13 @@ mod tests {
 
     #[test]
     fn another_model_or_a_refusal_ends_the_agent() {
+        let changed = r#"{"type":"assistant","message":{"model":"claude-sonnet-5"}}"#;
+        assert!(matches!(read(&[changed]).1, Err(Stop::Waiting(_))));
         for line in [
-            r#"{"type":"assistant","message":{"model":"claude-sonnet-5"}}"#,
             r#"{"type":"system","subtype":"model_refusal_no_fallback","api_refusal_category":"cyber"}"#,
             r#"{"type":"system","subtype":"model_refusal_fallback","fallback_model":"claude-sonnet-5"}"#,
         ] {
-            assert!(matches!(read(&[line]).1, Err(Stop::Waiting(_) | Stop::Refused(_))), "{line}");
+            assert!(matches!(read(&[line]).1, Err(Stop::Refused(_))), "{line}");
         }
         for model in [MODEL, "claude-opus-5-6-20261201", "<synthetic>"] {
             let line = format!(r#"{{"type":"assistant","message":{{"model":"{model}"}}}}"#);

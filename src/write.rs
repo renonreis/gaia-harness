@@ -13,7 +13,7 @@ impl Harness {
         let contract = t.contract()?;
         let questions = self.record.questions(t.id)?;
         // After CI, or after the review, there is one round of correction, besides the attempts of the first version.
-        let limit = if t.stage == "fix" || t.stage == "rework" { 1 } else { rules.limits.attempts };
+        let limit = if ["fix", "rework", "revise"].contains(&t.stage.as_str()) { 1 } else { rules.limits.attempts };
         loop {
             let done = self.record.attempts(t.id, &t.stage)?;
             if done >= limit {
@@ -60,7 +60,7 @@ impl Harness {
                     new.stage = "review".into();
                 }
                 // What the review saw had passed the checks, so only something that passes them too takes its place.
-                if problems.is_empty() || t.stage != "rework" {
+                if problems.is_empty() || !["rework", "revise"].contains(&t.stage.as_str()) {
                     self.record.save(&new)?;
                 }
                 Ok(problems)

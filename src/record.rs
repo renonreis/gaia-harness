@@ -44,7 +44,7 @@ pub struct Task {
     pub request: String,
     /// `running`, `waiting`, `paused`, `stopped`, `done` or `cancelled`.
     pub state: String,
-    /// `plan`, `execute`, `fix`, `review`, `rework`, `publish`, `ci` or `done`.
+    /// `plan`, `execute`, `fix`, `review`, `rework`, `revise`, `publish`, `ci` or `done`.
     pub stage: String,
     pub reason: String,
     /// The person's clone, which owns the worktree.
@@ -72,11 +72,18 @@ pub struct Task {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Question {
     pub id: i64,
-    /// `contract` or `protected`.
+    /// `contract`, `protected`, or about a decision that the review found: `review`, or `security` if it is a secret.
     pub kind: String,
     pub question: String,
     pub recommendation: String,
     pub answer: Option<String>,
+}
+
+impl Question {
+    /// Whether the agents get the answer. What is about security stays with the person.
+    pub fn told(&self) -> bool {
+        self.kind == "contract" || self.kind == "review"
+    }
 }
 
 /// One attempt of a stage, with what it consumed.
@@ -302,10 +309,10 @@ impl Record {
     }
 
     /// Attempts that count: a crash or a pause of the subscription is not the agent's failure. The author corrects a
-    /// finding only once, so there a limit, a refusal, or an end without an answer, counts too.
+    /// finding, or does what the person answered, only once, so there a limit, a refusal, or an end without an answer, counts too.
     pub fn attempts(&self, task: i64, stage: &str) -> Result<u64> {
         let sql = "SELECT count(*) FROM steps WHERE task = ?1 AND stage = ?2
-                   AND (outcome IN ('passed', 'failed') OR (stage = 'rework' AND outcome IN ('limit', 'gave up', 'refused')))";
+                   AND (outcome IN ('passed', 'failed') OR (stage IN ('rework', 'revise') AND outcome IN ('limit', 'gave up', 'refused')))";
         Ok(self.db.query_row(sql, params![task, stage], |r| r.get(0))?)
     }
 
@@ -339,6 +346,13 @@ impl Record {
             params![task, kind, question, recommendation],
         )?;
         Ok(())
+    }
+
+    /// All that `work` writes, or nothing: a crash in the middle leaves none of it.
+    pub fn together(&self, work: impl FnOnce() -> Result<()>) -> Result<()> {
+        let all = self.db.unchecked_transaction()?;
+        work()?;
+        Ok(all.commit()?)
     }
 
     pub fn questions(&self, task: i64) -> Result<Vec<Question>> {

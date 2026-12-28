@@ -112,6 +112,8 @@ flowchart TB
    [ADR 20](adr/0020-a-serious-finding-goes-back-to-the-author-once.md). The rest is shown in the terminal and in `gaia
    status`, and does not stop the task. The review is only good for the exact content that it saw: anything else is reviewed again before the push. What
    stopped a content keeps stopping it for the whole task, even if the author hands it in again with another text.
+   If the change passes and decides something that belonged to the person, the task asks before anything is sent. See
+   [ADR 22](adr/0022-the-person-is-asked-once-about-what-was-theirs.md).
 6. **Publish.** Code computes the risk and refuses secrets and AI attribution. If there are protected files, it waits
    for the person. Then it commits, pushes and opens the pull request, with hooks turned off.
 7. **CI.** One failure may go back to the agent once, and what changes is checked and reviewed again. If only a visual check fails, it goes to the person instead: whether
@@ -138,11 +140,12 @@ the pull request shares with its base. The reasons are in [ADR
 | Time of agent, checks and review | 30 minutes | Everything is destroyed and the task stops. During the review, it waits, with the checked code kept: each `gaia run` of the person gives up to 10 more minutes, only for the review. See [ADR 19](adr/0019-a-review-may-go-over-the-limit-of-time.md) |
 | Attempts | 3 | The task stops, with what was still wrong |
 | Changed lines | 400, without lock files | The task stops |
-| Disk | 5 GB for each sandbox, and 10 GB free on this computer | The task stops. With less than that free before a stage, it waits. With no answer about a sandbox for 30 seconds, it stops, and running it again continues from the same stage |
+| Disk | 5 GB for each sandbox, and 10 GB free on this computer | The task stops. With less than that free before a stage, or during a review, it waits. With no answer about a sandbox for 30 seconds, it stops, and running it again continues from the same stage |
 | Size of the change | 20 MB | The task stops, before the change reaches this computer |
 | What the agent prints | 100 MB | The task stops |
 | Correction after CI | 1 | The task waits for the person |
-| Correction after the review | 1, and none for security | The task waits for the person, with the checked code kept. Being cut by time, or by something around the agent, does not use it. See [ADR 21](adr/0021-what-uses-up-the-round-of-the-author.md) |
+| Correction after the review | 1, and none for security | The task waits for the person, with the checked code kept. Being cut by time, or by something around the agent such as a change of the model, does not use it. See [ADR 21](adr/0021-what-uses-up-the-round-of-the-author.md) |
+| What the person answers about a decision | 1 | The same, and what was there before is not sent |
 | Subscription | - | The task pauses and continues when it comes back |
 
 With a pull request already open, reaching a limit makes the task wait instead: what is on GitHub is for the person to
@@ -157,7 +160,7 @@ continue. A worktree where the person changed something is never replaced or rem
 | `stopped` | A limit was reached. `gaia run` starts over |
 | `done` or `cancelled` | Pull request open with CI passing, or given up |
 
-**Planned:** asking about a decision that the review found, the review in
+**Planned:** the review in
 the text of the pull request, publishing after the merge, and a queue. More than one agent on the same task
 will also be possible, but only when the person asks for it or accepts a suggestion. The default stays at one.
 

@@ -46,6 +46,8 @@ fn two_projects_write_at_the_same_time_without_losing_or_mixing_anything() {
         }
     }
     assert_eq!(record.tasks().unwrap().len(), 200);
+    let half = record.together(|| record.ask(1, "review", "Q?", "R").and_then(|()| gaia::fail("cut")));
+    assert!(half.is_err() && record.questions(1).unwrap().is_empty(), "all of them, or none");
     assert!(record.unfinished().unwrap().is_empty());
     assert!(folder.0.join("gaia.db-wal").exists(), "reading does not stop writing");
 }

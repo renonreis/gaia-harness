@@ -37,7 +37,11 @@ pub fn ask(q: &Question) -> Result<Option<String>> {
         return Ok(None);
     }
     say!("\n{}\n  Recommendation: {}", q.question, q.recommendation);
-    let hint = if q.kind == "contract" { "`r` accepts the recommendation" } else { "yes or no" };
+    let hint = match q.kind.as_str() {
+        "contract" => "`r` accepts the recommendation",
+        "review" => "yes keeps it, or say what you want instead",
+        _ => "yes or no",
+    };
     loop {
         print!("Your answer ({hint}; empty leaves it for later): ");
         io::stdout().flush()?;
@@ -47,9 +51,21 @@ pub fn ask(q: &Question) -> Result<Option<String>> {
             "" => return Ok(None),
             "r" if q.kind == "contract" => return Ok(Some(q.recommendation.clone())),
             // A typo must not count as a no.
-            text if q.kind == "contract" || yes(text).is_some() => return Ok(Some(text.to_string())),
+            text if wrong(q, text).is_none() => return Ok(Some(text.to_string())),
             _ => (),
         }
+    }
+}
+
+/// Why an answer cannot be used, if it cannot.
+fn wrong(q: &Question, text: &str) -> Option<&'static str> {
+    match (q.kind.as_str(), yes(text)) {
+        ("contract", _) | (_, Some(true)) => None,
+        // One or two letters are a typo, or a no in some way.
+        ("review", no) => (no.is_some() || text.trim().chars().count() < 3)
+            .then_some("this needs a yes, which keeps it, or what you want instead"),
+        (_, None) => Some("this question needs a yes or a no"),
+        _ => None,
     }
 }
 
@@ -85,8 +101,8 @@ pub fn answer(issue: u64, text: &str) -> Result<()> {
     let Some(q) = open.next() else {
         return fail(format!("issue #{issue} has no open question"));
     };
-    if q.kind != "contract" && yes(text).is_none() {
-        return fail("this question needs a yes or a no");
+    if let Some(why) = wrong(&q, text) {
+        return fail(why);
     }
     record.answer(q.id, text)?;
     say!("Answered: {}", q.question);
