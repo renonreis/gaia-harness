@@ -12,6 +12,8 @@ run_in() {
   set -m; (cd "$s$d" && exec sh -c 'echo $$ >> "$0" && exec "$@"' "$s/pids" "$@") <&0 & p=$!
   wait $p
 }
+# With 3, there is no space. With anything else, there is no answer.
+host_disk() { [ "$(cat "$GAIA_STATE/disk" 2>/dev/null)" != 3 ] || disk; }
 disk() { [ ! -e "$GAIA_STATE/disk" ] || { echo "no disk left" >&2; return "$(cat "$GAIA_STATE/disk")"; }; }
 get_diff() {
   [ ! -e "$GAIA_STATE/large" ] || { echo 'the change is too large' >&2; return 3; }

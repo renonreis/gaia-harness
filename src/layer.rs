@@ -1,8 +1,8 @@
-//! The sandbox, seen from the program: create, limits, copy in, run in, take the diff out, check the disk and destroy.
+//! The sandbox, seen from the program: create, limits, copy in, run in, take the diff out, check the disks and destroy.
 //!
 //! The work is done by `sandbox/lib.sh`, the layer that the escape tests prove. It goes inside the binary, so the
 //! installed command does not depend on this repository.
-use crate::{Result, Stop, cmd, fail};
+use crate::{Result, Stop, cmd, config, fail};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -111,9 +111,14 @@ impl Layer {
         self.limited(&["get_diff", name, &original])
     }
 
-    /// Whether the disk is within the limits, for the sandboxes of this run and for this computer.
+    /// Whether the sandboxes of this run are within their limit of disk.
     pub fn disk(&self) -> Result<()> {
         self.limited(&["disk"]).map(|_| ())
+    }
+
+    /// Whether this computer still has enough free disk. It does not depend on Docker.
+    pub fn host_disk(&self) -> Result<()> {
+        self.limited(&["host_disk"]).map(|_| ())
     }
 
     /// An operation that ends with 3 when what it found is over a limit.
@@ -178,7 +183,7 @@ impl Layer {
         }
         let start = Instant::now();
         let (done, reached) = (AtomicBool::new(false), OnceLock::new());
-        let (over, reason) = (&done, &reached);
+        let (over, reason, patience) = (&done, &reached, config::disk_patience());
         let result = thread::scope(|s| {
             s.spawn(move || {
                 let mut last = before.as_secs();
@@ -186,7 +191,8 @@ impl Layer {
                     let total = before + start.elapsed();
                     if total >= limit {
                         let minutes = limit.as_secs() / 60;
-                        let _ = reason.set(format!("the limit of {minutes} minute(s) for this task was reached"));
+                        let text = format!("the limit of {minutes} minute(s) for this task was reached");
+                        let _ = reason.set(Stop::Limit(text));
                     }
                     if reason.get().is_some() {
                         // Again and again: a sandbox may have been in the middle of being created.
@@ -200,27 +206,38 @@ impl Layer {
                 }
                 save((before + start.elapsed()).as_secs());
             });
-            s.spawn(move || {
-                let mut failures = 0;
-                while !over.load(Ordering::Relaxed) && reason.get().is_none() {
-                    match self.disk() {
-                        Ok(()) => failures = 0,
-                        Err(Stop::Limit(why)) => drop(reason.set(why)),
-                        // A sandbox may be starting or ending. If it goes on, something is in the way of the check.
-                        Err(_) if failures < 5 => failures += 1,
-                        Err(e) => drop(reason.set(format!("the disk could not be checked: {e}"))),
-                    }
-                    for _ in 0..10 {
-                        if !over.load(Ordering::Relaxed) {
-                            thread::sleep(Duration::from_millis(100));
+            // Apart, so that a slow answer about a sandbox does not delay the check of this computer.
+            for check in [Self::host_disk, Self::disk] {
+                s.spawn(move || {
+                    let mut good = Instant::now();
+                    while !over.load(Ordering::Relaxed) && reason.get().is_none() {
+                        match check(self) {
+                            Ok(()) => good = Instant::now(),
+                            Err(e @ Stop::Limit(_)) => drop(reason.set(e)),
+                            // A sandbox may be starting or ending, or too busy to answer.
+                            Err(_) if good.elapsed() < patience => {}
+                            // Not a limit: the task can continue from this stage.
+                            Err(e) => {
+                                let seconds = good.elapsed().as_secs();
+                                let text = format!(
+                                    "the disk could not be checked for {seconds} s, so the sandbox was \
+                                                    destroyed to be safe. Run it again to continue. {e}"
+                                );
+                                drop(reason.set(Stop::Failed(text)));
+                            }
+                        }
+                        for _ in 0..10 {
+                            if !over.load(Ordering::Relaxed) {
+                                thread::sleep(Duration::from_millis(100));
+                            }
                         }
                     }
-                }
-            });
+                });
+            }
             let _done = Done(over);
             work()
         });
-        reached.into_inner().map_or(result, |why| Err(Stop::Limit(why)))
+        reached.into_inner().map_or(result, Err)
     }
 }
 

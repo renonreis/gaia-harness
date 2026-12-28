@@ -84,7 +84,7 @@ flowchart TB
 | Retention | `src/keep.rs` | Copies of the project and worktrees |
 | GitHub login | `src/login.rs` | Gives the restricted token to `gh` and to the Git commands that reach GitHub, and to nothing else |
 | Sandbox driver | `src/layer.rs`, `src/agent.rs` | Calls the layer, limits the time and follows the agent |
-| Sandbox layer | `sandbox/lib.sh` | Five operations: `create`, `copy_in`, `run_in`, `get_diff`, `destroy`. The only file that knows Docker |
+| Sandbox layer | `sandbox/lib.sh` | Eight operations: `create`, `limits`, `copy_in`, `run_in`, `get_diff`, `disk`, `host_disk`, `destroy`. The only file that knows Docker |
 | Escape tests | `sandbox/test.sh`, `sandbox/agent-escape.sh` | Prove the isolation, by script and with a real agent |
 | Versions | `scripts/version.sh` | Installs, saves and rolls back |
 | Commit and PR rules | `scripts/rules.sh` | Used by `gaia`, by the Git hook and by CI |
@@ -110,6 +110,13 @@ flowchart TB
    person reviews and merges. The next `gaia run` of that issue sees the merge, before it looks at the issue, and ends
    the task.
 
+**What the sandbox has of Git.** The files of the base commit and, for the checks that compare with what was published,
+the ones of the last release of each family of tags, such as `v` or `@me/pkg@`. The sandbox makes a new repository with
+them: one commit for each release, with its tag, and one for the base. The rest of the history, the messages, the
+remotes, the hooks, the configuration and the credentials stay out. The difference is made in another sandbox, from the
+files alone, so nothing the agent does to that repository leaves it. The tags come from the server to `refs/gaia/tags`
+and do not touch yours.
+
 **Adjustment.** With `gaia correct --apply`, what the person asks for becomes a new task on the same branch, from the
 latest commit of the pull request, and goes through the stages 2 to 6. The contract and the difference are about the
 adjustment alone, and the limits below count from zero for each one. Publishing adds a commit and a section to the text
@@ -122,7 +129,7 @@ the pull request shares with its base. The reasons are in [ADR
 | Time of agent and checks | 30 minutes | Everything is destroyed and the task stops |
 | Attempts | 3 | The task stops, with what was still wrong |
 | Changed lines | 400, without lock files | The task stops |
-| Disk | 5 GB for each sandbox, and 10 GB free on this computer | The task stops. With less than that free before a stage, it waits |
+| Disk | 5 GB for each sandbox, and 10 GB free on this computer | The task stops. With less than that free before a stage, it waits. With no answer about a sandbox for 30 seconds, it stops, and running it again continues from the same stage |
 | Size of the change | 20 MB | The task stops, before the change reaches this computer |
 | What the agent prints | 100 MB | The task stops |
 | Correction after CI | 1 | The task waits for the person |
@@ -163,7 +170,7 @@ The layers of protection, and what they do not cover, are in the [sandbox docume
 | Containers share the kernel with the Docker host | A virtual machine per sandbox would isolate more. See [ADR 1](adr/0001-docker-behind-a-replaceable-layer.md) |
 | The proxy filters by name, and the model's domain is on shared servers | Low risk: in the tests, only another site of the same provider was reachable |
 | A refusal by the model ends the run | Claude Code would switch to another model by itself. That is turned off, so the model on record is the one that answered |
-| The disk limit is a check every second, not a wall | It is for accidents. A file hidden on purpose can fill the disk for a while. Docker needs more privileges to give a volume a fixed size |
+| The disk limit is a check every second, not a wall | It is for accidents. A file hidden on purpose can fill the disk for a while, and so can a sandbox that gives no answer, for up to 30 seconds. The free space of this computer is checked apart, all the time. Docker needs more privileges to give a volume a fixed size |
 | Without a GitHub token, `gaia` uses the person's login | It says so every time. The [runbook](runbook.md#the-github-token) explains how to restrict it |
 | A dangerous change in an ordinary file comes out as medium risk | Paths do not explain intent. A person reads every pull request |
 | A macOS-only bug can reach `main` | See [ADR 8](adr/0008-macos-check-does-not-block.md) |

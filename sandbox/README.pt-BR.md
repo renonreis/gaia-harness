@@ -52,4 +52,5 @@ projeto.
 - O limite de disco é uma conferência que o `gaia` faz a cada segundo, não uma parede, e serve pra acidentes. Um arquivo
   escondido de propósito, como um apagado e ainda aberto, não conta pro seu sandbox. Só o espaço livre do computador
   mostra ele, e um rápido pode passar disso antes de tudo ser destruído. Os scripts desta pasta não fazem essa conferência.
+- Quando o agente usa todos os processos que pode, não dá pra perguntar ao sandbox dele, e o Docker mede por fora.
 - A retirada do token dos registros procura o texto exato, não versões codificadas.

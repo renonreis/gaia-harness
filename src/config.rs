@@ -174,6 +174,12 @@ pub fn poll() -> Duration {
     Duration::from_millis(set.unwrap_or(20_000))
 }
 
+/// How long the disk of a sandbox may go without an answer. This computer's is another check, and does not stop.
+pub fn disk_patience() -> Duration {
+    let set = std::env::var("GAIA_DISK_PATIENCE_MS").ok().and_then(|v| v.parse().ok());
+    Duration::from_millis(set.unwrap_or(30_000))
+}
+
 pub fn state_folder() -> Result<PathBuf> {
     match env::var_os("GAIA_STATE").map(PathBuf::from).or_else(|| home(".local/state/gaia")) {
         Some(p) => Ok(p),

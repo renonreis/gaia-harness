@@ -150,18 +150,76 @@ fn without_space_on_the_disk_the_task_waits_before_it_starts() {
 }
 
 #[test]
-fn a_full_disk_or_one_that_cannot_be_checked_ends_the_agent() {
+fn a_full_disk_ends_the_agent() {
     let w = World::new("run-disk");
-    for (exit, reason) in [("3", "no disk left"), ("1", "the disk could not be checked")] {
-        w.agent(&format!("echo {exit} > \"$W/state/disk\"; sleep 60"), "");
-        let start = Instant::now();
-        let (code, text) = w.gaia(&["run", "7", "--restart"]);
-        assert_eq!(code, Some(4), "{text}");
-        assert!(text.contains(reason), "{text}");
-        assert!(start.elapsed() < Duration::from_secs(40), "{:?}", start.elapsed());
-        assert_eq!((w.sandboxes(), w.worktrees()), (0, 0));
-        fs::remove_file(w.path("state/disk")).unwrap();
-    }
+    w.agent("echo 3 > \"$W/state/disk\"; sleep 60", "");
+    let start = Instant::now();
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(4), "{text}");
+    assert!(text.contains("no disk left"), "{text}");
+    assert!(start.elapsed() < Duration::from_secs(40), "{:?}", start.elapsed());
+    assert_eq!((w.sandboxes(), w.worktrees()), (0, 0));
+}
+
+#[test]
+fn a_disk_without_an_answer_only_ends_the_agent_if_it_goes_on_and_the_task_continues_later() {
+    let w = World::new("run-disk-silent");
+    let write = format!("echo hello > hello.txt\n{}", answer(REPORT));
+    // For less than the limit: nothing happens.
+    w.agent(
+        &answer(CONTRACT).replace("cat <<", "echo 1 > \"$W/state/disk\"; sleep 2; rm \"$W/state/disk\"\ncat <<"),
+        "echo 1 > \"$W/state/disk\"; sleep 60",
+    );
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("the disk could not be checked for") && text.contains("Run it again to continue"), "{text}");
+    assert_eq!((w.log().as_str(), w.sandboxes()), ("plan execute", 0), "the plan went on");
+
+    fs::remove_file(w.path("state/disk")).unwrap();
+    w.agent("exit 1", &write);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute execute"), "it does not start over: {text}");
+}
+
+#[test]
+fn the_agent_and_the_checks_find_the_last_release_and_nothing_else_of_the_repository() {
+    let w = World::new("run-releases");
+    w.write("repo/check.sh", "set -e\ntest \"$(cat hello.txt)\" = hello\nsh releases.sh\n");
+    w.write(
+        "repo/releases.sh",
+        "set -e
+        test \"$(git describe --tags --abbrev=0 --match='@me/pkg@*')\" = @me/pkg@0.10.0
+        test \"$(git show @me/pkg@0.10.0:./README.md)\" = '# Released'
+        test \"$(git describe --abbrev=0)\" = v2.0.0
+        test \"$(git tag | wc -l | tr -d ' ')\" = 2
+        test -z \"$(git remote)$(git config --local --get-regexp '^(user|remote|credential|core.hookspath)')\"
+        ! git log --format=%an%ae%s | grep -iE 'me@users|private'\n",
+    );
+    w.commit("chore: private message");
+    let tag = |args: &[&str]| w.git("repo", &[&["tag"], args].concat());
+    tag(&["@me/pkg@0.9.0"]);
+    tag(&["v2.0.0", "-m", "private message"]);
+    w.write("repo/README.md", "# Released\n");
+    w.commit("chore: release");
+    tag(&["@me/pkg@0.10.0"]);
+    w.write("repo/README.md", "# Now\n");
+    w.commit("docs: now");
+    w.git("repo", &["push", "-q", "origin", "--tags"]);
+    // The person does not have the tags, or has others: only the server counts.
+    tag(&["-d", "@me/pkg@0.9.0", "@me/pkg@0.10.0", "v2.0.0"]);
+    tag(&["@me/pkg@9.0.0"]);
+    let before = w.git("repo", &["for-each-ref", "refs/heads", "refs/tags"]);
+
+    // What the agent does to its own repository stays there.
+    let spoil = "sh releases.sh && echo hello > hello.txt && git tag -d @me/pkg@0.10.0 && git tag @me/pkg@8.0.0 \
+                 && git add -A && git -c user.name=x -c user.email=x@x commit -qm spoiled && printf '#!/bin/sh\\ntouch \"%s/hooked\"\\n' \"$W\" > .git/hooks/pre-commit \
+                 && chmod +x .git/hooks/pre-commit && git config core.fsmonitor \"touch $W/hooked\" || exit 1";
+    w.agent(&answer(CONTRACT), &format!("{spoil}\n{}", answer(REPORT)));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute"), "{text}");
+    assert!(!w.path("hooked").exists());
+    let after = w.git("repo", &["for-each-ref", "refs/heads", "refs/tags"]);
+    assert!(before.lines().all(|l| after.contains(l)) && !after.contains("8.0.0"), "{after}");
 }
 
 #[test]

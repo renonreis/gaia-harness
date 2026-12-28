@@ -50,4 +50,5 @@ each one. A task can still install any public package; the project's own rules d
 - The disk limit is a check that `gaia` makes every second, not a wall, and it is for accidents. A file hidden on purpose,
   such as one deleted while still open, does not count for its sandbox. Only the free space of the computer shows it, and
   a fast one can go past that before everything is destroyed. The scripts in this folder do not make this check.
+- When the agent uses every process it may have, its sandbox cannot be asked, and Docker measures it from outside.
 - Removing the token from the logs looks for the exact text, not for encoded versions.
