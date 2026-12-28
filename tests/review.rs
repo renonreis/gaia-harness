@@ -285,11 +285,15 @@ fn without_time_to_review_the_code_waits_and_only_the_review_gets_more() {
     }
     assert!(w.gaia(&["status", "7"]).1.contains("review 1: out of time"));
 
-    // The review ends, but what it got is not for writing the fix of a failure in CI.
+    // The review ends, but what it got is not for writing the fix of a failure in CI: a quick agent may even start, and
+    // nothing of it is used.
     w.reviewer(&review("[]"));
     w.write("gh/checks", &PASS.replace("pass", "fail"));
+    assert_eq!(w.log(), "plan execute", "the code was written once");
+    let reviews = w.reviews();
     let (code, text) = w.gaia(&RUN);
-    assert_eq!((code, w.log().as_str()), (Some(3), "plan execute"), "{text}");
+    let sent = w.git("origin.git", &["log", "--format=%s", "main..gaia/7-say-hello"]);
+    assert_eq!((code, sent.lines().count(), w.reviews()), (Some(3), 1, reviews + 1), "{text}");
     assert!(w.path("gh/pr").exists() && text.contains("the time limit was reached, after 30 minute(s)"), "{text}");
 }
 
