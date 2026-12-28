@@ -55,6 +55,10 @@ what it wrote, `check-*.log` the checks, and `review.json` what the reviewer fou
   - **Never copy a finding about security to the issue or the pull request:** they may be public. A correction stays on this
     computer, but the text of the pull request is written from it: say what to do, not what the weakness is.
   - **If you do not agree,** the change is in `change.diff`, for you to send by hand.
+- **"the time ran out during the review":** the code is written and checked, and it is kept. `gaia run <issue>` continues from
+  the review, with up to 10 more minutes only for it: nothing is written or checked again. If they also end, the task waits
+  again, and nothing adds time by itself. Each time uses more of the subscription, so from the second one on the message
+  also says how to start over, or to ask again if a pull request is open, and how to give up.
 - **"has changes that gaia did not make":** you worked in the worktree, and `gaia` does not touch it. Send or copy what you
   want to keep. `gaia cancel <issue> --force` deletes the worktree and its local branch.
 - **"could not clean up":** start Docker and run it again.

@@ -13,6 +13,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const MODEL: &str = "claude-opus-5-6";
 const EFFORT: &str = "medium";
+/// Minutes that the person gives to a review whose task has no time left, each time they run it again.
+pub(crate) const REVIEW_EXTRA: u64 = 10;
 /// Where the project is, in every sandbox.
 pub(crate) const REPO: &str = "/work/repo";
 
@@ -32,6 +34,8 @@ pub(crate) struct Harness {
     pub name: String,
     pub default_branch: String,
     pub options: Options,
+    /// Seconds the task had used when the person had it continue from the review. See `limit`.
+    review_from: Option<u64>,
     _lock: File,
 }
 
@@ -66,14 +70,18 @@ pub fn run(options: Options) -> Result<bool> {
     keep::finished_worktrees(&h.record)?;
     match merged? {
         Some(t) => h.end(&t, Ok(true)),
-        None => h.go(h.pick()?),
+        None => {
+            let t = h.pick()?;
+            h.go(t)
+        }
     }
 }
 
 /// The same for an adjustment of the pull request that the task opened.
 pub fn adjust(options: Options, text: &str, reason: &str) -> Result<bool> {
     let h = start(options)?;
-    h.go(h.start_adjustment(text, reason)?)
+    let t = h.start_adjustment(text, reason)?;
+    h.go(t)
 }
 
 /// The only `gaia` at work, for as long as the file stays open.
@@ -85,7 +93,7 @@ pub(crate) fn alone(state: &Path) -> Result<File> {
 pub(crate) fn open(options: Options, repo: Repo, state: PathBuf, lock: File) -> Result<Harness> {
     let (name, default_branch) = (String::new(), String::new());
     let (personal, record) = (Personal::load(config::personal_folder())?, Record::open(&state)?);
-    Ok(Harness { state, record, personal, repo, name, default_branch, options, _lock: lock })
+    Ok(Harness { state, record, personal, repo, name, default_branch, options, review_from: None, _lock: lock })
 }
 
 fn start(options: Options) -> Result<Harness> {
@@ -117,7 +125,8 @@ fn recover(state: &Path, record: &Record) -> Result<()> {
 }
 
 impl Harness {
-    fn go(&self, mut t: Task) -> Result<bool> {
+    fn go(mut self, mut t: Task) -> Result<bool> {
+        self.review_from = (t.stage == "review").then_some(t.seconds);
         let done = self.repo.fetch_tags(&self.name).and_then(|()| self.finish(&mut t));
         self.end(&t, done)
     }
@@ -211,7 +220,9 @@ impl Harness {
             self.record.save(t)?;
             let result = self.advance(t).map_err(|stop| match (stop, &t.pr) {
                 // What is already on GitHub is for the person to continue, not something to start over.
-                (Stop::Limit(why), Some(pr)) => Stop::Waiting(format!("{why}\nThe pull request stays open: {pr}")),
+                (Stop::Limit(why) | Stop::Time(why), Some(pr)) => {
+                    Stop::Waiting(format!("{why}\nThe pull request stays open: {pr}"))
+                }
                 (stop, _) => stop,
             });
             let Err(stop) = result else {
@@ -239,7 +250,7 @@ impl Harness {
                     continue;
                 }
                 Stop::Waiting(_) => t.state = "waiting".into(),
-                Stop::Limit(_) => {
+                Stop::Limit(_) | Stop::Time(_) => {
                     let reason = t.reason.clone();
                     keep::discard(&self.state, &self.record, t, "stopped", &reason)?;
                 }
@@ -247,7 +258,12 @@ impl Harness {
                 Stop::Failed(_) => t.state = "failed".into(),
             }
             self.record.save(t)?;
-            person::notify(&self.personal, &format!("Issue #{} {}: {}", t.issue, t.state, t.reason));
+            // The details are in the terminal and in the record.
+            let why = match &stop {
+                Stop::Failed(_) if t.stage == "review" => format!("the review failed. See: gaia status {}", t.issue),
+                _ => t.reason.clone(),
+            };
+            person::notify(&self.personal, &format!("Issue #{} {}: {why}", t.issue, t.state));
             return Err(stop);
         }
     }
@@ -324,8 +340,9 @@ impl Harness {
         let before = self.record.latest(&t.repo, t.issue)?.map_or(0, |t| t.seconds);
         let (saver, id) = (Record::open(&self.state)?, t.id);
         let save = move |s| drop(saver.save_seconds(id, s));
-        let limit = Duration::from_secs(rules.limits.minutes * 60);
-        let result = layer.watch(Duration::from_secs(before), limit, save, || {
+        let limit =
+            limit(rules.limits.minutes, self.options.limits.minutes, self.review_from.filter(|_| t.stage == "review"));
+        let result = layer.watch(Duration::from_secs(before), Duration::from_secs(limit), save, || {
             fs::write(layer.folder().join("original.tar"), self.repo.archive(&t.base_commit)?)?;
             work(&layer, step)
         });
@@ -334,6 +351,7 @@ impl Harness {
             Ok(problems) if problems.is_empty() => ("passed", String::new()),
             Ok(problems) => ("failed", problems.join("\n")),
             Err(Stop::Limit(e)) => ("limit", e.clone()),
+            Err(Stop::Time(e)) => ("out of time", e.clone()),
             Err(Stop::Paused(_)) => ("paused", String::new()),
             Err(Stop::Waiting(e)) => ("waiting", e.clone()),
             Err(Stop::Failed(e)) => ("error", e.clone()),
@@ -438,6 +456,13 @@ pub(crate) struct Ask {
     pub tools: &'static str,
 }
 
+/// Up to how many seconds of the whole task a stage may go. Once they are used, a person who runs the task again from
+/// the review gives it a few more minutes, counted once from `review_from`, so nothing adds time by itself.
+fn limit(minutes: u64, asked: Option<u64>, review_from: Option<u64>) -> u64 {
+    let extra = asked.unwrap_or(REVIEW_EXTRA).min(REVIEW_EXTRA) * 60;
+    review_from.filter(|used| *used >= minutes * 60).map_or(minutes * 60, |used| used + extra)
+}
+
 fn branch(issue: u64, title: &str, earlier: usize) -> String {
     let words: String = title.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { ' ' }).collect();
     let mut name = format!("gaia/{issue}");
@@ -449,6 +474,15 @@ fn branch(issue: u64, title: &str, earlier: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_review_run_again_without_time_gets_more_and_only_once() {
+        let limit = |asked, from| super::limit(30, asked, from);
+        assert_eq!(limit(None, None), 1800, "any other stage, or a review that came right after the checks");
+        assert_eq!(limit(None, Some(1799)), 1800, "there was still time");
+        assert_eq!(limit(None, Some(1803)), 2403);
+        assert_eq!((limit(Some(5), Some(1803)), limit(Some(60), Some(1803))), (2103, 2403), "it can only be lowered");
+    }
+
     #[test]
     fn the_branch_name_is_safe_and_does_not_repeat() {
         assert_eq!(

@@ -293,6 +293,12 @@ impl Record {
         Ok(self.db.query_row(sql, params![task, stage], |r| r.get(0))?)
     }
 
+    /// How many times a stage ended because the time of the task did.
+    pub fn out_of_time(&self, task: i64, stage: &str) -> Result<u64> {
+        let sql = "SELECT count(*) FROM steps WHERE task = ?1 AND stage = ?2 AND outcome = 'out of time'";
+        Ok(self.db.query_row(sql, params![task, stage], |r| r.get(0))?)
+    }
+
     pub fn add_check(&self, step: i64, command: &str, passed: bool, seconds: u64) -> Result<()> {
         self.db.execute("INSERT INTO checks VALUES (?1, ?2, ?3, ?4)", params![step, command, passed, seconds])?;
         Ok(())

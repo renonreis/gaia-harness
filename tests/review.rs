@@ -229,12 +229,105 @@ fn a_doubt_is_shown_and_does_not_stop_the_task() {
         "{stage}"
     );
     assert!(stage.contains("80 read"), "{stage}");
-    assert!(text.contains("0 of them serious and proved\n1. minor or not proved, a doubt."), "{text}");
+    assert!(text.contains("0 of them serious and proved\n1. serious, but a doubt."), "{text}");
     assert!(!w.read("gh/body").contains("leaks"));
     let run = w.runs(true).pop().unwrap();
     let read = |name: &str| fs::read_to_string(run.join(name)).unwrap();
     assert!(read("request.md").contains("# Say hello") && !read("request.md").contains("It says hello now."));
     assert!(read("request-2.md").contains("feat: say hello\n\nIt says hello now.\n\nCloses #7."), "the whole text");
+}
+
+#[test]
+fn a_cost_that_only_one_answer_says_is_not_shown_as_the_whole() {
+    let w = World::new("stage-cost");
+    let (known, unknown) =
+        (review("[]").replace("usd\":0", "usd\":0.5"), review("[]").replace("\"total_cost_usd\":0,", ""));
+    w.reviewer(&format!("if [ -z \"$GAIA_RESUME\" ]; then\n{known}else\n{unknown}fi"));
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("API equivalent: US$ 1.00.") && text.contains("Not included: 1 use(s)"), "{text}");
+}
+
+#[test]
+fn a_review_that_failed_has_a_fixed_notice() {
+    let w = World::new("stage-error");
+    w.write("config/config.toml", &format!("notify = [\"{}\"]\n", w.path("bin/notice").display()));
+    w.program("notice", "echo \"$*\" >> \"$(dirname \"$0\")/../notices\"");
+    w.reviewer(&review("[]").replace("\"is_error\":false", "\"is_error\":true,\"result\":\"the details\""));
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("the details") && w.gaia(&["status", "7"]).1.contains("the details"), "{text}");
+    assert_eq!(w.read("notices"), "Issue #7 failed: the review failed. See: gaia status 7\n");
+}
+
+/// Kills the review in the middle, and leaves the task with one second.
+fn almost_out_of_time(w: &World, args: &[&str]) {
+    w.reviewer("touch \"$W/writing\"; sleep 60");
+    w.kill_while_writing(args);
+    fs::remove_file(w.path("writing")).unwrap();
+    let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+    record.execute("UPDATE tasks SET seconds = 1799 WHERE id = (SELECT max(id) FROM tasks)", []).unwrap();
+}
+
+#[test]
+fn without_time_to_review_the_code_waits_and_only_the_review_gets_more() {
+    let w = World::new("stage-time");
+    almost_out_of_time(&w, &RUN);
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.branches().as_str(), w.sandboxes()), (Some(3), "main", 0), "{text}");
+    assert!(text.contains("1 time(s) so far. The checked code is kept.\nReview it with up to 10 more"), "{text}");
+    assert!(!text.contains("--restart"), "{text}");
+    // The person may give it less, and none here.
+    let (code, text) = w.gaia(&["run", "7", "--minutes", "0"]);
+    assert_eq!(code, Some(3), "{text}");
+    for part in ["2 time(s) so far", "\nOr start over with: gaia run 7 --restart\nOr give up with: gaia cancel 7\n"] {
+        assert!(text.contains(part), "{part}\n{text}");
+    }
+    assert!(w.gaia(&["status", "7"]).1.contains("review 1: out of time"));
+
+    // The review ends, but what it got is not for writing the fix of a failure in CI.
+    w.reviewer(&review("[]"));
+    w.write("gh/checks", &PASS.replace("pass", "fail"));
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.log().as_str()), (Some(3), "plan execute"), "{text}");
+    assert!(w.path("gh/pr").exists() && text.contains("the time limit was reached, after 30 minute(s)"), "{text}");
+}
+
+#[test]
+fn an_adjustment_without_time_to_review_keeps_the_pull_request() {
+    let w = World::new("stage-adjust-time");
+    assert_eq!(w.gaia(&RUN).0, Some(0));
+    let contract = CONTRACT.replace(r#"["hello.txt"]"#, r#"["bye.txt","fix.txt"]"#);
+    let write = "[ ! -e bye.txt ] || echo x > fix.txt; echo bye > bye.txt\n";
+    w.agent(&answer(&contract), &format!("{write}{}", answer(REPORT)));
+    almost_out_of_time(&w, &["correct", "7", "Say bye", "--why", "polite", "--apply"]);
+    for (times, args) in [(1, &RUN[..]), (2, &["run", "7", "--minutes", "0"])] {
+        let (code, text) = w.gaia(args);
+        assert_eq!(code, Some(3), "{text}");
+        assert!(text.contains(&format!("{times} time(s) so far")) && text.contains("stays open, without it"), "{text}");
+        assert_eq!(text.contains("Or ask for the adjustment again, from"), times == 2, "{text}");
+        assert!(!text.contains("--restart"), "{text}");
+    }
+    let commits = || w.git("origin.git", &["log", "--format=%s", "main..gaia/7-say-hello"]).lines().count();
+    assert_eq!(commits(), 1);
+    w.reviewer(&review("[]"));
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, commits()), (Some(0), 2), "{text}");
+}
+
+#[test]
+fn after_an_adjustment_is_sent_only_the_fix_of_ci_is_asked_for_again() {
+    let w = World::new("stage-adjust-ci");
+    assert_eq!(w.gaia(&RUN).0, Some(0));
+    let contract = CONTRACT.replace(r#"["hello.txt"]"#, r#"["bye.txt","fix.txt"]"#);
+    let write = "[ ! -e bye.txt ] || echo x > fix.txt; echo bye > bye.txt\n";
+    w.agent(&answer(&contract), &format!("{write}{}", answer(REPORT)));
+    w.write("gh/checks", &PASS.replace("pass", "fail"));
+    w.reviewer(&format!("if [ -e fix.txt ]; then\n{}else\n{}fi", review(SERIOUS), review("[]")));
+    let (code, text) = w.gaia(&["correct", "7", "Say bye", "--why", "polite", "--apply"]);
+    assert_eq!(code, Some(3), "{text}");
+    assert!(text.contains("ask for the fix of what failed in CI") && !text.contains("adjustment again"), "{text}");
+    assert_eq!(w.git("origin.git", &["log", "--format=%s", "main..gaia/7-say-hello"]).lines().count(), 2);
 }
 
 #[test]
@@ -266,6 +359,18 @@ fn a_review_is_only_good_for_the_content_it_saw() {
     w.reviewer(&review(SERIOUS));
     let (code, text) = w.gaia(&RUN);
     assert_eq!((code, w.reviews()), (Some(3), 2), "{text}");
+
+    // The same content with another text of the author, which the reviewer has to compare again.
+    let w = World::new("stage-text");
+    w.write("gh/checks", &PASS.replace("pass", "fail"));
+    w.write("gh/checks-next", PASS);
+    let other = answer(&REPORT.replace("It says hello now.", "It says something else."));
+    let first = answer(REPORT);
+    w.agent(&answer(CONTRACT), &format!("if [ -e hello.txt ]; then\n{other}else\necho hello > hello.txt\n{first}fi"));
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.reviews()), (Some(0), 2), "{text}");
+    let last = w.runs(true).pop().unwrap();
+    assert!(fs::read_to_string(last.join("request-2.md")).unwrap().contains("It says something else."));
 
     // The fix of a failure in CI is another content.
     let w = World::new("stage-ci");

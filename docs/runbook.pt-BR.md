@@ -55,6 +55,10 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
   - **Nunca copie um achado de segurança pra issue ou pro pull request:** eles podem ser públicos. Uma correção fica neste
     computador, mas o texto do pull request é escrito a partir dela: diga o que fazer, não qual é a falha.
   - **Se você não concorda,** a mudança está no `change.diff`, pra você enviar à mão.
+- **"the time ran out during the review":** o código está escrito e checado, e fica guardado. O `gaia run <issue>` continua da
+  revisão, com até 10 minutos a mais só pra ela: nada é escrito nem checado de novo. Se eles também acabarem, a tarefa volta
+  a esperar, e nada soma tempo sozinho. Cada vez gasta mais da assinatura, então a partir da segunda a mensagem também diz
+  como recomeçar, ou pedir de novo se há um pull request aberto, e como desistir.
 - **"has changes that gaia did not make":** você mexeu na worktree, e o `gaia` não toca nela. Envie ou copie o que quiser
   guardar. O `gaia cancel <issue> --force` apaga a worktree e a branch local dela.
 - **"could not clean up":** abra o Docker e rode de novo.

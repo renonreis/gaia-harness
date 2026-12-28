@@ -192,8 +192,8 @@ impl Layer {
                     let total = before + start.elapsed();
                     if total >= limit {
                         let minutes = limit.as_secs() / 60;
-                        let text = format!("the limit of {minutes} minute(s) for this task was reached");
-                        let _ = reason.set(Stop::Limit(text));
+                        let text = format!("the time limit was reached, after {minutes} minute(s) of this task");
+                        let _ = reason.set(Stop::Time(text));
                     }
                     if reason.get().is_some() {
                         // Again and again: a sandbox may have been in the middle of being created.
