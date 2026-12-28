@@ -113,7 +113,8 @@ flowchart TB
    e o que mudar é comparado, checado e revisado de novo, por um revisor que não sabe disso. Se ainda houver um, a tarefa
    espera a pessoa, antes de qualquer envio. Um de segurança espera na hora: o autor escreve os textos que ficam públicos.
    Se a correção não passar ou não tiver tempo, o código checado fica guardado. O resto aparece no terminal e no `gaia status`, e não para a tarefa. A revisão só vale pro conteúdo
-   exato que ela viu: qualquer outro é revisado de novo antes do push.
+   exato que ela viu: qualquer outro é revisado de novo antes do push. O
+   que parou um conteúdo continua parando na tarefa toda, mesmo que o autor devolva o mesmo com outro texto.
 6. **Publicar.** O código calcula o risco e recusa segredos e atribuição a IA. Se houver arquivos protegidos, espera a
    pessoa. Depois faz o commit, o push e abre o pull request, com os hooks desligados.
 7. **CI.** Uma falha pode voltar pro agente uma vez, e o que mudar passa pelos checks e pela revisão de novo. Se só um check visual falhar, vai pra pessoa: não cabe ao agente

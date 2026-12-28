@@ -110,7 +110,8 @@ flowchart TB
    one is still there, the task waits for the person, before anything is sent. One about security waits at once: the
    author writes the texts that become public. If the correction does not pass or has no time, the checked code is kept. See
    [ADR 20](adr/0020-a-serious-finding-goes-back-to-the-author-once.md). The rest is shown in the terminal and in `gaia
-   status`, and does not stop the task. The review is only good for the exact content that it saw: anything else is reviewed again before the push.
+   status`, and does not stop the task. The review is only good for the exact content that it saw: anything else is reviewed again before the push. What
+   stopped a content keeps stopping it for the whole task, even if the author hands it in again with another text.
 6. **Publish.** Code computes the risk and refuses secrets and AI attribution. If there are protected files, it waits
    for the person. Then it commits, pushes and opens the pull request, with hooks turned off.
 7. **CI.** One failure may go back to the agent once, and what changes is checked and reviewed again. If only a visual check fails, it goes to the person instead: whether

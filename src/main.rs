@@ -75,7 +75,7 @@ fn main() -> ExitCode {
     let Err(stop) = result else { return ExitCode::SUCCESS };
     eprintln!("gaia: {stop}");
     ExitCode::from(match stop {
-        Stop::Failed(_) => 1,
+        Stop::Failed(_) | Stop::GaveUp(_) => 1,
         // 2 is a wrong command line.
         Stop::Waiting(_) | Stop::Paused(_) => 3,
         Stop::Limit(_) | Stop::Time(_) => 4,

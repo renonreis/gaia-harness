@@ -302,10 +302,10 @@ impl Record {
     }
 
     /// Attempts that count: a crash or a pause of the subscription is not the agent's failure. The author corrects a
-    /// finding only once, so there a limit counts too.
+    /// finding only once, so there a limit, or an end without an answer, counts too.
     pub fn attempts(&self, task: i64, stage: &str) -> Result<u64> {
         let sql = "SELECT count(*) FROM steps WHERE task = ?1 AND stage = ?2
-                   AND (outcome IN ('passed', 'failed') OR (stage = 'rework' AND outcome = 'limit'))";
+                   AND (outcome IN ('passed', 'failed') OR (stage = 'rework' AND outcome IN ('limit', 'gave up')))";
         Ok(self.db.query_row(sql, params![task, stage], |r| r.get(0))?)
     }
 

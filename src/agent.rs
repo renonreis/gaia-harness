@@ -31,6 +31,8 @@ struct Events {
     exhausted: Option<Option<u64>>,
     ended: bool,
     error: Option<String>,
+    /// It reached a limit of its own, such as the times it may try to answer in the format.
+    gave_up: bool,
 }
 
 impl Events {
@@ -88,6 +90,7 @@ impl Events {
         self.answer.iter_mut().for_each(plain);
         if e["is_error"] == true || subtype != "success" {
             let text = e["result"].as_str().unwrap_or_default();
+            self.gave_up = subtype.starts_with("error_max_");
             self.error = Some(format!("{subtype} {}", cmd::tail(text.as_bytes(), 5)));
             if e["api_error_status"] == 429 && self.exhausted.is_none() {
                 self.exhausted = Some(None);
@@ -117,9 +120,10 @@ pub fn run(layer: &Layer, r: &Request) -> (Usage, Result<Value>) {
             return Err(Stop::Paused(resumes_at));
         }
         match (events.error.take(), events.answer.take()) {
+            (Some(error), _) if events.gave_up => Err(Stop::GaveUp(format!("the agent failed: {error}"))),
             (Some(error), _) => fail(format!("the agent failed: {error}")),
             (None, Some(answer)) => Ok(answer),
-            (None, None) if events.ended => fail("the agent did not answer in the expected format"),
+            (None, None) if events.ended => Err(Stop::GaveUp("the agent did not answer in the expected format".into())),
             (None, None) => fail("the agent ended without a result"),
         }
     });

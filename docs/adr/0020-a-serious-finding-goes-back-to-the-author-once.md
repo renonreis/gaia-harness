@@ -10,6 +10,10 @@ Most of them can be corrected by whoever wrote the change, without the person.
 The author gets one round for each task or adjustment, with only the findings that stop the change, as data. What it
 writes is compared, checked and reviewed as the first version was, and the new reviewer is not told that there was one.
 
+If the author hands in the same content, the finding still stops it, without another review: a second reviewer that
+misses the problem must not let it pass. An agent that works and ends without an answer has used the round. A failure
+around it, such as the network, has not.
+
 A finding about security waits for the person at once: the author writes the texts that become public.
 
 ## Alternatives

@@ -253,12 +253,14 @@ impl Harness {
                     keep::discard(&self.state, &self.record, t, "stopped", &reason)?;
                 }
                 // The stage can be tried again: what failed was around the agent.
-                Stop::Failed(_) => t.state = "failed".into(),
+                Stop::Failed(_) | Stop::GaveUp(_) => t.state = "failed".into(),
             }
             self.record.save(t)?;
             // The details are in the terminal and in the record.
             let why = match &stop {
-                Stop::Failed(_) if t.stage == "review" => format!("the review failed. See: gaia status {}", t.issue),
+                Stop::Failed(_) | Stop::GaveUp(_) if t.stage == "review" => {
+                    format!("the review failed. See: gaia status {}", t.issue)
+                }
                 _ => t.reason.clone(),
             };
             person::notify(&self.personal, &format!("Issue #{} {}: {why}", t.issue, t.state));
@@ -390,6 +392,7 @@ impl Harness {
             Err(Stop::Time(e)) => ("out of time", e.clone()),
             Err(Stop::Paused(_)) => ("paused", String::new()),
             Err(Stop::Waiting(e)) => ("waiting", e.clone()),
+            Err(Stop::GaveUp(e)) => ("gave up", e.clone()),
             Err(Stop::Failed(e)) => ("error", e.clone()),
         };
         self.record.end_step(step, outcome, &cmd::tail(detail.as_bytes(), 30))?;

@@ -155,7 +155,7 @@ fn a_serious_and_proved_finding_stops_the_task_before_the_push() {
         assert!(text.contains("start over with: gaia run 7 --restart"), "{text}");
         assert_eq!((w.branches().as_str(), w.path("gh/pr").exists(), w.sandboxes()), ("main", false, 0));
     }
-    assert_eq!((w.log().as_str(), w.reviews()), ("plan execute execute", 2), "corrected once, and no more");
+    assert_eq!((w.log().as_str(), w.reviews()), ("plan execute execute", 1), "the same content is not reviewed again");
     let (_, status) = w.gaia(&["status", "7"]);
     for part in
         ["State: waiting (review)", "review 1: failed", "1. SERIOUS, seen running. hello.txt:1", "cat hello.txt"]
@@ -164,15 +164,16 @@ fn a_serious_and_proved_finding_stops_the_task_before_the_push() {
     }
 
     // What is about security only shows up on this terminal.
-    w.reviewer(&review(&SERIOUS.replace("false", "true")));
+    let secret = SERIOUS.replace("false", "true").replace("leaks a name", "opens a door");
+    w.reviewer(&review(&format!("{},{}", secret.trim_end_matches(']'), &SERIOUS[1..])));
     let (code, text) = w.gaia(&["run", "7", "--restart"]);
     assert_eq!(code, Some(3), "{text}");
-    assert!(text.contains("SECURITY. hello.txt:1: It leaks a name"), "{text}");
+    assert!(text.contains("SECURITY. hello.txt:1: It opens a door"), "{text}");
     assert!(text.contains("about security does not go back to the author.\nThen start over"), "{text}");
     assert_eq!(w.log(), "plan execute execute plan execute", "the author writes what becomes public");
     let notices = w.read("notices");
     let last = &notices[notices.rfind("Issue #7").unwrap()..];
-    assert!(last.contains("1. a security problem") && !last.contains("leaks"), "{last}");
+    assert!(last.contains("1. a security problem") && !last.contains("door"), "{last}");
 }
 
 /// The way out has to keep the pull request: it is tried, and not only read.
@@ -395,7 +396,14 @@ fn the_fix_of_a_failure_in_ci_without_time_to_review_waits_too() {
         assert_eq!(code, Some(3), "{text}");
         assert!(text.contains(&format!("{times} time(s) so far")) && text.contains("stays open, without it"), "{text}");
         assert_eq!(text.contains("Or ask for the fix of what failed in CI, from"), times == 2, "{text}");
+        assert_eq!(text.contains("Or give up with"), times == 2, "{text}");
     }
+    // When only a lower limit ended, another adjustment is not the way.
+    w.used(600);
+    let (code, text) = w.gaia(&["run", "7", "--minutes", "0"]);
+    assert_eq!(code, Some(3), "{text}");
+    assert!(text.contains("3 time(s) so far") && text.contains("Or give up with"), "{text}");
+    assert!(!text.contains("gaia correct"), "{text}");
     let sent = || w.git("origin.git", &["ls-tree", "--name-only", "gaia/7-say-hello"]).contains("fix.txt");
     assert!(!sent());
     w.reviewer(&review("[]"));
@@ -470,17 +478,60 @@ fn a_correction_that_does_not_pass_leaves_the_checked_code() {
 }
 
 #[test]
+fn what_stopped_a_change_still_does_when_the_author_hands_in_the_same() {
+    let w = World::new("rework-same");
+    let other = answer(&REPORT.replace("It says hello now.", "Nothing was wrong."));
+    let write = format!("if [ -e hello.txt ]; then\n{other}else\necho hello > hello.txt\n{}fi", answer(REPORT));
+    w.agent(&answer(CONTRACT), &write);
+    // A second review would let it pass.
+    w.reviewer(&format!("if [ $(wc -l < \"$W/reviews\") = 1 ]; then\n{}else\n{}fi", review(SERIOUS), review("[]")));
+    for _ in 0..2 {
+        let (code, text) = w.gaia(&RUN);
+        assert_eq!((code, w.log().as_str(), w.reviews()), (Some(3), "plan execute execute", 1), "{text}");
+        assert!(text.contains("already had one round to correct it.") && w.branches() == "main", "{text}");
+    }
+}
+
+#[test]
+fn only_an_end_that_is_the_agents_own_uses_its_round() {
+    for (name, subtype, rounds) in
+        [("rework-gave-up", "error_max_structured_output_retries", 1), ("rework-error", "error_during_execution", 2)]
+    {
+        let w = World::new(name);
+        w.reviewer(&review(SERIOUS));
+        let failed = format!(r#"echo '{{"type":"result","subtype":"{subtype}","is_error":true}}'"#);
+        let write = format!("[ ! -e hello.txt ] || {{ {failed}; exit; }}\necho hello > hello.txt\n{}", answer(REPORT));
+        w.agent(&answer(CONTRACT), &write);
+        let texts = [w.gaia(&RUN), w.gaia(&RUN)];
+        assert_eq!(w.log().matches("execute").count(), 1 + rounds, "{texts:?}");
+        for (code, text) in texts {
+            assert_eq!(code, Some(if rounds == 1 { 3 } else { 1 }), "{text}");
+            assert_eq!(
+                text.contains("the code from before it, which is kept.\nThen start over"),
+                rounds == 1,
+                "{text}"
+            );
+        }
+    }
+}
+
+#[test]
 fn an_interrupted_correction_continues_and_is_still_the_only_one() {
     let w = World::new("rework-crash");
     w.reviewer(&review(SERIOUS));
     let write = format!("echo hello > hello.txt\n{}", answer(REPORT));
     w.agent(&answer(CONTRACT), &format!("[ ! -e hello.txt ] || {{ touch \"$W/writing\"; sleep 60; }}\n{write}"));
     w.kill_while_writing(&RUN);
-    w.agent(&answer(CONTRACT), &write);
-    let all = "plan execute execute execute";
+    // The second time, the subscription runs out.
+    let out = r#"echo '{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"limit"}'"#;
+    w.agent(&answer(CONTRACT), out);
     let (code, text) = w.gaia(&RUN);
-    assert_eq!((code, w.log().as_str(), w.reviews()), (Some(3), all, 2), "{text}");
-    assert!(text.contains("The author already corrected this change once."), "{text}");
+    assert_eq!((code, w.log().as_str()), (Some(3), "plan execute execute execute"), "{text}");
+    w.agent(&answer(CONTRACT), &write);
+    let all = "plan execute execute execute execute";
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.log().as_str(), w.reviews()), (Some(3), all, 1), "{text}");
+    assert!(text.contains("The author already had one round to correct it."), "{text}");
     // As if gaia had died right after it kept the correction.
     let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
     let last = "WHERE id = (SELECT max(id) FROM steps WHERE stage = 'rework')";
@@ -514,10 +565,12 @@ fn a_task_has_one_correction_even_with_a_fix_after_ci() {
     let w = World::new("rework-ci");
     w.write("gh/checks", &PASS.replace("pass", "fail"));
     // The first review and the one of the fix find something. The one after the correction does not.
+    let write = format!("[ ! -e hello.txt ] || echo x >> fix.txt; echo hello > hello.txt\n{}", answer(REPORT));
+    w.agent(&answer(&CONTRACT.replace(r#"["hello.txt"]"#, r#"["hello.txt","fix.txt"]"#)), &write);
     w.reviewer(&format!("if [ $(wc -l < \"$W/reviews\") = 2 ]; then\n{}else\n{}fi", review("[]"), review(SERIOUS)));
     let (code, text) = w.gaia(&RUN);
     assert_eq!((code, w.log().as_str(), w.reviews()), (Some(3), "plan execute execute execute", 3), "{text}");
-    assert!(text.contains("already corrected this change once.\nThen ask for the fix of what failed in CI"), "{text}");
+    assert!(text.contains("already had one round to correct it.\nThen ask for the fix of what failed in CI"), "{text}");
 }
 
 #[test]

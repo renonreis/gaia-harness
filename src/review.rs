@@ -270,7 +270,7 @@ impl Harness {
     /// there, the task goes on with what it had, which waits for the person.
     pub(crate) fn rework(&self, t: &mut Task, rules: &Rules) -> Result<()> {
         let Err(stop) = self.execute(t, rules) else { return Ok(()) };
-        let (Stop::Limit(why) | Stop::Time(why)) = stop else { return Err(stop) };
+        let (Stop::Limit(why) | Stop::Time(why) | Stop::GaveUp(why)) = stop else { return Err(stop) };
         say!("{why}");
         (t.feedback, t.stage) = (String::new(), "review".into());
         self.record.save(t)?;
@@ -287,7 +287,7 @@ impl Harness {
                 then = self.lowered(t, rules)?.unwrap_or(then);
                 "There was no time for the author to correct it. The checked code is kept."
             }
-            Some("passed") => "The author already corrected this change once.",
+            Some("passed") => "The author already had one round to correct it.",
             _ => "The correction of the author did not pass, so this is about the code from before it, which is kept.",
         };
         review.allows(t, &format!("{why}\n{then}"))
@@ -312,7 +312,7 @@ impl Harness {
     }
 
     /// The code is written and checked, so it waits for the person instead of being thrown away.
-    fn out_of_time(&self, t: &Task) -> Result<Stop> {
+    fn out_of_time(&self, t: &Task, rules: &Rules) -> Result<Stop> {
         let (issue, times) = (t.issue, self.record.out_of_time(t.id, "review")?);
         let mut all = format!("the time ran out during the review, {times} time(s) so far. The checked code is kept.");
         if let Some(pr) = &t.pr {
@@ -321,16 +321,24 @@ impl Harness {
         all += &format!("\nReview it with up to {REVIEW_EXTRA} more minutes, only for that: gaia run {issue}");
         if times > 1 {
             let after = if t.pr.is_some() { ". After that, gaia does not adjust the pull request" } else { "" };
-            all += &format!("\nOr {}\nOr give up with: gaia cancel {issue}{after}", self.way_out(t)?);
+            // With time left without a lower --minutes, there is no need for another adjustment.
+            if t.pr.is_none() || self.lowered(t, rules)?.is_none() {
+                all += &format!("\nOr {}", self.way_out(t)?);
+            }
+            all += &format!("\nOr give up with: gaia cancel {issue}{after}");
         }
         Ok(Stop::Waiting(all))
     }
 
-    /// The review of exactly this content and this text of the author, if there is one.
+    /// The review that counts for this content, if there is one. What stopped it once stops it for the whole task,
+    /// whatever the author says about it the next time. What let it pass is only good for the same text too.
     pub(crate) fn reviewed(&self, t: &Task, tree: &str) -> Result<Option<Review>> {
         let runs = self.record.history(t.id)?.into_iter().rev();
-        let mut all = runs.filter_map(|step| kept(&self.state.join("runs").join(step.run)));
-        Ok(all.find(|k| k.tree == tree && k.change == t.change_run).map(|k| k.review))
+        let all = runs.filter_map(|step| kept(&self.state.join("runs").join(step.run)));
+        let (stopped, others): (Vec<_>, Vec<_>) =
+            all.filter(|k| k.tree == tree).partition(|k| !k.review.blocking().is_empty());
+        let found = stopped.into_iter().next().or_else(|| others.into_iter().find(|k| k.change == t.change_run));
+        Ok(found.map(|k| k.review))
     }
 
     fn review_now(&self, t: &Task, rules: &Rules, draft: &Draft) -> Result<Review> {
@@ -355,7 +363,7 @@ impl Harness {
             Ok(problems)
         });
         match ended {
-            Err(Stop::Time(_)) => return Err(self.out_of_time(t)?),
+            Err(Stop::Time(_)) => return Err(self.out_of_time(t, rules)?),
             ended => ended?,
         };
         done.map_or_else(|| fail("the review did not end"), Ok)
