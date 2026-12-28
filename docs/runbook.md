@@ -34,6 +34,9 @@ The logs of each attempt are in `~/.local/state/gaia/runs/<run>`: `events.jsonl`
 what it wrote, and `check-*.log` the checks.
 
 - **`interrupted`:** `gaia` died in the middle. Running it again cleans up what was left and continues.
+- **You merged the pull request while the task was waiting:** `gaia run <issue>` sees the merge and ends the task as done,
+  even with the issue closed or with commits from someone else. If you closed it without a merge, `gaia` explains
+  how to cancel or start over.
 - **A worktree was left behind:** it stays until the pull request is merged or closed, and the next `gaia run` removes
   it. To remove it now, `gaia cancel <issue>`.
 - **"has changes that gaia did not make":** you worked in the worktree, and `gaia` does not touch it. Send or copy what you

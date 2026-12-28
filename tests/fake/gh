@@ -18,6 +18,7 @@ case "$1 $2" in
   'pr edit') echo "$*" >> edits; cat > body ;;
   # Each answer is used once; the last one stays.
   'pr checks') cat checks; [ ! -e checks-next ] || mv checks-next checks ;;
-  'run view') echo "log of the failure" ;;
+  'pr view') [ -e pr ]; echo "{\"state\":\"$(cat state 2>/dev/null || echo OPEN)\"}" ;;
+  'run view') cat log 2>/dev/null || echo "log of the failure" ;;
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac

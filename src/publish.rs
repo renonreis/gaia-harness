@@ -1,7 +1,7 @@
 //! The last stages: commit, push, pull request and CI. The agent takes no part in them.
 use crate::record::{Question, Task};
 use crate::task::{Harness, Rules};
-use crate::{Result, Stop, fail, github, guard, keep, person, stage};
+use crate::{Result, Stop, cmd, fail, github, guard, keep, person, stage};
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -93,18 +93,21 @@ impl Harness {
             if !failed.is_empty() && !pending {
                 let names = failed.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ");
                 if failed.iter().all(|c| visual.contains(&c.name)) {
+                    let logs = failed.iter().map(|c| github::failed_log(&self.repo, c)).collect::<Vec<_>>().concat();
                     return Err(Stop::Waiting(format!(
-                        "only the visual check did not pass ({names}). Look at the images in CI and decide; once it \
-                         passes, run this again: {url}"
+                        "only the visual check did not pass ({names}).\n{}\nLook at them in CI and decide; once it \
+                         passes, run this again: {url}",
+                        github::changed_images(&String::from_utf8_lossy(&logs))
                     )));
                 }
                 if self.record.attempts(t.id, "fix")? > 0 || failed.iter().any(|c| c.bucket == "cancel") {
                     return Err(Stop::Waiting(format!("CI did not pass ({names}): {url}")));
                 }
                 say!("CI failed: {names}");
-                let logs = failed
-                    .iter()
-                    .map(|c| format!("CI check `{}` failed:\n{}\n", c.name, github::failed_log(&self.repo, c)));
+                let logs = failed.iter().map(|c| {
+                    let log = cmd::tail(&github::failed_log(&self.repo, c), 60);
+                    format!("CI check `{}` failed:\n{log}\n", c.name)
+                });
                 (t.feedback, t.stage) = (logs.collect(), "fix".into());
                 return Ok(());
             }

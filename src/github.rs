@@ -120,6 +120,12 @@ pub fn pull_request(repo: &Repo, branch: &str) -> Result<Option<(String, String)
     Ok(latest.and_then(|p| Some((p["url"].as_str()?.into(), p["state"].as_str()?.into()))))
 }
 
+/// `OPEN`, `MERGED` or `CLOSED`.
+pub fn state(repo: &Repo, url: &str) -> Result<String> {
+    let v = json(&mut gh(repo, &["pr", "view", url, "--json", "state"]))?;
+    v["state"].as_str().map_or_else(|| fail(format!("GitHub did not say if {url} is open")), |s| Ok(s.into()))
+}
+
 pub fn open_pull_request(repo: &Repo, base: &str, branch: &str, title: &str, body: &str) -> Result<String> {
     let args = ["pr", "create", "--base", base, "--head", branch, "--title", title, "--body-file", "-"];
     let output = cmd::ok(&mut gh(repo, &args), body.as_bytes())?;
@@ -178,10 +184,42 @@ fn only(all: Vec<Check>, names: &[String]) -> Vec<Check> {
 }
 
 /// End of the log of a job that failed. It is text produced by the project: data, not instructions.
-pub fn failed_log(repo: &Repo, check: &Check) -> String {
+pub fn failed_log(repo: &Repo, check: &Check) -> Vec<u8> {
     let job = check.link.rsplit("/job/").next().unwrap_or_default();
     let output = cmd::run(&mut gh(repo, &["run", "view", "--job", job, "--log-failed"]), b"");
-    output.map(|o| cmd::tail(&o.stdout, 60)).unwrap_or_default()
+    output.map(|o| o.stdout).unwrap_or_default()
+}
+
+/// The images in the log of a visual check, as Playwright writes them: the ones that changed and the new ones.
+fn images(log: &str) -> [Vec<&str>; 2] {
+    let after = |start: &str| {
+        let paths = log.lines().filter_map(|l| Some(l.split_once(start)?.1.split_once(".png")?.0));
+        let mut names: Vec<_> = paths.map(|p| p.rsplit('/').next().unwrap_or(p)).collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    };
+    let new = after("snapshot doesn't exist at ");
+    let mut changed = after("  Snapshot: ");
+    changed.retain(|name| !new.contains(name));
+    [changed, new]
+}
+
+/// The same in words, for the person who will approve them.
+pub fn changed_images(log: &str) -> String {
+    const SHOWN: usize = 20;
+    let all = images(log);
+    if all.iter().all(Vec::is_empty) {
+        return "The log does not say which images are new and which ones changed.".into();
+    }
+    let line = |title: &str, names: &[&str]| {
+        let list: Vec<_> = names.iter().take(SHOWN).map(|n| format!("{}.png", cmd::name(n))).collect();
+        let more = names.len().saturating_sub(SHOWN);
+        let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+        let list = if list.is_empty() { "none".into() } else { list.join(", ") };
+        format!("{title} ({}): {list}{more}", names.len())
+    };
+    format!("{}\n{}", line("Existing images that changed", &all[0]), line("New images", &all[1]))
 }
 
 #[cfg(test)]
@@ -195,6 +233,31 @@ mod tests {
         events.extend(renamed.map(|t| json!({"__typename": "RenamedTitleEvent", "createdAt": t})));
         json!({"viewer": {"login": "me"}, "repository": {"issue": {"title": "T", "body": "B", "state": "OPEN",
             "lastEditedAt": edited, "labels": {"nodes": [{"name": "ready"}]}, "timelineItems": {"nodes": events}}}})
+    }
+
+    #[test]
+    fn the_images_that_changed_are_told_apart_from_the_new_ones() {
+        // Lines of a real log, where each image also shows up in the steps and in the results.
+        let start = "Visual regression\tRun pnpm exec playwright test\t2026-01-01T00:00:00.0000000Z ";
+        let new =
+            |n: &str| format!("{start}    Error: A snapshot doesn't exist at /w/shots/{n}.png, writing actual.\n");
+        let changed = |n: &str| {
+            format!(
+                "{start}    Error: expect(page).toHaveScreenshot(expected) failed\n{start}      Snapshot: {n}.png\n\
+                 {start}      - Expect \"toHaveScreenshot({n}.png)\" with timeout 5000ms\n\
+                 {start}    Expected: tests/shots/{n}.png\n"
+            )
+        };
+        let log = [new("menu--dark"), changed("colors--light"), new("menu--dark"), changed("a\u{1b}[2K")].concat();
+        assert_eq!(
+            changed_images(&log),
+            "Existing images that changed (2): a\\u{1b}[2K.png, colors--light.png\nNew images (1): menu--dark.png"
+        );
+        let many: String = (10..35).map(|n| new(&format!("i{n}"))).collect();
+        let text = changed_images(&many);
+        assert!(text.starts_with("Existing images that changed (0): none\nNew images (25): i10.png,"), "{text}");
+        assert!(text.ends_with("i29.png and 5 more"), "{text}");
+        assert!(changed_images("the browser did not start").contains("does not say"));
     }
 
     #[test]

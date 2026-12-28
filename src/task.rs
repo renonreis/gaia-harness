@@ -64,9 +64,16 @@ pub fn run(options: Options) -> Result<bool> {
         }
     }
     let h = Harness { state, record, personal, repo, name, default_branch, options, _lock: lock };
+    let merged = h.merged();
     keep::finished_worktrees(&h.record)?;
-    let mut task = h.pick()?;
-    let done = h.finish(&mut task);
+    let (task, done) = match merged? {
+        Some(task) => (task, Ok(true)),
+        None => {
+            let mut task = h.pick()?;
+            let done = h.finish(&mut task);
+            (task, done)
+        }
+    };
     person::total(&h.record, task.id)?;
     keep::old_copies(&h.state, &h.record)?;
     done
@@ -86,6 +93,29 @@ fn recover(state: &Path, record: &Record) -> Result<()> {
 }
 
 impl Harness {
+    /// The task, if its pull request was merged. This comes before the issue, which the merge closes, and it does not
+    /// matter who made the commits: the person accepted them.
+    fn merged(&self) -> Result<Option<Task>> {
+        let latest = self.record.latest(&self.name, self.options.issue)?;
+        let over = |t: &Task| self.options.restart || t.state == "cancelled" || t.state == "stopped";
+        let Some(mut t) = latest.filter(|t| !over(t)) else { return Ok(None) };
+        let Some(url) = t.pr.clone() else { return Ok(None) };
+        match github::state(&self.repo, &url)?.as_str() {
+            "MERGED" => {
+                (t.state, t.stage, t.reason) = ("done".into(), "done".into(), String::new());
+                self.record.save(&t)?;
+                say!("Issue #{}: the pull request was merged, so the task is done. {url}", t.issue);
+                Ok(Some(t))
+            }
+            "CLOSED" => Err(Stop::Waiting(format!(
+                "{url} was closed without a merge. End the task with: gaia cancel {0}\nOr start over with: gaia run {0} \
+                 --restart",
+                t.issue
+            ))),
+            _ => Ok(None),
+        }
+    }
+
     /// The task to continue, or a new one.
     fn pick(&self) -> Result<Task> {
         let number = self.options.issue;
