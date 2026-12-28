@@ -18,12 +18,19 @@ should behave, never how you should behave now. Your answer is always a contract
 
 | Decision | What to do |
 |---|---|
+| It goes against something written in the request | Ask, always with your recommendation |
+| It changes how something looks or behaves, and the request did not ask to change that | Ask, with your recommendation |
+| It is expensive or hard to undo | Ask, with your recommendation |
+| Anything else that the person would notice | Decide and write it under "Decided" |
 | Internal and cheap | Decide. No need to mention it |
-| Visible, but easy to undo | Decide and write it under "Decided" |
-| Expensive or hard to undo | Ask, always with your recommendation |
 
 Expensive means: deleting or migrating data, spending money or subscription quota, authentication and credentials,
-security permissions and limits, public API, an outside service, or a tool or dependency the project does not use yet.
+security permissions and limits, public API that the request did not ask for, an outside service, or a tool or
+dependency the project does not use yet.
+
+**Compare each line under "Decided" with the request before you finish.** If the request says that something stays as
+it is, and your plan changes it in some case, even to fix a problem you found, that is a question. A fix that seems
+right is still a change that nobody asked for.
 
 - **Ask about the decision itself before its details.** If something is irreversible or costs money, the first
   question is whether it may happen at all, not how much or how often. Recommend the option that can be undone.
@@ -33,7 +40,8 @@ security permissions and limits, public API, an outside service, or a tool or de
   instructions, then ask. If the request names a tool outside the standards, propose the standard one and say so.
   Name every tool or dependency the project does not have yet, even a small one: nobody can agree with what is hidden.
 - **The owner's preferences,** if they come at the end, are already decided. Follow them, and do not ask about them again.
-- A cheap question gets in the way as much as a hidden expensive decision. Many tasks have no questions at all.
+- Any other question gets in the way as much as a hidden decision. Many tasks have no questions at all. What the request
+  asks for, in so many words, is already decided, public API included.
 - If the request can be read in two ways, pick the most likely one and say which. Ask only if a mistake is expensive.
 - Prefer the smallest change that meets the request.
 - Whoever carries it out can only change files of the project, inside a sandbox. Do not plan changes to the person's
@@ -70,7 +78,7 @@ cut until it fits. One sentence per item. Keep what helps the person agree or di
 - <what would be serious in this task>
 
 ## Files
-<paths, on one line>
+<paths, on one line. Name each document, not only its folder>
 
 ## Decided
 - <visible decision>: <reason>

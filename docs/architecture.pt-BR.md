@@ -94,16 +94,18 @@ flowchart TB
 ## Fluxo de uma tarefa
 1. **Issue.** Precisa estar marcada como pronta pela pessoa e não pode ter sido editada depois. O texto aprovado vai pro
    registro.
-2. **Planejar.** O agente lê uma cópia do projeto e escreve o contrato. O que ele altera é jogado fora. Uma decisão cara
-   vira pergunta, e a tarefa espera a resposta.
+2. **Planejar.** O agente lê uma cópia do projeto e escreve o contrato. O que ele altera é jogado fora. Uma decisão
+   vira pergunta, e a tarefa espera a resposta, quando contradiz a issue, muda a aparência ou o comportamento de outra
+   coisa, ou é cara de desfazer. As outras ficam escritas no contrato. Os documentos que têm de mudar aparecem pelo
+   nome.
 3. **Escrever.** Num sandbox novo, já com os pacotes instalados se o projeto usa pnpm, o agente escreve
    o código, os testes e os documentos. Ele roda só os checks ligados à mudança, um comando pesado por vez, e diz como
    viu cada teste novo falhar. Os arquivos alterados vão pra um segundo sandbox, sem rede, que devolve a mudança como
    texto.
-4. **Conferir.** A mudança é comparada com o contrato. Um terceiro sandbox, sem o token e sem o modelo,
-   instala os pacotes de novo e roda todos os checks do projeto. Só essa rodada vale; o que o agente diz sobre os testes
-   dele vai pro pull request marcado como não conferido. O que está errado volta pro agente, até o limite de
-   tentativas.
+4. **Conferir.** A mudança é comparada com o contrato. Se não bate, volta pro agente na hora, e a tentativa conta. Se
+   bate, um terceiro sandbox, sem o token e sem o modelo, instala os pacotes de novo e roda todos os checks do
+   projeto. Só essa rodada vale; o que o agente diz sobre os testes dele vai pro pull request marcado como não
+   conferido. O que está errado volta pro agente, até o limite de tentativas.
 5. **Publicar.** O código calcula o risco e recusa segredos e atribuição a IA. Se houver arquivos protegidos, espera a
    pessoa. Depois faz o commit, o push e abre o pull request, com os hooks desligados.
 6. **CI.** Uma falha pode voltar pro agente uma vez. Se só um check visual falhar, vai pra pessoa: não cabe ao agente

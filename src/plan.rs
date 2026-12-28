@@ -2,7 +2,7 @@
 use crate::record::{Question, Task};
 use crate::stage::{self, Contract};
 use crate::task::{Ask, Harness, Rules};
-use crate::{Result, Stop, person};
+use crate::{Result, Stop, cmd, person};
 
 impl Harness {
     /// Writes the contract. It ends without open questions, or waits for the person.
@@ -28,7 +28,11 @@ impl Harness {
                 Ok(match stage::read::<Contract>(answer) {
                     Err(e) => vec![e],
                     Ok(c) => {
-                        let problems = stage::contract_problems(&c, &questions, rules.records.as_deref());
+                        let mut problems = stage::contract_problems(&c, &questions, rules.records.as_deref());
+                        let folder = |d: &&String| d.ends_with('/') || self.repo.is_folder(&t.base_commit, d);
+                        problems.extend(c.docs.iter().find(folder).map(|d| {
+                            format!("`docs` needs the name of each document, and `{}` is a folder", cmd::name(d))
+                        }));
                         contract = Some(c);
                         problems
                     }
@@ -41,7 +45,7 @@ impl Harness {
                 feedback = problems.join("\n");
                 continue;
             };
-            say!("\n{}\n", c.contract.trim());
+            say!("\n{}\n", c.shown());
             t.contract = Some(serde_json::to_string(&c)?);
             self.record.save(t)?;
             for q in &c.questions {

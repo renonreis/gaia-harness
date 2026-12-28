@@ -34,6 +34,24 @@ pub struct Contract {
     pub success_signal: String,
 }
 
+impl Contract {
+    /// What the person reads. The documents come from the list that the change is compared with, because the text may
+    /// name only their folder.
+    pub fn shown(&self) -> String {
+        let docs = self.docs.iter().map(|d| cmd::name(d)).collect::<Vec<_>>().join(", ");
+        let docs = if docs.is_empty() { docs } else { format!("\n\nDocuments that have to change: {docs}") };
+        format!("{}{docs}", self.contract.trim())
+    }
+
+    /// The same text for whoever carries it out, with every path that the change is compared with.
+    pub fn to_carry_out(&self) -> String {
+        let files = self.files.iter().map(|f| format!("- {f}\n")).collect::<String>();
+        let docs = self.docs.iter().map(|d| format!("- {d}\n")).collect::<String>();
+        let docs = if docs.is_empty() { "- none\n".into() } else { docs };
+        format!("{}\n\nFiles that may change:\n{files}\nDocuments that have to change:\n{docs}", self.contract.trim())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Asked {
     pub question: String,
@@ -232,7 +250,7 @@ pub fn contract_problems(c: &Contract, questions: &[Question], records: Option<&
     all
 }
 
-/// What is missing between what was promised and what was written.
+/// What is missing between what was promised and what was written. With any of these, the checks do not even run.
 pub fn change_problems(c: &Contract, r: &Report, files: &[Changed]) -> Vec<String> {
     let mut all = Vec::new();
     let planned: Vec<&str> = c.files.iter().chain(&c.docs).map(|p| p.trim_start_matches("./")).collect();
@@ -254,6 +272,12 @@ pub fn change_problems(c: &Contract, r: &Report, files: &[Changed]) -> Vec<Strin
     if r.criteria.len() < c.criteria.len() || r.criteria.iter().any(|p| p.test.trim().is_empty()) {
         all.push(format!("`criteria` needs one line, with its test, for each of the {} criteria", c.criteria.len()));
     }
+    all
+}
+
+/// What is wrong only in what the agent said about its work.
+pub fn report_problems(r: &Report) -> Vec<String> {
+    let mut all = Vec::new();
     let blank = |texts: &[&String]| texts.iter().any(|t| t.trim().is_empty());
     if (r.proofs.is_empty() && r.proof_notes.is_empty())
         || r.proofs.iter().any(|p| blank(&[&p.test, &p.broken, &p.failed]))
@@ -344,6 +368,19 @@ mod tests {
     }
 
     #[test]
+    fn every_document_is_named_for_the_person_and_for_the_agent() {
+        assert!(contract().shown().ends_with("\n\nDocuments that have to change: README.md"), "{}", contract().shown());
+        let all = contract().to_carry_out();
+        assert!(
+            all.ends_with("change:\n- src/a.rs\n- tests/\n\nDocuments that have to change:\n- README.md\n"),
+            "{all}"
+        );
+        let none = Contract { docs: vec![], ..contract() };
+        assert_eq!(none.shown(), none.contract);
+        assert!(none.to_carry_out().ends_with("have to change:\n- none\n"));
+    }
+
+    #[test]
     fn a_question_only_in_the_text_is_noticed() {
         let hidden = Contract { contract: "# T\n\n## Questions\n1. Delete? **I recommend:** no.".into(), ..contract() };
         assert_eq!(contract_problems(&hidden, &[], None).len(), 1);
@@ -369,6 +406,7 @@ mod tests {
     fn the_change_has_to_be_what_was_promised() {
         let ok = [file("src/a.rs"), file("tests/a.rs"), file("README.md")];
         assert_eq!(change_problems(&contract(), &report(), &ok), Vec::<String>::new());
+        assert_eq!(report_problems(&report()), Vec::<String>::new());
         assert_eq!(change_problems(&contract(), &report(), &ok[..2]).len(), 1, "document promised and not changed");
         let extra = [&ok[..], &[file("src/b.rs")]].concat();
         assert_eq!(change_problems(&contract(), &report(), &extra).len(), 1, "file outside the plan");
@@ -376,12 +414,12 @@ mod tests {
         let explained = Report { unplanned: vec![reason], ..report() };
         assert!(change_problems(&contract(), &explained, &extra).is_empty());
         let unproven = Report { proofs: vec![], ..report() };
-        assert_eq!(change_problems(&contract(), &unproven, &ok).len(), 1, "no proof and no reason");
+        assert_eq!(report_problems(&unproven).len(), 1, "no proof and no reason");
         let documents = Report { proof_notes: vec!["only documents".into()], ..unproven };
-        assert!(change_problems(&contract(), &documents, &ok).is_empty());
+        assert!(report_problems(&documents).is_empty());
         let vague = Broken { test: "t".into(), broken: " ".into(), failed: "f".into() };
         let vague = Report { proofs: vec![vague], ..report() };
-        assert_eq!(change_problems(&contract(), &vague, &ok).len(), 1, "it does not say how it was broken");
+        assert_eq!(report_problems(&vague).len(), 1, "it does not say how it was broken");
         let without_test = Report { criteria: vec![], ..report() };
         assert_eq!(change_problems(&contract(), &without_test, &ok).len(), 1);
     }

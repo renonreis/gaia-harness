@@ -7,7 +7,8 @@ other fields repeat parts of it for the program, which checks them:
 - `criteria`: the same criteria, one per item, in the same order.
 - `files`: every path that will change, relative to the root of the project. End folders with `/`. Include tests.
 - `docs`: the documents that have to change with this task, also relative paths. They must describe something that
-  this task changes. Architecture, runbook and README count. With none, leave it empty and say why in `docs_reason`.
+  this task changes. Architecture, runbook and README count. Name each file, never only its folder, and write the same
+  names under "Files" in the text. With none, leave it empty and say why in `docs_reason`.
 - `questions`: the same questions as in the text, with your recommendation. With none, leave it empty.
 - `rollback` and `success_signal`: required when the risk is high; otherwise, empty. How to undo the change after it
   is in use, and how to know that it worked. For high risk, add both to the text under "Decided".

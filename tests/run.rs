@@ -2,11 +2,19 @@ mod common;
 mod world;
 
 use std::fs;
+use std::path::PathBuf;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 use world::{CONTRACT, ISSUE, PASS, REPORT, World, answer};
 
 const BRANCH: &str = "gaia/7-say-hello";
+
+/// Where each attempt left what it received and what it did, in order.
+fn run_folders(w: &World) -> Vec<PathBuf> {
+    let mut all: Vec<_> = fs::read_dir(w.path("state/runs")).unwrap().map(|e| e.unwrap().path()).collect();
+    all.sort();
+    all
+}
 
 #[test]
 fn an_issue_becomes_a_pull_request_without_personal_configuration() {
@@ -229,7 +237,7 @@ fn instructions_and_limits_are_not_sent_without_permission() {
 }
 
 #[test]
-fn a_promised_document_has_to_be_in_the_change() {
+fn a_change_that_does_not_match_the_contract_goes_back_without_running_the_checks() {
     let w = World::new("run-docs");
     w.agent(
         &answer(&CONTRACT.replace(r#""docs":[]"#, r#""docs":["README.md"]"#)),
@@ -238,6 +246,43 @@ fn a_promised_document_has_to_be_in_the_change() {
     let (code, text) = w.gaia(&["run", "7"]);
     assert_eq!((code, w.log().as_str()), (Some(0), "plan execute execute"), "{text}");
     assert!(text.contains("promised to change the document `README.md`"), "{text}");
+    assert_eq!(text.matches("ok   sh check.sh").count(), 1, "only the complete change is worth the time: {text}");
+    let told = fs::read_to_string(run_folders(&w).pop().unwrap().join("request.md")).unwrap();
+    assert!(told.contains("the checks did not run") && told.contains("have to change:\n- README.md\n"), "{told}");
+    let shown = "Documents that have to change: README.md";
+    assert!(text.contains(shown) && w.gaia(&["status", "7"]).1.contains(shown), "and so does the person: {text}");
+}
+
+#[test]
+fn a_mistake_only_in_the_report_does_not_hide_what_the_checks_found() {
+    let w = World::new("run-report");
+    let wrong = REPORT.replace("feat: say hello", "Say hello");
+    w.agent(
+        &answer(CONTRACT),
+        &format!(
+            "[ -e hello.txt ] && t=hello || t=bye; echo $t > hello.txt\nif [ $t = bye ]; then\n{}else\n{}fi",
+            answer(&wrong),
+            answer(REPORT)
+        ),
+    );
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute execute"), "{text}");
+    assert!(text.contains("the check `sh check.sh` failed") && text.contains("`title`: "), "{text}");
+}
+
+#[test]
+fn a_contract_has_to_name_each_document_and_not_only_its_folder() {
+    let w = World::new("run-folder");
+    let folder = CONTRACT.replace(r#""docs":[]"#, r#""docs":["docs/adr"]"#);
+    let plan =
+        format!("if [ -e \"$W/once\" ]; then\n{}else\ntouch \"$W/once\"\n{}fi", answer(CONTRACT), answer(&folder));
+    w.agent(&plan, &format!("echo hello > hello.txt\n{}", answer(REPORT)));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan plan execute"), "{text}");
+    let last = |name: &str| fs::read_to_string(run_folders(&w).pop().unwrap().join(name)).unwrap();
+    assert!(last("request.md").ends_with("- none\n\n</contract>\n"), "{}", last("request.md"));
+    let second = fs::read_to_string(run_folders(&w)[1].join("request.md")).unwrap();
+    assert!(second.contains("`docs/adr` is a folder"), "{second}");
 }
 
 #[test]
@@ -509,7 +554,8 @@ fn packages_that_do_not_install_stop_the_task_or_go_back_to_the_agent() {
 
     // The change breaks it: the agent hears about it, and the other checks do not run without the packages.
     let w = web("run-web-breaks", "! grep -q broken package.json");
-    let write = format!("echo hello > hello.txt; echo broken > package.json\n{}", answer(REPORT));
+    let explained = REPORT.replace(r#""unplanned":[]"#, r#""unplanned":[{"path":"package.json","reason":"needed"}]"#);
+    let write = format!("echo hello > hello.txt; echo broken > package.json\n{}", answer(&explained));
     w.agent(&answer(CONTRACT), &write);
     let (code, text) = w.gaia(&["run", "7", "--attempts", "2"]);
     assert_eq!(code, Some(4), "{text}");
