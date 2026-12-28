@@ -18,6 +18,8 @@ pub struct Request<'a> {
     pub model: &'a str,
     pub effort: &'a str,
     pub tools: &'a str,
+    /// Session to continue, from an earlier use in the same sandbox.
+    pub resume: Option<&'a str>,
 }
 
 /// What the events have said so far.
@@ -47,6 +49,7 @@ impl Events {
         match e["type"].as_str().unwrap_or_default() {
             "system" if subtype == "init" => {
                 self.usage.claude = e["claude_code_version"].as_str().map(String::from);
+                self.usage.session = e["session_id"].as_str().map(String::from);
             }
             "assistant" => {
                 let actual = e["message"]["model"].as_str().unwrap_or_default();
@@ -133,16 +136,18 @@ fn follow(layer: &Layer, r: &Request, events: &mut Events) -> Result<()> {
         fs::write(&path, text)?;
         Ok(path)
     };
-    let request = write("request.md", r.text)?;
+    // One run may use the agent twice, in the same session. The events of both stay in one file.
+    let append = |name: &str| File::options().create(true).append(true).open(folder.join(name));
+    let request = write(if r.resume.is_some() { "request-2.md" } else { "request.md" }, r.text)?;
     let instructions = write("instructions.md", r.instructions)?;
     let schema = write("schema.json", r.schema)?;
     let mut child = layer
-        .agent(r.sandbox, [&request, &instructions, &schema], r.model, r.effort, r.tools)
+        .agent(r, [&request, &instructions, &schema])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(File::create(folder.join("agent-errors.txt"))?)
+        .stderr(append("agent-errors.txt")?)
         .spawn()?;
-    let mut log = File::create(folder.join("events.jsonl"))?;
+    let mut log = append("events.jsonl")?;
     let mut stop = Ok(());
     if let Some(output) = child.stdout.take() {
         let mut output = BufReader::new(output.take(OUTPUT));

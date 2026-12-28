@@ -78,7 +78,7 @@ flowchart TB
 | Tarefa | `src/task.rs` | Pega a issue, passa pelas etapas e registra como cada uma terminou |
 | Etapas | `src/plan.rs`, `src/write.rs`, `src/publish.rs` | Contrato; código e checks; pull request e CI |
 | Ajuste | `src/adjust.rs` | Começa uma tarefa a partir de um pull request já aberto e põe mais um commit nele |
-| Revisão | `src/review.rs` | O que o revisor às cegas responde e o que pode parar uma mudança. **Planejado** como etapa da tarefa. Veja o [ADR 18](adr/0018-a-blind-reviewer-whose-proof-the-code-weighs.md) |
+| Revisão | `src/review.rs` | O revisor às cegas: o sandbox, as duas respostas e o que pode parar uma mudança. O [`gaia review`](runbook.pt-BR.md#testar-só-o-revisor) roda só ele. **Planejado** como etapa da tarefa. Veja o [ADR 18](adr/0018-a-blind-reviewer-whose-proof-the-code-weighs.md) |
 | Instruções | `stages/` | O que o agente lê em cada etapa |
 | Conferência do contrato | `src/stage.rs` | Compara o que foi prometido com o que foi escrito |
 | Guardas | `src/guard.rs` | Textos, segredos, caminhos protegidos e risco |

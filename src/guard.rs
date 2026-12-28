@@ -28,7 +28,7 @@ const SENSITIVE: [&str; 15] = [
     ".cargo/",
 ];
 
-const LOCKS: [&str; 4] = ["Cargo.lock", "pnpm-lock.yaml", "package-lock.json", "yarn.lock"];
+pub const LOCKS: [&str; 4] = ["Cargo.lock", "pnpm-lock.yaml", "package-lock.json", "yarn.lock"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

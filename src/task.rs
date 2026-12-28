@@ -13,6 +13,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const MODEL: &str = "claude-opus-5-6";
 const EFFORT: &str = "medium";
+/// Where the project is, in every sandbox.
+pub(crate) const REPO: &str = "/work/repo";
 
 #[derive(Default)]
 pub struct Options {
@@ -74,23 +76,31 @@ pub fn adjust(options: Options, text: &str, reason: &str) -> Result<bool> {
     h.go(h.start_adjustment(text, reason)?)
 }
 
+/// The only `gaia` at work, for as long as the file stays open.
+pub(crate) fn alone(state: &Path) -> Result<File> {
+    keep::lock(state)?.map_or_else(|| fail("another task is running; see `gaia status`"), Ok)
+}
+
+/// Everything that does not need GitHub. The record is the one in `state`.
+pub(crate) fn open(options: Options, repo: Repo, state: PathBuf, lock: File) -> Result<Harness> {
+    let (name, default_branch) = (String::new(), String::new());
+    let (personal, record) = (Personal::load(config::personal_folder())?, Record::open(&state)?);
+    Ok(Harness { state, record, personal, repo, name, default_branch, options, _lock: lock })
+}
+
 fn start(options: Options) -> Result<Harness> {
     let state = config::state_folder()?;
-    let Some(lock) = keep::lock(&state)? else {
-        return fail("another task is running; see `gaia status`");
-    };
-    let personal = Personal::load(config::personal_folder())?;
-    let record = Record::open(&state)?;
-    let repo = Repo::here()?;
-    recover(&state, &record)?;
-    let (name, default_branch) = github::repository(&repo)?;
-    if let Some(warning) = github::login_warning(&repo, &name)? {
+    let lock = alone(&state)?;
+    let mut h = open(options, Repo::here()?, state, lock)?;
+    recover(&h.state, &h.record)?;
+    (h.name, h.default_branch) = github::repository(&h.repo)?;
+    if let Some(warning) = github::login_warning(&h.repo, &h.name)? {
         eprintln!("gaia: {warning}");
         if login::token().is_some() {
-            person::notify(&personal, &warning);
+            person::notify(&h.personal, &warning);
         }
     }
-    Ok(Harness { state, record, personal, repo, name, default_branch, options, _lock: lock })
+    Ok(h)
 }
 
 /// Destroys what a dead `gaia` left behind: only the runs that this record knows and that never ended.
@@ -256,7 +266,7 @@ impl Harness {
         }
     }
 
-    fn rules(&self, t: &Task) -> Result<Rules> {
+    pub(crate) fn rules(&self, t: &Task) -> Result<Rules> {
         let adjustment = Adjustment::of(&self.record, t)?;
         // An adjustment starts from the pull request, which must not change its own rules either.
         let from = match adjustment {
@@ -330,11 +340,11 @@ impl Harness {
         result
     }
 
-    fn model(&self) -> &str {
+    pub(crate) fn model(&self) -> &str {
         self.personal.model.as_deref().unwrap_or(MODEL)
     }
 
-    fn effort(&self) -> &str {
+    pub(crate) fn effort(&self) -> &str {
         self.personal.effort.as_deref().unwrap_or(EFFORT)
     }
 
@@ -363,6 +373,32 @@ impl Harness {
         layer.must(name, folder, &command, &pack)
     }
 
+    /// A sandbox with the project, the change on top of it and the packages. Returns why the packages were not
+    /// installed, if they were not.
+    pub(crate) fn prepare(
+        &self,
+        layer: &Layer,
+        name: &str,
+        rules: &Rules,
+        change: Option<&[u8]>,
+    ) -> Result<Option<String>> {
+        layer.create(name, Some(&rules.domains))?;
+        self.repository(layer, name, REPO, &rules.releases)?;
+        if let Some(change) = change {
+            let output = layer.run_in(name, REPO, &["git", "apply", "--whitespace=nowarn", "-"], change)?;
+            // Git leaves out a file whose patch was cut short, says so and still ends well.
+            let said = String::from_utf8_lossy(&output.stderr);
+            if !output.status.success() || said.lines().any(|l| l.starts_with("error:")) {
+                return fail(format!("the change could not be applied: {}", cmd::tail(&output.stderr, 5)));
+            }
+        }
+        let Some(install) = rules.install else { return Ok(None) };
+        let output = layer.shell(name, REPO, install)?;
+        fs::write(layer.folder().join("install.log"), &output.stdout)?;
+        let failed = || format!("`{install}` failed:\n{}", cmd::tail(&output.stdout, 20));
+        Ok((!output.status.success()).then(failed))
+    }
+
     /// Prepares the sandbox with the project and runs the agent in it.
     pub(crate) fn agent(
         &self,
@@ -372,19 +408,9 @@ impl Harness {
         change: Option<&[u8]>,
         ask: Ask,
     ) -> Result<serde_json::Value> {
-        const REPO: &str = "/work/repo";
-        layer.create("agent", Some(&rules.domains))?;
-        self.repository(layer, "agent", REPO, &rules.releases)?;
-        if let Some(change) = change {
-            layer.must("agent", REPO, &["git", "apply", "--whitespace=nowarn", "-"], change)?;
-        }
-        if let Some(install) = rules.install {
-            let output = layer.shell("agent", REPO, install)?;
-            fs::write(layer.folder().join("install.log"), &output.stdout)?;
-            // With a change of the agent in place, the failure may be its own, and it is the one to fix it.
-            if !output.status.success() && change.is_none() {
-                return fail(format!("`{install}` failed:\n{}", cmd::tail(&output.stdout, 20)));
-            }
+        // With a change of the agent in place, the failure may be its own, and it is the one to fix it.
+        if let Some(why) = self.prepare(layer, "agent", rules, change)?.filter(|_| change.is_none()) {
+            return fail(why);
         }
         let adjust = if rules.adjustment.is_some() { format!("{}\n", stage::ADJUST) } else { String::new() };
         let request = agent::Request {
@@ -395,6 +421,7 @@ impl Harness {
             model: self.model(),
             effort: self.effort(),
             tools: ask.tools,
+            resume: None,
         };
         let (usage, answer) = agent::run(layer, &request);
         self.record.save_usage(step, &usage)?;

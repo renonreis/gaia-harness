@@ -47,6 +47,25 @@ what it wrote, and `check-*.log` the checks.
   want to keep. `gaia cancel <issue> --force` deletes the worktree and its local branch.
 - **"could not clean up":** start Docker and run it again.
 
+## Try the reviewer alone
+Everything it reads is in files, and so is the result. It works on the same kinds of project as a task:
+
+```bash
+gaia review --base <commit or folder> --diff change.diff --request request.md --contract contract.md \
+  --answers answers.md --report report.md --output result.json
+```
+
+- **`--base`:** a commit, from inside its project, or a folder with the project **before** the change. The rules and the
+  checks come from the `gaia.toml` that is there. In a folder, what `.gitignore` names is left out.
+- **`--diff`:** what `git diff --binary` writes. The end counts: a patch cut short is refused.
+- **`--answers`:** what the person answered. Leave it out if there were no questions.
+- **`--report`:** what the author says. The reviewer gets it only after its first answer.
+- **`--output`:** a new file. `review` has both answers, `blocking` the numbers of the findings that would stop the
+  change, `uses` what each answer cost and how long it took, and `seconds` the whole time. If it fails, `error` says why.
+
+It uses the subscription and the limits of a task, and does not run next to one. It does not reach GitHub or open the
+record of the tasks. Its own files are in `~/.local/state/gaia/reviews`.
+
 ## Clean up an abandoned sandbox
 `gaia` and the scripts clean up after themselves, and the next `gaia run` cleans up what a crash left. The steps below are
 for the scripts in `sandbox/`, which leave something behind only if they are killed by force or the computer shuts down.

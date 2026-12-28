@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::path::Path;
 
 /// Tokens and cost, of one use of the agent or of several.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
 pub struct Tokens {
     pub input: Option<u64>,
     pub output: Option<u64>,
