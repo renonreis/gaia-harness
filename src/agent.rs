@@ -44,7 +44,7 @@ impl Events {
         let subtype = e["subtype"].as_str().unwrap_or_default();
         if subtype.starts_with("model_refusal") {
             let kind = e["api_refusal_category"].as_str().unwrap_or("no category");
-            return Err(Stop::Waiting(format!(
+            return Err(Stop::Refused(format!(
                 "{model} refused the request ({kind}). Rewrite the issue or do it by hand"
             )));
         }
@@ -194,7 +194,7 @@ mod tests {
             r#"{"type":"system","subtype":"model_refusal_no_fallback","api_refusal_category":"cyber"}"#,
             r#"{"type":"system","subtype":"model_refusal_fallback","fallback_model":"claude-sonnet-5"}"#,
         ] {
-            assert!(matches!(read(&[line]).1, Err(Stop::Waiting(_))), "{line}");
+            assert!(matches!(read(&[line]).1, Err(Stop::Waiting(_) | Stop::Refused(_))), "{line}");
         }
         for model in [MODEL, "claude-opus-5-6-20261201", "<synthetic>"] {
             let line = format!(r#"{{"type":"assistant","message":{{"model":"{model}"}}}}"#);

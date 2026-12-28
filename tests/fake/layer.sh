@@ -14,7 +14,11 @@ run_in() {
 }
 # With 3, there is no space. With anything else, there is no answer.
 host_disk() { [ "$(cat "$GAIA_STATE/disk" 2>/dev/null)" != 3 ] || disk; }
-disk() { [ ! -e "$GAIA_STATE/disk" ] || { echo "no disk left" >&2; return "$(cat "$GAIA_STATE/disk")"; }; }
+disk() {
+  [ ! -e "$GAIA_STATE/used" ] || { echo "the sandbox used more than 1 MB of disk" >&2; return 3; }
+  [ ! -e "$GAIA_STATE/disk" ] || { echo "no disk left is free on this computer" >&2; return "$(cat "$GAIA_STATE/disk")"; }
+}
+has_token() { grep -q MODEL-TOKEN "$1"; }
 get_diff() {
   [ ! -e "$GAIA_STATE/large" ] || { echo 'the change is too large' >&2; return 3; }
   local t=$D-diff; mkdir -p "$t"; tar -xf "$2" -C "$t"

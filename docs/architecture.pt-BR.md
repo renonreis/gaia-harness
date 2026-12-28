@@ -142,6 +142,7 @@ no [ADR 17](adr/0017-an-adjustment-is-a-new-task-on-the-same-branch.md).
 | Tamanho da mudança | 20 MB | A tarefa para, antes de a mudança chegar neste computador |
 | O que o agente imprime | 100 MB | A tarefa para |
 | Correção depois do CI | 1 | A tarefa espera a pessoa |
+| Correção depois da revisão | 1, e nenhuma pra segurança | A tarefa espera a pessoa, com o código checado guardado. Um corte por tempo, ou por algo em volta do agente, não gasta a rodada. Veja o [ADR 21](adr/0021-what-uses-up-the-round-of-the-author.md) |
 | Assinatura | - | A tarefa pausa e continua quando ela volta |
 
 Com um pull request já aberto, chegar a um limite faz a tarefa esperar em vez de parar: o que está no GitHub é da pessoa

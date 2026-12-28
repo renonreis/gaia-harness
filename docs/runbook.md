@@ -49,7 +49,8 @@ what it wrote, `check-*.log` the checks, and `review.json` what the reviewer fou
   it. To remove it now, `gaia cancel <issue>`.
 - **"the review found ... serious problem(s)":** this content was not sent. `gaia status <issue>` has each finding, with its
   proof. Running it again gives the same answer, because the content is the same. Before it stops, the author gets one
-  round to correct it, shown as `rework`, unless it is about security. The message says how that ended.
+  round to correct it, shown as `rework`, unless it is about security. The message says how that ended. If a
+  lower `--minutes` left no time for it, `gaia run <issue>` without it still does the correction.
   - **No pull request yet:** make the issue clearer and approve it again, or start over with `--restart`.
   - **With a pull request open,** as in an adjustment or after a failure in CI: it stays as it was. Ask for what is missing
     with `gaia correct ... --apply`, which starts from it. Do not use `--restart` or change the issue: both start from zero

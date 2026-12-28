@@ -270,12 +270,19 @@ impl Harness {
     /// there, the task goes on with what it had, which waits for the person.
     pub(crate) fn rework(&self, t: &mut Task, rules: &Rules) -> Result<()> {
         let Err(stop) = self.execute(t, rules) else { return Ok(()) };
-        let (Stop::Limit(why) | Stop::Time(why) | Stop::GaveUp(why)) = stop else { return Err(stop) };
+        let refused = matches!(stop, Stop::Refused(_));
+        let why = match stop {
+            Stop::Limit(why) | Stop::Time(why) | Stop::GaveUp(why) | Stop::Refused(why) => why,
+            // The round is still there.
+            Stop::NoSpace(why) => return Err(Stop::Waiting(format!("{why}. Free some space and run it again"))),
+            stop => return Err(stop),
+        };
         say!("{why}");
         (t.feedback, t.stage) = (String::new(), "review".into());
         self.record.save(t)?;
         let tree = self.draft(t, rules)?.tree;
-        self.reviewed(t, &tree)?.map_or(Ok(()), |review| self.allowed(t, rules, &review))
+        let allowed = self.reviewed(t, &tree)?.map_or(Ok(()), |review| self.allowed(t, rules, &review));
+        allowed.map_err(|stop| if refused { Stop::Waiting(format!("{why}\n{stop}")) } else { stop })
     }
 
     /// An error if the change may not be sent, with what happened to it and what the person can do.
