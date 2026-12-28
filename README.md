@@ -23,7 +23,8 @@ gaia cancel 12
 - **Give it a GitHub token restricted to your project.** Without one, it uses your own login, and says so. The
   [runbook](docs/runbook.md#the-github-token) explains how.
 - **Another agent reviews the change before it is sent.** A serious and proved problem makes the task wait for you. The
-  review counts in the time limit, with the writing and the checks.
+  review counts in the time limit, with the writing and the checks. If the time ends there, the checked code is kept, and
+  running the task again continues from the review.
 - The task stops at a limit and waits when a decision is yours. Nothing is merged.
 
 ### When the result needs an adjustment

@@ -78,6 +78,6 @@ fn main() -> ExitCode {
         Stop::Failed(_) => 1,
         // 2 is a wrong command line.
         Stop::Waiting(_) | Stop::Paused(_) => 3,
-        Stop::Limit(_) => 4,
+        Stop::Limit(_) | Stop::Time(_) => 4,
     })
 }

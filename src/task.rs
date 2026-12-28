@@ -3,8 +3,8 @@
 use crate::adjust::Adjustment;
 use crate::config::{self, Effective, Limits, Personal, Project};
 use crate::git::{Release, Repo};
-use crate::layer::Layer;
-use crate::record::{Record, Task};
+use crate::layer::{self, Layer};
+use crate::record::{Record, Task, Usage};
 use crate::{Result, Stop, agent, cmd, fail, github, guard, keep, login, person, stage};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -13,6 +13,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const MODEL: &str = "claude-opus-5-6";
 const EFFORT: &str = "medium";
+/// Minutes that the person gives to a review whose task has no time left, each time they run it again.
+pub(crate) const REVIEW_EXTRA: u64 = 10;
 /// Where the project is, in every sandbox.
 pub(crate) const REPO: &str = "/work/repo";
 
@@ -32,6 +34,8 @@ pub(crate) struct Harness {
     pub name: String,
     pub default_branch: String,
     pub options: Options,
+    /// Seconds the task had used when the person had it continue from the review. See `more_time`.
+    review_from: Option<u64>,
     _lock: File,
 }
 
@@ -66,14 +70,18 @@ pub fn run(options: Options) -> Result<bool> {
     keep::finished_worktrees(&h.record)?;
     match merged? {
         Some(t) => h.end(&t, Ok(true)),
-        None => h.go(h.pick()?),
+        None => {
+            let t = h.pick()?;
+            h.go(t)
+        }
     }
 }
 
 /// The same for an adjustment of the pull request that the task opened.
 pub fn adjust(options: Options, text: &str, reason: &str) -> Result<bool> {
     let h = start(options)?;
-    h.go(h.start_adjustment(text, reason)?)
+    let t = h.start_adjustment(text, reason)?;
+    h.go(t)
 }
 
 /// The only `gaia` at work, for as long as the file stays open.
@@ -85,7 +93,7 @@ pub(crate) fn alone(state: &Path) -> Result<File> {
 pub(crate) fn open(options: Options, repo: Repo, state: PathBuf, lock: File) -> Result<Harness> {
     let (name, default_branch) = (String::new(), String::new());
     let (personal, record) = (Personal::load(config::personal_folder())?, Record::open(&state)?);
-    Ok(Harness { state, record, personal, repo, name, default_branch, options, _lock: lock })
+    Ok(Harness { state, record, personal, repo, name, default_branch, options, review_from: None, _lock: lock })
 }
 
 fn start(options: Options) -> Result<Harness> {
@@ -117,7 +125,8 @@ fn recover(state: &Path, record: &Record) -> Result<()> {
 }
 
 impl Harness {
-    fn go(&self, mut t: Task) -> Result<bool> {
+    fn go(mut self, mut t: Task) -> Result<bool> {
+        self.review_from = (t.stage == "review").then_some(t.seconds);
         let done = self.repo.fetch_tags(&self.name).and_then(|()| self.finish(&mut t));
         self.end(&t, done)
     }
@@ -209,11 +218,18 @@ impl Harness {
         loop {
             (t.state, t.reason, t.resumes_at) = ("running".into(), String::new(), None);
             self.record.save(t)?;
-            let result = self.advance(t).map_err(|stop| match (stop, &t.pr) {
-                // What is already on GitHub is for the person to continue, not something to start over.
-                (Stop::Limit(why), Some(pr)) => Stop::Waiting(format!("{why}\nThe pull request stays open: {pr}")),
-                (stop, _) => stop,
-            });
+            // What is already on GitHub is for the person to continue, not something to start over.
+            let result = match (self.advance(t), &t.pr) {
+                (Err(Stop::Limit(why)), Some(pr)) => {
+                    Err(Stop::Waiting(format!("{why}\nThe pull request stays open: {pr}")))
+                }
+                // Running it again would find no time again.
+                (Err(Stop::Time(why)), Some(pr)) => Err(Stop::Waiting(format!(
+                    "{why}\nThe pull request stays open: {pr}\nTo go on, {}",
+                    self.way_out(t)?
+                ))),
+                (result, _) => result,
+            };
             let Err(stop) = result else {
                 (t.state, t.stage) = ("done".into(), "done".into());
                 self.record.save(t)?;
@@ -239,7 +255,7 @@ impl Harness {
                     continue;
                 }
                 Stop::Waiting(_) => t.state = "waiting".into(),
-                Stop::Limit(_) => {
+                Stop::Limit(_) | Stop::Time(_) => {
                     let reason = t.reason.clone();
                     keep::discard(&self.state, &self.record, t, "stopped", &reason)?;
                 }
@@ -247,7 +263,12 @@ impl Harness {
                 Stop::Failed(_) => t.state = "failed".into(),
             }
             self.record.save(t)?;
-            person::notify(&self.personal, &format!("Issue #{} {}: {}", t.issue, t.state, t.reason));
+            // The details are in the terminal and in the record.
+            let why = match &stop {
+                Stop::Failed(_) if t.stage == "review" => format!("the review failed. See: gaia status {}", t.issue),
+                _ => t.reason.clone(),
+            };
+            person::notify(&self.personal, &format!("Issue #{} {}: {why}", t.issue, t.state));
             return Err(stop);
         }
     }
@@ -311,6 +332,25 @@ impl Harness {
         work: impl FnOnce(&Layer, i64) -> Result<Vec<String>>,
     ) -> Result<Vec<String>> {
         let run = self.record.new_run()?;
+        // The time already spent comes from the record: a crash does not give it back.
+        let before = self.record.latest(&t.repo, t.issue)?.map_or(0, |t| t.seconds);
+        let (minutes, mut limit) = (rules.limits.minutes, rules.limits.minutes * 60);
+        if let Some(from) = self.review_from.filter(|_| t.stage == "review") {
+            let more = more_time(minutes, self.options.limits.minutes, from, self.record.review_had_no_time(t.id)?);
+            if let Some(more) = more {
+                say!("Up to {more} minute(s) for this review, and for nothing else");
+                limit = from + more * 60;
+            }
+        }
+        let limit = Duration::from_secs(limit);
+        // Nothing is created, and the agent is not even called.
+        if before >= limit.as_secs() {
+            let step = self.record.start_step(t, attempt, &run, self.model(), self.effort())?;
+            let stop = layer::no_time(limit);
+            self.record.save_usage(step, &Usage::nothing())?;
+            self.record.end_step(step, "out of time", &stop.to_string())?;
+            return Err(stop);
+        }
         let layer = Layer::new(&self.state, &run, rules.stack)?;
         say!("== {} {attempt} (run {run})", t.stage);
         // Before anything is created. The task waits: what was already done is still good when there is space again.
@@ -320,11 +360,8 @@ impl Harness {
         })?;
         layer.build()?;
         let step = self.record.start_step(t, attempt, &run, self.model(), self.effort())?;
-        // The time already spent comes from the record: a crash does not give it back.
-        let before = self.record.latest(&t.repo, t.issue)?.map_or(0, |t| t.seconds);
         let (saver, id) = (Record::open(&self.state)?, t.id);
         let save = move |s| drop(saver.save_seconds(id, s));
-        let limit = Duration::from_secs(rules.limits.minutes * 60);
         let result = layer.watch(Duration::from_secs(before), limit, save, || {
             fs::write(layer.folder().join("original.tar"), self.repo.archive(&t.base_commit)?)?;
             work(&layer, step)
@@ -334,6 +371,7 @@ impl Harness {
             Ok(problems) if problems.is_empty() => ("passed", String::new()),
             Ok(problems) => ("failed", problems.join("\n")),
             Err(Stop::Limit(e)) => ("limit", e.clone()),
+            Err(Stop::Time(e)) => ("out of time", e.clone()),
             Err(Stop::Paused(_)) => ("paused", String::new()),
             Err(Stop::Waiting(e)) => ("waiting", e.clone()),
             Err(Stop::Failed(e)) => ("error", e.clone()),
@@ -438,6 +476,12 @@ pub(crate) struct Ask {
     pub tools: &'static str,
 }
 
+/// Minutes that a review gets from the person who runs it again, after `from` seconds of the task. Only when the last one
+/// had no time, or when there is none now. They replace what is left of the limit, even if it is higher this time.
+fn more_time(minutes: u64, asked: Option<u64>, from: u64, had_no_time: bool) -> Option<u64> {
+    (had_no_time || from >= minutes * 60).then_some(asked.unwrap_or(REVIEW_EXTRA).min(REVIEW_EXTRA))
+}
+
 fn branch(issue: u64, title: &str, earlier: usize) -> String {
     let words: String = title.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { ' ' }).collect();
     let mut name = format!("gaia/{issue}");
@@ -449,6 +493,15 @@ fn branch(issue: u64, title: &str, earlier: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_review_run_again_without_time_gets_up_to_ten_minutes() {
+        let more = |asked, from, had_no_time| super::more_time(30, asked, from, had_no_time);
+        assert_eq!(more(None, 1799, false), None, "there was still time");
+        assert_eq!((more(None, 1803, false), more(None, 1803, true)), (Some(10), Some(10)));
+        assert_eq!(more(None, 300, true), Some(10), "it stopped at a lower limit, which does not give it more");
+        assert_eq!((more(Some(5), 1803, true), more(Some(60), 1803, true)), (Some(5), Some(10)), "only lower");
+    }
+
     #[test]
     fn the_branch_name_is_safe_and_does_not_repeat() {
         assert_eq!(

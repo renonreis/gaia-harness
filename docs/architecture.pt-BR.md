@@ -132,7 +132,7 @@ no [ADR 17](adr/0017-an-adjustment-is-a-new-task-on-the-same-branch.md).
 
 | Limite | Padrão | O que acontece ao chegar nele |
 |---|---|---|
-| Tempo do agente, dos checks e da revisão | 30 minutos | Tudo é destruído e a tarefa para |
+| Tempo do agente, dos checks e da revisão | 30 minutos | Tudo é destruído e a tarefa para. Durante a revisão, ela espera, com o código checado guardado: cada `gaia run` da pessoa dá até 10 minutos a mais, só pra revisão. Veja o [ADR 19](adr/0019-a-review-may-go-over-the-limit-of-time.md) |
 | Tentativas | 3 | A tarefa para e mostra o que continuava errado |
 | Linhas alteradas | 400, sem os arquivos de lock | A tarefa para |
 | Disco | 5 GB por sandbox, e 10 GB livres neste computador | A tarefa para. Com menos que isso livre antes de uma etapa, ela espera. Sem resposta sobre um sandbox por 30 segundos, ela para, e rodar de novo continua da mesma etapa |

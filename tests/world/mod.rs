@@ -127,6 +127,12 @@ impl World {
         child.wait().unwrap();
     }
 
+    /// As if the last task had been at work for this long.
+    pub fn used(&self, seconds: u64) {
+        let record = rusqlite::Connection::open(self.path("state/gaia.db")).unwrap();
+        record.execute("UPDATE tasks SET seconds = ?1 WHERE id = (SELECT max(id) FROM tasks)", [seconds]).unwrap();
+    }
+
     pub fn command(&self, args: &[&str]) -> Command {
         let mut c = Command::new(env!("CARGO_BIN_EXE_gaia"));
         let path = format!("{}:{}", self.path("bin").display(), std::env::var("PATH").unwrap());

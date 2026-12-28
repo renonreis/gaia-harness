@@ -103,6 +103,16 @@ pub struct Usage {
     pub seven_day: Option<f64>,
 }
 
+impl Usage {
+    /// Of an attempt that did not even call the agent. It is known, and it is zero.
+    pub fn nothing() -> Self {
+        let zero = Some(0);
+        let tokens =
+            Tokens { input: zero, output: zero, cache_written: zero, cache_read: zero, api_equivalent_usd: Some(0.0) };
+        Self { seconds: zero, turns: zero, tokens, ..Self::default() }
+    }
+}
+
 fn tokens(r: &Row, first: usize) -> rusqlite::Result<Tokens> {
     Ok(Tokens {
         input: r.get(first)?,
@@ -291,6 +301,19 @@ impl Record {
     pub fn attempts(&self, task: i64, stage: &str) -> Result<u64> {
         let sql = "SELECT count(*) FROM steps WHERE task = ?1 AND stage = ?2 AND outcome IN ('passed', 'failed')";
         Ok(self.db.query_row(sql, params![task, stage], |r| r.get(0))?)
+    }
+
+    /// How many times a stage ended because the time of the task did.
+    pub fn out_of_time(&self, task: i64, stage: &str) -> Result<u64> {
+        let sql = "SELECT count(*) FROM steps WHERE task = ?1 AND stage = ?2 AND outcome = 'out of time'";
+        Ok(self.db.query_row(sql, params![task, stage], |r| r.get(0))?)
+    }
+
+    /// Whether the last review that was not interrupted ended because the time did.
+    pub fn review_had_no_time(&self, task: i64) -> Result<bool> {
+        let sql = "SELECT outcome = 'out of time' FROM steps WHERE task = ?1 AND stage = 'review'
+                   AND outcome IN ('passed', 'failed', 'out of time') ORDER BY id DESC LIMIT 1";
+        Ok(self.db.query_row(sql, [task], |r| r.get(0)).optional()?.unwrap_or(false))
     }
 
     pub fn add_check(&self, step: i64, command: &str, passed: bool, seconds: u64) -> Result<()> {

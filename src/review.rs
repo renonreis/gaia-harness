@@ -5,7 +5,7 @@ use crate::layer::Layer;
 use crate::publish::Draft;
 use crate::record::{Task, Usage};
 use crate::stage::{self, list, object};
-use crate::task::{self, Harness, REPO, Rules};
+use crate::task::{self, Harness, REPO, REVIEW_EXTRA, Rules};
 use crate::{Result, Stop, agent, cmd, config, fail, guard};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -107,9 +107,15 @@ impl std::fmt::Display for Review {
                 Proof::Read => "read in the code",
                 Proof::Doubt => "a doubt",
             };
-            let level = if blocking.contains(&n) { "SERIOUS" } else { "minor or not proved" };
+            let level = match (x.severity, x.proof) {
+                (Severity::Fix, _) => format!("minor, {how}"),
+                _ if blocking.contains(&n) => format!("SERIOUS, {how}"),
+                (_, Proof::Doubt) => format!("serious, but {how}"),
+                _ if self.withdrawn.iter().any(|w| w.finding == n) => format!("serious, {how}, but withdrawn"),
+                _ => format!("serious, {how}, but without proof"),
+            };
             let place = format!("{}:{}", cmd::name(&x.file), x.line);
-            write!(f, "\n{n}. {level}, {how}. {}{place}: {}", mark(x.security), x.problem)?;
+            write!(f, "\n{n}. {level}. {}{place}: {}", mark(x.security), x.problem)?;
             write!(f, "\n   Case: {}\n   Evidence: {}", x.case, x.evidence)?;
             for w in self.withdrawn.iter().filter(|w| w.finding == n) {
                 write!(f, "\n   Withdrawn: {}", w.reason)?;
@@ -131,7 +137,7 @@ impl std::fmt::Display for Review {
 impl Review {
     /// An error if the change may not be sent. The text may also go to the person as a notice, through any service, so
     /// it only points at what is about security.
-    pub(crate) fn allows(&self, t: &Task, rules: &Rules) -> Result<()> {
+    pub(crate) fn allows(&self, t: &Task, way_out: &str) -> Result<()> {
         let blocking = self.blocking();
         if blocking.is_empty() {
             return Ok(());
@@ -150,18 +156,7 @@ impl Review {
             };
             all += &format!("\n{n}. {what}");
         }
-        all += &format!("\nRead it all with: gaia status {issue}\nThen ");
-        // Starting over would leave this pull request behind and open another one.
-        let again = |what: &str| {
-            format!(
-                "ask for {what}, from what the pull request has now: gaia correct {issue} \"...\" --why \"...\" --apply"
-            )
-        };
-        all += &match (&t.pr, &rules.adjustment) {
-            (None, _) => format!("start over with: gaia run {issue} --restart"),
-            (_, Some(_)) => again("the adjustment again"),
-            (_, None) => again("the fix of what failed in CI"),
-        };
+        all += &format!("\nRead it all with: gaia status {issue}\nThen {way_out}");
         Err(Stop::Waiting(all))
     }
 
@@ -207,11 +202,13 @@ fn schema() -> String {
     .to_string()
 }
 
-/// Several uses of the agent as one, for the record. What one of them did not say is left out.
+/// Several uses of the agent as one, for the record. What one of them did not say is not known for all: a part of it
+/// would look like the whole.
 fn sum(uses: &[Usage]) -> Usage {
-    let mut all = Usage::default();
-    let add = |a: &mut Option<u64>, b: Option<u64>| *a = a.map_or(b, |a| Some(a + b.unwrap_or(0)));
-    for u in uses.iter().cloned() {
+    let mut uses = uses.iter().cloned();
+    let mut all = uses.next().unwrap_or_default();
+    let add = |a: &mut Option<u64>, b: Option<u64>| *a = a.zip(b).map(|(a, b)| a + b);
+    for u in uses {
         add(&mut all.seconds, u.seconds);
         add(&mut all.turns, u.turns);
         add(&mut all.tokens.input, u.tokens.input);
@@ -219,7 +216,7 @@ fn sum(uses: &[Usage]) -> Usage {
         add(&mut all.tokens.cache_written, u.tokens.cache_written);
         add(&mut all.tokens.cache_read, u.tokens.cache_read);
         let (a, b) = (all.tokens.api_equivalent_usd, u.tokens.api_equivalent_usd);
-        all.tokens.api_equivalent_usd = a.map_or(b, |a| Some(a + b.unwrap_or(0.0)));
+        all.tokens.api_equivalent_usd = a.zip(b).map(|(a, b)| a + b);
         (all.claude, all.session) = (u.claude.or(all.claude), u.session.or(all.session));
         (all.five_hour, all.seven_day) = (u.five_hour.or(all.five_hour), u.seven_day.or(all.seven_day));
     }
@@ -234,9 +231,42 @@ impl Harness {
             Some(review) => review,
             None => self.review_now(t, rules, &draft)?,
         };
-        review.allows(t, rules)?;
+        review.allows(t, &self.way_out(t)?)?;
         t.stage = "publish".into();
         Ok(())
+    }
+
+    /// How the person goes on without this content. Starting over would leave an open pull request behind and open
+    /// another one.
+    pub(crate) fn way_out(&self, t: &Task) -> Result<String> {
+        let again = |what: &str| {
+            format!(
+                "ask for {what}, from what the pull request has now: gaia correct {} \"...\" --why \"...\" --apply",
+                t.issue
+            )
+        };
+        // An adjustment that CI refused is already in the pull request: only its fix is not.
+        let fix = t.stage == "fix" || self.record.earlier(t)?.is_empty() || self.record.attempts(t.id, "fix")? > 0;
+        Ok(match &t.pr {
+            None => format!("start over with: gaia run {} --restart", t.issue),
+            Some(_) if fix => again("the fix of what failed in CI"),
+            Some(_) => again("the adjustment again"),
+        })
+    }
+
+    /// The code is written and checked, so it waits for the person instead of being thrown away.
+    fn out_of_time(&self, t: &Task) -> Result<Stop> {
+        let (issue, times) = (t.issue, self.record.out_of_time(t.id, "review")?);
+        let mut all = format!("the time ran out during the review, {times} time(s) so far. The checked code is kept.");
+        if let Some(pr) = &t.pr {
+            all += &format!(" The pull request stays open, without it: {pr}");
+        }
+        all += &format!("\nReview it with up to {REVIEW_EXTRA} more minutes, only for that: gaia run {issue}");
+        if times > 1 {
+            let after = if t.pr.is_some() { ". After that, gaia does not adjust the pull request" } else { "" };
+            all += &format!("\nOr {}\nOr give up with: gaia cancel {issue}{after}", self.way_out(t)?);
+        }
+        Ok(Stop::Waiting(all))
     }
 
     /// The review of exactly this content and this text of the author, if there is one.
@@ -255,7 +285,7 @@ impl Harness {
         let report = format!("{}\n\n{}", draft.report.title, draft.body);
         let change = t.change(&self.state)?.unwrap_or_default();
         let mut done = None;
-        self.step(t, self.record.attempts(t.id, "review")? + 1, rules, |layer, step| {
+        let ended = self.step(t, self.record.attempts(t.id, "review")? + 1, rules, |layer, step| {
             let mut uses = Vec::new();
             let result = self.blind_review(layer, rules, &change, &told, &report, &mut uses);
             self.record.save_usage(step, &sum(&uses))?;
@@ -265,7 +295,11 @@ impl Harness {
             let problems = kept.review.blocking().iter().map(|n| format!("finding {n} stops the task")).collect();
             done = Some(kept.review);
             Ok(problems)
-        })?;
+        });
+        match ended {
+            Err(Stop::Time(_)) => return Err(self.out_of_time(t)?),
+            ended => ended?,
+        };
         done.map_or_else(|| fail("the review did not end"), Ok)
     }
 
@@ -440,6 +474,27 @@ mod tests {
         let withdrawn = json!([{"finding": 2, "reason": "a:9 undoes it"}, {"finding": 4, "reason": ""}]);
         assert_eq!(review(all, withdrawn).blocking(), [4], "only with a reason");
         assert!(review(json!([]), json!([])).blocking().is_empty());
+    }
+
+    #[test]
+    fn a_serious_finding_that_does_not_block_says_why() {
+        let all = json!([
+            finding("blocks", "ran", "sh check.sh: bye"),
+            finding("blocks", "read", "a:1 to b:2"),
+            finding("blocks", "ran", " "),
+            finding("blocks", "doubt", "sure of it"),
+            finding("fix", "doubt", "sure of it"),
+        ]);
+        let text = review(all, json!([{"finding": 2, "reason": "a:9 undoes it"}])).to_string();
+        for line in [
+            "1. SERIOUS, seen running. a:1",
+            "2. serious, read in the code, but withdrawn. a:1",
+            "3. serious, seen running, but without proof. a:1",
+            "4. serious, but a doubt. a:1",
+            "5. minor, a doubt. a:1",
+        ] {
+            assert!(text.contains(line), "{line}\n{text}");
+        }
     }
 
     #[test]
