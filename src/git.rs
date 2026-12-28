@@ -83,6 +83,10 @@ impl Repo {
         cmd::ok(&mut self.git(&["archive", "--format=tar", commit]), b"")
     }
 
+    pub fn is_folder(&self, commit: &str, path: &str) -> bool {
+        self.text(&["cat-file", "-t", &format!("{commit}:{path}")]).is_ok_and(|kind| kind == "tree")
+    }
+
     pub fn has(&self, commit: &str) -> bool {
         self.text(&["cat-file", "-e", &format!("{commit}^{{commit}}")]).is_ok()
     }

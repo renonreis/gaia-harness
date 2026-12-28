@@ -22,7 +22,7 @@ impl Harness {
             }
             let change = t.change(&self.state)?;
             let ask = Ask {
-                text: stage::request(&t.title, &t.request, Some(&contract.contract), &questions, &t.feedback),
+                text: stage::request(&t.title, &t.request, Some(&contract.to_carry_out()), &questions, &t.feedback),
                 instructions: stage::execute_instructions(
                     rules.project.language.as_deref().unwrap_or("English"),
                     rules.limits,
@@ -42,8 +42,14 @@ impl Harness {
                 let diff = layer.get_diff("agent", &layer.folder().join("original.tar"))?;
                 fs::write(&file, &diff)?;
                 layer.destroy("agent")?;
-                let mut problems = self.review(t, layer, rules, &contract, &report, &diff)?;
-                problems.extend(self.checks(layer, step, rules, &diff)?);
+                let (mut problems, others) = self.review(t, layer, rules, &contract, &report, &diff)?;
+                if problems.is_empty() {
+                    problems = self.checks(layer, step, rules, &diff)?;
+                } else {
+                    // They take minutes, and what is missing may change what they have to test.
+                    problems.push("the checks did not run: they wait for a change that matches the contract".into());
+                }
+                problems.extend(others);
                 // Written before the end of the attempt is: a crash in between must not lose finished work.
                 let mut new = t.clone();
                 new.change_run = layer.folder().file_name().map(|n| n.to_string_lossy().into_owned());
@@ -76,9 +82,9 @@ impl Harness {
         c: &Contract,
         r: &Report,
         diff: &[u8],
-    ) -> Result<Vec<String>> {
+    ) -> Result<(Vec<String>, Vec<String>)> {
         if diff.is_empty() {
-            return Ok(vec!["nothing changed".into()]);
+            return Ok((vec!["nothing changed".into()], vec![]));
         }
         let (worktree, files) = keep::prepare(&self.state, &self.record, t, diff)?;
         // In plain text: in the change itself, which has the file names, a file marked as binary would be encoded.
@@ -101,24 +107,21 @@ impl Harness {
                 rules.limits.lines
             )));
         }
-        let mut problems = stage::change_problems(c, r, &files);
+        let mut others = stage::report_problems(r);
         let text = stage::pull_request(t.issue, c, r, guard::Risk::High, &[]);
         for (what, kind, text) in [
             ("the pull request", "text", &text),
             ("the pull request", "secrets", &text),
             ("the change", "secrets", &added),
         ] {
-            problems.extend(guard::rule(kind, text).err().map(|e| format!("{what}: {e}")));
+            others.extend(guard::rule(kind, text).err().map(|e| format!("{what}: {e}")));
         }
-        Ok(problems)
+        Ok((stage::change_problems(c, r, &files), others))
     }
 
     /// The project's checks, in a clean copy, without the token and without access to the model.
     fn checks(&self, layer: &Layer, step: i64, rules: &Rules, diff: &[u8]) -> Result<Vec<String>> {
         let mut problems = Vec::new();
-        if diff.is_empty() {
-            return Ok(problems);
-        }
         const REPO: &str = "/work/repo";
         layer.create("checks", Some(""))?;
         layer.copy_in("checks", REPO, &fs::read(layer.folder().join("original.tar"))?)?;

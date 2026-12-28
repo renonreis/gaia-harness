@@ -148,8 +148,8 @@ pub fn status(issue: Option<u64>) -> Result<()> {
                 say!("{name}: {value}");
             }
         }
-        if let Some(contract) = t.contract_text() {
-            say!("\n{}\n", contract.trim());
+        if let Ok(contract) = t.contract() {
+            say!("\n{}\n", contract.shown());
         }
         for q in record.questions(t.id)? {
             say!("Question: {}\n  Recommendation: {}", q.question, q.recommendation);
