@@ -150,6 +150,7 @@ fn a_serious_and_proved_finding_stops_the_task_before_the_push() {
         let (code, text) = w.gaia(&RUN);
         assert_eq!(code, Some(3), "{text}");
         assert!(text.contains("nothing was sent.\n1. hello.txt:1: It leaks a name"), "{text}");
+        assert!(text.contains("start over with: gaia run 7 --restart"), "{text}");
         assert_eq!((w.branches().as_str(), w.path("gh/pr").exists(), w.sandboxes()), ("main", false, 0));
     }
     assert_eq!((w.log().as_str(), w.reviews()), ("plan execute", 1), "the same content is not reviewed again");
@@ -170,12 +171,64 @@ fn a_serious_and_proved_finding_stops_the_task_before_the_push() {
     assert!(last.contains("1. a security problem") && !last.contains("leaks"), "{last}");
 }
 
+/// The way out has to keep the pull request: it is tried, and not only read.
+fn asks_again(w: &World, args: &[&str], what: &str) {
+    let (code, text) = w.gaia(args);
+    assert_eq!(code, Some(3), "{text}");
+    for part in ["new content was not sent. The pull request stays open: https://github.com/o/r/pull/9", what] {
+        assert!(text.contains(part), "{part}\n{text}");
+    }
+    assert!(text.contains("gaia correct 7 \"...\" --why \"...\" --apply") && !text.contains("--restart"), "{text}");
+    let commits = || w.git("origin.git", &["log", "--format=%s", "main..gaia/7-say-hello"]).lines().count();
+    assert_eq!(commits(), 1, "only the first version");
+    w.reviewer(&review("[]"));
+    let (code, text) = w.gaia(&["correct", "7", "Say it better", "--why", "it was wrong", "--apply"]);
+    assert_eq!((code, commits(), w.branches().lines().count()), (Some(0), 2, 2), "{text}");
+}
+
+#[test]
+fn with_a_pull_request_open_a_stopped_review_does_not_ask_to_start_over() {
+    let w = World::new("stage-adjust");
+    assert_eq!(w.gaia(&RUN).0, Some(0));
+    let contract = CONTRACT.replace(r#"["hello.txt"]"#, r#"["bye.txt"]"#);
+    w.agent(&answer(&contract), &format!("echo bye > bye.txt\n{}", answer(REPORT)));
+    w.reviewer(&review(SERIOUS));
+    asks_again(&w, &["correct", "7", "Say bye", "--why", "polite", "--apply"], "ask for the adjustment again");
+
+    let w = World::new("stage-ci-fix");
+    w.write("gh/checks", &PASS.replace("pass", "fail"));
+    w.write("gh/checks-next", PASS);
+    let contract = CONTRACT.replace(r#"["hello.txt"]"#, r#"["hello.txt","fix.txt"]"#);
+    w.agent(
+        &answer(&contract),
+        &format!("[ ! -e hello.txt ] || echo x > fix.txt; echo hello > hello.txt\n{}", answer(REPORT)),
+    );
+    // The first version passes the review, and the fix does not.
+    w.reviewer(&format!("if [ -e fix.txt ]; then\n{}else\n{}fi", review(SERIOUS), review("[]")));
+    asks_again(&w, &RUN, "ask for the fix of what failed in CI");
+}
+
 #[test]
 fn a_doubt_is_shown_and_does_not_stop_the_task() {
     let w = World::new("stage-doubt");
-    w.reviewer(&review(&SERIOUS.replace("\"ran\"", "\"doubt\"")));
+    // The tokens and the time are of each answer; the cost of the second one has the first in it.
+    let used = |usd: &str| {
+        let usage =
+            r#""duration_ms":61000,"usage":{"input_tokens":3,"output_tokens":700,"cache_read_input_tokens":40}"#;
+        let doubt = review(&SERIOUS.replace("\"ran\"", "\"doubt\""));
+        doubt.replace("\"total_cost_usd\":0", &format!("\"total_cost_usd\":{usd},{usage}"))
+    };
+    w.reviewer(&format!("if [ -z \"$GAIA_RESUME\" ]; then\n{}else\n{}fi", used("0.5"), used("0.75")));
     let (code, text) = w.gaia(&RUN);
     assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("API equivalent: US$ 1.75."), "with the 1.00 of the other stages: {text}");
+    let (_, status) = w.gaia(&["status", "7"]);
+    let stage = status.split("\nreview 1: passed").nth(1).unwrap();
+    assert!(
+        stage.contains("Agent: 2 min 2 s. Checks: 0 s\n  API equivalent: US$ 0.75. Tokens: 6 in, 1,400 out"),
+        "{stage}"
+    );
+    assert!(stage.contains("80 read"), "{stage}");
     assert!(text.contains("0 of them serious and proved\n1. minor or not proved, a doubt."), "{text}");
     assert!(!w.read("gh/body").contains("leaks"));
     let run = w.runs(true).pop().unwrap();

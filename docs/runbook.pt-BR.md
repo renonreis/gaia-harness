@@ -46,9 +46,15 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
   o Docker está funcionando e rode de novo: a tarefa continua da mesma etapa. O que o agente fez nessa tentativa se perde.
 - **Sobrou uma worktree:** ela fica até o pull request receber merge ou ser fechado, e o próximo `gaia run` a remove. Pra
   remover agora, `gaia cancel <issue>`.
-- **"the review found ... serious problem(s)":** nada foi enviado. O `gaia status <issue>` mostra cada achado, com a prova.
-  Rodar de novo dá a mesma resposta, porque o conteúdo é o mesmo. Se você concorda, deixe a issue mais clara e aprove de
-  novo, ou recomece com `--restart`. Se não concorda, a mudança está no `change.diff`, pra você enviar à mão.
+- **"the review found ... serious problem(s)":** esse conteúdo não foi enviado. O `gaia status <issue>` mostra cada achado,
+  com a prova. Rodar de novo dá a mesma resposta, porque o conteúdo é o mesmo.
+  - **Ainda sem pull request:** deixe a issue mais clara e aprove de novo, ou recomece com `--restart`.
+  - **Com um pull request aberto,** como em um ajuste ou depois de uma falha no CI: ele fica como estava. Peça o que falta
+    com `gaia correct ... --apply`, que parte dele. Não use `--restart` nem mude a issue: os dois começam do zero e abrem
+    outro pull request.
+  - **Nunca copie um achado de segurança pra issue ou pro pull request:** eles podem ser públicos. Uma correção fica neste
+    computador, mas o texto do pull request é escrito a partir dela: diga o que fazer, não qual é a falha.
+  - **Se você não concorda,** a mudança está no `change.diff`, pra você enviar à mão.
 - **"has changes that gaia did not make":** você mexeu na worktree, e o `gaia` não toca nela. Envie ou copie o que quiser
   guardar. O `gaia cancel <issue> --force` apaga a worktree e a branch local dela.
 - **"could not clean up":** abra o Docker e rode de novo.

@@ -131,12 +131,16 @@ impl std::fmt::Display for Review {
 impl Review {
     /// An error if the change may not be sent. The text may also go to the person as a notice, through any service, so
     /// it only points at what is about security.
-    pub(crate) fn allows(&self, issue: u64) -> Result<()> {
+    pub(crate) fn allows(&self, t: &Task, rules: &Rules) -> Result<()> {
         let blocking = self.blocking();
         if blocking.is_empty() {
             return Ok(());
         }
-        let mut all = format!("the review found {} serious problem(s), so nothing was sent.", blocking.len());
+        let (issue, count) = (t.issue, format!("the review found {} serious problem(s)", blocking.len()));
+        let mut all = match &t.pr {
+            None => format!("{count}, so nothing was sent."),
+            Some(pr) => format!("{count}, so this new content was not sent. The pull request stays open: {pr}"),
+        };
         for n in blocking {
             let x = &self.findings[n - 1];
             let what = if x.security {
@@ -146,7 +150,18 @@ impl Review {
             };
             all += &format!("\n{n}. {what}");
         }
-        all += &format!("\nRead it all with: gaia status {issue}\nThen start over with: gaia run {issue} --restart");
+        all += &format!("\nRead it all with: gaia status {issue}\nThen ");
+        // Starting over would leave this pull request behind and open another one.
+        let again = |what: &str| {
+            format!(
+                "ask for {what}, from what the pull request has now: gaia correct {issue} \"...\" --why \"...\" --apply"
+            )
+        };
+        all += &match (&t.pr, &rules.adjustment) {
+            (None, _) => format!("start over with: gaia run {issue} --restart"),
+            (_, Some(_)) => again("the adjustment again"),
+            (_, None) => again("the fix of what failed in CI"),
+        };
         Err(Stop::Waiting(all))
     }
 
@@ -219,7 +234,7 @@ impl Harness {
             Some(review) => review,
             None => self.review_now(t, rules, &draft)?,
         };
-        review.allows(t.issue)?;
+        review.allows(t, rules)?;
         t.stage = "publish".into();
         Ok(())
     }

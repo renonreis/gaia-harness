@@ -19,7 +19,7 @@ enum Command {
         /// Branch to start from and to open the pull request against
         #[arg(long)]
         base: Option<String>,
-        /// Minutes of agent and checks. It can only lower the configured limit, like the next two
+        /// Minutes of agent, checks and review. It can only lower the configured limit, like the next two
         #[arg(long)]
         minutes: Option<u64>,
         /// Attempts to make the checks pass

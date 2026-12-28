@@ -10,7 +10,7 @@
 - `domains = ["example.com"]`: domains the agent needs, besides the model and the packages (crates.io or npm). This only asks: the task stops unless the person has each one in `allow_domains`. Default: none.
 - `sensitive = ["src/auth/"]`: folders (ending in `/`) or files that make a change high risk, besides the built-in ones. Default: none.
 - `protected = ["scripts/"]`: folders or files whose changes wait for the person before being sent, and are high risk, besides the built-in ones. Default: none.
-- Limits, which can only lower the person's; a higher value has no effect. Default: the person's limit. `limits.minutes = 20`: time of agent and checks, all attempts together. `limits.attempts = 2`: times the code may be written before giving up; a failure in CI gets one more. `limits.lines = 200`: added and removed lines, binary files included, lock files aside.
+- Limits, which can only lower the person's; a higher value has no effect. Default: the person's limit. `limits.minutes = 20`: time of agent, checks and review, all attempts together. `limits.attempts = 2`: times the code may be written before giving up; a failure in CI gets one more. `limits.lines = 200`: added and removed lines, binary files included, lock files aside.
 
 ## `config.toml`: the personal file, in `~/.config/gaia/`
 The same folder may have `preferences.md` and `golden-paths/`, explained in the [README](../README.md#configuration).
@@ -21,4 +21,4 @@ The same folder may have `preferences.md` and `golden-paths/`, explained in the 
 - `ready_label = "approved"`: label that marks an issue as ready. Default: `ready`.
 - `allow_domains = ["example.com"]`: domains a project may use if it asks for them. Default: none.
 - `notify = ["notify-send", "gaia"]`: command that receives each warning as its last argument. Default: a notification on macOS, nothing elsewhere.
-- Limits, for every project; these may be above the default. For one task, `gaia run --minutes`, `--attempts` and `--lines` can only lower them. `limits.minutes = 60`: time of agent and checks, all attempts together. Default: 30. `limits.attempts = 5`: times the code may be written before giving up; a failure in CI gets one more. Default: 3. `limits.lines = 500`: added and removed lines, binary files included, lock files aside. Default: 400.
+- Limits, for every project; these may be above the default. For one task, `gaia run --minutes`, `--attempts` and `--lines` can only lower them. `limits.minutes = 60`: time of agent, checks and review, all attempts together. Default: 30. `limits.attempts = 5`: times the code may be written before giving up; a failure in CI gets one more. Default: 3. `limits.lines = 500`: added and removed lines, binary files included, lock files aside. Default: 400.

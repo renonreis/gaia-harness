@@ -46,9 +46,15 @@ what it wrote, `check-*.log` the checks, and `review.json` what the reviewer fou
   Docker is working and run it again: it continues from the same stage. What the agent did in that attempt is lost.
 - **A worktree was left behind:** it stays until the pull request is merged or closed, and the next `gaia run` removes
   it. To remove it now, `gaia cancel <issue>`.
-- **"the review found ... serious problem(s)":** nothing was sent. `gaia status <issue>` has each finding, with its proof.
-  Running it again gives the same answer, because the content is the same. If you agree, make the issue clearer and
-  approve it again, or start over with `--restart`. If you do not, the change is in `change.diff`, for you to send by hand.
+- **"the review found ... serious problem(s)":** this content was not sent. `gaia status <issue>` has each finding, with its
+  proof. Running it again gives the same answer, because the content is the same.
+  - **No pull request yet:** make the issue clearer and approve it again, or start over with `--restart`.
+  - **With a pull request open,** as in an adjustment or after a failure in CI: it stays as it was. Ask for what is missing
+    with `gaia correct ... --apply`, which starts from it. Do not use `--restart` or change the issue: both start from zero
+    and open another pull request.
+  - **Never copy a finding about security to the issue or the pull request:** they may be public. A correction stays on this
+    computer, but the text of the pull request is written from it: say what to do, not what the weakness is.
+  - **If you do not agree,** the change is in `change.diff`, for you to send by hand.
 - **"has changes that gaia did not make":** you worked in the worktree, and `gaia` does not touch it. Send or copy what you
   want to keep. `gaia cancel <issue> --force` deletes the worktree and its local branch.
 - **"could not clean up":** start Docker and run it again.

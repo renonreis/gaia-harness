@@ -22,11 +22,13 @@ gaia cancel 12
 - **Você aprova uma issue colocando o rótulo `ready` nela.** Se o texto mudar depois, ela precisa do rótulo de novo.
 - **Dê a ele um token do GitHub restrito ao seu projeto.** Sem um, ele usa o seu próprio login, e avisa. O
   [runbook](docs/runbook.pt-BR.md#o-token-do-github) explica como.
+- **Outro agente revisa a mudança antes do envio.** Um problema grave e provado faz a tarefa esperar você. A revisão conta
+  no limite de tempo, junto com a escrita e os checks.
 - A tarefa para quando chega a um limite e espera quando a decisão é sua. Nada recebe merge.
 
 ### Quando o resultado precisa de um ajuste
 O `gaia correct <issue> "<o quê>" --why "<motivo>" --apply` faz o ajuste no pull request aberto: um contrato novo só sobre
-o ajuste, o mesmo sandbox, a mesma comparação e os mesmos checks, e mais um commit. Ele parte do que o pull request tem
+o ajuste, o mesmo sandbox, a mesma comparação, os mesmos checks e a mesma revisão, e mais um commit. Ele parte do que o pull request tem
 agora no GitHub, então os commits de outras pessoas ficam, e nada é substituído. A tarefa precisa estar esperando ou
 concluída, sem pergunta aberta. Se o pull request recebeu merge, foi fechado, tem conflito ou muda nesse meio-tempo, o
 `gaia` para e explica.

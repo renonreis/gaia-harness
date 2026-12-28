@@ -13,7 +13,7 @@ pub const MODEL_DOMAIN: &str = "api.anthropic.com";
 #[derive(Debug, Default, Clone, Copy, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Limits {
-    /// Agent and checks, all attempts together.
+    /// Agent, checks and review, all attempts together.
     pub minutes: Option<u64>,
     /// How many times the code may be written before giving up.
     pub attempts: Option<u64>,

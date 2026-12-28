@@ -44,7 +44,7 @@ impl Harness {
             t.stage = "review".into();
             return Ok(());
         };
-        review.allows(t.issue)?;
+        review.allows(t, rules)?;
         self.allow_protected(t, &guard::protected(&files, &rules.project.protected), &tree)?;
         t.risk = Some(risk.to_string());
         for (kind, text) in [("title", &report.title), ("text", &body), ("secrets", &body)] {

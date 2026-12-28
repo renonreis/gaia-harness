@@ -22,11 +22,13 @@ gaia cancel 12
 - **You approve an issue by adding the label `ready` to it.** If the text changes later, it needs the label again.
 - **Give it a GitHub token restricted to your project.** Without one, it uses your own login, and says so. The
   [runbook](docs/runbook.md#the-github-token) explains how.
+- **Another agent reviews the change before it is sent.** A serious and proved problem makes the task wait for you. The
+  review counts in the time limit, with the writing and the checks.
 - The task stops at a limit and waits when a decision is yours. Nothing is merged.
 
 ### When the result needs an adjustment
 `gaia correct <issue> "<what>" --why "<reason>" --apply` has it done in the open pull request: a new contract about the
-adjustment alone, the same sandbox, comparison and checks, and one more commit. It starts from what the pull request has
+adjustment alone, the same sandbox, comparison, checks and review, and one more commit. It starts from what the pull request has
 on GitHub now, so commits from other people stay, and nothing is ever replaced. It needs the task to be waiting or done,
 with no open question. If the pull request was merged or closed, has conflicts, or changes in the meantime, `gaia` stops
 and says why.
