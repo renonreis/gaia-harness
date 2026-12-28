@@ -15,6 +15,7 @@ const PLAN: &str = include_str!("../stages/plan.md");
 const PLAN_OUTPUT: &str = include_str!("../stages/plan-output.md");
 const EXECUTE: &str = include_str!("../stages/execute.md");
 const SANDBOX: &str = include_str!("../stages/sandbox.md");
+pub const ADJUST: &str = include_str!("../stages/adjust.md");
 
 /// Planning reads and runs commands; whatever it changes is thrown away.
 pub const PLAN_TOOLS: &str = "Bash,Read";
@@ -322,6 +323,23 @@ pub fn pull_request(issue: u64, c: &Contract, r: &Report, risk: Risk, reasons: &
     all
 }
 
+/// The same about an adjustment, to go into a pull request that already has its own text.
+pub fn adjustment(c: &Contract, r: &Report, risk: Risk, reasons: &[String]) -> String {
+    let all = pull_request(0, c, r, risk, reasons).replacen("\n\nCloses #0.\n", "\n", 1);
+    format!("## Adjustment: {}\n{}", r.title, all.replace("\n## ", "\n### "))
+}
+
+/// Adds a section at the end of the text of a pull request, or replaces the one with the same name. The rest stays as
+/// the person left it.
+pub fn add_section(body: &str, name: &str, section: &str) -> String {
+    let (start, end) = (format!("<!-- adjustment after {name} -->"), "<!-- end of adjustment -->");
+    let new = format!("{start}\n{}\n{end}", section.trim());
+    match body.split_once(&start).and_then(|(before, rest)| Some((before, rest.split_once(end)?.1))) {
+        Some((before, after)) => format!("{before}{new}{after}"),
+        None => format!("{}\n\n{new}\n", body.trim_end()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -400,6 +418,25 @@ mod tests {
         let old = Report { criteria: report().criteria, ..serde_json::from_value(old).unwrap() };
         let body = pull_request(1, &contract(), &old, Risk::Low, &[]);
         assert!(!body.contains("Proof"), "{body}");
+    }
+
+    #[test]
+    fn an_adjustment_is_added_to_the_text_of_the_pull_request_only_once() {
+        let first = adjustment(&contract(), &report(), Risk::High, &["r".into()]);
+        assert!(
+            first.starts_with("## Adjustment: feat: a\nS\n\n### Risk\n**high** (expected: low)\n\n- r\n"),
+            "{first}"
+        );
+        assert!(!first.contains("Closes") && !first.contains("\n## "), "{first}");
+        let body = add_section("Written by hand.\n", "abc", &first);
+        assert!(
+            body.starts_with("Written by hand.\n\n<!-- adjustment after abc -->\n## Adjustment: feat: a\n"),
+            "{body}"
+        );
+        let body = add_section(&format!("{body}\nA note."), "abc", "second");
+        assert!(body.contains("\nsecond\n") && !body.contains("feat: a") && body.ends_with("A note."), "{body}");
+        let body = add_section(&body, "def", "third");
+        assert!(body.contains("second") && body.ends_with("third\n<!-- end of adjustment -->\n"), "{body}");
     }
 
     #[test]

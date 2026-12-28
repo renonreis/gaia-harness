@@ -1,5 +1,6 @@
 //! A task from the issue to the pull request. Each stage starts from what is in the record, so running the same
 //! command again continues from where it stopped, after an answer, a pause or a crash.
+use crate::adjust::Adjustment;
 use crate::config::{self, Effective, Limits, Personal, Project};
 use crate::git::Repo;
 use crate::layer::Layer;
@@ -28,7 +29,7 @@ pub(crate) struct Harness {
     pub repo: Repo,
     pub name: String,
     pub default_branch: String,
-    options: Options,
+    pub options: Options,
     _lock: File,
 }
 
@@ -44,10 +45,34 @@ pub(crate) struct Rules {
     pub install: Option<&'static str>,
     /// Folder where the project keeps its decision records.
     pub records: Option<String>,
+    /// What was asked for, if this task changes a pull request that is already open.
+    pub adjustment: Option<Adjustment>,
+}
+
+impl Rules {
+    pub fn adjusting(&self) -> String {
+        self.adjustment.as_ref().map(Adjustment::told).unwrap_or_default()
+    }
 }
 
 /// `true` when the task ended in a pull request with the checks passing.
 pub fn run(options: Options) -> Result<bool> {
+    let h = start(options)?;
+    let merged = h.merged();
+    keep::finished_worktrees(&h.record)?;
+    match merged? {
+        Some(t) => h.end(&t, Ok(true)),
+        None => h.go(h.pick()?),
+    }
+}
+
+/// The same for an adjustment of the pull request that the task opened.
+pub fn adjust(options: Options, text: &str, reason: &str) -> Result<bool> {
+    let h = start(options)?;
+    h.go(h.start_adjustment(text, reason)?)
+}
+
+fn start(options: Options) -> Result<Harness> {
     let state = config::state_folder()?;
     let Some(lock) = keep::lock(&state)? else {
         return fail("another task is running; see `gaia status`");
@@ -63,20 +88,7 @@ pub fn run(options: Options) -> Result<bool> {
             person::notify(&personal, &warning);
         }
     }
-    let h = Harness { state, record, personal, repo, name, default_branch, options, _lock: lock };
-    let merged = h.merged();
-    keep::finished_worktrees(&h.record)?;
-    let (task, done) = match merged? {
-        Some(task) => (task, Ok(true)),
-        None => {
-            let mut task = h.pick()?;
-            let done = h.finish(&mut task);
-            (task, done)
-        }
-    };
-    person::total(&h.record, task.id)?;
-    keep::old_copies(&h.state, &h.record)?;
-    done
+    Ok(Harness { state, record, personal, repo, name, default_branch, options, _lock: lock })
 }
 
 /// Destroys what a dead `gaia` left behind: only the runs that this record knows and that never ended.
@@ -93,6 +105,21 @@ fn recover(state: &Path, record: &Record) -> Result<()> {
 }
 
 impl Harness {
+    fn go(&self, mut t: Task) -> Result<bool> {
+        let done = self.finish(&mut t);
+        self.end(&t, done)
+    }
+
+    fn end(&self, t: &Task, done: Result<bool>) -> Result<bool> {
+        person::total(&self.record, t.id)?;
+        keep::old_copies(&self.state, &self.record)?;
+        done
+    }
+
+    pub(crate) fn ready_label(&self) -> &str {
+        self.personal.ready_label.as_deref().unwrap_or("ready")
+    }
+
     /// The task, if its pull request was merged. This comes before the issue, which the merge closes, and it does not
     /// matter who made the commits: the person accepted them.
     fn merged(&self) -> Result<Option<Task>> {
@@ -100,7 +127,7 @@ impl Harness {
         let over = |t: &Task| self.options.restart || t.state == "cancelled" || t.state == "stopped";
         let Some(mut t) = latest.filter(|t| !over(t)) else { return Ok(None) };
         let Some(url) = t.pr.clone() else { return Ok(None) };
-        match github::state(&self.repo, &url)?.as_str() {
+        match github::view(&self.repo, &url)?.state.as_str() {
             "MERGED" => {
                 (t.state, t.stage, t.reason) = ("done".into(), "done".into(), String::new());
                 self.record.save(&t)?;
@@ -119,8 +146,7 @@ impl Harness {
     /// The task to continue, or a new one.
     fn pick(&self) -> Result<Task> {
         let number = self.options.issue;
-        let label = self.personal.ready_label.as_deref().unwrap_or("ready");
-        let issue = github::ready_issue(&self.repo, &self.name, number, label)?;
+        let issue = github::ready_issue(&self.repo, &self.name, number, self.ready_label())?;
         guard::rule("secrets", &issue.body)
             .map_err(|e| Stop::Waiting(format!("the issue seems to have a secret: {e}")))?;
         let latest = self.record.latest(&self.name, number)?;
@@ -229,12 +255,18 @@ impl Harness {
     }
 
     fn rules(&self, t: &Task) -> Result<Rules> {
-        let has = |path: &str| Ok::<_, Stop>(!self.repo.text(&["ls-tree", &t.base_commit, path])?.is_empty());
+        let adjustment = Adjustment::of(&self.record, t)?;
+        // An adjustment starts from the pull request, which must not change its own rules either.
+        let from = match adjustment {
+            Some(_) => self.repo.text(&["merge-base", &self.repo.fetch(&self.name, &t.base)?, &t.base_commit])?,
+            None => t.base_commit.clone(),
+        };
+        let has = |path: &str| Ok::<_, Stop>(!self.repo.text(&["ls-tree", &from, path])?.is_empty());
         let stacks: Vec<&str> = if has("Cargo.toml")? { vec!["rust"] } else { vec![] }
             .into_iter()
             .chain(has("package.json")?.then_some("web"))
             .collect();
-        let text = self.repo.show(&t.base_commit, "gaia.toml")?;
+        let text = self.repo.show(&from, "gaia.toml")?;
         let project = Project::parse(text.as_deref(), stacks.contains(&"rust"))?;
         let mut records = None;
         for folder in ["docs/adr/", "docs/decisions/", "adr/"] {
@@ -250,6 +282,7 @@ impl Harness {
             install: (stacks == ["web"] && has("pnpm-lock.yaml")?).then_some("pnpm install --frozen-lockfile"),
             project,
             records,
+            adjustment,
         })
     }
 
@@ -327,10 +360,11 @@ impl Harness {
                 return fail(format!("`{install}` failed:\n{}", cmd::tail(&output.stdout, 20)));
             }
         }
+        let adjust = if rules.adjustment.is_some() { format!("{}\n", stage::ADJUST) } else { String::new() };
         let request = agent::Request {
             sandbox: "agent",
             text: &ask.text,
-            instructions: &format!("{}\n{}", stage::sandbox(&layer.limits()?), ask.instructions),
+            instructions: &format!("{}\n{adjust}{}", stage::sandbox(&layer.limits()?), ask.instructions),
             schema: &ask.schema,
             model: self.model(),
             effort: self.effort(),

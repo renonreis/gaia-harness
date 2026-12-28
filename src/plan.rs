@@ -12,8 +12,9 @@ impl Harness {
         loop {
             let questions = self.ask(t, "contract")?;
             attempt += 1;
+            let text = stage::request(&t.title, &t.request, t.contract_text().as_deref(), &questions, &feedback);
             let ask = Ask {
-                text: stage::request(&t.title, &t.request, t.contract_text().as_deref(), &questions, &feedback),
+                text: text + &rules.adjusting(),
                 instructions: stage::plan_instructions(
                     self.personal.contract_language.as_deref(),
                     &rules.standards,

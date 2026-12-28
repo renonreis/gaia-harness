@@ -15,7 +15,7 @@ pasta do projeto:
 gaia run 12                    # leva a issue 12 até um pull request; rode de novo pra continuar
 gaia status                    # todas as tarefas; com um número, os detalhes de uma
 gaia answer 12 "keep the data" # responde a uma pergunta que parou a tarefa
-gaia correct 12 "renamed the flag" --why "clearer for beginners"
+gaia correct 12 "rename the flag to --quiet" --why "clearer for beginners" --apply
 gaia cancel 12
 ```
 
@@ -23,6 +23,18 @@ gaia cancel 12
 - **Dê a ele um token do GitHub restrito ao seu projeto.** Sem um, ele usa o seu próprio login, e avisa. O
   [runbook](docs/runbook.pt-BR.md#o-token-do-github) explica como.
 - A tarefa para quando chega a um limite e espera quando a decisão é sua. Nada recebe merge.
+
+### Quando o resultado precisa de um ajuste
+O `gaia correct <issue> "<o quê>" --why "<motivo>" --apply` faz o ajuste no pull request aberto: um contrato novo só sobre
+o ajuste, o mesmo sandbox, a mesma comparação e os mesmos checks, e mais um commit. Ele parte do que o pull request tem
+agora no GitHub, então os commits de outras pessoas ficam, e nada é substituído. A tarefa precisa estar esperando ou
+concluída, sem pergunta aberta. Se o pull request recebeu merge, foi fechado, tem conflito ou muda nesse meio-tempo, o
+`gaia` para e explica.
+
+Cada ajuste tem os mesmos limites de tempo, tentativas e linhas de uma tarefa, contados do zero. Uma issue com ajustes
+pode gastar mais no total do que uma sem.
+
+Sem `--apply`, a correção é só registrada, por exemplo depois de você mesmo mudar.
 
 ### O que foi usado
 Todo `gaia run` termina com o tempo total, os tokens e quanto eles custariam na API. Com assinatura, esse custo é uma

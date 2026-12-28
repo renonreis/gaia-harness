@@ -15,10 +15,14 @@ case "$1 $2" in
     [ ! -e pr ] || other="$other,{\"url\":\"https://github.com/o/r/pull/9\",\"state\":\"$(cat state 2>/dev/null || echo OPEN)\",\"number\":9,\"isCrossRepository\":false}"
     echo "[$other]" ;;
   'pr create') [ ! -e refuse ] || { echo "no connection" >&2; exit 1; }; echo "$*" > pr; cat > body; echo https://github.com/o/r/pull/9 ;;
-  'pr edit') echo "$*" >> edits; cat > body ;;
+  'pr edit') [ ! -e no-edit ] || { echo "no connection" >&2; exit 1; }; echo "$*" >> edits; cat > body ;;
   # Each answer is used once; the last one stays.
   'pr checks') cat checks; [ ! -e checks-next ] || mv checks-next checks ;;
-  'pr view') [ -e pr ]; echo "{\"state\":\"$(cat state 2>/dev/null || echo OPEN)\"}" ;;
+  'pr view')
+    branch=$(sed 's/.*--head \([^ ]*\) .*/\1/' pr)
+    text() { sed 's/\\/\\\\/g; s/"/\\"/g; s/$/\\n/' "$1" | tr -d '\n'; }
+    echo "{\"state\":\"$(cat state 2>/dev/null || echo OPEN)\",\"mergeable\":\"$(cat mergeable 2>/dev/null || echo MERGEABLE)\",
+      \"headRefOid\":\"$(git -C ../origin.git rev-parse "$branch")\",\"title\":\"feat: say hello\",\"body\":\"$(text body)\"}" ;;
   'run view') cat log 2>/dev/null || echo "log of the failure" ;;
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac

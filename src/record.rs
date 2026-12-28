@@ -185,6 +185,30 @@ impl Record {
         Ok(())
     }
 
+    /// Puts an adjustment after the task whose pull request it changes. The text goes with it, as one step.
+    pub fn adjust(&self, earlier: &Task, t: &mut Task, text: &str, reason: &str) -> Result<()> {
+        let all = self.db.unchecked_transaction()?;
+        self.add_task(t)?;
+        self.save(t)?;
+        // What is in the worktree is still what the earlier one left there.
+        earlier.tree.iter().try_for_each(|tree| self.save_tree(t.id, tree))?;
+        self.correct(t.id, text, reason)?;
+        self.save(&Task {
+            state: "done".into(),
+            stage: "done".into(),
+            reason: "continued by an adjustment".into(),
+            ..earlier.clone()
+        })?;
+        Ok(all.commit()?)
+    }
+
+    /// The tasks that this one adjusts, from the oldest. Only an adjustment repeats the branch of another task.
+    pub fn earlier(&self, t: &Task) -> Result<Vec<Task>> {
+        let sql = "SELECT * FROM tasks WHERE repo = ?1 AND issue = ?2 AND branch = ?3 AND id < ?4 ORDER BY id";
+        let mut s = self.db.prepare(sql)?;
+        Ok(s.query_map(params![t.repo, t.issue, t.branch, t.id], task)?.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Everything that changes during a task, except the time and the tree, which have their own writers.
     pub fn save(&self, t: &Task) -> Result<()> {
         self.db.execute(
@@ -330,12 +354,15 @@ impl Record {
         Ok(s.query_map([task], step)?.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Time of agent and checks, what the whole task consumed, and how many uses of the agent did not say.
+    /// Time of agent and checks, what the whole task consumed with what it adjusts, and how many uses of the agent did
+    /// not say.
     pub fn total(&self, task: i64) -> Result<(u64, Tokens, u64)> {
         let sql =
-            "SELECT (SELECT seconds FROM tasks WHERE id = ?1), count(*) - count(api_equivalent_usd), sum(tokens_in),
-                   sum(tokens_out), sum(tokens_cache_written), sum(tokens_cache_read), sum(api_equivalent_usd)
-                   FROM steps WHERE task = ?1";
+            "WITH parts AS (SELECT p.id, p.seconds FROM tasks t JOIN tasks p ON p.repo = t.repo AND p.issue = t.issue
+                            AND p.branch = t.branch AND p.id <= t.id WHERE t.id = ?1)
+             SELECT (SELECT sum(seconds) FROM parts), count(*) - count(api_equivalent_usd), sum(tokens_in),
+                    sum(tokens_out), sum(tokens_cache_written), sum(tokens_cache_read), sum(api_equivalent_usd)
+             FROM steps WHERE task IN (SELECT id FROM parts)";
         Ok(self.db.query_row(sql, [task], |r| Ok((r.get(0)?, tokens(r, 2)?, r.get(1)?)))?)
     }
 

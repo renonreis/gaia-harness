@@ -21,8 +21,9 @@ impl Harness {
                 return Err(Stop::Limit(text));
             }
             let change = t.change(&self.state)?;
+            let told = contract.to_carry_out();
             let ask = Ask {
-                text: stage::request(&t.title, &t.request, Some(&contract.to_carry_out()), &questions, &t.feedback),
+                text: stage::request(&t.title, &t.request, Some(&told), &questions, &t.feedback) + &rules.adjusting(),
                 instructions: stage::execute_instructions(
                     rules.project.language.as_deref().unwrap_or("English"),
                     rules.limits,

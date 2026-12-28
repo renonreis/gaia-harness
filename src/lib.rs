@@ -8,6 +8,7 @@ macro_rules! say {
     }};
 }
 
+mod adjust;
 pub mod agent;
 pub mod cmd;
 pub mod config;

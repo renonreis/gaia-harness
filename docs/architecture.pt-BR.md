@@ -77,6 +77,7 @@ flowchart TB
 |---|---|---|
 | Tarefa | `src/task.rs` | Pega a issue, passa pelas etapas e registra como cada uma terminou |
 | Etapas | `src/plan.rs`, `src/write.rs`, `src/publish.rs` | Contrato; código e checks; pull request e CI |
+| Ajuste | `src/adjust.rs` | Começa uma tarefa a partir de um pull request já aberto e põe mais um commit nele |
 | Instruções | `stages/` | O que o agente lê em cada etapa |
 | Conferência do contrato | `src/stage.rs` | Compara o que foi prometido com o que foi escrito |
 | Guardas | `src/guard.rs` | Textos, segredos, caminhos protegidos e risco |
@@ -111,6 +112,12 @@ flowchart TB
 6. **CI.** Uma falha pode voltar pro agente uma vez. Se só um check visual falhar, vai pra pessoa: não cabe ao agente
    dizer se uma imagem deve mudar. A mensagem traz as imagens que mudaram e as novas. Depois, a
    pessoa revisa e faz o merge. O próximo `gaia run` dessa issue vê o merge, antes de olhar a issue, e termina a tarefa.
+
+**Ajuste.** Com `gaia correct --apply`, o que a pessoa pede vira uma tarefa nova na mesma branch, a partir do último
+commit do pull request, e passa pelas etapas 2 a 6. O contrato e a diferença são só do ajuste, e os limites abaixo
+contam do zero em cada um. Publicar põe mais um commit e uma seção no texto do pull request, e para se a branch mudou
+nesse meio-tempo. As regras do projeto vêm do último commit que o pull request tem em comum com a base. Os motivos estão
+no [ADR 17](adr/0017-an-adjustment-is-a-new-task-on-the-same-branch.md).
 
 | Limite | Padrão | O que acontece ao chegar nele |
 |---|---|---|

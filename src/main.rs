@@ -36,12 +36,15 @@ enum Command {
     Status { issue: Option<u64> },
     /// Answers the first open question of a task
     Answer { issue: u64, answer: String },
-    /// Records something you had to correct in the result, and why
+    /// Records something you had to correct in the result, and why. With --apply, has it done in the open pull request
     Correct {
         issue: u64,
         correction: String,
         #[arg(long)]
         why: String,
+        /// Goes through the same stages again and adds a commit to the pull request, from what it has now
+        #[arg(long)]
+        apply: bool,
     },
     /// Gives up on a task and removes its worktree
     Cancel {
@@ -60,7 +63,10 @@ fn main() -> ExitCode {
         }
         Command::Status { issue } => person::status(issue),
         Command::Answer { issue, answer } => person::answer(issue, &answer),
-        Command::Correct { issue, correction, why } => person::correct(issue, &correction, &why),
+        Command::Correct { issue, correction, why, apply: true } => {
+            task::adjust(task::Options { issue, ..Default::default() }, &correction, &why).map(|_| ())
+        }
+        Command::Correct { issue, correction, why, apply: false } => person::correct(issue, &correction, &why),
         Command::Cancel { issue, force } => person::cancel(issue, force),
     };
     let Err(stop) = result else { return ExitCode::SUCCESS };
