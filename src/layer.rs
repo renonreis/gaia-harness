@@ -2,7 +2,7 @@
 //!
 //! The work is done by `sandbox/lib.sh`, the layer that the escape tests prove. It goes inside the binary, so the
 //! installed command does not depend on this repository.
-use crate::{Result, Stop, cmd, config, fail};
+use crate::{Result, Stop, agent, cmd, config, fail};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -149,10 +149,11 @@ impl Layer {
     }
 
     /// Starts the agent. The caller reads the events from its output.
-    pub fn agent(&self, name: &str, files: [&Path; 3], model: &str, effort: &str, tools: &str) -> Command {
+    pub fn agent(&self, r: &agent::Request, files: [&Path; 3]) -> Command {
         let [request, instructions, schema] = files.map(|f| f.to_string_lossy().into_owned());
-        let mut c = self.command(&["agent", name, &request, &instructions, &schema]);
-        c.env("GAIA_MODEL", model).env("GAIA_EFFORT", effort).env("GAIA_TOOLS", tools);
+        let mut c = self.command(&["agent", r.sandbox, &request, &instructions, &schema]);
+        c.env("GAIA_MODEL", r.model).env("GAIA_EFFORT", r.effort).env("GAIA_TOOLS", r.tools);
+        c.env("GAIA_RESUME", r.resume.unwrap_or_default());
         // The time limit is `watch`; this one only has to be larger.
         c.env("GAIA_TIMEOUT", "86400").env_remove("GAIA_MODEL_SWITCH");
         c

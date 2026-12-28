@@ -43,12 +43,26 @@ fn family(tag: &str) -> &str {
 
 /// The tree with no files. Reading attributes from it turns off what `.gitattributes` could do on the host: run a
 /// filter from the person's configuration, or hide a file from the comparison.
-const NO_ATTRIBUTES: &str = "--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+pub const NO_ATTRIBUTES: &str = "--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 impl Repo {
     pub fn here() -> Result<Self> {
         let top = cmd::text(cmd::new("git").args(["rev-parse", "--show-toplevel"]))?;
         Ok(Self(top.into()))
+    }
+
+    /// The files of a folder as one commit, in a repository of its own that takes the place of what is in `place`.
+    /// What `.gitignore` names stays out, and so does the history of the folder.
+    pub fn of(folder: &Path, place: PathBuf) -> Result<(Self, String)> {
+        let _ = std::fs::remove_dir_all(&place);
+        std::fs::create_dir_all(&place)?;
+        let files = format!("--work-tree={}", std::fs::canonicalize(folder)?.display());
+        let r = Self(place);
+        r.text(&["init", "--quiet", "--bare"])?;
+        r.text(&["--git-dir=.", &files, "add", "-A"])?;
+        let (tree, name, email) = (r.tree()?, "user.name=base", "user.email=base@localhost");
+        let commit = r.text(&["-c", name, "-c", email, "commit-tree", &tree, "-m", "base"])?;
+        Ok((r, commit))
     }
 
     pub fn git(&self, args: &[&str]) -> Command {

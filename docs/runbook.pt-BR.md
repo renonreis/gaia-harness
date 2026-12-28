@@ -47,6 +47,25 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
   guardar. O `gaia cancel <issue> --force` apaga a worktree e a branch local dela.
 - **"could not clean up":** abra o Docker e rode de novo.
 
+## Testar só o revisor
+Tudo o que ele lê fica em arquivos, e o resultado também. Serve pros mesmos tipos de projeto de uma tarefa:
+
+```bash
+gaia review --base <commit ou pasta> --diff mudanca.diff --request pedido.md --contract contrato.md \
+  --answers respostas.md --report relato.md --output resultado.json
+```
+
+- **`--base`:** um commit, de dentro do projeto dele, ou uma pasta com o projeto **antes** da mudança. As regras e os
+  checks vêm do `gaia.toml` que está ali. Numa pasta, o que o `.gitignore` cita fica de fora.
+- **`--diff`:** o que o `git diff --binary` escreve. O fim conta: um patch cortado é recusado.
+- **`--answers`:** o que a pessoa respondeu. Deixe de fora se não houve pergunta.
+- **`--report`:** o que o autor diz. O revisor só recebe depois da primeira resposta.
+- **`--output`:** um arquivo novo. `review` tem as duas respostas, `blocking` os números dos achados que parariam a
+  mudança, `uses` o que cada resposta custou e quanto demorou, e `seconds` o tempo todo. Se falhar, `error` diz por quê.
+
+Ele usa a assinatura e os limites de uma tarefa, e não roda junto com uma. Não acessa o GitHub nem abre o registro das
+tarefas. Os arquivos dele ficam em `~/.local/state/gaia/reviews`.
+
 ## Limpar um sandbox abandonado
 O `gaia` e os scripts limpam o que criam, e o próximo `gaia run` limpa o que uma queda deixou. Os passos abaixo são pros
 scripts de `sandbox/`, que só deixam algo pra trás se forem mortos à força ou se o computador desligar.

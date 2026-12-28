@@ -162,7 +162,8 @@ oom_kills() { docker exec "$N-$1" awk '$1=="oom_kill"{print $2}' /sys/fs/cgroup/
 # No WebSearch: it runs on the model's servers and would bypass the proxy.
 # Switching models is off, unless GAIA_MODEL_SWITCH=1: a refusal must end the run, not change who answers.
 # agent <name> <request file> [instructions file] [JSON schema file]: writes the events to the output, with the
-# token removed. The caller chooses the tools: a stage that only reads does not get the ones that edit.
+# token removed. The caller chooses the tools: a stage that only reads does not get the ones that edit. GAIA_RESUME is
+# the session to continue, in the same sandbox.
 agent() {
   local instructions='' off=1
   [ "${GAIA_MODEL_SWITCH:-}" != 1 ] || off=0
@@ -177,9 +178,9 @@ agent() {
       IFS= read -r CLAUDE_CODE_OAUTH_TOKEN; export CLAUDE_CODE_OAUTH_TOKEN
       exec claude -p --model "$1" --effort "$2" --tools "$3" --output-format stream-json --verbose \
         --dangerously-skip-permissions --setting-sources project --strict-mcp-config \
-        ${4:+--append-system-prompt-file "$4"} ${5:+--json-schema "$5"}' _ \
+        ${4:+--append-system-prompt-file "$4"} ${5:+--json-schema "$5"} ${6:+--resume "$6"}' _ \
       "${GAIA_MODEL:-claude-opus-5-6}" "${GAIA_EFFORT:-medium}" "${GAIA_TOOLS:-Bash,Read,Edit,Write}" \
-      "$instructions" "${4:+$(cat "$4")}" 2>&1 | strip_token
+      "$instructions" "${4:+$(cat "$4")}" "${GAIA_RESUME:-}" 2>&1 | strip_token
 }
 token() {
   if [ -n "${GAIA_TOKEN_FILE:-}" ]; then cat "$GAIA_TOKEN_FILE"

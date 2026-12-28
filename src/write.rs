@@ -2,7 +2,7 @@
 use crate::layer::Layer;
 use crate::record::Task;
 use crate::stage::{self, Contract, Report};
-use crate::task::{Ask, Harness, Rules};
+use crate::task::{Ask, Harness, REPO, Rules};
 use crate::{Result, Stop, cmd, guard, keep};
 use std::fs;
 use std::time::Instant;
@@ -123,7 +123,6 @@ impl Harness {
     /// The project's checks, in a clean copy, without the token and without access to the model.
     fn checks(&self, layer: &Layer, step: i64, rules: &Rules, diff: &[u8]) -> Result<Vec<String>> {
         let mut problems = Vec::new();
-        const REPO: &str = "/work/repo";
         layer.create("checks", Some(""))?;
         // A repository of its own: inside another one, `git apply` would silently skip files.
         self.repository(layer, "checks", REPO, &rules.releases)?;

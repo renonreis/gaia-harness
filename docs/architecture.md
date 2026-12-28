@@ -76,7 +76,7 @@ flowchart TB
 | Task | `src/task.rs` | Picks up the issue, goes through the stages and records how each one ended |
 | Stages | `src/plan.rs`, `src/write.rs`, `src/publish.rs` | Contract; code and checks; pull request and CI |
 | Adjustment | `src/adjust.rs` | Starts a task from a pull request that is already open, and adds a commit to it |
-| Review | `src/review.rs` | What the blind reviewer answers, and what may stop a change. **Planned** as a stage of the task. See [ADR 18](adr/0018-a-blind-reviewer-whose-proof-the-code-weighs.md) |
+| Review | `src/review.rs` | The blind reviewer: its sandbox, its two answers and what may stop a change. [`gaia review`](runbook.md#try-the-reviewer-alone) runs it alone. **Planned** as a stage of the task. See [ADR 18](adr/0018-a-blind-reviewer-whose-proof-the-code-weighs.md) |
 | Instructions | `stages/` | What the agent reads in each stage |
 | Contract checks | `src/stage.rs` | Compares what was promised with what was written |
 | Guards | `src/guard.rs` | Texts, secrets, protected paths and risk |

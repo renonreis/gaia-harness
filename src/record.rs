@@ -90,9 +90,11 @@ pub struct Step {
 }
 
 /// What one use of the agent cost and how it went.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct Usage {
     pub claude: Option<String>,
+    /// Not recorded: it only exists while its sandbox does.
+    pub session: Option<String>,
     pub seconds: Option<u64>,
     pub turns: Option<u64>,
     pub tokens: Tokens,
