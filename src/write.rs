@@ -12,8 +12,8 @@ impl Harness {
     pub(crate) fn execute(&self, t: &mut Task, rules: &Rules) -> Result<()> {
         let contract = t.contract()?;
         let questions = self.record.questions(t.id)?;
-        // After CI there is one round of correction, besides the attempts of the first version.
-        let limit = if t.stage == "fix" { 1 } else { rules.limits.attempts };
+        // After CI, or after the review, there is one round of correction, besides the attempts of the first version.
+        let limit = if t.stage == "fix" || t.stage == "rework" { 1 } else { rules.limits.attempts };
         loop {
             let done = self.record.attempts(t.id, &t.stage)?;
             if done >= limit {
@@ -59,7 +59,10 @@ impl Harness {
                 if problems.is_empty() {
                     new.stage = "review".into();
                 }
-                self.record.save(&new)?;
+                // What the review saw had passed the checks, so only something that passes them too takes its place.
+                if problems.is_empty() || t.stage != "rework" {
+                    self.record.save(&new)?;
+                }
                 Ok(problems)
             })?;
             if let Some(saved) = self.record.latest(&t.repo, t.issue)? {

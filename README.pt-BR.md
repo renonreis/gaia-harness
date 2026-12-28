@@ -22,7 +22,8 @@ gaia cancel 12
 - **Você aprova uma issue colocando o rótulo `ready` nela.** Se o texto mudar depois, ela precisa do rótulo de novo.
 - **Dê a ele um token do GitHub restrito ao seu projeto.** Sem um, ele usa o seu próprio login, e avisa. O
   [runbook](docs/runbook.pt-BR.md#o-token-do-github) explica como.
-- **Outro agente revisa a mudança antes do envio.** Um problema grave e provado faz a tarefa esperar você. A revisão conta
+- **Outro agente revisa a mudança antes do envio.** Um problema grave e provado volta pra correção uma vez, e faz
+  a tarefa esperar você se continuar. A revisão conta
   no limite de tempo, junto com a escrita e os checks. Se o tempo acabar nela, o código checado fica guardado, e rodar a
   tarefa de novo continua da revisão.
 - A tarefa para quando chega a um limite e espera quando a decisão é sua. Nada recebe merge.

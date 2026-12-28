@@ -109,8 +109,10 @@ flowchart TB
    projeto. Só essa rodada vale; o que o agente diz sobre os testes dele vai pro pull request marcado como não
    conferido. O que está errado volta pro agente, até o limite de tentativas.
 5. **Revisar.** Outro agente, em um sandbox novo, procura o que os checks não veem. Ele vê a mudança antes de ver o que o
-   autor diz, e o que ele altera é jogado fora. Um achado grave e provado faz a tarefa esperar a pessoa, antes de
-   qualquer envio. O resto aparece no terminal e no `gaia status`, e não para a tarefa. A revisão só vale pro conteúdo
+   autor diz, e o que ele altera é jogado fora. Um achado grave e provado volta pro autor uma vez por tarefa,
+   e o que mudar é comparado, checado e revisado de novo, por um revisor que não sabe disso. Se ainda houver um, a tarefa
+   espera a pessoa, antes de qualquer envio. Um de segurança espera na hora: o autor escreve os textos que ficam públicos.
+   Se a correção não passar ou não tiver tempo, o código checado fica guardado. O resto aparece no terminal e no `gaia status`, e não para a tarefa. A revisão só vale pro conteúdo
    exato que ela viu: qualquer outro é revisado de novo antes do push.
 6. **Publicar.** O código calcula o risco e recusa segredos e atribuição a IA. Se houver arquivos protegidos, espera a
    pessoa. Depois faz o commit, o push e abre o pull request, com os hooks desligados.
@@ -153,7 +155,7 @@ pra continuar. Uma worktree em que a pessoa mexeu nunca é trocada nem apagada s
 | `stopped` | Chegou a um limite. `gaia run` recomeça |
 | `done` ou `cancelled` | Pull request aberto com o CI passando, ou desistência |
 
-**Planejado:** devolver um achado grave ao autor uma vez, perguntar sobre uma decisão que a revisão encontrou, a revisão no
+**Planejado:** perguntar sobre uma decisão que a revisão encontrou, a revisão no
 texto do pull request, a publicação depois do merge e uma fila. Também vai dar pra usar mais de um
 agente na mesma tarefa, mas só quando a pessoa pedir ou aceitar uma sugestão. O padrão continua sendo um.
 

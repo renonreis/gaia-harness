@@ -113,13 +113,13 @@ fn start(options: Options) -> Result<Harness> {
 
 /// Destroys what a dead `gaia` left behind: only the runs that this record knows and that never ended.
 fn recover(state: &Path, record: &Record) -> Result<()> {
-    for (step, run) in record.unfinished()? {
+    for (step, run, outcome) in record.unfinished()? {
         eprintln!("gaia was interrupted during run {run}; cleaning up its sandboxes");
         // Without Docker, the step stays open in the record and the cleanup is tried again next time.
         Layer::new(state, &run, "rust")?
             .destroy_all()
             .or_else(|e| fail(format!("could not clean up. Is Docker running? {e}")))?;
-        record.end_step(step, "interrupted", "")?;
+        record.end_step(step, outcome, "")?;
     }
     Ok(())
 }
@@ -271,13 +271,10 @@ impl Harness {
         while t.stage != "done" {
             match (self.advance_one(t, &rules), &t.pr) {
                 (Err(Stop::Time(why)), Some(pr)) => {
-                    let all = config::limits(self.personal.limits, rules.project.limits, Limits::default()).minutes;
-                    let used = self.record.latest(&t.repo, t.issue)?.map_or(0, |t| t.seconds);
-                    let next = if used < all * 60 {
-                        format!("There is time without the lower --minutes. To go on: gaia run {}", t.issue)
-                    } else {
-                        // Running it again would find no time again.
-                        format!("To go on, {}", self.way_out(t)?)
+                    // Running it again would find no time again.
+                    let next = match self.lowered(t, &rules)? {
+                        Some(next) => next,
+                        None => format!("To go on, {}", self.way_out(t)?),
                     };
                     return Err(Stop::Waiting(format!("{why}\nThe pull request stays open: {pr}\n{next}")));
                 }
@@ -288,11 +285,20 @@ impl Harness {
         Ok(())
     }
 
+    /// What to do when the time of the task did not end, and only a lower `--minutes` of this run did.
+    pub(crate) fn lowered(&self, t: &Task, rules: &Rules) -> Result<Option<String>> {
+        let all = config::limits(self.personal.limits, rules.project.limits, Limits::default()).minutes;
+        let used = self.record.latest(&t.repo, t.issue)?.map_or(0, |t| t.seconds);
+        let next = format!("There is time without the lower --minutes. To go on: gaia run {}", t.issue);
+        Ok((used < all * 60).then_some(next))
+    }
+
     fn advance_one(&self, t: &mut Task, rules: &Rules) -> Result<()> {
         match t.stage.as_str() {
             "plan" => self.plan(t, rules),
             "execute" | "fix" => self.execute(t, rules),
             "review" => self.review(t, rules),
+            "rework" => self.rework(t, rules),
             "publish" => self.publish(t, rules),
             "ci" => self.ci(t, &rules.project.visual_checks),
             other => fail(format!("the stage `{other}` is not from this version of gaia")),

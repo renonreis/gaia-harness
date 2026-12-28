@@ -25,7 +25,8 @@ It works even if the new version does not start. The bad version stays saved, fo
 goes back one more version.
 
 Before going back to a version without the review, finish or cancel the tasks that `gaia status` shows in the stage
-`review`. The older version does not know that stage and calls them done, with no pull request.
+`review` or `rework`. An older version does not know those stages, and the first ones call them done, with no pull
+request.
 
 ## A task stopped
 ```bash
@@ -47,7 +48,8 @@ what it wrote, `check-*.log` the checks, and `review.json` what the reviewer fou
 - **A worktree was left behind:** it stays until the pull request is merged or closed, and the next `gaia run` removes
   it. To remove it now, `gaia cancel <issue>`.
 - **"the review found ... serious problem(s)":** this content was not sent. `gaia status <issue>` has each finding, with its
-  proof. Running it again gives the same answer, because the content is the same.
+  proof. Running it again gives the same answer, because the content is the same. Before it stops, the author gets one
+  round to correct it, shown as `rework`, unless it is about security. The message says how that ended.
   - **No pull request yet:** make the issue clearer and approve it again, or start over with `--restart`.
   - **With a pull request open,** as in an adjustment or after a failure in CI: it stays as it was. Ask for what is missing
     with `gaia correct ... --apply`, which starts from it. Do not use `--restart` or change the issue: both start from zero
