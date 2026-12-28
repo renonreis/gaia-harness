@@ -3,8 +3,8 @@
 use crate::adjust::Adjustment;
 use crate::config::{self, Effective, Limits, Personal, Project};
 use crate::git::{Release, Repo};
-use crate::layer::Layer;
-use crate::record::{Record, Task};
+use crate::layer::{self, Layer};
+use crate::record::{Record, Task, Usage};
 use crate::{Result, Stop, agent, cmd, fail, github, guard, keep, login, person, stage};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -34,7 +34,7 @@ pub(crate) struct Harness {
     pub name: String,
     pub default_branch: String,
     pub options: Options,
-    /// Seconds the task had used when the person had it continue from the review. See `limit`.
+    /// Seconds the task had used when the person had it continue from the review. See `more_time`.
     review_from: Option<u64>,
     _lock: File,
 }
@@ -218,13 +218,18 @@ impl Harness {
         loop {
             (t.state, t.reason, t.resumes_at) = ("running".into(), String::new(), None);
             self.record.save(t)?;
-            let result = self.advance(t).map_err(|stop| match (stop, &t.pr) {
-                // What is already on GitHub is for the person to continue, not something to start over.
-                (Stop::Limit(why) | Stop::Time(why), Some(pr)) => {
-                    Stop::Waiting(format!("{why}\nThe pull request stays open: {pr}"))
+            // What is already on GitHub is for the person to continue, not something to start over.
+            let result = match (self.advance(t), &t.pr) {
+                (Err(Stop::Limit(why)), Some(pr)) => {
+                    Err(Stop::Waiting(format!("{why}\nThe pull request stays open: {pr}")))
                 }
-                (stop, _) => stop,
-            });
+                // Running it again would find no time again.
+                (Err(Stop::Time(why)), Some(pr)) => Err(Stop::Waiting(format!(
+                    "{why}\nThe pull request stays open: {pr}\nTo go on, {}",
+                    self.way_out(t)?
+                ))),
+                (result, _) => result,
+            };
             let Err(stop) = result else {
                 (t.state, t.stage) = ("done".into(), "done".into());
                 self.record.save(t)?;
@@ -327,6 +332,25 @@ impl Harness {
         work: impl FnOnce(&Layer, i64) -> Result<Vec<String>>,
     ) -> Result<Vec<String>> {
         let run = self.record.new_run()?;
+        // The time already spent comes from the record: a crash does not give it back.
+        let before = self.record.latest(&t.repo, t.issue)?.map_or(0, |t| t.seconds);
+        let (minutes, mut limit) = (rules.limits.minutes, rules.limits.minutes * 60);
+        if let Some(from) = self.review_from.filter(|_| t.stage == "review") {
+            let more = more_time(minutes, self.options.limits.minutes, from, self.record.review_had_no_time(t.id)?);
+            if let Some(more) = more {
+                say!("Up to {more} minute(s) for this review, and for nothing else");
+                limit = from + more * 60;
+            }
+        }
+        let limit = Duration::from_secs(limit);
+        // Nothing is created, and the agent is not even called.
+        if before >= limit.as_secs() {
+            let step = self.record.start_step(t, attempt, &run, self.model(), self.effort())?;
+            let stop = layer::no_time(limit);
+            self.record.save_usage(step, &Usage::nothing())?;
+            self.record.end_step(step, "out of time", &stop.to_string())?;
+            return Err(stop);
+        }
         let layer = Layer::new(&self.state, &run, rules.stack)?;
         say!("== {} {attempt} (run {run})", t.stage);
         // Before anything is created. The task waits: what was already done is still good when there is space again.
@@ -336,13 +360,9 @@ impl Harness {
         })?;
         layer.build()?;
         let step = self.record.start_step(t, attempt, &run, self.model(), self.effort())?;
-        // The time already spent comes from the record: a crash does not give it back.
-        let before = self.record.latest(&t.repo, t.issue)?.map_or(0, |t| t.seconds);
         let (saver, id) = (Record::open(&self.state)?, t.id);
         let save = move |s| drop(saver.save_seconds(id, s));
-        let limit =
-            limit(rules.limits.minutes, self.options.limits.minutes, self.review_from.filter(|_| t.stage == "review"));
-        let result = layer.watch(Duration::from_secs(before), Duration::from_secs(limit), save, || {
+        let result = layer.watch(Duration::from_secs(before), limit, save, || {
             fs::write(layer.folder().join("original.tar"), self.repo.archive(&t.base_commit)?)?;
             work(&layer, step)
         });
@@ -456,11 +476,10 @@ pub(crate) struct Ask {
     pub tools: &'static str,
 }
 
-/// Up to how many seconds of the whole task a stage may go. Once they are used, a person who runs the task again from
-/// the review gives it a few more minutes, counted once from `review_from`, so nothing adds time by itself.
-fn limit(minutes: u64, asked: Option<u64>, review_from: Option<u64>) -> u64 {
-    let extra = asked.unwrap_or(REVIEW_EXTRA).min(REVIEW_EXTRA) * 60;
-    review_from.filter(|used| *used >= minutes * 60).map_or(minutes * 60, |used| used + extra)
+/// Minutes that a review gets from the person who runs it again, after `from` seconds of the task. Only when the last one
+/// had no time, or when there is none now. They replace what is left of the limit, even if it is higher this time.
+fn more_time(minutes: u64, asked: Option<u64>, from: u64, had_no_time: bool) -> Option<u64> {
+    (had_no_time || from >= minutes * 60).then_some(asked.unwrap_or(REVIEW_EXTRA).min(REVIEW_EXTRA))
 }
 
 fn branch(issue: u64, title: &str, earlier: usize) -> String {
@@ -475,12 +494,12 @@ fn branch(issue: u64, title: &str, earlier: usize) -> String {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn only_a_review_run_again_without_time_gets_more_and_only_once() {
-        let limit = |asked, from| super::limit(30, asked, from);
-        assert_eq!(limit(None, None), 1800, "any other stage, or a review that came right after the checks");
-        assert_eq!(limit(None, Some(1799)), 1800, "there was still time");
-        assert_eq!(limit(None, Some(1803)), 2403);
-        assert_eq!((limit(Some(5), Some(1803)), limit(Some(60), Some(1803))), (2103, 2403), "it can only be lowered");
+    fn a_review_run_again_without_time_gets_up_to_ten_minutes() {
+        let more = |asked, from, had_no_time| super::more_time(30, asked, from, had_no_time);
+        assert_eq!(more(None, 1799, false), None, "there was still time");
+        assert_eq!((more(None, 1803, false), more(None, 1803, true)), (Some(10), Some(10)));
+        assert_eq!(more(None, 300, true), Some(10), "it stopped at a lower limit, which does not give it more");
+        assert_eq!((more(Some(5), 1803, true), more(Some(60), 1803, true)), (Some(5), Some(10)), "only lower");
     }
 
     #[test]

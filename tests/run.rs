@@ -120,12 +120,18 @@ fn what_comes_out_of_the_sandbox_has_a_maximum_size() {
 #[test]
 fn the_time_limit_ends_an_agent_that_does_not_stop() {
     let w = World::new("run-time");
-    w.agent("sleep 60", "");
+    w.agent("touch \"$W/writing\"; sleep 60", "");
+    w.kill_while_writing(&["run", "7"]);
+    w.used(1799);
     let start = Instant::now();
-    let (code, text) = w.gaia(&["run", "7", "--minutes", "0"]);
+    let (code, text) = w.gaia(&["run", "7"]);
     assert_eq!(code, Some(4), "{text}");
+    assert!(text.contains("the limit of 30 minute(s) for this task was reached"), "{text}");
     assert!(start.elapsed() < Duration::from_secs(20), "{:?}", start.elapsed());
     assert_eq!((w.sandboxes(), w.worktrees()), (0, 0));
+    let before = w.log();
+    let (code, text) = w.gaia(&["run", "7", "--minutes", "0"]);
+    assert_eq!((code, w.log()), (Some(4), before), "without time, the agent is not called: {text}");
 }
 
 #[test]

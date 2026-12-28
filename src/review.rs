@@ -231,14 +231,14 @@ impl Harness {
             Some(review) => review,
             None => self.review_now(t, rules, &draft)?,
         };
-        review.allows(t, &self.way_out(t, rules)?)?;
+        review.allows(t, &self.way_out(t)?)?;
         t.stage = "publish".into();
         Ok(())
     }
 
     /// How the person goes on without this content. Starting over would leave an open pull request behind and open
     /// another one.
-    pub(crate) fn way_out(&self, t: &Task, rules: &Rules) -> Result<String> {
+    pub(crate) fn way_out(&self, t: &Task) -> Result<String> {
         let again = |what: &str| {
             format!(
                 "ask for {what}, from what the pull request has now: gaia correct {} \"...\" --why \"...\" --apply",
@@ -246,7 +246,7 @@ impl Harness {
             )
         };
         // An adjustment that CI refused is already in the pull request: only its fix is not.
-        let fix = rules.adjustment.is_none() || self.record.attempts(t.id, "fix")? > 0;
+        let fix = t.stage == "fix" || self.record.earlier(t)?.is_empty() || self.record.attempts(t.id, "fix")? > 0;
         Ok(match &t.pr {
             None => format!("start over with: gaia run {} --restart", t.issue),
             Some(_) if fix => again("the fix of what failed in CI"),
@@ -255,7 +255,7 @@ impl Harness {
     }
 
     /// The code is written and checked, so it waits for the person instead of being thrown away.
-    fn out_of_time(&self, t: &Task, rules: &Rules) -> Result<Stop> {
+    fn out_of_time(&self, t: &Task) -> Result<Stop> {
         let (issue, times) = (t.issue, self.record.out_of_time(t.id, "review")?);
         let mut all = format!("the time ran out during the review, {times} time(s) so far. The checked code is kept.");
         if let Some(pr) = &t.pr {
@@ -264,7 +264,7 @@ impl Harness {
         all += &format!("\nReview it with up to {REVIEW_EXTRA} more minutes, only for that: gaia run {issue}");
         if times > 1 {
             let after = if t.pr.is_some() { ". After that, gaia does not adjust the pull request" } else { "" };
-            all += &format!("\nOr {}\nOr give up with: gaia cancel {issue}{after}", self.way_out(t, rules)?);
+            all += &format!("\nOr {}\nOr give up with: gaia cancel {issue}{after}", self.way_out(t)?);
         }
         Ok(Stop::Waiting(all))
     }
@@ -297,7 +297,7 @@ impl Harness {
             Ok(problems)
         });
         match ended {
-            Err(Stop::Time(_)) => return Err(self.out_of_time(t, rules)?),
+            Err(Stop::Time(_)) => return Err(self.out_of_time(t)?),
             ended => ended?,
         };
         done.map_or_else(|| fail("the review did not end"), Ok)
@@ -474,6 +474,27 @@ mod tests {
         let withdrawn = json!([{"finding": 2, "reason": "a:9 undoes it"}, {"finding": 4, "reason": ""}]);
         assert_eq!(review(all, withdrawn).blocking(), [4], "only with a reason");
         assert!(review(json!([]), json!([])).blocking().is_empty());
+    }
+
+    #[test]
+    fn a_serious_finding_that_does_not_block_says_why() {
+        let all = json!([
+            finding("blocks", "ran", "sh check.sh: bye"),
+            finding("blocks", "read", "a:1 to b:2"),
+            finding("blocks", "ran", " "),
+            finding("blocks", "doubt", "sure of it"),
+            finding("fix", "doubt", "sure of it"),
+        ]);
+        let text = review(all, json!([{"finding": 2, "reason": "a:9 undoes it"}])).to_string();
+        for line in [
+            "1. SERIOUS, seen running. a:1",
+            "2. serious, read in the code, but withdrawn. a:1",
+            "3. serious, seen running, but without proof. a:1",
+            "4. serious, but a doubt. a:1",
+            "5. minor, a doubt. a:1",
+        ] {
+            assert!(text.contains(line), "{line}\n{text}");
+        }
     }
 
     #[test]

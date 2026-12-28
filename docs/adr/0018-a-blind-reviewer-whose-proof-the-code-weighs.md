@@ -28,7 +28,5 @@ security is marked, and stays out of everything that is public.
 ## Consequences
 - Every task takes longer and uses more of the subscription.
 - The reviewer uses the same model as the author, so both may miss the same thing. The person still reads the change.
-- It reaches what the author reaches: the model, the packages and the token of the model. No permission changed.
-- A task whose time ends in the review may go over its limit of time, by up to 10 minutes each time the person runs it
-  again. Throwing away code that passed every check would cost more, and only the person can start it.
+- It reaches what the author reaches: the model, the packages and the token of the model. No limit or permission changed.
 - Changing its instructions needs a new trial with defects that it has not seen.

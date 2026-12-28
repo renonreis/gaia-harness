@@ -59,6 +59,9 @@ what it wrote, `check-*.log` the checks, and `review.json` what the reviewer fou
   the review, with up to 10 more minutes only for it: nothing is written or checked again. If they also end, the task waits
   again, and nothing adds time by itself. Each time uses more of the subscription, so from the second one on the message
   also says how to start over, or to ask again if a pull request is open, and how to give up.
+- **"the limit of ... minute(s) for this task was reached", with a pull request open:** there is no time left to write, for
+  example, the fix of a failure in CI. Running it again does not call the agent. Ask for what is missing with `gaia correct
+  ... --apply`, which has its own limit of time.
 - **"has changes that gaia did not make":** you worked in the worktree, and `gaia` does not touch it. Send or copy what you
   want to keep. `gaia cancel <issue> --force` deletes the worktree and its local branch.
 - **"could not clean up":** start Docker and run it again.

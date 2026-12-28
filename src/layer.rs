@@ -191,9 +191,7 @@ impl Layer {
                 while !over.load(Ordering::Relaxed) {
                     let total = before + start.elapsed();
                     if total >= limit {
-                        let minutes = limit.as_secs() / 60;
-                        let text = format!("the time limit was reached, after {minutes} minute(s) of this task");
-                        let _ = reason.set(Stop::Time(text));
+                        let _ = reason.set(no_time(limit));
                     }
                     if reason.get().is_some() {
                         // Again and again: a sandbox may have been in the middle of being created.
@@ -249,6 +247,10 @@ impl Drop for Layer {
             let _ = reaper.wait();
         }
     }
+}
+
+pub fn no_time(limit: Duration) -> Stop {
+    Stop::Time(format!("the limit of {} minute(s) for this task was reached", limit.as_secs() / 60))
 }
 
 /// A script in place of the model, to test the path without spending the subscription.

@@ -131,7 +131,7 @@ the pull request shares with its base. The reasons are in [ADR
 
 | Limit | Default | When it is reached |
 |---|---|---|
-| Time of agent, checks and review | 30 minutes | Everything is destroyed and the task stops. During the review, it waits, with the checked code kept: each `gaia run` of the person gives up to 10 more minutes, only for the review |
+| Time of agent, checks and review | 30 minutes | Everything is destroyed and the task stops. During the review, it waits, with the checked code kept: each `gaia run` of the person gives up to 10 more minutes, only for the review. See [ADR 19](adr/0019-a-review-may-go-over-the-limit-of-time.md) |
 | Attempts | 3 | The task stops, with what was still wrong |
 | Changed lines | 400, without lock files | The task stops |
 | Disk | 5 GB for each sandbox, and 10 GB free on this computer | The task stops. With less than that free before a stage, it waits. With no answer about a sandbox for 30 seconds, it stops, and running it again continues from the same stage |

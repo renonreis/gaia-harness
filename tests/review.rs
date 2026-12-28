@@ -198,11 +198,7 @@ fn with_a_pull_request_open_a_stopped_review_does_not_ask_to_start_over() {
     let w = World::new("stage-ci-fix");
     w.write("gh/checks", &PASS.replace("pass", "fail"));
     w.write("gh/checks-next", PASS);
-    let contract = CONTRACT.replace(r#"["hello.txt"]"#, r#"["hello.txt","fix.txt"]"#);
-    w.agent(
-        &answer(&contract),
-        &format!("[ ! -e hello.txt ] || echo x > fix.txt; echo hello > hello.txt\n{}", answer(REPORT)),
-    );
+    writes_and_fixes(&w, "hello");
     // The first version passes the review, and the fix does not.
     w.reviewer(&format!("if [ -e fix.txt ]; then\n{}else\n{}fi", review(SERIOUS), review("[]")));
     asks_again(&w, &RUN, "ask for the fix of what failed in CI");
@@ -260,13 +256,19 @@ fn a_review_that_failed_has_a_fixed_notice() {
     assert_eq!(w.read("notices"), "Issue #7 failed: the review failed. See: gaia status 7\n");
 }
 
+/// An agent that writes one file and, if it is called again to fix it, another one.
+fn writes_and_fixes(w: &World, name: &str) {
+    let contract = CONTRACT.replace(r#"["hello.txt"]"#, &format!(r#"["{name}.txt","fix.txt"]"#));
+    let write = format!("[ ! -e {name}.txt ] || echo x > fix.txt; echo {name} > {name}.txt\n");
+    w.agent(&answer(&contract), &(write + &answer(REPORT)));
+}
+
 /// Kills the review in the middle, and leaves the task with one second.
 fn almost_out_of_time(w: &World, args: &[&str]) {
     w.reviewer("touch \"$W/writing\"; sleep 60");
     w.kill_while_writing(args);
     fs::remove_file(w.path("writing")).unwrap();
-    let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
-    record.execute("UPDATE tasks SET seconds = 1799 WHERE id = (SELECT max(id) FROM tasks)", []).unwrap();
+    w.used(1799);
 }
 
 #[test]
@@ -285,25 +287,41 @@ fn without_time_to_review_the_code_waits_and_only_the_review_gets_more() {
     }
     assert!(w.gaia(&["status", "7"]).1.contains("review 1: out of time"));
 
-    // The review ends, but what it got is not for writing the fix of a failure in CI: a quick agent may even start, and
-    // nothing of it is used.
+    // The review ends, but what it got is not for writing the fix of a failure in CI, however often it is asked for.
     w.reviewer(&review("[]"));
     w.write("gh/checks", &PASS.replace("pass", "fail"));
-    assert_eq!(w.log(), "plan execute", "the code was written once");
-    let reviews = w.reviews();
+    for more in [true, false] {
+        let (code, text) = w.gaia(&RUN);
+        assert_eq!((code, w.log().as_str()), (Some(3), "plan execute"), "the agent is not even called: {text}");
+        assert_eq!(text.contains("Up to 10 minute(s) for this review"), more, "{text}");
+        let way = "To go on, ask for the fix of what failed in CI, from what the pull request has now: gaia correct 7";
+        assert!(text.contains("the limit of 30 minute(s) for this task was reached\n") && text.contains(way), "{text}");
+        assert!(text.contains("Not included: 2 use(s)"), "only the two that were cut short: {text}");
+    }
+}
+
+#[test]
+fn a_review_that_stopped_at_a_lower_limit_does_not_get_all_of_the_higher_one() {
+    let w = World::new("stage-lower");
+    w.reviewer("touch \"$W/writing\"; sleep 60");
+    w.kill_while_writing(&RUN);
+    w.used(299);
+    let (code, text) = w.gaia(&["run", "7", "--minutes", "5"]);
+    assert!(code == Some(3) && text.contains("1 time(s) so far"), "{text}");
+    // The fix is written in the time that the task still has, and its review does too.
+    w.write("gh/checks", &PASS.replace("pass", "fail"));
+    w.write("gh/checks-next", PASS);
+    w.reviewer(&review("[]"));
     let (code, text) = w.gaia(&RUN);
-    let sent = w.git("origin.git", &["log", "--format=%s", "main..gaia/7-say-hello"]);
-    assert_eq!((code, sent.lines().count(), w.reviews()), (Some(3), 1, reviews + 1), "{text}");
-    assert!(w.path("gh/pr").exists() && text.contains("the time limit was reached, after 30 minute(s)"), "{text}");
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute execute"), "{text}");
+    assert_eq!(text.matches("Up to 10 minute(s) for this review").count(), 1, "{text}");
 }
 
 #[test]
 fn an_adjustment_without_time_to_review_keeps_the_pull_request() {
     let w = World::new("stage-adjust-time");
     assert_eq!(w.gaia(&RUN).0, Some(0));
-    let contract = CONTRACT.replace(r#"["hello.txt"]"#, r#"["bye.txt","fix.txt"]"#);
-    let write = "[ ! -e bye.txt ] || echo x > fix.txt; echo bye > bye.txt\n";
-    w.agent(&answer(&contract), &format!("{write}{}", answer(REPORT)));
+    writes_and_fixes(&w, "bye");
     almost_out_of_time(&w, &["correct", "7", "Say bye", "--why", "polite", "--apply"]);
     for (times, args) in [(1, &RUN[..]), (2, &["run", "7", "--minutes", "0"])] {
         let (code, text) = w.gaia(args);
@@ -320,12 +338,32 @@ fn an_adjustment_without_time_to_review_keeps_the_pull_request() {
 }
 
 #[test]
+fn the_fix_of_a_failure_in_ci_without_time_to_review_waits_too() {
+    let w = World::new("stage-fix-time");
+    w.write("gh/checks", &PASS.replace("pass", "fail"));
+    w.write("gh/checks-next", PASS);
+    writes_and_fixes(&w, "hello");
+    w.reviewer(&format!("[ ! -e fix.txt ] || {{ touch \"$W/writing\"; sleep 60; }}\n{}", review("[]")));
+    w.kill_while_writing(&RUN);
+    w.used(1799);
+    for (times, args) in [(1, &RUN[..]), (2, &["run", "7", "--minutes", "0"])] {
+        let (code, text) = w.gaia(args);
+        assert_eq!(code, Some(3), "{text}");
+        assert!(text.contains(&format!("{times} time(s) so far")) && text.contains("stays open, without it"), "{text}");
+        assert_eq!(text.contains("Or ask for the fix of what failed in CI, from"), times == 2, "{text}");
+    }
+    let sent = || w.git("origin.git", &["ls-tree", "--name-only", "gaia/7-say-hello"]).contains("fix.txt");
+    assert!(!sent());
+    w.reviewer(&review("[]"));
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, sent(), w.log().as_str()), (Some(0), true, "plan execute execute"), "{text}");
+}
+
+#[test]
 fn after_an_adjustment_is_sent_only_the_fix_of_ci_is_asked_for_again() {
     let w = World::new("stage-adjust-ci");
     assert_eq!(w.gaia(&RUN).0, Some(0));
-    let contract = CONTRACT.replace(r#"["hello.txt"]"#, r#"["bye.txt","fix.txt"]"#);
-    let write = "[ ! -e bye.txt ] || echo x > fix.txt; echo bye > bye.txt\n";
-    w.agent(&answer(&contract), &format!("{write}{}", answer(REPORT)));
+    writes_and_fixes(&w, "bye");
     w.write("gh/checks", &PASS.replace("pass", "fail"));
     w.reviewer(&format!("if [ -e fix.txt ]; then\n{}else\n{}fi", review(SERIOUS), review("[]")));
     let (code, text) = w.gaia(&["correct", "7", "Say bye", "--why", "polite", "--apply"]);
