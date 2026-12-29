@@ -138,7 +138,7 @@ credenciais ficam de fora. A diferença é feita em outro sandbox, só com os ar
 repositório não muda nada fora dele. As tags vêm do servidor pra `refs/gaia/tags` e não mexem nas suas.
 
 **Trabalho interrompido.** Enquanto o agente escreve, a diferença é copiada pra este computador uma vez por minuto. Se a
-assinatura acaba, o `gaia` morre ou algo em volta do agente falha, a próxima tentativa parte da última cópia. Ela é só um
+assinatura acaba, o `gaia` morre ou algo como o Docker ou a rede falha, a próxima tentativa parte da última cópia. Ela é só um
 ponto de partida: o resultado passa pelo contrato, pelos checks e pela revisão como sempre. Uma cópia com o token do
 modelo não é guardada, e uma que não aplica mais é posta de lado. Os motivos estão no [ADR
 24](adr/0024-what-an-attempt-was-writing-is-a-place-to-start-from.md).

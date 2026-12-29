@@ -138,7 +138,7 @@ files alone, so nothing the agent does to that repository leaves it. The tags co
 and do not touch yours.
 
 **Work that was cut.** While the agent writes, the difference is copied to this computer once a minute. If the
-subscription runs out, `gaia` dies or something around the agent fails, the next attempt starts from the last copy. It is
+subscription runs out, `gaia` dies or something such as Docker or the network fails, the next attempt starts from the last copy. It is
 only a place to start from: the result goes through the contract, the checks and the review as always. A copy with the
 token of the model is not kept, and one that does not apply anymore is put aside. The reasons are in [ADR
 24](adr/0024-what-an-attempt-was-writing-is-a-place-to-start-from.md).

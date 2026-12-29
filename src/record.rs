@@ -337,14 +337,15 @@ impl Record {
         Ok(self.db.query_row(sql, params![task, stage], |r| r.get(0))?)
     }
 
-    /// Runs of this stage that something around the agent cut, the last one first, since an attempt got to its end.
+    /// Runs of this stage that something around the agent cut, the last one first, since an attempt got to its end. The one
+    /// whose change is already saved got there too, even if `gaia` died right after.
     pub fn cut(&self, t: &Task) -> Result<Vec<String>> {
         let sql = "SELECT run FROM steps WHERE task = ?1 AND stage = ?2 AND id > coalesce(
                      (SELECT max(id) FROM steps
-                      WHERE task = ?1 AND outcome NOT IN ('paused', 'interrupted', 'error')), 0)
+                      WHERE task = ?1 AND (run = ?3 OR outcome NOT IN ('paused', 'interrupted', 'error'))), 0)
                    ORDER BY id DESC";
         let mut s = self.db.prepare(sql)?;
-        Ok(s.query_map(params![t.id, t.stage], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+        Ok(s.query_map(params![t.id, t.stage, t.change_run], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
     }
 
     /// How many times a stage ended because the time of the task did.
@@ -489,6 +490,11 @@ mod tests {
             record.end_step(step, outcome, "").unwrap();
             let cut: [&[&str]; 5] = [&[], &["1"], &["2", "1"], &["3", "2", "1"], &[]];
             assert_eq!(record.cut(&t).unwrap(), cut[i], "after {outcome}");
+            if i == 3 {
+                t.change_run = Some("2".into());
+                assert_eq!(record.cut(&t).unwrap(), ["3"], "nothing from before the saved change");
+                t.change_run = None;
+            }
         }
         assert_eq!(record.attempts(t.id, "execute").unwrap(), 2);
         let crashed = record.start_step(&t, 3, "r3", "m", "e").unwrap();

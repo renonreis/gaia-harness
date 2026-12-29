@@ -141,3 +141,16 @@ fn what_was_written_may_be_why_the_packages_do_not_install() {
     kill(&w, &format!("echo hello > hello.txt; touch broken\n{}", until_copied("b/broken")));
     finishes(&w, &format!("rm broken\n{}", goes_on()), "plan execute execute");
 }
+
+/// The real layer, with a Docker that keeps names unique and a sandbox that fails to start once.
+#[test]
+fn a_copy_that_could_not_start_does_not_get_in_the_way_of_the_next_one() {
+    let folder = common::Folder::new("unfinished-leftover");
+    let script = r#". "$0"; cd "$1"; copy_in() { :; }; run_in() { :; }
+        docker() { case $1 in run) [ ! -e box ] && touch box ;; rm) rm -f box ;; esac; }
+        verify() { [ -e once ] || { touch once; die "inspect failed"; }; }
+        (get_diff agent /dev/null) && exit 1; [ -e box ] || exit 2; (get_diff agent /dev/null) && [ ! -e box ]"#;
+    let layer = common::project().join("sandbox/lib.sh");
+    let o = common::run(std::process::Command::new("bash").args(["-c", script]).arg(layer).arg(&folder.0), "");
+    assert!(o.status.success(), "{:?} {}", o.status, String::from_utf8_lossy(&o.stderr));
+}

@@ -88,6 +88,7 @@ run_in() { local s=$N-$1 d=$2; shift 2; docker exec -i -w "$d" "$s" "$@"; }
 # Exits with 3 when the change is too large: the caller keeps it in memory.
 get_diff() {
   local d=$1-diff g='git -c user.name=gaia -c user.email=gaia@localhost -c core.hooksPath=/dev/null'
+  destroy "$d"   # one that failed to start may still be there
   create "$d" no-network
   copy_in "$d" /work/a < "$2" && run_in "$d" /work/a find . -name node_modules -prune -exec rm -rf {} + </dev/null &&
   run_in "$d" /work/a sh -c "git init -q && $g add -A && $g commit -qm base && mv .git /work/git" </dev/null &&
