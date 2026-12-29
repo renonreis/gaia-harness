@@ -20,6 +20,9 @@ gaia stop                      # para tudo o que está em andamento neste comput
 gaia cancel 12
 ```
 
+Enquanto o agente trabalha, cada coisa que ele faz é uma linha, com o tempo desde o começo da etapa, como
+`1 min 12 s  Read src/main.rs`. O conteúdo dos arquivos, a saída dos comandos e o raciocínio do agente não aparecem.
+
 - **Você aprova uma issue colocando o rótulo `ready` nela.** Se o texto mudar depois, ela precisa do rótulo de novo.
 - **Dê a ele um token do GitHub restrito ao seu projeto.** Sem um, ele usa o seu próprio login, e avisa. O
   [runbook](docs/runbook.pt-BR.md#o-token-do-github) explica como.

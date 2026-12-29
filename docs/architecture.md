@@ -87,6 +87,7 @@ flowchart TB
 | Retention | `src/keep.rs` | Copies of the project, worktrees, and the locks of what is at work |
 | GitHub login | `src/login.rs` | Gives the restricted token to `gh` and to the Git commands that reach GitHub, and to nothing else |
 | Sandbox driver | `src/layer.rs`, `src/agent.rs` | Calls the layer, limits the time and follows the agent |
+| Progress | `src/progress.rs` | Shows each tool that the agent uses, and its target, while it works |
 | Sandbox layer | `sandbox/lib.sh` | Nine operations: `create`, `limits`, `copy_in`, `run_in`, `get_diff`, `disk`, `host_disk`, `fits`, `destroy`. The only file that knows Docker |
 | Escape tests | `sandbox/test.sh`, `sandbox/agent-escape.sh` | Prove the isolation, by script and with a real agent |
 | Versions | `scripts/version.sh` | Installs, saves and rolls back |
@@ -197,6 +198,8 @@ will also be possible, but only when the person asks for it or accepts a suggest
 The layers of protection, and what they do not cover, are in the [sandbox documentation](../sandbox/README.md).
 
 - **The agent is not trusted.** Whatever comes out of its sandbox is data: it is never executed on the host.
+  The lines about what it does lose control, escape and invisible characters, and those that change the direction of the
+  text. Only the first line of a command is shown, and only the name of a tool that `gaia` does not know.
 - **The change is not trusted either.** It is applied by Git with hooks off, and the project's checks never run on the
   host. Git attributes are ignored too: they could run a filter from the person's configuration or hide a file from the
   comparison. The project's rules are read from the base branch, not from the change.

@@ -2,7 +2,7 @@
 use crate::layer::Layer;
 use crate::record::Usage;
 use crate::usage::Tokens;
-use crate::{Result, Stop, cmd, fail};
+use crate::{Result, Stop, cmd, fail, progress};
 use serde_json::Value;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -169,8 +169,11 @@ fn follow(layer: &Layer, r: &Request, events: &mut Events) -> Result<()> {
         while output.read_until(b'\n', &mut line)? > 0 {
             log.write_all(&line)?;
             if stop.is_ok() {
-                stop = events.read(&String::from_utf8_lossy(&line), r.model);
-                if stop.is_err() {
+                let event = String::from_utf8_lossy(&line);
+                stop = events.read(&event, r.model);
+                if stop.is_ok() {
+                    progress::show(&event, layer.started.elapsed());
+                } else {
                     layer.destroy(r.sandbox)?;
                 }
             }

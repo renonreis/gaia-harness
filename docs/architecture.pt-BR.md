@@ -89,6 +89,7 @@ flowchart TB
 | Retenção | `src/keep.rs` | Cópias do projeto, worktrees e as travas do que está em andamento |
 | Login no GitHub | `src/login.rs` | Entrega o token restrito ao `gh` e aos comandos do Git que falam com o GitHub, e a mais ninguém |
 | Motor do sandbox | `src/layer.rs`, `src/agent.rs` | Chama a camada, limita o tempo e acompanha o agente |
+| Progresso | `src/progress.rs` | Mostra cada ferramenta que o agente usa, e o alvo dela, enquanto ele trabalha |
 | Camada do sandbox | `sandbox/lib.sh` | Nove operações: `create`, `limits`, `copy_in`, `run_in`, `get_diff`, `disk`, `host_disk`, `fits`, `destroy`. O único arquivo que conhece o Docker |
 | Testes de fuga | `sandbox/test.sh`, `sandbox/agent-escape.sh` | Provam o isolamento, por script e com um agente de verdade |
 | Versões | `scripts/version.sh` | Instala, guarda e volta |
@@ -195,6 +196,8 @@ agente na mesma tarefa, mas só quando a pessoa pedir ou aceitar uma sugestão. 
 As camadas de proteção, e o que elas não cobrem, estão na [documentação do sandbox](../sandbox/README.pt-BR.md).
 
 - **O agente não é confiável.** O que sai do sandbox dele é dado: nunca é executado no computador.
+  As linhas sobre o que ele faz perdem os caracteres de controle, de escape, invisíveis e os que mudam a direção do
+  texto. De um comando só aparece a primeira linha, e de uma ferramenta que o `gaia` não conhece, só o nome.
 - **A mudança também não é confiável.** Ela é aplicada pelo Git com os hooks desligados, e os checks do projeto nunca
   rodam no computador. Os atributos do Git também são ignorados: eles poderiam rodar um filtro da configuração da pessoa
   ou esconder um arquivo da comparação. As regras do projeto são lidas da branch base, não da mudança.
