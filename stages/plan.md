@@ -57,6 +57,19 @@ right is still a change that nobody asked for.
 
 When in doubt, the higher one.
 
+## Size
+The change may have at most **@LINES@ added and removed lines**, tests and documents included and lock files aside. A
+larger one is refused, but only after it is written. Estimate the size before you finish. For an `<adjustment>`, count
+only what it changes from the current folder on.
+
+- **If it fits,** write nothing about the size. The contract stays as it would be without this section.
+- **If it does not seem to fit,** add one line right below the risk, with the limit and how to split the request into
+  parts that fit: `**Size:** this may not fit in the limit of @LINES@ lines. To split it: <parts>. This contract still
+  covers the whole request.`
+
+The estimate can be wrong, so it only warns. It is never a question and never changes the risk. Plan everything that was
+asked, with the same criteria, tests and documents, even if it does not seem to fit.
+
 ## Format
 Reply with the contract only, in the language of the request, section titles included. The reader decides by the
 outcome and may not know the project's programming language: use plain words and leave implementation details out.

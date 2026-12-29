@@ -161,8 +161,9 @@ pub fn report_schema() -> String {
     .to_string()
 }
 
-pub fn plan_instructions(language: Option<&str>, standards: &str, preferences: &str) -> String {
-    let mut all = format!("{PLAN}\n{PLAN_OUTPUT}");
+pub fn plan_instructions(limits: Effective, language: Option<&str>, standards: &str, preferences: &str) -> String {
+    let plan = PLAN.replace("@LINES@", &limits.lines.to_string());
+    let mut all = format!("{plan}\n{PLAN_OUTPUT}");
     if let Some(language) = language {
         all += &format!("\n**Language of the contract:** {language}, whatever the language of the request.\n");
     }
