@@ -1,11 +1,14 @@
 //! `gaia stop`: the request, how a `gaia` at work sees it, and what is left to do after they end. The request is a lock,
-//! so nothing of it stays if `gaia stop` dies.
+//! so nothing of it stays if `gaia stop` dies. What each `gaia` is doing is in the file of its place, because the record
+//! does not know what was not recorded yet.
 use crate::layer::Layer;
-use crate::record::Record;
+use crate::record::{Record, Task};
 use crate::{Result, Stop, config, fail, keep, task};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs::{self, TryLockError};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
@@ -13,6 +16,91 @@ use std::time::{Duration, Instant};
 /// Of this process. Once asked, it ends, even if `gaia stop` does not get to the end.
 static ASKED: AtomicBool = AtomicBool::new(false);
 const LOOK: Duration = Duration::from_millis(100);
+
+/// How far a `gaia` got.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Phase {
+    /// Its task is not recorded as `running` yet.
+    #[default]
+    Starting,
+    /// The same, for an adjustment, which only the person can bring back.
+    Adjusting,
+    Review,
+    /// The record says the rest.
+    Working,
+    /// By itself: nobody stopped it.
+    Ended,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Work {
+    pub phase: Phase,
+    pub issue: u64,
+    /// Of the lock of the task. Empty while it is not known.
+    pub name: String,
+    folder: PathBuf,
+    /// The last task before the adjustment. A later one is the adjustment, already recorded.
+    pub after: i64,
+}
+
+impl Work {
+    pub fn new(phase: Phase, issue: u64) -> Self {
+        let name = if phase == Phase::Review { "review".into() } else { String::new() };
+        Self { phase, issue, name, folder: std::env::current_dir().unwrap_or_default(), after: 0 }
+    }
+
+    /// What it means to be cut here, and what the person does next.
+    pub fn cut(&self) -> String {
+        let (issue, folder) = (self.issue, self.folder.display());
+        match self.phase {
+            Phase::Starting => format!(
+                "A gaia that had not started its task, issue #{issue}, was stopped. Run the same command again, in {folder}"
+            ),
+            Phase::Adjusting => format!(
+                "The adjustment of issue #{issue} was stopped before it was recorded, so `gaia run` does not bring it back. \
+                 Run the same command again, in {folder}: gaia correct {issue} ... --apply"
+            ),
+            Phase::Review => format!(
+                "The review of files stopped and nothing of it is kept, so it starts over. Run the same command again, in \
+                 {folder}, with a new --output"
+            ),
+            Phase::Working => {
+                format!("The last copy of the work is kept, if there was one. To go on, in {folder}: gaia run {issue}")
+            }
+            Phase::Ended if issue == 0 => "The review of files ended by itself".into(),
+            Phase::Ended => format!("Issue #{issue} ended by itself, and its terminal says how"),
+        }
+    }
+}
+
+/// Of this process: the file of its place and what it is doing.
+static NOW: Mutex<Option<(PathBuf, Work)>> = Mutex::new(None);
+
+pub fn work() -> Work {
+    NOW.lock().ok().and_then(|now| now.as_ref().map(|(_, work)| work.clone())).unwrap_or_default()
+}
+
+fn write(place: &Path, work: &Work) -> Result<()> {
+    Ok(fs::write(place, format!("{}\n{}", crate::version(), serde_json::to_string(work)?))?)
+}
+
+/// For who has just taken this place and is still at the door.
+pub fn begin(place: PathBuf, work: Work) -> Result<()> {
+    write(&place, &work)?;
+    *NOW.lock()? = Some((place, work));
+    Ok(())
+}
+
+/// Records something and then says so. Whoever forces this process to end waits for both, so it never says that what was
+/// just recorded was not.
+pub fn now(save: impl FnOnce() -> Result<()>, change: impl FnOnce(&mut Work)) -> Result<()> {
+    let mut now = NOW.lock()?;
+    save()?;
+    let Some((place, work)) = now.as_mut() else { return Ok(()) };
+    change(work);
+    let _door = keep::door(place.parent().unwrap_or(place))?;
+    write(place, work)
+}
 
 pub fn asked() -> bool {
     ASKED.load(Ordering::Relaxed)
@@ -49,7 +137,9 @@ pub fn look(state: &Path) {
         }
         ASKED.store(true, Ordering::Relaxed);
         sleep(config::stop_patience() / 2);
-        eprintln!("gaia: forced to end, because it did not after `gaia stop`. The last copy of the work stays");
+        let Ok(now) = NOW.lock() else { return };
+        let Some((_, work)) = now.as_ref().filter(|(_, work)| work.phase != Phase::Ended) else { return };
+        eprintln!("gaia: forced to end, because it did not after `gaia stop`. {}", work.cut());
         // As if it had been killed: the process that `Layer::new` left waiting destroys the sandboxes.
         std::process::exit(3);
     });
@@ -76,36 +166,66 @@ pub fn all() -> Result<()> {
     let _others = keep::with_others(&state)?;
     let record = Record::open(&state)?;
     let cleaned = clean(&state, &record);
-    let (tasks, mut still, mut stopped) = (record.tasks()?, vec![], false);
-    for name in seen {
-        let t = tasks.iter().find(|t| keep::name(&t.repo, t.issue) == name);
+    let tasks = record.tasks()?;
+    let task = |name: &str| tasks.iter().find(|t| keep::name(&t.repo, t.issue) == name);
+    let (mut still, mut known, mut said) = (vec![], BTreeSet::new(), false);
+    // First the places: what each one says is worth more than what the record had before it.
+    let (places, others): (Vec<_>, Vec<_>) = seen.into_iter().partition(|name| name.starts_with("place-"));
+    for place in places {
+        let text = fs::read_to_string(state.join("locks").join(&place))?;
+        let (version, work) = text.split_once('\n').unwrap_or((&text, ""));
+        // An earlier version does not say what it is doing.
+        let work = serde_json::from_str::<Work>(work).ok();
+        known.extend(work.iter().map(|w| w.name.clone()));
+        if left.contains(&place) {
+            still.push(format!("gaia {version}"));
+        } else if let Some(work) = work {
+            said = true;
+            let recorded = |t: &&Task| match work.phase {
+                Phase::Adjusting => work.after > 0 && t.id > work.after,
+                phase => phase == Phase::Working,
+            };
+            match task(&work.name).filter(recorded) {
+                Some(t) => told(&record, t.clone())?,
+                None => say!("{}", work.cut()),
+            }
+        }
+    }
+    for name in others {
         if left.contains(&name) {
-            still.push(t.map_or(name, |t| format!("issue #{} of {}", t.issue, t.repo)));
+            still.push(task(&name).map_or(name, |t| format!("issue #{} of {}", t.issue, t.repo)));
+        } else if known.contains(&name) {
             continue;
-        }
-        stopped |= t.is_some() || name == "review";
-        if name == "review" {
-            say!("The review of files stopped. To do it, run the same command again, with a new --output");
-        }
-        let Some(mut t) = t.cloned() else { continue };
-        if t.state == "running" {
-            (t.state, t.reason) = ("interrupted".into(), "forced to end by `gaia stop`".into());
-            record.save(&t)?;
-        }
-        if t.state == "interrupted" {
-            let how = format!("  To go on, in {}: gaia run {}", t.folder, t.issue);
-            say!("Issue #{} of {} stopped at the stage: {}\n{how}", t.issue, t.repo, t.stage);
-        } else {
-            say!("Issue #{0} of {1} ended before it had to stop: {2}. See: gaia status {0}", t.issue, t.repo, t.state);
+        } else if name == "review" {
+            said = true;
+            say!("{}", Work::new(Phase::Review, 0).cut());
+        } else if let Some(t) = task(&name) {
+            said = true;
+            told(&record, t.clone())?;
         }
     }
     if !still.is_empty() {
         return fail(format!("still at work after {} s: {}", limit.as_secs(), still.join(", ")));
     }
-    if !stopped {
+    if !said {
         say!("No task and no review of files was at work.");
     }
     cleaned
+}
+
+/// Where a recorded task stopped, and how to go on.
+fn told(record: &Record, mut t: Task) -> Result<()> {
+    if t.state == "running" {
+        (t.state, t.reason) = ("interrupted".into(), "forced to end by `gaia stop`".into());
+        record.save(&t)?;
+    }
+    if t.state == "interrupted" {
+        let how = format!("  To go on, in {}: gaia run {}", t.folder, t.issue);
+        say!("Issue #{} of {} stopped at the stage: {}\n{how}", t.issue, t.repo, t.stage);
+    } else {
+        say!("Issue #{0} of {1} ended by itself: {2}. See: gaia status {0}", t.issue, t.repo, t.state);
+    }
+    Ok(())
 }
 
 /// What the ones that were forced to end left behind.

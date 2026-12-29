@@ -1,7 +1,8 @@
 //! What stays on this computer and for how long. The record and the logs stay; copies of the project and worktrees go.
 use crate::git::{Changed, Repo};
-use crate::layer::{Done, Layer};
+use crate::layer::{self, Done, Layer};
 use crate::record::{Record, Task};
+use crate::stop::{Phase, Work};
 use crate::{Result, Stop, cmd, config, fail, github, stop};
 use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
@@ -49,18 +50,37 @@ pub fn with_others(state: &Path) -> Result<File> {
     take(&state.join("lock"), File::try_lock_shared)?.map_or_else(|| fail(wait), Ok)
 }
 
+/// Does this work in one of the places, and leaves written there whether it ended by itself.
+pub fn in_place<T>(work: Work, does: impl FnOnce() -> Result<T>) -> Result<T> {
+    let state = config::state_folder()?;
+    let place = place(&state, work)?;
+    let result = if place.second { layer::fits(&state) } else { Ok(()) }.and_then(|()| does());
+    if !matches!(result, Err(Stop::Asked)) {
+        // What it did is worth more than a note about it.
+        let _ = stop::now(|| Ok(()), |w| w.phase = Phase::Ended);
+    }
+    result
+}
+
+/// Held for an instant by who takes a place, looks at the places or writes in one.
+pub fn door(locks: &Path) -> Result<File> {
+    let door = open(&locks.join("door"))?;
+    door.lock()?;
+    Ok(door)
+}
+
 /// One of the places, for what uses sandboxes and the subscription.
-pub fn place(state: &Path) -> Result<Place> {
+fn place(state: &Path, work: Work) -> Result<Place> {
     let others = with_others(state)?;
     // One at a time from here, so that looking at a place does not make it seem taken.
-    let door = open(&state.join("locks/door"))?;
-    door.lock()?;
+    let _door = door(&state.join("locks"))?;
     let (mut mine, mut taken) = (None, vec![]);
     for n in 0..PLACES {
         let path = state.join(format!("locks/place-{n}"));
         match take(&path, File::try_lock)? {
             Some(file) => mine = mine.or(Some((path, file))),
-            None => taken.push(fs::read_to_string(path)?),
+            // What it is doing comes after its version.
+            None => taken.push(fs::read_to_string(path)?.lines().next().unwrap_or_default().to_string()),
         }
     }
     // Only now: `gaia stop` looks at the places after its request is there, so one of the two sees the other.
@@ -74,7 +94,7 @@ pub fn place(state: &Path) -> Result<Place> {
     if let Some(other) = taken.iter().find(|v| **v != crate::version()) {
         return fail(format!("another version of gaia is at work, {other}. Run it again when that one ends"));
     }
-    fs::write(path, crate::version())?;
+    stop::begin(path, work)?;
     stop::look(state);
     Ok(Place { _held: vec![others, file], second: !taken.is_empty() })
 }
@@ -102,8 +122,10 @@ pub fn lock(state: &Path, name: &str) -> Result<Option<File>> {
     }
 }
 
-/// The names of the locks that something at work holds, for `gaia stop`. A place has the version of its `gaia` instead.
+/// The names of the locks that something at work holds, for `gaia stop`.
 pub fn at_work(state: &Path) -> Result<Vec<String>> {
+    // Whoever is still at the door may be refused, and then it was never at work.
+    let _door = door(&state.join("locks"))?;
     let mut all = vec![];
     if take(&state.join("lock"), File::try_lock_shared)?.is_none() {
         all.push("an earlier version of gaia".into());
@@ -112,12 +134,11 @@ pub fn at_work(state: &Path) -> Result<Vec<String>> {
         for file in fs::read_dir(state.join(folder)).into_iter().flatten().flatten() {
             let name = file.file_name().to_string_lossy().into_owned();
             // Asked once: what is seen here may end in an instant.
-            if name == "stop" || open(&file.path())?.try_lock().is_ok() {
+            if name == "stop" || name == "door" || open(&file.path())?.try_lock().is_ok() {
                 continue;
             }
             match fs::read_to_string(file.path())? {
                 text if text == CLEANING => (),
-                text if name.starts_with("place-") => all.push(format!("gaia {text}")),
                 _ => all.push(name),
             }
         }

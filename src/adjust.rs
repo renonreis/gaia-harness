@@ -62,6 +62,8 @@ impl Harness {
         let Some(url) = earlier.pr.clone().filter(|_| earlier.state != "cancelled") else {
             return fail(format!("issue #{issue} has no pull request to adjust"));
         };
+        // What is recorded after this one is the adjustment.
+        stop::now(|| Ok(()), |w| w.after = earlier.id)?;
         // After a no about security, the others wait for nothing.
         let questions = self.record.questions(earlier.id)?;
         if questions.iter().any(|q| q.answer.is_none()) && !questions.iter().any(Question::refused) {
@@ -98,7 +100,7 @@ impl Harness {
         };
         // What the person sent from the worktree is in the pull request, so it is not lost.
         keep::untouched(&self.state, &self.record, &t)?;
-        self.record.adjust(&earlier, &mut t, text, reason)?;
+        stop::now(|| self.record.adjust(&earlier, &mut t, text, reason), |w| w.phase = stop::Phase::Working)?;
         say!("Issue #{issue}: adjusting {url}, from commit {}", &t.base_commit[..10]);
         Ok(t)
     }

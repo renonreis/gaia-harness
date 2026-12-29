@@ -73,7 +73,7 @@ impl std::fmt::Display for Stop {
             | Self::Time(text)
             | Self::GaveUp(text)
             | Self::Failed(text) => f.write_str(text),
-            Self::Asked => f.write_str("stopped by `gaia stop`. Running it again goes on from there"),
+            Self::Asked => write!(f, "stopped by `gaia stop`. {}", stop::work().cut()),
             Self::Paused(_) => f.write_str("the subscription limit was reached"),
         }
     }

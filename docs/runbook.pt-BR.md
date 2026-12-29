@@ -36,8 +36,9 @@ gaia run <issue>         # continua, com mais tempo se ele tinha acabado; recome
 Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `events.jsonl` tem o que o agente fez,
 `change.diff` o que ele escreveu, `check-*.log` os checks, e `review.json` o que o revisor achou.
 
-- **`interrupted`:** o `gaia` morreu no meio. Rodar de novo limpa o que sobrou e continua. Se o agente estava
-  escrevendo, ele parte da última cópia do que tinha escrito, de no máximo cerca de um minuto antes.
+- **`interrupted`:** você parou com `gaia stop`, ou o `gaia` morreu no meio. `gaia run <issue>` limpa o que sobrou e
+  continua. Se o agente estava escrevendo, ele parte da última cópia: o `gaia stop` faz uma na hora, e depois de uma
+  queda, ou de um fim forçado, ela é de até cerca de um minuto antes.
 - **"does not apply, so this attempt starts without it":** a cópia de uma tentativa interrompida não pôde ser usada, e o
   trabalho recomeça. A cópia fica na pasta que a mensagem mostra, e você não precisa fazer nada.
 - **Você fez o merge do pull request com a tarefa esperando:** o `gaia run <issue>` vê o merge e termina a tarefa como
@@ -142,7 +143,9 @@ Rode cada uma em seu terminal. `gaia run`, `gaia correct --apply` e `gaia review
 ## Parar tudo
 O `gaia stop` funciona de qualquer pasta, diz onde cada issue parou e como continuar, e não começa nada sozinho.
 
-- **"forced to end":** esse `gaia` não respondeu por 1 minuto. `gaia run <issue>` continua da cópia anterior.
+- **"forced to end":** esse `gaia` não respondeu por 1 minuto. Uma tarefa registrada continua da cópia anterior.
+- **"had not started its task", "before it was recorded" ou "starts over":** o `gaia run` não traz de volta. Rode o mesmo
+  comando de novo, com outro `--output` se for uma revisão.
 - **"still at work" ou "an earlier version of gaia is at work":** encerre esse no terminal dele e rode `gaia stop` de novo.
 
 ## Limpar um sandbox abandonado

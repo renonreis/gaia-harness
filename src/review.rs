@@ -1,10 +1,11 @@
 //! The reviewer: another agent, in a clean sandbox, that sees the change before it sees what the author says about it.
 //! It answers twice in one session. What its answer is worth is decided here, not by its text.
 use crate::git::{self, Repo};
-use crate::layer::{self, Layer};
+use crate::layer::Layer;
 use crate::publish::Draft;
 use crate::record::{Question, Task, Usage};
 use crate::stage::{self, list, object};
+use crate::stop::{Phase, Work};
 use crate::task::{self, Harness, REPO, REVIEW_EXTRA, Rules};
 use crate::{Result, Stop, agent, cmd, config, fail, guard, keep};
 use serde::{Deserialize, Serialize};
@@ -585,7 +586,8 @@ pub fn files(f: &Files) -> Result<()> {
     let output = File::create_new(&f.output).or_else(|e| fail(format!("{}: {e}", f.output.display())))?;
 
     let mut uses = Vec::new();
-    let result = review(f, &change, &told, &report, &mut uses);
+    let work = Work::new(Phase::Review, 0);
+    let result = keep::in_place(work, || review(f, &change, &told, &report, &mut uses));
     let mut all = json!({"uses": uses, "seconds": start.elapsed().as_secs()});
     match &result {
         Ok((review, logs)) => {
@@ -601,10 +603,6 @@ pub fn files(f: &Files) -> Result<()> {
 
 fn review(f: &Files, change: &[u8], told: &str, report: &str, uses: &mut Vec<Usage>) -> Result<(Review, PathBuf)> {
     let state = config::state_folder()?;
-    let place = keep::place(&state)?;
-    if place.second {
-        layer::fits(&state)?;
-    }
     let Some(_alone) = keep::lock(&state, "review")? else {
         return fail("another review of files is at work. Run it again when it ends");
     };
@@ -617,7 +615,7 @@ fn review(f: &Files, change: &[u8], told: &str, report: &str, uses: &mut Vec<Usa
         Err(_) if Path::new(&f.base).is_dir() => Repo::of(Path::new(&f.base), state.join("base"))?,
         found => found?,
     };
-    let h = task::open(task::Options::default(), repo, state, place)?;
+    let h = task::open(task::Options::default(), repo, state)?;
     let t = Task { base_commit, ..Task::default() };
     let rules = h.rules(&t)?;
     let layer = Layer::new(&h.state, &format!("review-{}", h.record.new_run()?), rules.stack)?;

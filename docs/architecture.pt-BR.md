@@ -153,6 +153,7 @@ chegar inteiro na pasta da execução. Os motivos estão no [ADR
 **Parada.** O `gaia stop` (`src/stop.rs`) segura uma trava enquanto trabalha. Cada `gaia` em andamento olha pra ela, faz uma última
 cópia se o agente estiver escrevendo, destrói os seus sandboxes e termina como `interrupted`; a tentativa não conta, mas o tempo sim. O que
 está sendo enviado termina antes. Um que não termina em 1 minuto é forçado, e fica com a cópia que tinha. Nada novo começa enquanto isso, e depois de 2 minutos o `gaia stop` falha e diz o que continua em andamento.
+O arquivo de cada vaga diz até onde o seu `gaia` chegou, pro que o registro não sabe: um começo, um ajuste ainda não registrado ou uma revisão.
 
 **Ajuste.** Com `gaia correct --apply`, o que a pessoa pede vira uma tarefa nova na mesma branch, a partir do último
 commit do pull request, e passa pelas etapas 2 a 7. O contrato e a diferença são só do ajuste, e os limites abaixo
@@ -180,7 +181,7 @@ o Git ignora também conta, mas não uma pasta ignorada inteira, como `target/`.
 
 | Estado | Significado |
 |---|---|
-| `running` ou `interrupted` | Em andamento, ou o `gaia` morreu no meio. `gaia run` continua |
+| `running` ou `interrupted` | Em andamento, ou parada pelo `gaia stop`, com uma última cópia feita na hora, ou o `gaia` morreu no meio, com uma cópia de até cerca de um minuto antes. `gaia run` continua |
 | `waiting` | Uma pergunta, uma permissão ou algo que só a pessoa resolve, como falta de tempo, de disco ou um pull request fechado sem merge |
 | `paused` | A assinatura acabou |
 | `failed` | Algo em volta do agente falhou, como a rede. `gaia run` tenta a etapa de novo |
