@@ -127,7 +127,7 @@ gaia review --base <commit ou pasta> --diff mudanca.diff --request pedido.md --c
 - **`--output`:** um arquivo novo. `review` tem as duas respostas, `blocking` os números dos achados que parariam a
   mudança, `uses` o que cada resposta custou e quanto demorou, e `seconds` o tempo todo. Se falhar, `error` diz por quê.
 
-Ele usa a assinatura, os limites e a vaga de uma tarefa: roda junto com uma, mas não com duas nem com outra revisão. Não acessa o GitHub nem abre o registro das
+Ele usa a assinatura, ou a [chave de API que você pedir](#usar-uma-chave-de-api-numa-execução), os limites e a vaga de uma tarefa: roda junto com uma, mas não com duas nem com outra revisão. Não acessa o GitHub nem abre o registro das
 tarefas. Os arquivos dele ficam em `~/.local/state/gaia/reviews`.
 
 ## Duas ao mesmo tempo
@@ -174,6 +174,28 @@ Os registros em `~/.local/state/gaia/runs/<run>` não são tocados.
    ```
 4. Rode o `sandbox/task.sh`, que usa a assinatura, pra confirmar que funciona.
 5. Revogue o token antigo na sua conta do Claude. **Não testado aqui.**
+
+## Usar uma chave de API numa execução
+Ela cobra da sua conta do Console a cada uso, então o `gaia` nunca faz isso sozinho, nem quando a assinatura acaba.
+
+1. Guarde a chave num item só dela no Keychain, nunca no `gaia-claude`. O comando pede o valor:
+
+   ```bash
+   security add-generic-password -U -a "$USER" -s gaia-api -w
+   ```
+2. Indique o item em cada execução que deve usar a chave. Não use `export` na variável: toda execução seria cobrada.
+
+   ```bash
+   GAIA_KEYCHAIN=gaia-api gaia run 12
+   ```
+
+Também funciona com `gaia correct --apply` e `gaia review`. O próximo `gaia run` sem a variável volta pra assinatura, mesmo na
+mesma issue. O Console mostra o que foi cobrado.
+
+- **"does not hold a subscription token":** há uma chave de API no `gaia-claude` ou no `GAIA_TOKEN_FILE`, e a execução não
+  pediu por ela. Nada foi cobrado. Guarde o token ali de novo, e a chave num item só dela.
+- **O `GAIA_TOKEN_FILE` vem antes do `GAIA_KEYCHAIN`** e só aceita token de assinatura. Deixe sem ele pra usar uma chave.
+  Sem o Keychain do macOS, não há como usar uma.
 
 ## O token do GitHub
 Com ele, o `gaia` só alcança os repositórios que você escolher. Sem ele, o `gaia` usa o seu próprio login, que alcança tudo.

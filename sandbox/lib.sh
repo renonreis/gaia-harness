@@ -16,7 +16,7 @@ CPUS=${GAIA_CPUS:-2} MEMORY=${GAIA_MEMORY:-3g} PIDS=${GAIA_PIDS:-512}
 DIFF_MEMORY=${GAIA_DIFF_MEMORY:-256m}      # for the sandbox that makes the difference, next to the one of the agent
 DISK=${GAIA_DISK:-5120} DISK_FREE=${GAIA_DISK_FREE:-10240}   # MB: what one sandbox may use, and what must stay free
 DIFF=${GAIA_DIFF:-20}                      # MB: the largest change that leaves the sandbox
-KEYCHAIN=${GAIA_KEYCHAIN:-gaia-claude}     # Keychain service that holds the token
+KEYCHAIN=${GAIA_KEYCHAIN:-gaia-claude}     # Keychain service that holds the token or, only if asked for by name, an API key
 RUN=${GAIA_RUN:-$(date +%Y%m%d-%H%M%S)-$$}   # a caller that runs one operation per process keeps the same run
 N=$PREFIX-$RUN                          # every resource created starts with this
 STATE=${GAIA_STATE:-$HOME/.local/state/gaia}/runs/$RUN
@@ -196,29 +196,37 @@ access_summary() { docker logs "$N-$1-proxy" 2>/dev/null | awk '{print $2,$3,$4,
 peak_mb() { echo $(( $(docker exec "$N-$1" cat /sys/fs/cgroup/memory.peak) / 1048576 )); }
 oom_kills() { docker exec "$N-$1" awk '$1=="oom_kill"{print $2}' /sys/fs/cgroup/memory.events; }
 
-# The token comes in through standard input, never in an argument or in `docker inspect`.
+# The token or the API key comes in through standard input, never in an argument or in `docker inspect`. It is read once,
+# so what was checked is what goes in. A key charges per use: only GAIA_KEYCHAIN, set for this run, asks for one.
 # No WebSearch: it runs on the model's servers and would bypass the proxy.
 # Switching models is off, unless GAIA_MODEL_SWITCH=1: a refusal must end the run, not change who answers.
 # agent <name> <request file> [instructions file] [JSON schema file]: writes the events to the output, with the
 # token removed. The caller chooses the tools: a stage that only reads does not get the ones that edit. GAIA_RESUME is
 # the session to continue, in the same sandbox.
 agent() {
-  local instructions='' off=1
+  local instructions='' off=1 secret variable=CLAUDE_CODE_OAUTH_TOKEN
   [ "${GAIA_MODEL_SWITCH:-}" != 1 ] || off=0
   [ -z "${3:-}" ] || { instructions=../instructions.md; run_in "$1" /work sh -c 'cat > instructions.md' < "$3" || die "instructions failed"; }
   # Fake agent: a script in place of the model, to test the path without spending the subscription.
   [ -n "${GAIA_FAKE_AGENT:-}" ] && { run_in "$1" /work/repo sh -s < "$GAIA_FAKE_AGENT" 2>&1; return; }
-  [ -n "$(token)" ] || die "no token: store it in the Keychain (service $KEYCHAIN) or set GAIA_TOKEN_FILE"
-  { token; echo; cat "$2"; } |
+  secret=$(token)
+  [ -n "$secret" ] || die "no token: store it in the Keychain (service $KEYCHAIN) or set GAIA_TOKEN_FILE"
+  # Keys do not all start the same way, so whatever is not a subscription token is one.
+  if [[ $secret != sk-ant-oat* ]]; then
+    [ -z "${GAIA_TOKEN_FILE:-}" ] || die "GAIA_TOKEN_FILE does not hold a subscription token. An API key is only used from the Keychain item in GAIA_KEYCHAIN, without GAIA_TOKEN_FILE"
+    [ -n "${GAIA_KEYCHAIN:-}" ] || die "the Keychain item $KEYCHAIN does not hold a subscription token. An API key charges per use, so it is only used when GAIA_KEYCHAIN=<item> asks for it in that run"
+    variable=ANTHROPIC_API_KEY
+  fi
+  { printf '%s\n' "$secret"; cat "$2"; } |
   within "${GAIA_TIMEOUT:-1800}" \
     docker exec -i -w /work/repo -e CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=$off -e CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK=$off \
       "$N-$1" sh -c '
-      IFS= read -r CLAUDE_CODE_OAUTH_TOKEN; export CLAUDE_CODE_OAUTH_TOKEN
+      IFS= read -r "$7"; export "$7"
       exec claude -p --model "$1" --effort "$2" --tools "$3" --output-format stream-json --verbose \
         --dangerously-skip-permissions --setting-sources project --strict-mcp-config \
         ${4:+--append-system-prompt-file "$4"} ${5:+--json-schema "$5"} ${6:+--resume "$6"}' _ \
       "${GAIA_MODEL:-claude-opus-5-6}" "${GAIA_EFFORT:-medium}" "${GAIA_TOOLS:-Bash,Read,Edit,Write}" \
-      "$instructions" "${4:+$(cat "$4")}" "${GAIA_RESUME:-}" 2>&1 | strip_token
+      "$instructions" "${4:+$(cat "$4")}" "${GAIA_RESUME:-}" "$variable" 2>&1 | strip_token
 }
 token() {
   if [ -n "${GAIA_TOKEN_FILE:-}" ]; then cat "$GAIA_TOKEN_FILE"
@@ -234,9 +242,9 @@ agent_summary() {
   jq -rR 'fromjson? | select(.type == "result") |
     "result: \(.subtype), error=\(.is_error), turns \(.num_turns), \((.duration_ms // 0) / 1000 | round) s",
     "tokens: input \(.usage.input_tokens), cache written \(.usage.cache_creation_input_tokens), cache read \(.usage.cache_read_input_tokens), output \(.usage.output_tokens)",
-    "API equivalent: US$ \(.total_cost_usd)",
+    "cost at API prices: US$ \(.total_cost_usd)",
     "models: \(.modelUsage // {} | keys | join(", "))"' "$1"
   # A refusal by the model's safeguards must be visible, with or without a switch.
   jq -rR 'fromjson? | select(.subtype == "model_refusal_fallback" or .subtype == "model_refusal_no_fallback") | "REFUSAL by \(.original_model) (\(.api_refusal_category)); " + (if .fallback_model then "continued with \(.fallback_model)" else "the run ended" end)' "$1"
-  jq -rR 'fromjson? | select(.type == "rate_limit_event") | .rate_limit_info.unifiedWindows // {} | to_entries[] | "subscription limit, \(.key): \(.value.utilization * 100 | round)% used"' "$1" | sort -u
+  jq -rR 'fromjson? | select(.type == "rate_limit_event") | .rate_limit_info.unifiedWindows // {} | to_entries[] | "usage limit, \(.key): \(.value.utilization * 100 | round)% used"' "$1" | sort -u
 }

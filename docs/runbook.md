@@ -127,7 +127,7 @@ gaia review --base <commit or folder> --diff change.diff --request request.md --
 - **`--output`:** a new file. `review` has both answers, `blocking` the numbers of the findings that would stop the
   change, `uses` what each answer cost and how long it took, and `seconds` the whole time. If it fails, `error` says why.
 
-It uses the subscription, the limits and the place of a task: it runs next to one, but not next to two or to another review. It does not reach GitHub or open the
+It uses the subscription, or the [API key you ask for](#use-an-api-key-in-one-run), the limits and the place of a task: it runs next to one, but not next to two or to another review. It does not reach GitHub or open the
 record of the tasks. Its own files are in `~/.local/state/gaia/reviews`.
 
 ## Two at the same time
@@ -174,6 +174,28 @@ The logs in `~/.local/state/gaia/runs/<run>` are not touched.
    ```
 4. Run `sandbox/task.sh`, which uses the subscription, to confirm that it works.
 5. Revoke the old token in your Claude account. **Not tested here.**
+
+## Use an API key in one run
+It charges your Console account for each use, so `gaia` never does it by itself, not even when the subscription runs out.
+
+1. Store the key in a Keychain item of its own, never in `gaia-claude`. The command asks for the value:
+
+   ```bash
+   security add-generic-password -U -a "$USER" -s gaia-api -w
+   ```
+2. Name the item in each run that should use it. Do not `export` the variable: every run would be charged.
+
+   ```bash
+   GAIA_KEYCHAIN=gaia-api gaia run 12
+   ```
+
+It also works with `gaia correct --apply` and `gaia review`. The next `gaia run` without the variable goes back to the subscription,
+even for the same issue. The Console shows what was charged.
+
+- **"does not hold a subscription token":** there is an API key in `gaia-claude` or in `GAIA_TOKEN_FILE`, and the run did not
+  ask for it. Nothing was charged. Store the token there again, and the key in an item of its own.
+- **`GAIA_TOKEN_FILE` comes before `GAIA_KEYCHAIN`** and only accepts a subscription token. Leave it unset to use a key.
+  Without the macOS Keychain, there is no way to use one.
 
 ## The GitHub token
 With it, `gaia` reaches only the repositories you choose. Without it, `gaia` uses your own login, which reaches everything.

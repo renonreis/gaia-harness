@@ -85,7 +85,7 @@ flowchart TB
 | Conferência do contrato | `src/stage.rs` | Compara o que foi prometido com o que foi escrito |
 | Guardas | `src/guard.rs` | Textos, segredos, caminhos protegidos e risco |
 | Registro | `src/record.rs` | Um arquivo SQLite pra todos os projetos: tarefas, tentativas, custo, perguntas e correções |
-| Uso | `src/usage.rs` | Tempo, tokens, equivalente na API e ferramentas de cada etapa, pelo que o Claude Code informa |
+| Uso | `src/usage.rs` | Tempo, tokens, custo a preços da API e ferramentas de cada etapa, pelo que o Claude Code informa |
 | Retenção | `src/keep.rs` | Cópias do projeto, worktrees e as travas do que está em andamento |
 | Login no GitHub | `src/login.rs` | Entrega o token restrito ao `gh` e aos comandos do Git que falam com o GitHub, e a mais ninguém |
 | Motor do sandbox | `src/layer.rs`, `src/agent.rs` | Chama a camada, limita o tempo e acompanha o agente |
@@ -143,8 +143,8 @@ por release, com a tag, e um pra base. O resto do histórico, as mensagens, os r
 credenciais ficam de fora. A diferença é feita em outro sandbox, só com os arquivos, então o que o agente fizer nesse
 repositório não muda nada fora dele. As tags vêm do servidor pra `refs/gaia/tags` e não mexem nas suas.
 
-**Trabalho interrompido.** Enquanto o agente escreve, a diferença é copiada pra este computador uma vez por minuto. Se a
-assinatura acaba, o `gaia` morre ou algo como o Docker ou a rede falha, e também se acaba o tempo ou o disco, a próxima tentativa parte da última cópia. Ela é só um
+**Trabalho interrompido.** Enquanto o agente escreve, a diferença é copiada pra este computador uma vez por minuto. Se o
+limite de uso é atingido, o `gaia` morre ou algo como o Docker ou a rede falha, e também se acaba o tempo ou o disco, a próxima tentativa parte da última cópia. Ela é só um
 ponto de partida: o resultado passa pelo contrato, pelos checks e pela revisão como sempre. Uma cópia com o token do
 modelo não é guardada, e uma que não aplica mais é posta de lado. O que o agente entrega passa pela mesma busca antes de
 chegar inteiro na pasta da execução. Os motivos estão no [ADR
@@ -168,7 +168,7 @@ no [ADR 17](adr/0017-an-adjustment-is-a-new-task-on-the-same-branch.md).
 | Correção depois do CI | 1 | A tarefa espera a pessoa |
 | Correção depois da revisão | 1, e nenhuma pra segurança | A tarefa espera a pessoa, com o código checado guardado. Um corte por tempo, ou por algo em volta do agente, como uma troca de modelo, não gasta a rodada. Veja o [ADR 21](adr/0021-what-uses-up-the-round-of-the-author.md) |
 | O que a pessoa responde sobre uma decisão | 1 | O mesmo, e o que havia antes não é enviado |
-| Assinatura | - | A tarefa pausa e continua quando ela volta, do que já estava escrito |
+| Uso da assinatura ou da chave de API | - | A tarefa pausa e continua quando o limite é renovado, do que já estava escrito |
 
 Com um pull request já aberto, chegar a um limite faz a tarefa esperar em vez de parar: o que está no GitHub é da pessoa
 pra continuar. Uma worktree em que a pessoa mexeu nunca é trocada nem apagada sem `--force`. Um arquivo que
@@ -178,7 +178,7 @@ o Git ignora também conta, mas não uma pasta ignorada inteira, como `target/`.
 |---|---|
 | `running` ou `interrupted` | Em andamento, ou o `gaia` morreu no meio. `gaia run` continua |
 | `waiting` | Uma pergunta, uma permissão ou algo que só a pessoa resolve, como falta de tempo, de disco ou um pull request fechado sem merge |
-| `paused` | A assinatura acabou |
+| `paused` | O limite de uso da assinatura ou da chave de API foi atingido |
 | `failed` | Algo em volta do agente falhou, como a rede. `gaia run` tenta a etapa de novo |
 | `stopped` | Chegou a um limite. `gaia run` recomeça |
 | `done` ou `cancelled` | Pull request aberto com o CI passando, já mesclado, ou fechado sem merge e seguido de uma nova tarefa; ou desistência |
@@ -196,13 +196,14 @@ As camadas de proteção, e o que elas não cobrem, estão na [documentação do
 - **O pull request não é confiável.** O workflow que confere os commits vem da `main`, não do pull request.
 - **A `main` é protegida:** só pull requests com squash, atualizados com a `main`, com os checks obrigatórios passando e
   sem exceção pra administradores.
-- **Segredos** ficam no Keychain do macOS ou num arquivo fora do repositório.
+- **Segredos** ficam no Keychain do macOS ou num arquivo fora do repositório. Uma chave de API só é usada
+  a partir do item do Keychain que a pessoa indica naquela execução. Veja o [ADR 27](adr/0027-api-key-only-when-asked.md).
 
 ## Riscos aceitos
 
 | Risco | Por que é aceito |
 |---|---|
-| O agente consegue ler o token do modelo | O Claude Code precisa dele. Ele só entra durante a tarefa, e a rede é restrita. Na dúvida, revogue |
+| O agente consegue ler o token ou a chave de API do modelo | O Claude Code precisa dele. Ele só entra durante a tarefa, e a rede é restrita. Na dúvida, revogue |
 | Os contêineres dividem o kernel com o computador do Docker | Uma máquina virtual por sandbox isolaria mais. Veja o [ADR 1](adr/0001-docker-behind-a-replaceable-layer.md) |
 | O proxy filtra por nome, e o domínio do modelo fica em servidores compartilhados | Risco baixo: nos testes, só outro site do mesmo provedor foi alcançado |
 | Uma recusa do modelo termina a execução | O Claude Code trocaria de modelo sozinho. Isso está desligado, então o modelo do registro é o que respondeu |
