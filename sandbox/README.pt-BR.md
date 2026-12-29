@@ -41,9 +41,12 @@ O `verify`, em `lib.sh`, lê o que o Docker aplicou e exige um 403 do proxy. Se 
 `Host` dentro do TLS, então liberar esse domínio liberaria outros sites da mesma CDN.
 O mesmo vale pro npm e pra outros domínios de CDN.
 
-**O que o gateway do npm recusa:** publicar, fazer login, ver a conta e buscar. Ele entrega os pacotes e o registro público de quem
-construiu cada um. Uma tarefa ainda pode instalar qualquer pacote público; quais podem rodar scripts, quem decide são as regras do
-projeto.
+**O que os gateways aceitam:** leitura, de um caminho que só tem os caracteres de nomes e versões de pacotes: letras,
+números, `@/._~!'()*+-`, e `/`, `@` e `+` quando codificados. Nada pode vir depois do caminho. O resto recebe 403.
+
+**O que o gateway do npm também recusa:** publicar, fazer login, ver a conta e buscar. Ele entrega os pacotes e o registro
+público de quem construiu cada um. Uma tarefa ainda pode instalar qualquer pacote público; quais podem rodar scripts,
+quem decide são as regras do projeto.
 
 ## O que ele não protege
 - O agente consegue ler o token do modelo. Com ele, pode usar a API pelo domínio liberado, inclusive ferramentas que

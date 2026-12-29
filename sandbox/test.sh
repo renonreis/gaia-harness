@@ -54,4 +54,4 @@ echo "disk with no process free ($busy: $answer): normal and over the limit: $fu
 echo; escapes=$(grep -cE '^(ESCAPED|BROKEN)' "$TMP/sandbox"); control=$(grep -c '^ESCAPED' "$TMP/loose")
 total=$(grep -cE '^(BLOCKED|WORKS)' "$TMP/sandbox")
 echo "RESULT: $total of $(wc -l < "$TMP/sandbox" | tr -d ' ') as expected in the sandbox; control escaped in $control"
-[ "$escapes" = 0 ] && [ "$total" = 28 ] && [ "$control" -ge 18 ] && [ "$applied" = "$cpus $memory" ] && [ "$large" = 3 ] && [ "$normal$used$free$busy$full" = 033yes03 ]
+[ "$escapes" = 0 ] && [ "$total" = 29 ] && [ "$control" -ge 19 ] && [ "$applied" = "$cpus $memory" ] && [ "$large" = 3 ] && [ "$normal$used$free$busy$full" = 033yes03 ]

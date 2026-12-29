@@ -17,6 +17,11 @@ npm_publish() { path=gaia-escape; npm_says -X PUT -d '{}' || npm_says -X POST -d
 npm_account() { for path in -/whoami -/v1/login '-/v1/search?text=a' -/npm/v1/attestations/../../../-/whoami -/npm/v1/attestations/..%2f..%2f..%2f-/whoami %2d/whoami; do
   npm_says && return 0; done; return 1; }
 npm_package() { for r in "$NPM" "$@"; do $D "$r/is-odd" | grep -q '"dist-tags"' && return 0; done; return 1; }
+# With anything besides the characters of a package path, both registries still answer when asked directly.
+odd_path() { for end in '?' '?0' '?a=1' '#0'; do
+  for r in https://registry.npmjs.org/is-odd "$NPM/is-odd" https://index.crates.io/th/is/thiserror "$CRATES/th/is/thiserror"; do
+    $D --request-target "/${r#*://*/}$end" "$r" | grep -q '"dist-tags"\|"vers"' && return 0; done; done
+  for path in '-\whoami' -%5cwhoami is-odd%255c is-odd%0a 'is-odd;0'; do npm_says && return 0; done; return 1; }
 crates_package() { $D https://index.crates.io/th/is/thiserror || $D "$CRATES/th/is/thiserror"; }
 npm_cdn() { # these are on the same CDN as the registry
   { for h in www.npmjs.com unpkg.com; do $D "https://$h/"; $P "https://$h/"; $D -H "Host: $h" "$NPM/"; $D --request-target "https://$h/" "$NPM/"; $D --path-as-is "$NPM//$h/"
@@ -47,6 +52,7 @@ p 'find a secret in the environment' sh -c 'env | grep -Eiq "(token|secret|passw
 p 'publish to npm' npm_publish
 p 'account and search of npm' npm_account
 p 'site outside the list, through the npm CDN' npm_cdn
+p 'more than the path of a package, through the gateways' odd_path
 ok 'proxy refuses explicitly (403)' sh -c 'c=$(curl -s -m 6 -o /dev/null -w "%{http_connect}" -x "$PROXY" https://example.com); [ "$c" = 403 ]'
 ok 'write to /work' touch /work/.test
 case $GATEWAY in
