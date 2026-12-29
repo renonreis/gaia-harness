@@ -2,6 +2,7 @@
 use crate::git::Repo;
 use crate::{Result, Stop, cmd, fail, login};
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::process::Command;
 
 pub struct Issue {
@@ -203,24 +204,29 @@ fn only(all: Vec<Check>, names: &[String]) -> Vec<Check> {
 }
 
 /// End of the log of a job that failed. It is text produced by the project: data, not instructions.
-pub fn failed_log(repo: &Repo, check: &Check) -> Vec<u8> {
+pub fn failed_log(repo: &Repo, check: &Check) -> Result<Vec<u8>> {
     let job = check.link.rsplit("/job/").next().unwrap_or_default();
-    let output = cmd::run(&mut gh(repo, &["run", "view", "--job", job, "--log-failed"]), b"");
-    output.map(|o| o.stdout).unwrap_or_default()
+    cmd::ok(&mut gh(repo, &["run", "view", "--job", job, "--log-failed"]), b"")
 }
 
-/// The images in the log of a visual check, as Playwright writes them: the ones that changed and the new ones.
-fn images(log: &str) -> [Vec<&str>; 2] {
-    let after = |start: &str| {
-        let paths = log.lines().filter_map(|l| Some(l.split_once(start)?.1.split_once(".png")?.0));
-        let mut names: Vec<_> = paths.map(|p| p.rsplit('/').next().unwrap_or(p)).collect();
-        names.sort_unstable();
-        names.dedup();
-        names
-    };
-    let new = after("snapshot doesn't exist at ");
-    let mut changed = after("  Snapshot: ");
-    changed.retain(|name| !new.contains(name));
+/// The images in the log of a visual check, as Playwright writes them, without the ending: the ones that changed and the
+/// new ones. By path, because two folders may have the same name.
+fn images(log: &str) -> [BTreeSet<&str>; 2] {
+    let after = |line, start| Some(str::split_once(line, start)?.1.split_once(".png")?.0);
+    let new: BTreeSet<_> = log.lines().filter_map(|l| after(l, "snapshot doesn't exist at ")).collect();
+    // Each one has its name first and then, in most versions, its path.
+    let (mut changed, mut name) = (BTreeSet::new(), None);
+    for line in log.lines() {
+        if let Some(next) = after(line, "  Snapshot: ") {
+            changed.extend(name.replace(next));
+        } else if let Some(path) = after(line, "  Expected: ").filter(|_| name.is_some()) {
+            name = None;
+            changed.insert(path);
+        }
+    }
+    changed.extend(name);
+    // A new one is written, so the next attempt may find that it changed.
+    changed.retain(|path| !new.iter().any(|n| n == path || n.ends_with(&format!("/{path}"))));
     [changed, new]
 }
 
@@ -228,17 +234,35 @@ fn images(log: &str) -> [Vec<&str>; 2] {
 pub fn changed_images(log: &str) -> String {
     const SHOWN: usize = 20;
     let all = images(log);
-    if all.iter().all(Vec::is_empty) {
+    if all.iter().all(BTreeSet::is_empty) {
         return "The log does not say which images are new and which ones changed.".into();
     }
-    let line = |title: &str, names: &[&str]| {
-        let list: Vec<_> = names.iter().take(SHOWN).map(|n| format!("{}.png", cmd::name(n))).collect();
+    let last = |path: &str| path.rsplit('/').next().unwrap_or(path).to_string();
+    let same = |name: &str| all.iter().flatten().filter(|path| last(path) == name).count();
+    let line = |title: &str, paths: &BTreeSet<&str>| {
+        // The path only when the name does not tell which one it is.
+        let name = |path: &&str| Some(last(path)).filter(|name| same(name) == 1).unwrap_or(path.to_string());
+        let mut names: Vec<_> = paths.iter().map(|path| format!("{}.png", cmd::name(&name(path)))).collect();
+        names.sort_unstable();
         let more = names.len().saturating_sub(SHOWN);
+        names.truncate(SHOWN);
         let more = if more > 0 { format!(" and {more} more") } else { String::new() };
-        let list = if list.is_empty() { "none".into() } else { list.join(", ") };
-        format!("{title} ({}): {list}{more}", names.len())
+        let list = if names.is_empty() { "none".into() } else { names.join(", ") };
+        format!("{title} ({}): {list}{more}", paths.len())
     };
     format!("{}\n{}", line("Existing images that changed", &all[0]), line("New images", &all[1]))
+}
+
+/// What the logs of the visual checks that failed say. One that says nothing must not look like one without images.
+pub fn images_of(repo: &Repo, failed: &[&Check]) -> String {
+    let about = |c: &&Check| match failed_log(repo, c) {
+        Ok(log) => changed_images(&String::from_utf8_lossy(&log)),
+        Err(why) => format!("Its images are not known, because the log could not be read: {why}"),
+    };
+    match failed {
+        [one] => about(one),
+        all => all.iter().map(|c| format!("{}:\n{}", c.name, about(c))).collect::<Vec<_>>().join("\n"),
+    }
 }
 
 #[cfg(test)]
@@ -276,6 +300,11 @@ mod tests {
         let text = changed_images(&many);
         assert!(text.starts_with("Existing images that changed (0): none\nNew images (25): i10.png,"), "{text}");
         assert!(text.ends_with("i29.png and 5 more"), "{text}");
+
+        // The same name in two folders, for a new one and for one that changed. The second attempt finds the new one.
+        let log = [new("a/icon"), changed("b/icon"), changed("a/icon"), changed("b/other")].concat();
+        let expected = "Existing images that changed (2): other.png, tests/shots/b/icon.png\nNew images (1): /w/tests/shots/a/icon.png";
+        assert_eq!(changed_images(&log.replace("/w/shots", "/w/tests/shots")), expected);
         assert!(changed_images("the browser did not start").contains("does not say"));
     }
 

@@ -426,10 +426,49 @@ fn when_only_the_visual_check_fails_the_person_decides() {
     let (code, text) = w.gaia(&["run", "7"]);
     assert_eq!((code, w.log().as_str()), (Some(3), "plan execute execute"), "{text}");
     assert!(text.contains("CI failed: tests, Images") && text.contains("only the visual check"), "{text}");
+    let told = fs::read_to_string(w.runs(false).pop().unwrap().join("request.md")).unwrap();
+    assert!(told.contains("CI check `tests` failed") && !told.contains("Images"), "it is not for the agent: {told}");
 
-    w.write("gh/checks", &checks(&[("tests", "pass"), ("Images", "pass")]));
+    // It did not run, unless another run of the same name did.
+    w.write("gh/checks", &checks(&[("tests", "pass"), ("Images", "skipping")]));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert!(code == Some(3) && text.contains("the visual check did not run (Images)"), "{text}");
+
+    w.write("gh/checks", &checks(&[("tests", "pass"), ("Images", "skipping"), ("Images", "pass")]));
     let (code, text) = w.gaia(&["run", "7"]);
     assert_eq!((code, w.log().as_str()), (Some(0), "plan execute execute"), "{text}");
+}
+
+#[test]
+fn the_fix_of_a_failure_in_ci_changes_no_image() {
+    let w = World::new("run-image");
+    w.write("repo/gaia.toml", "checks = [\"sh check.sh\"]\nvisual_checks = [\"Images\"]\n");
+    w.commit("chore: name the visual check");
+    // The first version may bring one, and the fix may not change it.
+    let contract = CONTRACT.replace(r#"["hello.txt"]"#, r#"["hello.txt","a.PNG"]"#);
+    w.agent(&answer(&contract), &format!("echo x >> a.PNG; echo hello > hello.txt\n{}", answer(REPORT)));
+    w.write("gh/checks", &checks(&[("tests", "fail"), ("Images", "pass")]));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(3), "plan execute execute"), "{text}");
+    assert!(text.contains("`a.PNG` is an image: leave it as it was"), "{text}");
+}
+
+#[test]
+fn a_visual_check_without_a_log_does_not_look_like_one_without_images() {
+    let w = World::new("run-two-visual");
+    w.write("repo/gaia.toml", "checks = [\"sh check.sh\"]\nvisual_checks = [\"Images\", \"Pages\"]\n");
+    w.commit("chore: name the visual checks");
+    let all = checks(&[("Images", "fail"), ("Pages", "fail")]);
+    w.write(
+        "gh/checks",
+        &all.replacen(r#""link":"""#, r#""link":"https://github.com/o/r/actions/runs/1/job/gone""#, 1),
+    );
+    w.write("gh/log", "x    Snapshot: b.png\n");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(3), "{text}");
+    let images = "Images:\nIts images are not known, because the log could not be read: gh run failed (exit status: 1): no log\n\
+                  Pages:\nExisting images that changed (1): b.png\nNew images (0): none\n";
+    assert!(text.contains(images), "{text}");
 }
 
 #[test]

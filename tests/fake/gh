@@ -23,6 +23,6 @@ case "$1 $2" in
     text() { sed 's/\\/\\\\/g; s/"/\\"/g; s/$/\\n/' "$1" | tr -d '\n'; }
     echo "{\"state\":\"$(cat state 2>/dev/null || echo OPEN)\",\"mergeable\":\"$(cat mergeable 2>/dev/null || echo MERGEABLE)\",
       \"headRefOid\":\"$(git -C ../origin.git rev-parse "$branch")\",\"title\":\"feat: say hello\",\"body\":\"$(text body)\"}" ;;
-  'run view') cat log 2>/dev/null || echo "log of the failure" ;;
+  'run view') [ "$4" != gone ] || { echo "no log" >&2; exit 1; }; cat log 2>/dev/null || echo "log of the failure" ;;
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
