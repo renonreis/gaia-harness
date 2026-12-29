@@ -141,7 +141,8 @@ repositório não muda nada fora dele. As tags vêm do servidor pra `refs/gaia/t
 **Trabalho interrompido.** Enquanto o agente escreve, a diferença é copiada pra este computador uma vez por minuto. Se a
 assinatura acaba, o `gaia` morre ou algo como o Docker ou a rede falha, e também se acaba o tempo ou o disco, a próxima tentativa parte da última cópia. Ela é só um
 ponto de partida: o resultado passa pelo contrato, pelos checks e pela revisão como sempre. Uma cópia com o token do
-modelo não é guardada, e uma que não aplica mais é posta de lado. Os motivos estão no [ADR
+modelo não é guardada, e uma que não aplica mais é posta de lado. O que o agente entrega passa pela mesma busca antes de
+chegar inteiro na pasta da execução. Os motivos estão no [ADR
 24](adr/0024-what-an-attempt-was-writing-is-a-place-to-start-from.md).
 
 **Ajuste.** Com `gaia correct --apply`, o que a pessoa pede vira uma tarefa nova na mesma branch, a partir do último
