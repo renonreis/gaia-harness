@@ -85,7 +85,7 @@ impl Harness {
                 t.head = Some(sent);
             }
             Some(sent) if t.head.as_ref() != Some(&sent) => {
-                return Err(Stop::Waiting(format!("the branch {} has commits that gaia did not make", t.branch)));
+                return Err(Stop::Waiting(self.not_ours(t, &sent, tree)?));
             }
             _ => {
                 let new = worktree.commit(title)?;
@@ -102,6 +102,40 @@ impl Harness {
             Some((url, state)) => Err(Stop::Waiting(format!("{url} is {}", state.to_lowercase()))),
             None => github::open_pull_request(&self.repo, &t.base, &t.branch, title, body),
         }
+    }
+
+    /// Why nothing is sent over commits of someone else, which end in `latest`, and how the person goes on. The change may
+    /// be under them, if only the pull request was missing. Only the pull request that is in the record can be adjusted,
+    /// and it may have been merged or closed since this run started.
+    fn not_ours(&self, t: &Task, latest: &str, tree: &str) -> Result<String> {
+        let issue = t.issue;
+        let since = self.repo.text(&["log", "--format=%T", &format!("{}..{latest}", t.base_commit)])?;
+        let there = since.lines().any(|line| line == tree);
+        let what = if there {
+            "on top of the change, which was already sent"
+        } else if t.head.is_some() && !self.unsent(t)? {
+            "and may not have the change that was sent before them anymore. Look at it first"
+        } else {
+            "so the change was not sent"
+        };
+        let over = format!(
+            "To start over on another branch, which does the work again and uses more of the subscription: gaia run {issue} \
+             --restart\nOr give up with: gaia cancel {issue}\nBoth keep those commits."
+        );
+        let next = match &t.pr {
+            None if there => format!("To use what is there, open the pull request yourself.\n{over}"),
+            None => over,
+            Some(url) => match github::view(&self.repo, url)?.state.as_str() {
+                "OPEN" => format!(
+                    "The pull request stays open: {url}\nTo have {} done on top of them: gaia correct {issue} \"<what>\" \
+                     --why \"<reason>\" --apply",
+                    if there { "anything else" } else { "the change" }
+                ),
+                "MERGED" => format!("{url} was merged. To end the task: gaia run {issue}"),
+                _ => format!("{url} was closed without a merge.\n{over}"),
+            },
+        };
+        Ok(format!("the branch {} has commits that gaia did not make, {what}.\n{next}", t.branch))
     }
 
     /// Instructions, limits and CI are not sent before the person looks. The permission is for this content only.
