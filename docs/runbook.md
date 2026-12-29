@@ -62,7 +62,7 @@ what it wrote, `check-*.log` the checks, and `review.json` what the reviewer fou
     A change that was not sent does not go along, so ask for it too. It is in `change.diff`. One that was already sent
     does not have to be asked for again: if nothing else is missing, merge the pull request.
   - **No pull request, or it was closed without a merge:** `gaia run <issue> --restart` starts over on another branch,
-    which does the work again and uses more of the subscription. `gaia cancel <issue>` gives up. If the change was
+    which does the work again and uses more tokens. `gaia cancel <issue>` gives up. If the change was
     already sent, you can also open the pull request yourself, from that branch. A pull request that `gaia` did not open
     or record counts as none, because `gaia correct` refuses it.
   - **The pull request was merged:** `gaia run <issue>` ends the task.
@@ -94,7 +94,7 @@ what it wrote, `check-*.log` the checks, and `review.json` what the reviewer fou
   and a yes is still accepted later.
 - **"the time ran out during the review":** the code is written and checked, and it is kept. `gaia run <issue>` continues from
   the review, with up to 10 more minutes only for it: nothing is written or checked again. If they also end, the task waits
-  again, and nothing adds time by itself. Each time uses more of the subscription, so from the second one on the message
+  again, and nothing adds time by itself. Each time uses more tokens, so from the second one on the message
   also says how to start over, or to ask again if a pull request is open, and how to give up.
 - **"the limit of ... minute(s) for this task was reached", before the pull request:** the task waits, with the last copy of
   what was written. Each `gaia run <issue>` gives it up to 15 more minutes and goes on from there. Nothing gives time by

@@ -119,7 +119,7 @@ impl Harness {
             "so the change was not sent"
         };
         let over = format!(
-            "To start over on another branch, which does the work again and uses more of the subscription: gaia run {issue} \
+            "To start over on another branch, which does the work again and uses more tokens: gaia run {issue} \
              --restart\nOr give up with: gaia cancel {issue}\nBoth keep those commits."
         );
         let next = match &t.pr {

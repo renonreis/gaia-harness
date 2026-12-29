@@ -548,7 +548,7 @@ fn a_correction_overtaken_in_a_pull_request_that_is_over_does_not_suggest_correc
     let (restart, cancel) = ("gaia run 7 --restart", "gaia cancel 7");
     let w = overtaken("adjust-overtaken-closed", "CLOSED");
     let (_, status) = w.gaia(&["status", "7"]);
-    for part in ["pull/9 was closed without a merge", restart, cancel, "uses more of the subscription"] {
+    for part in ["pull/9 was closed without a merge", restart, cancel, "uses more tokens"] {
         assert!(status.contains(part), "{part}\n{status}");
     }
 
@@ -576,7 +576,7 @@ fn commits_of_someone_else_before_the_pull_request_opens_leave_starting_over_or_
         }
         let (code, text) = w.gaia(&["run", "7"]);
         assert_eq!((code, w.log().as_str()), (Some(3), "plan execute"), "{text}");
-        for part in [NOT_SENT, "uses more of the subscription: gaia run 7 --restart\n", "gaia cancel 7"] {
+        for part in [NOT_SENT, "uses more tokens: gaia run 7 --restart\n", "gaia cancel 7"] {
             assert!(text.contains(part), "{part}\n{text}");
         }
         assert!(!text.contains("gaia correct") && !text.contains("yourself"), "{text}");

@@ -62,7 +62,7 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
     mudança que não foi enviada não vai junto, então peça também. Ela está no `change.diff`. A que já foi enviada não
     precisa ser pedida de novo: se não falta mais nada, faça o merge do pull request.
   - **Sem pull request, ou com ele fechado sem merge:** o `gaia run <issue> --restart` recomeça em outra branch, o que
-    refaz o trabalho e gasta mais da assinatura. O `gaia cancel <issue>` desiste. Se a mudança já foi enviada, você
+    refaz o trabalho e gasta mais tokens. O `gaia cancel <issue>` desiste. Se a mudança já foi enviada, você
     também pode abrir o pull request, a partir dessa branch. Um pull request que o `gaia` não abriu ou não registrou
     conta como inexistente, porque o `gaia correct` o recusa.
   - **O pull request recebeu merge:** o `gaia run <issue>` termina a tarefa.
@@ -94,7 +94,7 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
   tarefa espera, e um sim ainda é aceito depois.
 - **"the time ran out during the review":** o código está escrito e checado, e fica guardado. O `gaia run <issue>` continua da
   revisão, com até 10 minutos a mais só pra ela: nada é escrito nem checado de novo. Se eles também acabarem, a tarefa volta
-  a esperar, e nada soma tempo sozinho. Cada vez gasta mais da assinatura, então a partir da segunda a mensagem também diz
+  a esperar, e nada soma tempo sozinho. Cada vez gasta mais tokens, então a partir da segunda a mensagem também diz
   como recomeçar, ou pedir de novo se há um pull request aberto, e como desistir.
 - **"the limit of ... minute(s) for this task was reached", antes do pull request:** a tarefa espera, com a última cópia do
   que foi escrito. Cada `gaia run <issue>` dá até 15 minutos a mais e continua dali. Nada dá tempo sozinho. A mensagem
