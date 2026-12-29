@@ -1,9 +1,11 @@
 //! Git on the host. The worktree receives what the agent wrote, so nothing in it is executed: hooks are off, and its
 //! files are only read through Git.
-use crate::{Result, cmd, fail, login};
-use std::fs::File;
+use crate::{Result, cmd, config, fail, login};
+use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 pub struct Repo(pub PathBuf);
 
@@ -109,12 +111,28 @@ impl Repo {
 
     /// Held by one `gaia` at a time while it fetches, or creates or removes a worktree: two tasks of the same project would
     /// change the same references, and Git refuses instead of waiting. What a task commits and sends is only on its own
-    /// branch, so that does not wait. The system releases it when the process ends.
+    /// branch, so that does not wait. A fetch may hang, so the wait has a limit. The system releases it when the process ends.
     fn alone(&self) -> Result<File> {
         let folder = self.text(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
         let file = File::options().create(true).append(true).open(Path::new(&folder).join("gaia-lock"))?;
-        file.lock()?;
-        Ok(file)
+        let start = Instant::now();
+        let mut said = false;
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(file),
+                Err(TryLockError::Error(e)) => return Err(e.into()),
+                Err(TryLockError::WouldBlock) => (),
+            }
+            if start.elapsed() >= config::clone_patience() {
+                return fail(format!("another gaia did not stop using {folder}. Run it again when that one ends"));
+            }
+            // It is almost always quick, and then there is nothing to say.
+            if !said && start.elapsed() >= Duration::from_secs(1) {
+                eprintln!("gaia: waiting for another gaia that is using the same clone");
+                said = true;
+            }
+            sleep(Duration::from_millis(50));
+        }
     }
 
     fn receive(&self, name: &str, options: &[&str], refs: &str) -> Result<()> {

@@ -143,7 +143,7 @@ fn fits(name: &str, total: u64, now: &str, free: &str) -> (Option<i32>, String) 
     let folder = Folder::new(name);
     let docker = format!(
         "#!/bin/bash\ncase \"$1\" in\n info) [ {total} != 0 ] && echo {};;\n ps) printf '%s\\n' 'a ' 'b ' 'c run-1';;\n \
-         inspect) echo limit a 1073741824; echo limit b 0; [[ \" $* \" != *\" c \"* ]] || echo limit c 1073741824;;\n stats) echo 'now a 9GiB / 9GiB'; echo 'now b {now} / 9GiB';;\n \
+         inspect) [ {now} != 1MiB ] || exit 1; echo limit a 1073741824; echo limit b 0; [[ \" $* \" != *\" c \"* ]] || echo limit c 1073741824;;\n stats) echo 'now a 9GiB / 9GiB'; echo 'now b {now} / 9GiB';;\n \
          *) exit 9;;\nesac\n",
         total * 1024 * 1024
     );
@@ -159,18 +159,21 @@ fn fits(name: &str, total: u64, now: &str, free: &str) -> (Option<i32>, String) 
 #[test]
 fn two_tasks_need_the_memory_of_the_worst_case_and_twice_the_free_disk() {
     // Each task: 3 GB for the agent, 256 MB for the sandbox of the difference and 128 MB for the proxy.
-    let need = 2 * (3072 + 256 + 128) + 1024 + 512;
+    let need = 2 * (3072 + 256 + 128) + 1024 + 512 + 512;
     assert_eq!(fits("fits", need, "512MiB", "1"), (Some(0), String::new()));
     let (code, text) = fits("fits-memory", need - 7, "0.5GiB", "1");
     assert_eq!(code, Some(3));
-    assert!(text.contains("1536 for the other containers. 7 MB are missing"), "{text}");
+    assert!(text.contains("1536 for the other containers and 512 for Docker itself. 7 MB are missing"), "{text}");
     let (code, text) = fits("fits-disk", need, "512MiB", "500000000");
     assert!(code == Some(3) && text.contains("it takes 1000000000 MB"), "{text}");
     assert_eq!(fits("fits-restarting", need - 512, "0B", "1"), (Some(0), String::new()));
     let (code, text) = fits("fits-stopped", 0, "512MiB", "1");
     assert_eq!((code, text.as_str()), (Some(1), "Docker did not say how much memory it has"));
-    let (code, text) = fits("fits-silent", need, "--", "1");
-    assert!(code == Some(1) && text.contains("did not say how much memory the other"), "{text}");
+    // The first one is the limits that fail, and the other is the use.
+    for (i, now) in ["1MiB", "--"].into_iter().enumerate() {
+        let (code, text) = fits(&format!("fits-silent-{i}"), need * 2, now, "1");
+        assert!(code == Some(1) && text.contains("did not say how much memory the other"), "{text}");
+    }
 }
 
 #[test]

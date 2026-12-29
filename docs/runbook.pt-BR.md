@@ -52,6 +52,8 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
   merge pra resolver um conflito ou o botão "Update branch" do GitHub. O agente não foi chamado, e esses commits ficam. Peça
   a correção por cima deles com `gaia correct <issue> "<o quê>" --why "<motivo>" --apply`. Se você mesmo corrigir e o CI
   passar, o `gaia run <issue>` termina a tarefa.
+- **"another gaia did not stop using":** o outro está com o clone há 5 minutos, talvez em um download travado. Rode de
+  novo quando ele terminar.
 - **"the disk could not be checked":** por 30 segundos, nem o sandbox nem o Docker disseram quanto disco ele usa. Veja se
   o Docker está funcionando e rode de novo: a tarefa continua da mesma etapa. O agente parte
   da última cópia do que tinha escrito.
