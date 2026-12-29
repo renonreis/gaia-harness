@@ -95,12 +95,23 @@ fn a_task_that_is_being_cleaned_up_is_not_shown_as_at_work_and_can_go_on() {
 #[test]
 fn the_worktree_of_a_merged_pull_request_waits_for_who_is_working_on_its_issue() {
     let w = World::new("merged-lock");
-    assert_eq!(w.gaia(&["run", "7"]).0, Some(0));
+    for issue in ["7", "9"] {
+        assert_eq!(w.gaia(&["run", issue]).0, Some(0));
+    }
     w.write("gh/state", "MERGED");
+    // Who does not let go of the clone is waited for once, not once for each worktree.
+    let clone = File::create(w.path("repo/.git/gaia-lock")).unwrap();
+    clone.lock().unwrap();
+    let o = common::run(w.command(&["run", "8"]).env("GAIA_CLONE_MS", "1500"), "");
+    let text = String::from_utf8(o.stderr).unwrap();
+    assert_eq!((text.matches("stays: another gaia").count(), text.matches("gaia: waiting").count()), (2, 1), "{text}");
+    drop(clone);
+
     let lock = File::open(w.path("state/locks/o-r-7")).unwrap();
     lock.lock().unwrap();
     w.gaia(&["run", "8"]);
     assert!(w.path("state/worktrees/o-r-7").exists());
+    assert!(!w.path("state/worktrees/o-r-9").exists());
     lock.unlock().unwrap();
     w.gaia(&["run", "8"]);
     assert!(!w.path("state/worktrees/o-r-7").exists());

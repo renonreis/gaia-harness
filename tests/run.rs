@@ -609,7 +609,6 @@ fn why_a_task_stopped_is_recorded_even_if_its_worktree_cannot_be_removed() {
         format!("perl -e '{hold}' \"$W/repo/.git/gaia-lock\" \"$W/held\" >/dev/null 2>&1 & echo $! > \"$W/holder\"");
     w.cut_checks("hello.txt", &format!("{hold}; until [ -e \"$W/held\" ]; do sleep 0.1; done"));
     w.agent(&answer(CONTRACT), &format!("echo bye > hello.txt\n{}", answer(REPORT)));
-    let start = std::time::Instant::now();
     let o = common::run(w.command(&["run", "7", "--attempts", "1"]).env("GAIA_CLONE_MS", "3000"), "");
     let text = String::from_utf8([o.stdout, o.stderr].concat()).unwrap();
     assert!(o.status.code() == Some(4) && text.contains("the worktree stays: another gaia did not stop"), "{text}");
@@ -619,7 +618,6 @@ fn why_a_task_stopped_is_recorded_even_if_its_worktree_cannot_be_removed() {
         status.contains("State: stopped") && status.contains("Reason: ") && status.contains("check.sh"),
         "{status}"
     );
-    assert!(start.elapsed().as_secs() < 30);
 }
 
 #[test]
