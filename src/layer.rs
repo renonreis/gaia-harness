@@ -2,7 +2,7 @@
 //!
 //! The work is done by `sandbox/lib.sh`, the layer that the escape tests prove. It goes inside the binary, so the
 //! installed command does not depend on this repository.
-use crate::{Result, Stop, agent, cmd, config, fail};
+use crate::{Result, Stop, agent, cmd, config, fail, keep, stop};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -32,19 +32,25 @@ pub struct Layer {
     stack: &'static str,
     /// Destroys everything from this run when `gaia` ends, even if it is killed.
     reaper: Option<Child>,
+    /// The agent is writing, or wrote, something that is in no copy yet. `watch` waits for it when asked to stop.
+    pub unsaved: AtomicBool,
 }
 
 impl Layer {
     /// Prepares the layer for one run. Nothing is created until `create`.
     pub fn new(state: &Path, run: &str, stack: &'static str) -> Result<Self> {
         let script = script(state)?;
-        let mut layer = Self { script, state: state.to_path_buf(), run: run.to_string(), stack, reaper: None };
+        let (state, run, unsaved) = (state.to_path_buf(), run.to_string(), AtomicBool::new(false));
+        let mut layer = Self { script, state, run, stack, reaper: None, unsaved };
         fs::create_dir_all(layer.folder())?;
         // It waits for the end of its input, which the system closes when `gaia` dies for any reason. It is in its
         // own process group so that Ctrl-C does not reach it.
+        // It holds a lock while it lives, for `gaia stop` to wait for it.
+        let alive = keep::open(&layer.state.join("locks/cleanup of the sandboxes"))?;
+        alive.lock_shared()?;
         let mut reaper = layer.command(&[]);
-        reaper.args(["-c", r#". "$0" && cat >/dev/null; destroy_all"#]).arg(&layer.script);
-        reaper.process_group(0).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+        reaper.args(["-c", r#". "$0" && cat >/dev/null; destroy_all >/dev/null"#]).arg(&layer.script);
+        reaper.process_group(0).stdin(Stdio::piped()).stdout(alive).stderr(Stdio::null());
         layer.reaper = Some(reaper.spawn()?);
         Ok(layer)
     }
@@ -188,10 +194,14 @@ impl Layer {
                 let mut last = before.as_secs();
                 while !over.load(Ordering::Relaxed) {
                     let total = before + start.elapsed();
-                    if total >= limit {
+                    let asked = stop::asked();
+                    let saving = asked && self.unsaved.load(Ordering::Relaxed);
+                    if asked && !saving {
+                        let _ = reason.set(Stop::Asked);
+                    } else if !asked && total >= limit {
                         let _ = reason.set(no_time(limit));
                     }
-                    if reason.get().is_some() {
+                    if reason.get().is_some() && !saving {
                         // Again and again: a sandbox may have been in the middle of being created.
                         let _ = self.destroy_all();
                     }
@@ -234,7 +244,11 @@ impl Layer {
             let _done = Done(over);
             work()
         });
-        reached.into_inner().map_or(result, Err)
+        match reached.into_inner() {
+            // It ended by itself just before: only what fails without its sandbox was cut by the request.
+            Some(Stop::Asked) if !matches!(result, Err(Stop::Failed(_))) => result,
+            reached => reached.map_or(result, Err),
+        }
     }
 }
 

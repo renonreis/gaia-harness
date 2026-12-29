@@ -1,6 +1,6 @@
 use clap::{Parser, Subcommand};
 use gaia::config::Limits;
-use gaia::{Stop, person, review, task};
+use gaia::{Stop, person, review, stop, task};
 use std::process::ExitCode;
 
 /// Takes a task to a pull request with a coding agent inside a sandbox.
@@ -54,6 +54,8 @@ enum Command {
     },
     /// Reviews a change given in files, without GitHub and without the record of the tasks
     Review(review::Files),
+    /// Stops every gaia at work on this computer and keeps what was written, to go on later
+    Stop,
     /// Gives up on a task and removes its worktree
     Cancel {
         issue: u64,
@@ -76,6 +78,7 @@ fn main() -> ExitCode {
         }
         Command::Correct { issue, correction, why, apply: false } => person::correct(issue, &correction, &why),
         Command::Review(files) => review::files(&files),
+        Command::Stop => stop::all(),
         Command::Cancel { issue, force } => person::cancel(issue, force),
     };
     let Err(stop) = result else { return ExitCode::SUCCESS };
@@ -83,7 +86,7 @@ fn main() -> ExitCode {
     ExitCode::from(match stop {
         Stop::Failed(_) | Stop::GaveUp(_) => 1,
         // 2 is a wrong command line.
-        Stop::Waiting(_) | Stop::Refused(_) | Stop::Paused(_) => 3,
+        Stop::Waiting(_) | Stop::Refused(_) | Stop::Paused(_) | Stop::Asked => 3,
         Stop::Limit(_) | Stop::NoSpace(_) | Stop::Time(_) => 4,
     })
 }

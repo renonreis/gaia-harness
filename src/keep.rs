@@ -2,7 +2,7 @@
 use crate::git::{Changed, Repo};
 use crate::layer::{Done, Layer};
 use crate::record::{Record, Task};
-use crate::{Result, Stop, cmd, config, fail, github};
+use crate::{Result, Stop, cmd, config, fail, github, stop};
 use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,7 +22,7 @@ pub struct Place {
     pub second: bool,
 }
 
-fn open(path: &Path) -> Result<File> {
+pub(crate) fn open(path: &Path) -> Result<File> {
     fs::create_dir_all(path.parent().unwrap_or(path))?;
     Ok(File::options().create(true).read(true).append(true).open(path)?)
 }
@@ -63,6 +63,10 @@ pub fn place(state: &Path) -> Result<Place> {
             None => taken.push(fs::read_to_string(path)?),
         }
     }
+    // Only now: `gaia stop` looks at the places after its request is there, so one of the two sees the other.
+    if stop::requested(state)? {
+        return fail("`gaia stop` is at work, so nothing was started. Run it again when it ends");
+    }
     let Some((path, file)) = mine else {
         return fail(format!("{PLACES} are already at work; see `gaia status`. Run it again when one of them ends"));
     };
@@ -71,6 +75,7 @@ pub fn place(state: &Path) -> Result<Place> {
         return fail(format!("another version of gaia is at work, {other}. Run it again when that one ends"));
     }
     fs::write(path, crate::version())?;
+    stop::look(state);
     Ok(Place { _held: vec![others, file], second: !taken.is_empty() })
 }
 
@@ -95,6 +100,29 @@ pub fn lock(state: &Path, name: &str) -> Result<Option<File>> {
         }
         thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// The names of the locks that something at work holds, for `gaia stop`. A place has the version of its `gaia` instead.
+pub fn at_work(state: &Path) -> Result<Vec<String>> {
+    let mut all = vec![];
+    if take(&state.join("lock"), File::try_lock_shared)?.is_none() {
+        all.push("an earlier version of gaia".into());
+    }
+    for folder in ["locks", "reviews/locks"] {
+        for file in fs::read_dir(state.join(folder)).into_iter().flatten().flatten() {
+            let name = file.file_name().to_string_lossy().into_owned();
+            // Asked once: what is seen here may end in an instant.
+            if name == "stop" || open(&file.path())?.try_lock().is_ok() {
+                continue;
+            }
+            match fs::read_to_string(file.path())? {
+                text if text == CLEANING => (),
+                text if name.starts_with("place-") => all.push(format!("gaia {text}")),
+                _ => all.push(name),
+            }
+        }
+    }
+    Ok(all)
 }
 
 /// For what only looks. The lock of a version that did not share says that some task is at work, not which.
@@ -219,14 +247,21 @@ pub fn not_searched(state: &Path, record: &Record, mine: &str) -> Result<()> {
 /// Runs `work` while keeping a copy, from time to time, of what the agent wrote in its sandbox.
 pub fn while_copying<T>(repo: &Repo, base: &str, layer: &Layer, work: impl FnOnce() -> T) -> T {
     let over = AtomicBool::new(false);
+    layer.unsaved.store(true, Ordering::Relaxed);
     thread::scope(|s| {
         s.spawn(|| {
             let mut last = Instant::now();
             while !over.load(Ordering::Relaxed) {
                 thread::sleep(Duration::from_millis(100).min(config::copy_every()));
-                if last.elapsed() >= config::copy_every() {
-                    copy(repo, base, layer);
+                let asked = stop::asked();
+                if asked || last.elapsed() >= config::copy_every() {
+                    let copied = copy(repo, base, layer);
                     last = Instant::now();
+                    if asked {
+                        let old = "gaia: the last copy could not be made, and the one before it stays";
+                        let _ = copied.map_err(|why| eprintln!("{old}: {why}"));
+                        return layer.unsaved.store(false, Ordering::Relaxed);
+                    }
                 }
             }
         });
@@ -236,12 +271,13 @@ pub fn while_copying<T>(repo: &Repo, base: &str, layer: &Layer, work: impl FnOnc
 }
 
 /// One more copy of what is in the sandbox of the agent.
-pub fn copy(repo: &Repo, base: &str, layer: &Layer) {
+pub fn copy(repo: &Repo, base: &str, layer: &Layer) -> Result<()> {
     let copied = layer.get_copy("agent").and_then(|diff| save_copy(repo, base, layer, &diff));
-    if let Err(why) = copied {
+    if let Err(why) = &copied {
         // It must not get in the way of the agent. The copy before this one is still good.
         let _ = fs::write(layer.folder().join("unfinished-error.txt"), why.to_string());
     }
+    copied
 }
 
 /// Puts this change in the place of the last copy, only if it is whole and does not have the token of the model.
@@ -256,7 +292,9 @@ pub fn save_copy(repo: &Repo, base: &str, layer: &Layer, diff: &[u8]) -> Result<
 /// Keeps what the attempt handed in, which is also the last copy: a crash in the checks, which take minutes, must not lose
 /// it. `false` if it has the token of the model, and then nothing of it stays.
 pub fn save_change(repo: &Repo, base: &str, layer: &Layer, diff: &[u8]) -> Result<bool> {
-    save(repo, base, layer, diff, &[("added", "added.txt"), ("diff", CHANGE), ("diff", UNFINISHED)])
+    let clean = save(repo, base, layer, diff, &[("added", "added.txt"), ("diff", CHANGE), ("diff", UNFINISHED)])?;
+    layer.unsaved.fetch_and(!clean, Ordering::Relaxed);
+    Ok(clean)
 }
 
 /// Only what was searched gets to the folder of the run, whole and with these names.

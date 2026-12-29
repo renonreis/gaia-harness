@@ -3,8 +3,7 @@
 use crate::git::Repo;
 use crate::record::{Question, Record, Task};
 use crate::task::Harness;
-use crate::{Result, Stop, config, fail, github, guard, keep, stage};
-use std::thread::sleep;
+use crate::{Result, Stop, config, fail, github, guard, keep, stage, stop};
 use std::time::Duration;
 
 /// What the person asked for, and what the tasks before it left decided.
@@ -119,7 +118,7 @@ impl Harness {
                 ("OPEN", "MERGEABLE") => return Ok(pr),
                 // GitHub works it out after each push.
                 ("OPEN", _) => {
-                    sleep(config::poll().min(Duration::from_secs(3)));
+                    stop::wait(config::poll().min(Duration::from_secs(3)))?;
                     continue;
                 }
                 ("MERGED", _) => "was already merged. Open a new issue for what is missing".into(),
