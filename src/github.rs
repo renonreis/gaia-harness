@@ -126,13 +126,15 @@ pub struct PullRequest {
     pub state: String,
     /// `MERGEABLE`, `CONFLICTING` or `UNKNOWN`.
     pub mergeable: String,
+    /// Branch it goes to now. The person may have changed it.
+    pub base: String,
     pub head: String,
     pub title: String,
     pub body: String,
 }
 
 pub fn view(repo: &Repo, url: &str) -> Result<PullRequest> {
-    let v = json(&mut gh(repo, &["pr", "view", url, "--json", "state,mergeable,headRefOid,title,body"]))?;
+    let v = json(&mut gh(repo, &["pr", "view", url, "--json", "state,mergeable,baseRefName,headRefOid,title,body"]))?;
     let text = |k: &str| match v[k].as_str() {
         Some(text) => Ok(text.replace('\r', "")),
         None => fail(format!("GitHub did not say the `{k}` of {url}")),
@@ -140,6 +142,7 @@ pub fn view(repo: &Repo, url: &str) -> Result<PullRequest> {
     Ok(PullRequest {
         state: text("state")?,
         mergeable: text("mergeable")?,
+        base: text("baseRefName")?,
         head: text("headRefOid")?,
         title: text("title")?,
         body: text("body")?,

@@ -393,21 +393,34 @@ fn a_conflict_with_the_base_ends_the_wait_and_names_the_files() {
     w.write("gh/checks", &PASS.replace("pass", "cancel"));
     w.write("gh/mergeable", "CONFLICTING");
     let (_, text) = w.gaia(&["run", "7"]);
-    assert!(text.contains("CI did not pass (checks)"), "Git finds no conflict here, so it goes on\n{text}");
+    assert!(text.contains("CI did not pass (checks)"), "one answer may be about an older commit\n{text}");
 
     // CI does not start with a conflict.
     w.write("gh/checks", &PASS.replace("pass", "pending"));
+    let stops = |base: &str, files: &str| {
+        let (code, text) = w.gaia(&["run", "7"]);
+        let why = format!("/pull/9 has conflicts with `{base}`. Solve them there first.\nFiles: {files}");
+        assert!(code == Some(3) && text.contains(&why) && text.contains("Then run: gaia run 7"), "{text}");
+    };
+    stops("main", "not known, because only GitHub finds the conflict\n");
     for (file, content) in [("repo/hello.txt", "good morning\n"), ("repo/other.txt", "no conflict\n")] {
         w.write(file, content);
     }
-    w.commit("feat: say good morning");
-    let (code, text) = w.gaia(&["run", "7"]);
-    let why = "/pull/9 has conflicts with `main`. Solve them there first.\nFiles: hello.txt\nThen run: gaia run 7";
-    assert!(code == Some(3) && text.contains(why), "{text}");
+    w.git("repo", &["add", "-A"]);
+    w.git("repo", &["commit", "-qm", "feat: say good morning"]);
+    w.git("repo", &["push", "-q", "origin", "HEAD:next"]);
+    w.write("gh/base", "next");
+    stops("next", "hello.txt\n");
+    w.git("repo", &["push", "-q", "origin", "HEAD:main"]);
+    w.write("gh/base", "main");
+    stops("main", "hello.txt\n");
     assert_eq!(w.log(), "plan execute", "the agent is not called for it");
     assert_eq!(w.git("origin.git", &["rev-list", "--count", &format!("main..{BRANCH}")]), "1", "nothing is sent");
 
-    w.write("gh/mergeable", "MERGEABLE");
+    // The person solves it, and the first answer of GitHub is still the old one.
+    w.git("repo", &["fetch", "-q", "origin", BRANCH]);
+    w.git("repo", &["merge", "-q", "-X", "theirs", "-m", "chore: solve the conflict", "FETCH_HEAD"]);
+    w.git("repo", &["push", "-q", "origin", &format!("HEAD:{BRANCH}")]);
     w.write("gh/checks", PASS);
     let (code, text) = w.gaia(&["run", "7"]);
     assert_eq!(code, Some(0), "{text}");

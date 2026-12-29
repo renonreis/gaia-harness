@@ -20,9 +20,12 @@ case "$1 $2" in
   'pr checks') cat checks; [ ! -e checks-next ] || mv checks-next checks ;;
   'pr view')
     branch=$(sed 's/.*--head \([^ ]*\) .*/\1/' pr)
+    # One answer in each line. Each one is used once; the last one stays.
+    mergeable=$(head -1 mergeable 2>/dev/null || echo MERGEABLE)
+    [ "$(cat mergeable 2>/dev/null | wc -l)" -lt 2 ] || { tail -n +2 mergeable > mergeable-next; mv mergeable-next mergeable; }
     text() { sed 's/\\/\\\\/g; s/"/\\"/g; s/$/\\n/' "$1" | tr -d '\n'; }
-    echo "{\"state\":\"$(cat state 2>/dev/null || echo OPEN)\",\"mergeable\":\"$(cat mergeable 2>/dev/null || echo MERGEABLE)\",
-      \"headRefOid\":\"$(git -C ../origin.git rev-parse "$branch")\",\"title\":\"feat: say hello\",\"body\":\"$(text body)\"}" ;;
+    echo "{\"state\":\"$(cat state 2>/dev/null || echo OPEN)\",\"mergeable\":\"$mergeable\",
+      \"baseRefName\":\"$(cat base 2>/dev/null || echo main)\",\"headRefOid\":\"$(git -C ../origin.git rev-parse "$branch")\",\"title\":\"feat: say hello\",\"body\":\"$(text body)\"}" ;;
   'run view') [ "$4" != gone ] || { echo "no log" >&2; exit 1; }; cat log 2>/dev/null || echo "log of the failure" ;;
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
