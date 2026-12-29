@@ -155,11 +155,14 @@ impl Harness {
                 say!("Issue #{}: the pull request was merged, so the task is done. {url}", t.issue);
                 Ok(Some(t))
             }
-            "CLOSED" => Err(Stop::Waiting(format!(
-                "{url} was closed without a merge. End the task with: gaia cancel {0}\nOr start over with: gaia run {0} \
-                 --restart",
-                t.issue
-            ))),
+            "CLOSED" => {
+                let why = keep::closed(&url, t.issue);
+                if t.state == "done" {
+                    (t.state, t.reason) = ("waiting".into(), why.clone());
+                    self.record.save(&t)?;
+                }
+                Err(Stop::Waiting(why))
+            }
             _ => Ok(None),
         }
     }

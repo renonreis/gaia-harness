@@ -584,6 +584,49 @@ fn a_merge_ends_the_task_before_the_issue_is_looked_at() {
 }
 
 #[test]
+fn a_pull_request_closed_without_a_merge_does_not_leave_the_task_done() {
+    // Seen by the task itself, or by the one of another issue.
+    for (name, issue) in [("own", "7"), ("other", "8")] {
+        let w = World::new(&format!("run-closed-{name}"));
+        assert_eq!(w.gaia(&["run", "7"]).0, Some(0));
+        w.write("gh/state", "CLOSED");
+        w.gaia(&["run", issue]);
+        let (_, status) = w.gaia(&["status", "7"]);
+        assert!(status.contains("State: waiting (done)") && status.contains("closed without a merge"), "{status}");
+        assert!(!w.path("state/worktrees/o-r-7").exists());
+
+        // The person opened it again.
+        w.write("gh/state", "OPEN");
+        let (code, text) = w.gaia(&["run", "7"]);
+        assert_eq!(code, Some(0), "{text}");
+        let (_, status) = w.gaia(&["status", "7"]);
+        assert!(status.contains("State: done (done)") && !status.contains("Reason"), "{status}");
+    }
+}
+
+#[test]
+fn a_closed_pull_request_takes_no_work_of_the_person_or_of_a_newer_task() {
+    let w = World::new("run-closed-work");
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(0));
+    w.write("state/worktrees/o-r-7/mine.txt", "mine");
+    w.write("gh/state", "CLOSED");
+    let (_, text) = w.gaia(&["run", "8"]);
+    assert!(text.contains("The worktree of issue #7 stays"), "{text}");
+    assert_eq!(w.read("state/worktrees/o-r-7/mine.txt"), "mine");
+    assert!(w.gaia(&["status", "7"]).1.contains("State: waiting (done)"));
+
+    // The same folder is now of another task, which is not over.
+    fs::remove_file(w.path("state/worktrees/o-r-7/mine.txt")).unwrap();
+    w.write("gh/checks", &PASS.replace("pass", "cancel"));
+    fs::remove_file(w.path("gh/pr")).unwrap();
+    w.write("gh/state", "OPEN");
+    assert_eq!(w.gaia(&["run", "7", "--restart"]).0, Some(3));
+    w.write("gh/state", "CLOSED");
+    w.gaia(&["run", "8"]);
+    assert!(w.path("state/worktrees/o-r-7/hello.txt").exists());
+}
+
+#[test]
 fn a_cancelled_task_stays_cancelled_after_the_merge() {
     let w = World::new("run-merged-cancelled");
     w.gaia(&["run", "7"]);
@@ -718,4 +761,14 @@ fn packages_that_do_not_install_stop_the_task_or_go_back_to_the_agent() {
     assert!(text.contains("the check `pnpm install --frozen-lockfile` failed"), "{text}");
     assert!(!text.contains("sh check.sh"), "{text}");
     assert_eq!(w.log().matches("execute").count(), 2, "it had the chance to fix it");
+}
+
+#[test]
+fn a_test_does_not_reach_the_network() {
+    let w = World::new("run-network");
+    // Nothing answers there, so without the protection the error would be about the connection.
+    w.git("repo", &["remote", "set-url", "origin", "https://localhost:1/o/r.git"]);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_ne!(code, Some(0));
+    assert!(text.contains("transport 'https' not allowed"), "{text}");
 }

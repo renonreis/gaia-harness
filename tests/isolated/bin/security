@@ -1,0 +1,4 @@
+#!/bin/bash
+# In the place of the programs that know the login of the person. See ../run.sh
+echo "$(basename "$0") $*" | tee -a "${GAIA_ESCAPED:-/dev/null}" >&2
+exit 1
