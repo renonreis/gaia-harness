@@ -123,6 +123,34 @@ fn crash_during_the_search(name: &str, then: &str, every: &str) {
 }
 
 #[test]
+fn a_change_with_the_token_leaves_nothing_and_what_the_person_did_in_the_worktree_stays() {
+    let w = World::new("unfinished-refused");
+    w.cut_checks("hello.txt", "touch \"$W/writing\"; sleep 60");
+    w.kill_while_writing(&RUN);
+    w.write("state/worktrees/o-r-7/mine.txt", "mine");
+    w.agent("exit 1", &format!("echo MODEL-TOKEN > hello.txt\n{}", answer(REPORT)));
+    let (code, text) = w.gaia(&RUN);
+    assert!(code == Some(3) && text.contains("the model token showed up in the change"), "{text}");
+    assert_eq!(w.read("state/worktrees/o-r-7/mine.txt"), "mine");
+    let o = std::process::Command::new("grep").args(["-rl", "MODEL-TOKEN"]).arg(w.path("state")).output();
+    assert_eq!(String::from_utf8(o.unwrap().stdout).unwrap(), "");
+    w.agent("exit 1", &format!("echo hello > hello.txt\n{}", answer(REPORT)));
+    let (_, text) = w.gaia(&RUN);
+    assert!(text.contains("has changes that gaia did not make") && w.path("state/worktrees/o-r-7/mine.txt").exists());
+}
+
+#[test]
+fn a_crash_while_the_sandbox_is_removed_does_not_lose_what_was_handed_in() {
+    let w = World::new("unfinished-destroy");
+    let last = format!("echo hello > hello.txt; touch \"$W/state/slow-destroy\"\n{}", answer(REPORT));
+    w.agent(&answer(CONTRACT), &last);
+    w.kill_while_writing(&RUN);
+    fs::remove_file(w.path("state/slow-destroy")).unwrap();
+    assert_eq!(copies(&w).len(), 1);
+    finishes(&w, &goes_on(), "plan execute execute");
+}
+
+#[test]
 fn what_was_written_before_the_model_changed_is_used_too() {
     let w = killed("unfinished-waiting", &format!("echo half > hello.txt\n{}", until_copied("+half")));
     let other = r#"echo '{"type":"assistant","message":{"model":"claude-other"}}'; sleep 1"#;
