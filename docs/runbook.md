@@ -36,7 +36,10 @@ gaia run <issue>         # continues, or starts over if it had reached a limit
 The logs of each attempt are in `~/.local/state/gaia/runs/<run>`: `events.jsonl` has what the agent did, `change.diff`
 what it wrote, `check-*.log` the checks, and `review.json` what the reviewer found.
 
-- **`interrupted`:** `gaia` died in the middle. Running it again cleans up what was left and continues.
+- **`interrupted`:** `gaia` died in the middle. Running it again cleans up what was left and continues. If the agent
+  was writing, it starts from the last copy of what it had written, at most about a minute old.
+- **"does not apply, so this attempt starts without it":** the copy of an attempt that was cut could not be used, so the
+  work starts over. The copy stays in the folder that the message shows, and there is nothing for you to do.
 - **You merged the pull request while the task was waiting:** `gaia run <issue>` sees the merge and ends the task as done,
   even with the issue closed or with commits from someone else. If you closed it without a merge, `gaia` explains
   how to cancel or start over.
@@ -46,7 +49,8 @@ what it wrote, `check-*.log` the checks, and `review.json` what the reviewer fou
 - **"changed while the adjustment was being made":** someone sent a commit to the pull request, and nothing of the
   adjustment was sent. Ask for it again with `gaia correct ... --apply`; it starts from the new commit.
 - **"the disk could not be checked":** for 30 seconds, neither the sandbox nor Docker said how much disk it uses. See if
-  Docker is working and run it again: it continues from the same stage. What the agent did in that attempt is lost.
+  Docker is working and run it again: it continues from the same stage. The agent goes
+  on from the last copy of what it had written.
 - **A worktree was left behind:** it stays until the pull request is merged or closed, and the next `gaia run` removes
   it. To remove it now, `gaia cancel <issue>`.
 - **"the review found ... serious problem(s)":** this content was not sent. `gaia status <issue>` has each finding, with its

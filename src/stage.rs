@@ -215,6 +215,15 @@ pub fn request(title: &str, body: &str, contract: Option<&str>, questions: &[Que
     all
 }
 
+/// Goes with the request when the agent starts from what an attempt that was cut had written.
+pub const UNFINISHED: &str = "
+<unfinished>
+An earlier attempt was cut in the middle, by something around it. What it had written is already in the project, not
+committed: see it with `git status` and `git diff`, and go on from there instead of starting over. Nothing of it was
+checked, and the last file may be half written. What you hand in is all of it, not only what you add now.
+</unfinished>
+";
+
 pub fn read<T: DeserializeOwned>(answer: Value) -> std::result::Result<T, String> {
     serde_json::from_value(answer).map_err(|e| format!("the answer is not in the expected format: {e}"))
 }

@@ -117,7 +117,11 @@ impl World {
 
     /// Kills gaia once the agent creates the file `writing`: no chance to clean up.
     pub fn kill_while_writing(&self, args: &[&str]) {
-        let mut child = self.start(args);
+        self.kill_command(&mut self.command(args));
+    }
+
+    pub fn kill_command(&self, command: &mut Command) {
+        let mut child = command.stdin(std::process::Stdio::null()).spawn().unwrap();
         let start = std::time::Instant::now();
         while !self.path("writing").exists() {
             assert!(start.elapsed().as_secs() < 30, "the agent did not start");

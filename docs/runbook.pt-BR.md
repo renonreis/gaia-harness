@@ -36,7 +36,10 @@ gaia run <issue>         # continua, ou recomeça se tinha chegado a um limite
 Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `events.jsonl` tem o que o agente fez,
 `change.diff` o que ele escreveu, `check-*.log` os checks, e `review.json` o que o revisor achou.
 
-- **`interrupted`:** o `gaia` morreu no meio. Rodar de novo limpa o que sobrou e continua.
+- **`interrupted`:** o `gaia` morreu no meio. Rodar de novo limpa o que sobrou e continua. Se o agente estava
+  escrevendo, ele parte da última cópia do que tinha escrito, de no máximo cerca de um minuto antes.
+- **"does not apply, so this attempt starts without it":** a cópia de uma tentativa interrompida não pôde ser usada, e o
+  trabalho recomeça. A cópia fica na pasta que a mensagem mostra, e você não precisa fazer nada.
 - **Você fez o merge do pull request com a tarefa esperando:** o `gaia run <issue>` vê o merge e termina a tarefa como
   concluída, mesmo com a issue fechada ou com commits de outra pessoa. Se você fechou sem merge, o `gaia` explica como
   cancelar ou recomeçar.
@@ -46,7 +49,8 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
 - **"changed while the adjustment was being made":** alguém enviou um commit pro pull request, e nada do ajuste foi
   enviado. Peça de novo com `gaia correct ... --apply`; ele parte do commit novo.
 - **"the disk could not be checked":** por 30 segundos, nem o sandbox nem o Docker disseram quanto disco ele usa. Veja se
-  o Docker está funcionando e rode de novo: a tarefa continua da mesma etapa. O que o agente fez nessa tentativa se perde.
+  o Docker está funcionando e rode de novo: a tarefa continua da mesma etapa. O agente parte
+  da última cópia do que tinha escrito.
 - **Sobrou uma worktree:** ela fica até o pull request receber merge ou ser fechado, e o próximo `gaia run` a remove. Pra
   remover agora, `gaia cancel <issue>`.
 - **"the review found ... serious problem(s)":** esse conteúdo não foi enviado. O `gaia status <issue>` mostra cada achado,

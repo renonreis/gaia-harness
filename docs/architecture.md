@@ -138,6 +138,12 @@ remotes, the hooks, the configuration and the credentials stay out. The differen
 files alone, so nothing the agent does to that repository leaves it. The tags come from the server to `refs/gaia/tags`
 and do not touch yours.
 
+**Work that was cut.** While the agent writes, the difference is copied to this computer once a minute. If the
+subscription runs out, `gaia` dies or something such as Docker or the network fails, the next attempt starts from the last copy. It is
+only a place to start from: the result goes through the contract, the checks and the review as always. A copy with the
+token of the model is not kept, and one that does not apply anymore is put aside. The reasons are in [ADR
+24](adr/0024-what-an-attempt-was-writing-is-a-place-to-start-from.md).
+
 **Adjustment.** With `gaia correct --apply`, what the person asks for becomes a new task on the same branch, from the
 latest commit of the pull request, and goes through the stages 2 to 7. The contract and the difference are about the
 adjustment alone, and the limits below count from zero for each one. Publishing adds a commit and a section to the text
@@ -156,7 +162,7 @@ the pull request shares with its base. The reasons are in [ADR
 | Correction after CI | 1 | The task waits for the person |
 | Correction after the review | 1, and none for security | The task waits for the person, with the checked code kept. Being cut by time, or by something around the agent such as a change of the model, does not use it. See [ADR 21](adr/0021-what-uses-up-the-round-of-the-author.md) |
 | What the person answers about a decision | 1 | The same, and what was there before is not sent |
-| Subscription | - | The task pauses and continues when it comes back |
+| Subscription | - | The task pauses and continues when it comes back, from what was already written |
 
 With a pull request already open, reaching a limit makes the task wait instead: what is on GitHub is for the person to
 continue. A worktree where the person changed something is never replaced or removed without `--force`.

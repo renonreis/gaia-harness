@@ -337,6 +337,17 @@ impl Record {
         Ok(self.db.query_row(sql, params![task, stage], |r| r.get(0))?)
     }
 
+    /// Runs of this stage that something around the agent cut, the last one first. Only an attempt that got to its end
+    /// leaves the ones before it behind, or the one whose change is already saved, even if `gaia` died right after.
+    pub fn cut(&self, t: &Task) -> Result<Vec<String>> {
+        let sql = "SELECT run FROM steps WHERE task = ?1 AND stage = ?2 AND outcome IN ('paused', 'interrupted', 'error') AND id >
+                     (SELECT coalesce(max(id), 0) FROM steps
+                      WHERE task = ?1 AND (run = ?3 OR outcome IN ('passed', 'failed')))
+                   ORDER BY id DESC";
+        let mut s = self.db.prepare(sql)?;
+        Ok(s.query_map(params![t.id, t.stage, t.change_run], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// How many times a stage ended because the time of the task did.
     pub fn out_of_time(&self, task: i64, stage: &str) -> Result<u64> {
         let sql = "SELECT count(*) FROM steps WHERE task = ?1 AND stage = ?2 AND outcome = 'out of time'";
@@ -474,9 +485,19 @@ mod tests {
         let record = Record::open(&folder).unwrap();
         let mut t = Task { repo: "o/r".into(), issue: 7, stage: "execute".into(), ..Task::default() };
         record.add_task(&mut t).unwrap();
-        for (i, outcome) in ["failed", "interrupted", "paused", "error", "passed"].iter().enumerate() {
+        for (i, outcome) in ["failed", "interrupted", "waiting", "out of time", "no space", "paused", "error", "passed"]
+            .iter()
+            .enumerate()
+        {
             let step = record.start_step(&t, 1, &i.to_string(), "m", "e").unwrap();
             record.end_step(step, outcome, "").unwrap();
+            let cut: [&[&str]; 8] = [&[], &["1"], &["1"], &["1"], &["1"], &["5", "1"], &["6", "5", "1"], &[]];
+            assert_eq!(record.cut(&t).unwrap(), cut[i], "after {outcome}");
+            if i == 6 {
+                t.change_run = Some("5".into());
+                assert_eq!(record.cut(&t).unwrap(), ["6"], "nothing from before the saved change");
+                t.change_run = None;
+            }
         }
         assert_eq!(record.attempts(t.id, "execute").unwrap(), 2);
         let crashed = record.start_step(&t, 3, "r3", "m", "e").unwrap();

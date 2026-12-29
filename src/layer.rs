@@ -176,13 +176,6 @@ impl Layer {
         save: impl Fn(u64) + Send,
         work: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
-        /// Also when `work` panics; otherwise the thread that watches would never end.
-        struct Done<'a>(&'a AtomicBool);
-        impl Drop for Done<'_> {
-            fn drop(&mut self) {
-                self.0.store(true, Ordering::Relaxed);
-            }
-        }
         let start = Instant::now();
         let (done, reached) = (AtomicBool::new(false), OnceLock::new());
         let (over, reason, patience) = (&done, &reached, config::disk_patience());
@@ -243,6 +236,15 @@ impl Layer {
             work()
         });
         reached.into_inner().map_or(result, Err)
+    }
+}
+
+/// Says that the work is over also when it panics; otherwise a thread that goes along with it would never end.
+pub(crate) struct Done<'a>(pub &'a AtomicBool);
+
+impl Drop for Done<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
     }
 }
 

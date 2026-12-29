@@ -1,9 +1,13 @@
 //! What stays on this computer and for how long. The record and the logs stay; copies of the project and worktrees go.
 use crate::git::{Changed, Repo};
+use crate::layer::{Done, Layer};
 use crate::record::{Record, Task};
-use crate::{Result, Stop, github};
+use crate::{Result, Stop, config, fail, github};
 use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
 
 /// Runs that keep their copy of the project.
 const COPIES: usize = 20;
@@ -67,6 +71,75 @@ pub fn prepare(state: &Path, record: &Record, t: &Task, diff: &[u8]) -> Result<(
 /// Removes the worktree without looking at it: what is there must not be used.
 pub fn forget(state: &Path, t: &Task) -> Result<()> {
     Repo((&t.folder).into()).remove_worktree(&worktree(state, t), &t.branch)
+}
+
+/// What an attempt had written when it was cut, in the folder of its run. It is only a place to start from.
+pub const UNFINISHED: &str = "unfinished.diff";
+
+/// Where a copy is before it is searched for the token of the model.
+const SEARCHED: &str = "unfinished";
+
+/// Removes what was still being searched when `gaia` died, in any run: it may have the token.
+pub fn not_searched(state: &Path) -> Result<()> {
+    for run in fs::read_dir(state.join("runs")).into_iter().flatten() {
+        let place = run?.path().join(SEARCHED);
+        if place.exists() {
+            fs::remove_dir_all(place)?;
+        }
+    }
+    Ok(())
+}
+
+/// Runs `work` while keeping a copy, from time to time, of what the agent wrote in its sandbox.
+pub fn while_copying<T>(repo: &Repo, base: &str, layer: &Layer, work: impl FnOnce() -> T) -> T {
+    let over = AtomicBool::new(false);
+    thread::scope(|s| {
+        s.spawn(|| {
+            let mut last = Instant::now();
+            while !over.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_millis(100).min(config::copy_every()));
+                if last.elapsed() >= config::copy_every() {
+                    copy(repo, base, layer);
+                    last = Instant::now();
+                }
+            }
+        });
+        let _done = Done(&over);
+        work()
+    })
+}
+
+/// One more copy of what is in the sandbox of the agent.
+pub fn copy(repo: &Repo, base: &str, layer: &Layer) {
+    let copied = layer
+        .get_diff("agent", &layer.folder().join("original.tar"))
+        .and_then(|diff| save_copy(repo, base, layer, &diff));
+    if let Err(why) = copied {
+        // It must not get in the way of the agent. The copy before this one is still good.
+        let _ = fs::write(layer.folder().join("unfinished-error.txt"), why.to_string());
+    }
+}
+
+/// Puts this change in the place of the last copy, only if it is whole and does not have the token of the model.
+pub fn save_copy(repo: &Repo, base: &str, layer: &Layer, diff: &[u8]) -> Result<()> {
+    if diff.is_empty() {
+        return Ok(());
+    }
+    let place = layer.folder().join(SEARCHED);
+    let good = || -> Result<bool> {
+        fs::create_dir_all(&place)?;
+        // In plain text: in the change itself, a file marked as binary would be encoded.
+        for (name, text) in [("added", repo.added_by(base, diff, &place)?.as_bytes()), ("diff", diff)] {
+            fs::write(place.join(name), text)?;
+            if layer.has_token(&place.join(name))? {
+                return Ok(false);
+            }
+        }
+        fs::rename(place.join("diff"), layer.folder().join(UNFINISHED))?;
+        Ok(true)
+    }();
+    let _ = fs::remove_dir_all(&place);
+    if good? { Ok(()) } else { fail("the token of the model is in it") }
 }
 
 /// Why a task whose pull request was closed waits.

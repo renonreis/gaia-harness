@@ -1,0 +1,187 @@
+//! What an attempt had written when something cut it.
+mod common;
+mod world;
+
+use std::fs;
+use world::{CONTRACT, REPORT, World, answer};
+
+const RUN: [&str; 2] = ["run", "7"];
+const BRANCH: &str = "gaia/7-say-hello";
+
+/// Lines of a fake agent that wait until the copy has this text.
+fn until_copied(text: &str) -> String {
+    format!("until grep -qs '{text}' \"$W\"/state/runs/*/unfinished.diff; do sleep 0.05; done\n")
+}
+
+/// A project where `gaia` was killed after the agent ran these lines.
+fn killed(name: &str, lines: &str) -> World {
+    let w = World::new(name);
+    kill(&w, lines);
+    w
+}
+
+fn kill(w: &World, lines: &str) {
+    w.agent(&answer(CONTRACT), &format!("{lines}\ntouch \"$W/writing\"; sleep 60"));
+    let _ = fs::remove_file(w.path("writing"));
+    w.kill_command(w.command(&RUN).env("GAIA_COPY_MS", "100"));
+}
+
+/// The copies that a next attempt could start from.
+fn copies(w: &World) -> Vec<String> {
+    w.runs(false).iter().filter_map(|run| fs::read_to_string(run.join("unfinished.diff")).ok()).collect()
+}
+
+fn last_request(w: &World) -> String {
+    fs::read_to_string(w.runs(false).pop().unwrap().join("request.md")).unwrap()
+}
+
+/// An agent that only gets to the end if it starts from `hello.txt` already written.
+fn goes_on() -> String {
+    format!("[ \"$(cat hello.txt)\" = hello ] || exit 1\n{}", answer(REPORT))
+}
+
+/// The next `gaia run`, with this agent, gets to the end after these uses of it.
+fn finishes(w: &World, lines: &str, log: &str) -> String {
+    w.agent("exit 1", lines);
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.log().as_str()), (Some(0), log), "{text}");
+    text
+}
+
+#[test]
+fn a_killed_gaia_goes_on_from_what_was_written() {
+    let w = killed("unfinished-killed", &format!("echo hello > hello.txt\n{}", until_copied("+hello")));
+    let text = finishes(&w, &goes_on(), "plan execute execute");
+    assert!(text.contains("Going on from what was written") && last_request(&w).contains("<unfinished>"), "{text}");
+    assert_eq!(w.reviews(), 1, "it goes through the review like any other");
+    assert_eq!(w.git("origin.git", &["show", &format!("{BRANCH}:hello.txt")]), "hello");
+}
+
+#[test]
+fn what_was_written_still_has_to_pass_the_checks_and_is_not_used_after_that() {
+    let w = killed("unfinished-checks", &format!("echo bye > hello.txt\n{}", until_copied("+bye")));
+    let lines = "cat hello.txt >> \"$W/seen\"; [ ! -e \"$W/seen2\" ] || echo hello > hello.txt; touch \"$W/seen2\"";
+    let text = finishes(&w, &format!("{lines}\n{}", answer(REPORT)), "plan execute execute execute");
+    assert_eq!(text.matches("Going on from what was written").count(), 1, "{text}");
+    assert_eq!(w.read("seen"), "bye\nbye\n", "the last one starts from the change that failed, as before");
+    assert!(!last_request(&w).contains("<unfinished>"));
+}
+
+#[test]
+fn a_pause_of_the_subscription_keeps_what_was_written() {
+    let w = World::new("unfinished-pause");
+    let limit = r#"echo '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1}}'"#;
+    let first = format!("if [ ! -e \"$W/once\" ]; then touch \"$W/once\"; echo hello > hello.txt; {limit}; exit; fi\n");
+    w.agent(&answer(CONTRACT), &(first + &goes_on()));
+    let (code, text) = w.gaia(&["run", "7", "--attempts", "1"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute execute"), "{text}");
+    assert!(last_request(&w).contains("<unfinished>"));
+}
+
+#[test]
+fn a_copy_that_fails_or_has_the_token_does_not_replace_the_good_one() {
+    let failed = |text: &str| until_copied(text).replace("unfinished.diff", "unfinished-error.txt");
+    // Git writes a file with a zero byte encoded, so the token would not be seen in the change itself.
+    let binary = "printf 'MODEL-TOKEN\\0' > \"$W/binary\"; mv \"$W/binary\" binary; echo bye > hello.txt\n";
+    let (token, large) = (failed("the token of the model"), failed("the change is too large"));
+    let good = format!("echo hello > hello.txt\n{}", until_copied("+hello"));
+    let w = killed("unfinished-token", &format!("{good}{binary}{token}touch \"$W/state/large\"\n{large}"));
+    let kept = copies(&w);
+    assert!(kept.len() == 1 && kept[0].contains("+hello") && !kept[0].contains("binary"), "{kept:?}");
+    fs::remove_file(w.path("state/large")).unwrap();
+    finishes(&w, &goes_on(), "plan execute execute");
+}
+
+#[test]
+fn a_crash_during_the_search_does_not_leave_the_token_behind() {
+    let w = World::new("unfinished-search");
+    w.write("state/slow-search", "");
+    w.agent(&answer(CONTRACT), "echo MODEL-TOKEN > hello.txt; sleep 60");
+    w.kill_command(w.command(&RUN).env("GAIA_COPY_MS", "100"));
+    w.write("state/runs/older/unfinished/added", "MODEL-TOKEN");
+    let with_token = || {
+        let o = std::process::Command::new("grep").args(["-rl", "MODEL-TOKEN"]).arg(w.path("state/runs")).output();
+        String::from_utf8(o.unwrap().stdout).unwrap()
+    };
+    assert_eq!(with_token().lines().count(), 2, "{}", with_token());
+    fs::remove_file(w.path("state/slow-search")).unwrap();
+    // Even when nothing else can be cleaned up yet.
+    w.write("state/docker-down", "");
+    assert_eq!((w.gaia(&RUN).0, with_token().as_str()), (Some(1), ""));
+    fs::remove_file(w.path("state/docker-down")).unwrap();
+    fs::remove_dir_all(w.path("state/runs/older")).unwrap();
+    finishes(&w, &format!("echo hello > hello.txt\n{}", answer(REPORT)), "plan execute execute");
+}
+
+#[test]
+fn an_attempt_that_did_not_get_to_its_end_does_not_drop_the_copy_before_it() {
+    let w = killed("unfinished-waiting", &format!("echo hello > hello.txt\n{}", until_copied("+hello")));
+    w.agent("exit 1", r#"echo '{"type":"assistant","message":{"model":"claude-other"}}'; sleep 1"#);
+    let (code, text) = w.gaia(&RUN);
+    assert!(code == Some(3) && text.contains("the model changed by itself"), "{text}");
+    let text = finishes(&w, &goes_on(), "plan execute execute execute");
+    assert!(text.contains("Going on from what was written"), "{text}");
+}
+
+#[test]
+fn a_copy_that_does_not_apply_anymore_does_not_hold_the_task() {
+    let w = killed("unfinished-broken", &format!("echo hello > hello.txt\n{}", until_copied("+hello")));
+    let file = w.runs(false).pop().unwrap().join("unfinished.diff");
+    // Git applies the first file, leaves out the one that was cut short and ends well.
+    let extra = "diff --git a/extra.txt b/extra.txt\nnew file mode 100644\n--- /dev/null\n+++ b/extra.txt\n@@ -0,0 +1 @@\n+extra\n";
+    let cut = "diff --git a/b b/b\nnew file mode 100644\nindex 0000000..1111111\nGIT binary patch\nliteral 9\n";
+    fs::write(&file, format!("{extra}{cut}")).unwrap();
+    let clean = format!("[ -z \"$(git status --porcelain)\" ] || exit 1\necho hello > hello.txt\n{}", answer(REPORT));
+    let text = finishes(&w, &clean, "plan execute execute");
+    assert!(text.contains("does not apply, so this attempt starts without it"), "{text}");
+    assert!(!last_request(&w).contains("<unfinished>"));
+    assert!(!file.exists() && file.with_extension("not-applied").exists());
+}
+
+#[test]
+fn a_crash_before_the_first_copy_goes_on_from_the_one_before() {
+    let w = killed("unfinished-twice", &format!("echo hello > hello.txt\n{}", until_copied("+hello")));
+    // No copy of this attempt is possible.
+    w.write("state/large", "");
+    kill(&w, "");
+    fs::remove_file(w.path("state/large")).unwrap();
+    finishes(&w, &goes_on(), "plan execute execute execute");
+}
+
+#[test]
+fn a_crash_during_the_checks_keeps_what_the_agent_handed_in() {
+    let w = World::new("unfinished-in-checks");
+    let slow = format!("if [ -e '{0}/slow' ]; then touch '{0}/writing'; sleep 60; fi\n", w.folder.0.display());
+    w.write("repo/check.sh", &format!("{slow}test \"$(cat hello.txt)\" = hello\n"));
+    w.commit("test: a slow check");
+    w.write("slow", "");
+    // There is no copy while it writes: the default time between two is longer than this test.
+    w.kill_while_writing(&RUN);
+    fs::remove_file(w.path("slow")).unwrap();
+    finishes(&w, &goes_on(), "plan execute execute");
+    assert_eq!(copies(&w).len(), 1, "what was handed in and checked is already in the change of the task");
+}
+
+#[test]
+fn what_was_written_may_be_why_the_packages_do_not_install() {
+    let w = World::new("unfinished-install");
+    w.write("repo/package.json", r#"{"packageManager":"pnpm@11.1.0"}"#);
+    w.write("repo/pnpm-lock.yaml", "");
+    w.program("pnpm", "test ! -e broken");
+    w.commit("chore: packages");
+    kill(&w, &format!("echo hello > hello.txt; touch broken\n{}", until_copied("b/broken")));
+    finishes(&w, &format!("rm broken\n{}", goes_on()), "plan execute execute");
+}
+
+/// The real layer, with a Docker that keeps names unique and a sandbox that fails to start once.
+#[test]
+fn a_copy_that_could_not_start_does_not_get_in_the_way_of_the_next_one() {
+    let folder = common::Folder::new("unfinished-leftover");
+    let script = r#". "$0"; cd "$1"; copy_in() { :; }; run_in() { :; }
+        docker() { case $1 in run) [ ! -e box ] && touch box ;; rm) rm -f box ;; esac; }
+        verify() { [ -e once ] || { touch once; die "inspect failed"; }; }
+        (get_diff agent /dev/null) && exit 1; [ -e box ] || exit 2; (get_diff agent /dev/null) && [ ! -e box ]"#;
+    let layer = common::project().join("sandbox/lib.sh");
+    let o = common::run(std::process::Command::new("bash").args(["-c", script]).arg(layer).arg(&folder.0), "");
+    assert!(o.status.success(), "{:?} {}", o.status, String::from_utf8_lossy(&o.stderr));
+}

@@ -18,10 +18,10 @@ disk() {
   [ ! -e "$GAIA_STATE/used" ] || { echo "the sandbox used more than 1 MB of disk" >&2; return 3; }
   [ ! -e "$GAIA_STATE/disk" ] || { echo "no disk left is free on this computer" >&2; return "$(cat "$GAIA_STATE/disk")"; }
 }
-has_token() { grep -q MODEL-TOKEN "$1"; }
+has_token() { [ ! -e "$GAIA_STATE/slow-search" ] || { touch "$GAIA_STATE/../writing"; sleep 5; }; grep -q MODEL-TOKEN "$1"; }
 get_diff() {
   [ ! -e "$GAIA_STATE/large" ] || { echo 'the change is too large' >&2; return 3; }
-  local t=$D-diff; mkdir -p "$t"; tar -xf "$2" -C "$t"
+  local t=$D-diff; rm -rf "$t"; mkdir -p "$t"; tar -xf "$2" -C "$t"
   (cd "$t" && git init -q && git add -A && git -c user.name=a -c user.email=a@localhost commit -qm base
    export GIT_DIR=$t/.git GIT_WORK_TREE=$D-$1/work/repo; git add -A && git diff --cached --binary)
 }
