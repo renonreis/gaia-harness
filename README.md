@@ -20,6 +20,9 @@ gaia stop                      # stops everything at work on this computer and k
 gaia cancel 12
 ```
 
+While the agent works, each thing it does is one line, with the time since the step began, such as
+`1 min 12 s  Read src/main.rs`. What is in the files, what commands print and what the agent thinks are not shown.
+
 - **You approve an issue by adding the label `ready` to it.** If the text changes later, it needs the label again.
 - **Give it a GitHub token restricted to your project.** Without one, it uses your own login, and says so. The
   [runbook](docs/runbook.md#the-github-token) explains how.

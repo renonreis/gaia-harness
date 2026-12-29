@@ -27,6 +27,22 @@ goes back one more version.
 Before going back, finish or cancel every task that `gaia status` does not show as `done` or `cancelled`. An older version
 does not know all the stages and answers of a newer one, and could send what you did not accept.
 
+## Is it working or stuck?
+While the agent works, the terminal shows a line for each thing it does, in `gaia run`, `gaia correct --apply` and
+`gaia review`:
+
+```
+1 min 12 s  Read src/main.rs
+1 min 30 s  Bash cargo test --locked
+```
+
+- **The time** counts from the beginning of the step, and starts again in the next one.
+- **No new line for some minutes:** the agent may be thinking or waiting for a long command, which is the last line. The
+  limit of time ends it if it does not go on. To end it before that, use `gaia stop`.
+- **The checks and the waits** do not show progress: a check has its line when it ends.
+- **A line that ends in `…` was cut** to fit 80 columns. A smaller window breaks it in two. The whole event is in
+  `events.jsonl`, in the [logs of the attempt](#a-task-stopped).
+
 ## A task stopped
 ```bash
 gaia status <issue>      # why it stopped, what was asked, and the run of each attempt

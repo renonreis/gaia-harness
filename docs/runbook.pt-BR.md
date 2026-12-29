@@ -27,6 +27,22 @@ versão.
 Antes de voltar, termine ou cancele todas as tarefas que o `gaia status` não mostra como `done` ou `cancelled`. Uma versão
 antiga não conhece todas as etapas e respostas de uma mais nova, e poderia enviar o que você não aceitou.
 
+## Está trabalhando ou travou?
+Enquanto o agente trabalha, o terminal mostra uma linha pra cada coisa que ele faz, no `gaia run`, no
+`gaia correct --apply` e no `gaia review`:
+
+```
+1 min 12 s  Read src/main.rs
+1 min 30 s  Bash cargo test --locked
+```
+
+- **O tempo** conta do começo da etapa, e recomeça na próxima.
+- **Nenhuma linha nova por alguns minutos:** o agente pode estar pensando ou esperando um comando demorado, que é a última
+  linha. O limite de tempo encerra se ele não continuar. Pra encerrar antes disso, use `gaia stop`.
+- **Os checks e as esperas** não mostram progresso: um check tem a linha dele quando termina.
+- **Uma linha que termina em `…` foi cortada** pra caber em 80 colunas. Uma janela menor quebra a linha em duas. O evento
+  inteiro está no `events.jsonl`, nos [registros da tentativa](#uma-tarefa-parou).
+
 ## Uma tarefa parou
 ```bash
 gaia status <issue>      # por que parou, o que foi perguntado e a execução de cada tentativa

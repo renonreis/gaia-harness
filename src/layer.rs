@@ -35,6 +35,8 @@ pub struct Layer {
     reaper: Option<Child>,
     /// The agent is writing, or wrote, something that is in no copy yet. `watch` waits for it when asked to stop.
     pub unsaved: AtomicBool,
+    /// When the step began.
+    pub(crate) started: Instant,
 }
 
 impl Layer {
@@ -42,7 +44,7 @@ impl Layer {
     pub fn new(state: &Path, run: &str, stack: &'static str) -> Result<Self> {
         let script = script(state)?;
         let (state, run, unsaved) = (state.to_path_buf(), run.to_string(), AtomicBool::new(false));
-        let mut layer = Self { script, state, run, stack, reaper: None, unsaved };
+        let mut layer = Self { script, state, run, stack, reaper: None, unsaved, started: Instant::now() };
         fs::create_dir_all(layer.folder())?;
         // It waits for the end of its input, which the system closes when `gaia` dies for any reason. It is in its
         // own process group so that Ctrl-C does not reach it.
