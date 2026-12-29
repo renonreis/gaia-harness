@@ -157,11 +157,11 @@ pra continuar. Uma worktree em que a pessoa mexeu nunca é trocada nem apagada s
 | Estado | Significado |
 |---|---|
 | `running` ou `interrupted` | Em andamento, ou o `gaia` morreu no meio. `gaia run` continua |
-| `waiting` | Uma pergunta, uma permissão ou algo que só a pessoa resolve |
+| `waiting` | Uma pergunta, uma permissão ou algo que só a pessoa resolve, como um pull request fechado sem merge |
 | `paused` | A assinatura acabou |
 | `failed` | Algo em volta do agente falhou, como a rede. `gaia run` tenta a etapa de novo |
 | `stopped` | Chegou a um limite. `gaia run` recomeça |
-| `done` ou `cancelled` | Pull request aberto com o CI passando, ou desistência |
+| `done` ou `cancelled` | Pull request aberto com o CI passando, ou já mesclado; ou desistência |
 
 **Planejado:** a publicação depois do merge e uma fila. Também vai dar pra usar mais de um
 agente na mesma tarefa, mas só quando a pessoa pedir ou aceitar uma sugestão. O padrão continua sendo um.
@@ -172,7 +172,7 @@ As camadas de proteção, e o que elas não cobrem, estão na [documentação do
 - **O agente não é confiável.** O que sai do sandbox dele é dado: nunca é executado no computador.
 - **A mudança também não é confiável.** Ela é aplicada pelo Git com os hooks desligados, e os checks do projeto nunca
   rodam no computador. Os atributos do Git também são ignorados: eles poderiam rodar um filtro da configuração da pessoa
-  ou esconder um arquivo da comparação. As regras do projeto são lidas do commit base, não da mudança.
+  ou esconder um arquivo da comparação. As regras do projeto são lidas da branch base, não da mudança.
 - **O pull request não é confiável.** O workflow que confere os commits vem da `main`, não do pull request.
 - **A `main` é protegida:** só pull requests com squash, atualizados com a `main`, com os checks obrigatórios passando e
   sem exceção pra administradores.

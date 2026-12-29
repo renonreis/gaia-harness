@@ -179,6 +179,65 @@ fn a_commit_that_arrives_during_the_adjustment_is_never_replaced() {
 }
 
 #[test]
+fn a_commit_that_arrives_right_before_the_push_is_not_replaced_either() {
+    let w = open("adjust-push");
+    push_as_someone_else(&w, "test: first");
+    w.git("other", &["commit", "-q", "--allow-empty", "-m", "test: late"]);
+    // Someone else sends it after gaia looked at the branch, when it is already about to push.
+    let git = "PATH=${PATH#*:}\nW=$(dirname \"$0\")/..\ncase \" $* \" in *\" push \"*)\n";
+    w.program("git", &format!("{git}git -C \"$W/other\" push -q origin HEAD:{BRANCH};; esac\nexec git \"$@\""));
+    let (code, text) = w.gaia(&ADJUST);
+    assert!(code == Some(1) && text.contains("rejected"), "{text}");
+    assert_eq!(commits(&w), "feat: say hello | test: first | test: late");
+}
+
+#[test]
+fn what_never_got_to_the_pull_request_is_not_an_earlier_contract() {
+    let w = open("adjust-unsent");
+    push_as_someone_else(&w, "test: first");
+    w.git("other", &["commit", "-q", "--allow-empty", "-m", "test: late"]);
+    let push = format!("git -C \"$W/other\" push -q origin HEAD:{BRANCH}");
+    let lost = contract().replace("# Say hello", "# Never sent");
+    w.agent(&answer(&lost), &format!("{push}; echo bye > bye.txt\n{}", answer(&report())));
+    assert_eq!(w.gaia(&ADJUST).0, Some(3));
+    let sent = contract().replace("# Say hello", "# Sent");
+    w.agent(&answer(&sent), &format!("echo bye > bye.txt\n{}", answer(&report())));
+    assert_eq!(w.gaia(&ADJUST).0, Some(0));
+    w.agent(&answer(&contract()), &format!("echo again > bye.txt\n{}", answer(&report())));
+    let (code, text) = w.gaia(&ADJUST);
+    assert_eq!(code, Some(0), "{text}");
+    let request = told(&w, "request.md");
+    let earlier = request.split("<earlier_contract>").nth(1).unwrap().split("</earlier_contract>").next().unwrap();
+    assert!(earlier.contains("# Say hello") && earlier.contains("# Sent") && !earlier.contains("# Never"), "{earlier}");
+}
+
+#[test]
+fn a_later_commit_does_not_hide_that_the_adjustment_was_sent() {
+    // Only the text was missing.
+    let w = open("adjust-late");
+    w.write("gh/no-edit", "");
+    assert_eq!(w.gaia(&ADJUST).0, Some(1));
+    push_as_someone_else(&w, "test: later");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert!(code == Some(3) && text.contains("Its commit is there, and only the text about it is missing"), "{text}");
+    assert!(!text.contains("nothing was sent"), "{text}");
+    assert_eq!(commits(&w), "feat: say hello | feat: say bye | test: later");
+
+    // The correction after CI was still to go.
+    let w = open("adjust-late-ci");
+    w.write("gh/checks", &PASS.replace("pass", "fail"));
+    let late = format!(
+        "git clone -q -b {BRANCH} \"$W/origin.git\" \"$W/late\"; git -C \"$W/late\" -c user.name=A -c user.email=a@b commit \
+         -q --allow-empty -m 'test: later'; git -C \"$W/late\" push -q origin HEAD"
+    );
+    let write = format!("if [ -e bye.txt ]; then {late}; echo fixed > bye.txt; else echo bye > bye.txt; fi\n");
+    w.agent(&answer(&contract()), &(write + &answer(&report())));
+    let (code, text) = w.gaia(&ADJUST);
+    assert!(code == Some(3) && text.contains("only the correction of what failed in CI was not sent"), "{text}");
+    assert_eq!(commits(&w), "feat: say hello | feat: say bye | test: later");
+}
+
+#[test]
 fn a_failed_ci_gets_one_more_commit_instead_of_replacing_the_first() {
     let w = open("adjust-ci");
     w.write("gh/checks", &PASS.replace("pass", "fail"));

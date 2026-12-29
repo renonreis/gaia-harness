@@ -69,14 +69,27 @@ pub fn forget(state: &Path, t: &Task) -> Result<()> {
     Repo((&t.folder).into()).remove_worktree(&worktree(state, t), &t.branch)
 }
 
-/// Removes the worktrees whose pull requests were merged or closed. One that cannot be checked, because its project
+/// Why a task whose pull request was closed waits.
+pub fn closed(url: &str, issue: u64) -> String {
+    format!(
+        "{url} was closed without a merge. End the task with: gaia cancel {issue}\nOr start over with: gaia run {issue} \
+         --restart"
+    )
+}
+
+/// Removes the worktrees whose pull requests were merged or closed. A closed one leaves its task to the person. One that cannot be checked, because its project
 /// moved or GitHub refused, does not get in the way of the others.
 pub fn finished_worktrees(record: &Record) -> Result<()> {
     let state = record.path.parent().unwrap_or(Path::new("")).to_path_buf();
-    for t in record.tasks()?.iter().filter(|t| t.state == "done" && worktree(&state, t).exists()) {
+    for t in record.tasks()?.iter().filter(|t| t.stage == "done" && worktree(&state, t).exists()) {
         let repo = Repo((&t.folder).into());
         let removed = github::pull_request(&repo, &t.branch).and_then(|pr| {
-            if pr.is_some_and(|(_, pr)| pr != "OPEN") {
+            if let Some((url, pr)) = pr.filter(|(_, pr)| pr != "OPEN") {
+                let last = record.latest(&t.repo, t.issue)?.filter(|last| last.branch == t.branch);
+                if let Some(mut last) = last.filter(|last| pr == "CLOSED" && last.state == "done") {
+                    (last.state, last.reason) = ("waiting".into(), closed(&url, t.issue));
+                    record.save(&last)?;
+                }
                 untouched(&state, record, t)?;
                 repo.remove_worktree(&worktree(&state, t), &t.branch)?;
             }

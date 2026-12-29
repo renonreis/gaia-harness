@@ -535,6 +535,27 @@ fn a_merge_ends_the_task_before_the_issue_is_looked_at() {
 }
 
 #[test]
+fn a_pull_request_closed_without_a_merge_does_not_leave_the_task_done() {
+    // Seen by the task itself, or by the one of another issue.
+    for (name, issue) in [("own", "7"), ("other", "8")] {
+        let w = World::new(&format!("run-closed-{name}"));
+        assert_eq!(w.gaia(&["run", "7"]).0, Some(0));
+        w.write("gh/state", "CLOSED");
+        w.gaia(&["run", issue]);
+        let (_, status) = w.gaia(&["status", "7"]);
+        assert!(status.contains("State: waiting (done)") && status.contains("closed without a merge"), "{status}");
+        assert!(!w.path("state/worktrees/o-r-7").exists());
+
+        // The person opened it again.
+        w.write("gh/state", "OPEN");
+        let (code, text) = w.gaia(&["run", "7"]);
+        assert_eq!(code, Some(0), "{text}");
+        let (_, status) = w.gaia(&["status", "7"]);
+        assert!(status.contains("State: done (done)") && !status.contains("Reason"), "{status}");
+    }
+}
+
+#[test]
 fn a_cancelled_task_stays_cancelled_after_the_merge() {
     let w = World::new("run-merged-cancelled");
     w.gaia(&["run", "7"]);
