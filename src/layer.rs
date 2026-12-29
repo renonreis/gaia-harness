@@ -106,9 +106,17 @@ impl Layer {
         self.run_in(name, folder, &["bash", "-o", "pipefail", "-c", keep, "_", line], b"")
     }
 
-    pub fn get_diff(&self, name: &str, original: &Path) -> Result<Vec<u8>> {
-        let original = original.to_string_lossy();
-        self.limited(&["get_diff", name, &original])
+    pub fn get_diff(&self, name: &str) -> Result<Vec<u8>> {
+        self.diff(name, "diff")
+    }
+
+    /// The same, in a sandbox that may end without ending the run: the work goes on without this copy.
+    pub fn get_copy(&self, name: &str) -> Result<Vec<u8>> {
+        self.diff(name, "copy")
+    }
+
+    fn diff(&self, name: &str, kind: &str) -> Result<Vec<u8>> {
+        self.limited(&["get_diff", name, &self.folder().join("original.tar").to_string_lossy(), kind])
     }
 
     /// Whether the sandboxes of this run are within their limit of disk.

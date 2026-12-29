@@ -125,13 +125,15 @@ fn the_time_limit_ends_an_agent_that_does_not_stop() {
     w.used(1799);
     let start = Instant::now();
     let (code, text) = w.gaia(&["run", "7"]);
-    assert_eq!(code, Some(4), "{text}");
+    assert_eq!(code, Some(3), "{text}");
     assert!(text.contains("the limit of 30 minute(s) for this task was reached"), "{text}");
+    assert!(text.contains("with up to 15 more minutes: gaia run 7\n") && !text.contains("Up to"), "{text}");
     assert!(start.elapsed() < Duration::from_secs(20), "{:?}", start.elapsed());
     assert_eq!((w.sandboxes(), w.worktrees()), (0, 0));
     let before = w.log();
     let (code, text) = w.gaia(&["run", "7", "--minutes", "0"]);
-    assert_eq!((code, w.log()), (Some(4), before), "without time, the agent is not called: {text}");
+    assert_eq!((code, w.log()), (Some(3), before), "without time, the agent is not called: {text}");
+    assert!(w.gaia(&["status", "7"]).1.contains("State: waiting"));
 }
 
 #[test]
@@ -154,8 +156,8 @@ fn a_full_disk_ends_the_agent() {
     w.agent("echo 3 > \"$W/state/disk\"; sleep 60", "");
     let start = Instant::now();
     let (code, text) = w.gaia(&["run", "7"]);
-    assert_eq!(code, Some(4), "{text}");
-    assert!(text.contains("no disk left"), "{text}");
+    assert_eq!(code, Some(3), "{text}");
+    assert!(text.contains("no disk left") && text.contains("Free some space and run it again"), "{text}");
     assert!(start.elapsed() < Duration::from_secs(40), "{:?}", start.elapsed());
     assert_eq!((w.sandboxes(), w.worktrees()), (0, 0));
 }

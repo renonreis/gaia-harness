@@ -44,7 +44,7 @@ impl Harness {
                     Err(e) => return Ok(vec![e]),
                 };
                 let file = layer.folder().join("change.diff");
-                let diff = layer.get_diff("agent", &layer.folder().join("original.tar"))?;
+                let diff = layer.get_diff("agent")?;
                 fs::write(&file, &diff)?;
                 // The checks take minutes, and a crash in the middle of them must not lose it either.
                 let _ = keep::save_copy(&self.repo, &t.base_commit, layer, &diff);

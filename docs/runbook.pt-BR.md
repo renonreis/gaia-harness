@@ -73,6 +73,11 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
   revisão, com até 10 minutos a mais só pra ela: nada é escrito nem checado de novo. Se eles também acabarem, a tarefa volta
   a esperar, e nada soma tempo sozinho. Cada vez gasta mais da assinatura, então a partir da segunda a mensagem também diz
   como recomeçar, ou pedir de novo se há um pull request aberto, e como desistir.
+- **"the limit of ... minute(s) for this task was reached", antes do pull request:** a tarefa espera, com a última cópia do
+  que foi escrito. Cada `gaia run <issue>` dá até 15 minutos a mais e continua dali. Nada dá tempo sozinho. A mensagem
+  também diz como recomeçar ou desistir.
+- **"... MB of disk is free, and gaia needs ... MB":** a tarefa espera, com a última cópia do que foi escrito. Libere espaço
+  e rode de novo. Enquanto não houver, ela termina na hora e não chama o agente.
 - **"the limit of ... minute(s) for this task was reached", com um pull request aberto:** não sobrou tempo pra escrever, por
   exemplo, o conserto de uma falha no CI. Rodar de novo não chama o agente. Peça o que falta com `gaia correct ... --apply`,
   que tem o seu próprio limite de tempo. Se foi só um `--minutes` menor que acabou, a mensagem diz isso: o `gaia run

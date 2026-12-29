@@ -15,6 +15,8 @@ const MODEL: &str = "claude-opus-5-6";
 const EFFORT: &str = "medium";
 /// Minutes that the person gives to a review whose task has no time left, each time they run it again.
 pub(crate) const REVIEW_EXTRA: u64 = 10;
+/// The same for a task that is still before its pull request, to write, check and review.
+const EXTRA: u64 = 15;
 /// Where the project is, in every sandbox.
 pub(crate) const REPO: &str = "/work/repo";
 
@@ -24,6 +26,9 @@ pub struct Options {
     pub base: Option<String>,
     pub limits: Limits,
     pub restart: bool,
+    /// Whether this run may give time to a task that has none left. Only what the person types sets it: whatever starts a
+    /// task by itself leaves it `false`, and then the task keeps waiting.
+    pub extra_time: bool,
 }
 
 pub(crate) struct Harness {
@@ -34,9 +39,23 @@ pub(crate) struct Harness {
     pub name: String,
     pub default_branch: String,
     pub options: Options,
-    /// Seconds the task had used when the person had it continue from the review. See `more_time`.
-    review_from: Option<u64>,
+    /// Set when the person had the task continue, to give it time. See `more_time`.
+    extra: Option<Extra>,
     _lock: File,
+}
+
+/// The time that this run may give, counted from the seconds that the task had used when it started.
+struct Extra {
+    from: u64,
+    /// What was missing is the review: the time is for nothing else.
+    review: bool,
+}
+
+impl Extra {
+    fn of(options: &Options, t: &Task, writing_had_none: bool) -> Option<Self> {
+        let review = t.stage == "review" && !writing_had_none;
+        options.extra_time.then_some(Self { from: t.seconds, review })
+    }
 }
 
 /// What the base commit says about the project.
@@ -62,6 +81,8 @@ impl Rules {
         self.adjustment.as_ref().map(Adjustment::told).unwrap_or_default()
     }
 }
+
+const KEPT: &str = "The last copy of the work is kept, if there was one.";
 
 /// What a pull request that is over leaves to do.
 enum Next {
@@ -101,7 +122,7 @@ pub(crate) fn alone(state: &Path) -> Result<File> {
 pub(crate) fn open(options: Options, repo: Repo, state: PathBuf, lock: File) -> Result<Harness> {
     let (name, default_branch) = (String::new(), String::new());
     let (personal, record) = (Personal::load(config::personal_folder())?, Record::open(&state)?);
-    Ok(Harness { state, record, personal, repo, name, default_branch, options, review_from: None, _lock: lock })
+    Ok(Harness { state, record, personal, repo, name, default_branch, options, extra: None, _lock: lock })
 }
 
 fn start(options: Options) -> Result<Harness> {
@@ -135,7 +156,7 @@ fn recover(state: &Path, record: &Record) -> Result<()> {
 
 impl Harness {
     fn go(mut self, mut t: Task) -> Result<bool> {
-        self.review_from = (t.stage == "review").then_some(t.seconds);
+        self.extra = Extra::of(&self.options, &t, self.record.writing_had_no_time(t.id)?);
         let done = self.repo.fetch_tags(&self.name).and_then(|()| self.finish(&mut t));
         self.end(&t, done)
     }
@@ -273,8 +294,10 @@ impl Harness {
             self.record.save(t)?;
             // What is already on GitHub is for the person to continue, not something to start over.
             let result = self.advance(t).map_err(|stop| match (stop, &t.pr) {
-                (Stop::Limit(why) | Stop::NoSpace(why), Some(pr)) => {
-                    Stop::Waiting(format!("{why}\nThe pull request stays open: {pr}"))
+                (Stop::Limit(why), Some(pr)) => Stop::Waiting(format!("{why}\nThe pull request stays open: {pr}")),
+                (Stop::NoSpace(why), pr) => {
+                    let pr = pr.as_ref().map_or_else(String::new, |pr| format!("\nThe pull request stays open: {pr}"));
+                    Stop::Waiting(format!("{why}. {KEPT} Free some space and run it again{pr}"))
                 }
                 (stop, _) => stop,
             });
@@ -302,8 +325,8 @@ impl Harness {
                     sleep(Duration::from_secs(wait));
                     continue;
                 }
-                Stop::Waiting(_) | Stop::Refused(_) => t.state = "waiting".into(),
-                Stop::Limit(_) | Stop::NoSpace(_) | Stop::Time(_) => {
+                Stop::Waiting(_) | Stop::Refused(_) | Stop::NoSpace(_) | Stop::Time(_) => t.state = "waiting".into(),
+                Stop::Limit(_) => {
                     let reason = t.reason.clone();
                     keep::discard(&self.state, &self.record, t, "stopped", &reason)?;
                 }
@@ -330,13 +353,9 @@ impl Harness {
         let rules = self.rules(t)?;
         while t.stage != "done" {
             match (self.advance_one(t, &rules), &t.pr) {
-                (Err(Stop::Time(why)), Some(pr)) => {
-                    // Running it again would find no time again.
-                    let next = match self.lowered(t, &rules)? {
-                        Some(next) => next,
-                        None => format!("To go on, {}", self.way_out(t)?),
-                    };
-                    return Err(Stop::Waiting(format!("{why}\nThe pull request stays open: {pr}\n{next}")));
+                (Err(Stop::Time(why)), pr) => {
+                    let pr = pr.as_ref().map_or_else(|| KEPT.into(), |pr| format!("The pull request stays open: {pr}"));
+                    return Err(Stop::Waiting(format!("{why}\n{pr}\n{}", self.after_time(t, &rules)?)));
                 }
                 (Err(Stop::Refused(why)), Some(pr)) => {
                     let (why, next) = (why.trim_end_matches(agent::REWRITE), self.way_out(t)?);
@@ -347,6 +366,20 @@ impl Harness {
             self.record.save(t)?;
         }
         Ok(())
+    }
+
+    /// What to do when there is no time to write.
+    pub(crate) fn after_time(&self, t: &Task, rules: &Rules) -> Result<String> {
+        Ok(match (self.lowered(t, rules)?, &t.pr) {
+            (Some(next), _) => next,
+            // Running it again would find no time again.
+            (None, Some(_)) => format!("To go on, {}", self.way_out(t)?),
+            (None, None) => format!(
+                "To go on from there, with up to {EXTRA} more minutes: gaia run {0}\nOr {1}\nOr give up with: gaia cancel {0}",
+                t.issue,
+                self.way_out(t)?
+            ),
+        })
     }
 
     /// What to do when the time of the task did not end, and only a lower `--minutes` of this run did.
@@ -415,10 +448,14 @@ impl Harness {
         // The time already spent comes from the record: a crash does not give it back.
         let before = self.record.latest(&t.repo, t.issue)?.map_or(0, |t| t.seconds);
         let (minutes, mut limit) = (rules.limits.minutes, rules.limits.minutes * 60);
-        if let Some(from) = self.review_from.filter(|_| t.stage == "review") {
-            let more = more_time(minutes, self.options.limits.minutes, from, self.record.review_had_no_time(t.id)?);
-            if let Some(more) = more {
-                say!("Up to {more} minute(s) for this review, and for nothing else");
+        // With a pull request open, what is missing is asked for with another task, which has its own time.
+        let extra = self.extra.as_ref().filter(|e| if e.review { t.stage == "review" } else { t.pr.is_none() });
+        if let Some(Extra { from, review }) = extra {
+            let (most, had_none) =
+                if *review { (REVIEW_EXTRA, self.record.review_had_no_time(t.id)?) } else { (EXTRA, false) };
+            if let Some(more) = more_time(minutes, self.options.limits.minutes, *from, had_none, most) {
+                let what = if *review { "this review, and for nothing else" } else { "this task" };
+                say!("Up to {more} minute(s) for {what}");
                 limit = from + more * 60;
             }
         }
@@ -606,10 +643,10 @@ pub(crate) struct Writes {
     pub unfinished: Option<PathBuf>,
 }
 
-/// Minutes that a review gets from the person who runs it again, after `from` seconds of the task. Only when the last one
-/// had no time, or when there is none now. They replace what is left of the limit, even if it is higher this time.
-fn more_time(minutes: u64, asked: Option<u64>, from: u64, had_no_time: bool) -> Option<u64> {
-    (had_no_time || from >= minutes * 60).then_some(asked.unwrap_or(REVIEW_EXTRA).min(REVIEW_EXTRA))
+/// Minutes that a task gets from the person who runs it again, after `from` seconds of it. Only when there is no time now,
+/// or when the last review had none. They replace what is left of the limit, even if it is higher this time.
+fn more_time(minutes: u64, asked: Option<u64>, from: u64, had_none: bool, most: u64) -> Option<u64> {
+    (had_none || from >= minutes * 60).then_some(asked.unwrap_or(most).min(most))
 }
 
 fn no_secret(issue: &github::Issue) -> Result<()> {
@@ -629,11 +666,20 @@ fn branch(issue: u64, title: &str, earlier: usize) -> String {
 mod tests {
     #[test]
     fn a_review_run_again_without_time_gets_up_to_ten_minutes() {
-        let more = |asked, from, had_no_time| super::more_time(30, asked, from, had_no_time);
+        let more = |asked, from, had_no_time| super::more_time(30, asked, from, had_no_time, 10);
         assert_eq!(more(None, 1799, false), None, "there was still time");
         assert_eq!((more(None, 1803, false), more(None, 1803, true)), (Some(10), Some(10)));
         assert_eq!(more(None, 300, true), Some(10), "it stopped at a lower limit, which does not give it more");
         assert_eq!((more(Some(5), 1803, true), more(Some(60), 1803, true)), (Some(5), Some(10)), "only lower");
+    }
+
+    #[test]
+    fn nothing_that_runs_by_itself_gives_time() {
+        let mut options = super::Options::default();
+        let extra = |o: &_| super::Extra::of(o, &super::Task::default(), true).is_some();
+        assert!(!extra(&options));
+        options.extra_time = true;
+        assert!(extra(&options));
     }
 
     #[test]

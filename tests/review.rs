@@ -568,6 +568,20 @@ fn the_time_of_the_review_is_not_for_the_correction() {
 }
 
 #[test]
+fn without_time_for_the_correction_the_next_run_gives_it_fifteen_minutes() {
+    let w = World::new("rework-more-time");
+    writes_and_fixes(&w, "hello");
+    almost_out_of_time(&w, &RUN);
+    w.used(1800);
+    until_fixed(&w);
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.log().as_str()), (Some(3), "plan execute"), "{text}");
+    assert!(text.contains("There was no time for the author") && text.contains("up to 15 more minutes"), "{text}");
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.log().as_str(), w.reviews()), (Some(0), "plan execute execute", 3), "{text}");
+}
+
+#[test]
 fn a_task_has_one_correction_even_with_a_fix_after_ci() {
     let w = World::new("rework-ci");
     w.write("gh/checks", &PASS.replace("pass", "fail"));

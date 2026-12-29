@@ -111,9 +111,7 @@ pub fn while_copying<T>(repo: &Repo, base: &str, layer: &Layer, work: impl FnOnc
 
 /// One more copy of what is in the sandbox of the agent.
 pub fn copy(repo: &Repo, base: &str, layer: &Layer) {
-    let copied = layer
-        .get_diff("agent", &layer.folder().join("original.tar"))
-        .and_then(|diff| save_copy(repo, base, layer, &diff));
+    let copied = layer.get_copy("agent").and_then(|diff| save_copy(repo, base, layer, &diff));
     if let Err(why) = copied {
         // It must not get in the way of the agent. The copy before this one is still good.
         let _ = fs::write(layer.folder().join("unfinished-error.txt"), why.to_string());

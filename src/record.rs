@@ -337,10 +337,11 @@ impl Record {
         Ok(self.db.query_row(sql, params![task, stage], |r| r.get(0))?)
     }
 
-    /// Runs of this stage that something around the agent cut, the last one first. Only an attempt that got to its end
+    /// Runs of this stage that were cut before their end, by something that is not the agent, the last one first. Only an attempt that got to its end
     /// leaves the ones before it behind, or the one whose change is already saved, even if `gaia` died right after.
     pub fn cut(&self, t: &Task) -> Result<Vec<String>> {
-        let sql = "SELECT run FROM steps WHERE task = ?1 AND stage = ?2 AND outcome IN ('paused', 'interrupted', 'error') AND id >
+        let sql = "SELECT run FROM steps WHERE task = ?1 AND stage = ?2 AND outcome IN (
+                     'paused', 'interrupted', 'error', 'waiting', 'out of time', 'no space') AND id >
                      (SELECT coalesce(max(id), 0) FROM steps
                       WHERE task = ?1 AND (run = ?3 OR outcome IN ('passed', 'failed')))
                    ORDER BY id DESC";
@@ -359,6 +360,13 @@ impl Record {
         let sql = "SELECT outcome = 'out of time' FROM steps WHERE task = ?1 AND stage = 'review'
                    AND outcome IN ('passed', 'failed', 'out of time') ORDER BY id DESC LIMIT 1";
         Ok(self.db.query_row(sql, [task], |r| r.get(0)).optional()?.unwrap_or(false))
+    }
+
+    /// Whether what ended last, before a review or after it, was the writing, and because the time did.
+    pub fn writing_had_no_time(&self, task: i64) -> Result<bool> {
+        let sql =
+            "SELECT stage != 'review' AND outcome = 'out of time' FROM steps WHERE task = ?1 ORDER BY id DESC LIMIT 1";
+        Ok(self.db.query_row(sql, [task], |r| r.get(0)).optional()?.flatten().unwrap_or(false))
     }
 
     /// How the last attempt of a stage ended.
@@ -491,8 +499,8 @@ mod tests {
         {
             let step = record.start_step(&t, 1, &i.to_string(), "m", "e").unwrap();
             record.end_step(step, outcome, "").unwrap();
-            let cut: [&[&str]; 8] = [&[], &["1"], &["1"], &["1"], &["1"], &["5", "1"], &["6", "5", "1"], &[]];
-            assert_eq!(record.cut(&t).unwrap(), cut[i], "after {outcome}");
+            let cut: Vec<_> = (1..=i % 7).rev().map(|n| n.to_string()).collect();
+            assert_eq!(record.cut(&t).unwrap(), cut, "after {outcome}");
             if i == 6 {
                 t.change_run = Some("5".into());
                 assert_eq!(record.cut(&t).unwrap(), ["6"], "nothing from before the saved change");

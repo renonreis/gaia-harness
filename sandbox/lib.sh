@@ -83,11 +83,12 @@ copy_in() { docker exec -i "$N-$1" sh -c 'mkdir -p "$1" && tar -xf - -C "$1"' _ 
 # run_in <name> <folder> <command...>
 run_in() { local s=$N-$1 d=$2; shift 2; docker exec -i -w "$d" "$s" "$@"; }
 
-# get_diff <name> <original tar>: the diff is made in another sandbox, with no network. The agent cannot
+# get_diff <name> <original tar> [copy]: the diff is made in another sandbox, with no network. The agent cannot
 # reach the git that compares, and none of its files are opened on the host. Installed packages are left out on both sides.
 # Exits with 3 when the change is too large: the caller keeps it in memory.
+# With `copy`, that sandbox has a name of its own, which `disk` ends without ending the run.
 get_diff() {
-  local d=$1-diff g='git -c user.name=gaia -c user.email=gaia@localhost -c core.hooksPath=/dev/null'
+  local d=$1-${3:-diff} g='git -c user.name=gaia -c user.email=gaia@localhost -c core.hooksPath=/dev/null'
   destroy "$d"   # one that failed to start may still be there
   create "$d" no-network
   copy_in "$d" /work/a < "$2" && run_in "$d" /work/a find . -name node_modules -prune -exec rm -rf {} + </dev/null &&
@@ -116,12 +117,15 @@ disk() {
       used=$((BASH_REMATCH[1] / 1024)) left=$((BASH_REMATCH[2] * BASH_REMATCH[3] / 1048576))
     else
       used=$(volume_mb "$s") left=
-      number "$used" || { echo "the sandbox did not say how much disk it uses: $(tail -1 <<< "${answer:-no answer}")" >&2; return 1; }
+      number "$used" || { ends_copy "$s" && continue; echo "the sandbox did not say how much disk it uses: $(tail -1 <<< "${answer:-no answer}")" >&2; return 1; }
     fi
-    [ "$used" -le "$DISK" ] || { echo "the sandbox used more than $DISK MB of disk" >&2; return 3; }
+    [ "$used" -le "$DISK" ] || { ends_copy "$s" && continue; echo "the sandbox used more than $DISK MB of disk" >&2; return 3; }
     [ -z "$left" ] || enough "$left" || return   # Docker may be on another disk
   done
 }
+# The sandbox of a copy holds the project more than once, so it can go over the limit when the one of the agent does not.
+# It gets no more disk than any other: only the copy is lost.
+ends_copy() { [[ $1 == *-copy ]] && destroy "${1#"$N-"}"; }
 # The same from outside: Docker measures the volume by itself. It works when the agent left no process free in there.
 volume_mb() {
   local v; v=$(docker inspect -f '{{range .Mounts}}{{.Name}}{{end}}' "$1" 2>/dev/null) || return
@@ -133,7 +137,7 @@ volume_mb() {
 number() { [[ ${1:-} =~ ^[0-9]+$ ]]; }
 enough() {
   number "${1:-}" || { echo "the free disk of this computer could not be read" >&2; return 1; }
-  [ "$1" -ge "$DISK_FREE" ] || { echo "less than $DISK_FREE MB of disk is free on this computer" >&2; return 3; }
+  [ "$1" -ge "$DISK_FREE" ] || { echo "$1 MB of disk is free, and gaia needs $DISK_FREE MB free on this computer" >&2; return 3; }
 }
 
 destroy() {

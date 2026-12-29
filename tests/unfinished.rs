@@ -23,7 +23,7 @@ fn killed(name: &str, lines: &str) -> World {
 fn kill(w: &World, lines: &str) {
     w.agent(&answer(CONTRACT), &format!("{lines}\ntouch \"$W/writing\"; sleep 60"));
     let _ = fs::remove_file(w.path("writing"));
-    w.kill_command(w.command(&RUN).env("GAIA_COPY_MS", "100"));
+    w.kill_command(w.command(&RUN).env("GAIA_COPY_MS", "300"));
 }
 
 /// The copies that a next attempt could start from.
@@ -54,6 +54,8 @@ fn a_killed_gaia_goes_on_from_what_was_written() {
     let text = finishes(&w, &goes_on(), "plan execute execute");
     assert!(text.contains("Going on from what was written") && last_request(&w).contains("<unfinished>"), "{text}");
     assert_eq!(w.reviews(), 1, "it goes through the review like any other");
+    let diffs = w.read("state/diffs");
+    assert!(diffs.starts_with("copy\n") && diffs.ends_with("\ndiff\n"), "a copy has a sandbox of its own: {diffs}");
     assert_eq!(w.git("origin.git", &["show", &format!("{BRANCH}:hello.txt")]), "hello");
 }
 
@@ -97,7 +99,7 @@ fn a_crash_during_the_search_does_not_leave_the_token_behind() {
     let w = World::new("unfinished-search");
     w.write("state/slow-search", "");
     w.agent(&answer(CONTRACT), "echo MODEL-TOKEN > hello.txt; sleep 60");
-    w.kill_command(w.command(&RUN).env("GAIA_COPY_MS", "100"));
+    w.kill_command(w.command(&RUN).env("GAIA_COPY_MS", "300"));
     w.write("state/runs/older/unfinished/added", "MODEL-TOKEN");
     let with_token = || {
         let o = std::process::Command::new("grep").args(["-rl", "MODEL-TOKEN"]).arg(w.path("state/runs")).output();
@@ -114,11 +116,14 @@ fn a_crash_during_the_search_does_not_leave_the_token_behind() {
 }
 
 #[test]
-fn an_attempt_that_did_not_get_to_its_end_does_not_drop_the_copy_before_it() {
-    let w = killed("unfinished-waiting", &format!("echo hello > hello.txt\n{}", until_copied("+hello")));
-    w.agent("exit 1", r#"echo '{"type":"assistant","message":{"model":"claude-other"}}'; sleep 1"#);
-    let (code, text) = w.gaia(&RUN);
-    assert!(code == Some(3) && text.contains("the model changed by itself"), "{text}");
+fn what_was_written_before_the_model_changed_is_used_too() {
+    let w = killed("unfinished-waiting", &format!("echo half > hello.txt\n{}", until_copied("+half")));
+    let other = r#"echo '{"type":"assistant","message":{"model":"claude-other"}}'; sleep 1"#;
+    let more = format!("[ \"$(cat hello.txt)\" = half ] && echo hello > hello.txt\n{}", until_copied("+hello"));
+    w.agent("exit 1", &(more + other));
+    let o = common::run(w.command(&RUN).env("GAIA_COPY_MS", "300"), "");
+    let text = String::from_utf8(o.stderr).unwrap();
+    assert!(o.status.code() == Some(3) && text.contains("the model changed by itself"), "{text}");
     let text = finishes(&w, &goes_on(), "plan execute execute execute");
     assert!(text.contains("Going on from what was written"), "{text}");
 }
@@ -184,4 +189,34 @@ fn a_copy_that_could_not_start_does_not_get_in_the_way_of_the_next_one() {
     let layer = common::project().join("sandbox/lib.sh");
     let o = common::run(std::process::Command::new("bash").args(["-c", script]).arg(layer).arg(&folder.0), "");
     assert!(o.status.success(), "{:?} {}", o.status, String::from_utf8_lossy(&o.stderr));
+}
+
+#[test]
+fn without_time_the_task_waits_and_the_person_gives_it_fifteen_minutes_from_the_copy() {
+    let w = killed("unfinished-time", &format!("echo hello > hello.txt\n{}", until_copied("+hello")));
+    w.used(1800);
+    let (code, text) = w.gaia(&["run", "7", "--minutes", "0"]);
+    assert!(code == Some(3) && text.contains("with up to 15 more minutes: gaia run 7"), "{text}");
+    // The first version uses them. With a pull request open, they are not for the fix of a failure in CI.
+    w.write("gh/checks", &world::PASS.replace("pass", "fail"));
+    w.agent("exit 1", &goes_on());
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.log().as_str(), w.reviews()), (Some(3), "plan execute execute", 1), "{text}");
+    assert!(text.contains("Up to 15 minute(s) for this task") && text.contains("Going on from"), "{text}");
+    assert!(text.contains("the limit of 30 minute(s)") && text.contains("gaia correct 7"), "{text}");
+}
+
+#[test]
+fn a_full_computer_makes_the_task_wait_and_does_not_use_the_agent_again() {
+    let w = World::new("unfinished-disk");
+    let full = format!("echo hello > hello.txt\n{}echo 3 > \"$W/state/disk\"; sleep 60", until_copied("+hello"));
+    w.agent(&answer(CONTRACT), &full);
+    for _ in 0..2 {
+        let o = common::run(w.command(&RUN).env("GAIA_COPY_MS", "300"), "");
+        let text = String::from_utf8(o.stderr).unwrap();
+        assert_eq!((o.status.code(), w.log().as_str()), (Some(3), "plan execute"), "{text}");
+        assert!(text.contains("no disk left is free on this computer") && text.contains("Free some space"), "{text}");
+    }
+    fs::remove_file(w.path("state/disk")).unwrap();
+    finishes(&w, &goes_on(), "plan execute execute");
 }

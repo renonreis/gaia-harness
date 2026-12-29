@@ -67,7 +67,7 @@ fn main() -> ExitCode {
     let result = match Cli::parse().command {
         Command::Run { issue, base, minutes, attempts, lines, restart } => {
             let limits = Limits { minutes, attempts, lines };
-            task::run(task::Options { issue, base, limits, restart }).map(|_| ())
+            task::run(task::Options { issue, base, limits, restart, extra_time: true }).map(|_| ())
         }
         Command::Status { issue } => person::status(issue),
         Command::Answer { issue, answer, instead } => person::answer(issue, &answer, instead.as_deref()),
