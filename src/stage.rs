@@ -299,8 +299,8 @@ pub fn report_problems(r: &Report) -> Vec<String> {
     all
 }
 
-/// The pull request. Only what the agent wrote for it and what the code found out: the contract, the answers, the
-/// cost and the logs stay on this computer.
+/// The pull request, up to what the review adds to it. Only what the agent wrote for it and what the code found out: the
+/// contract, the answers about it, the cost and the logs stay on this computer.
 pub fn pull_request(issue: u64, c: &Contract, r: &Report, risk: Risk, reasons: &[String]) -> String {
     let cell = |t: &str| t.replace('|', "\\|").replace('\n', " ");
     let mut all = format!("{}\n\nCloses #{issue}.\n\n## Risk\n**{risk}** (expected: {})\n\n", r.summary.trim(), c.risk);

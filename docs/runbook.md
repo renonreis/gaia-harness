@@ -59,8 +59,9 @@ what it wrote, `check-*.log` the checks, and `review.json` what the reviewer fou
   - **If you do not agree,** the change is in `change.diff`, for you to send by hand.
 - **"The change decided this, and it was yours":** nothing was sent yet. `gaia answer <issue> yes` keeps the decision, and
   `gaia answer <issue> no --instead "use blue"` says what you want in its place: the author does it once, shown as
-  `revise`, and it is checked and reviewed again. No other answer is recorded. Then `gaia run <issue>`. About
-  security, the answer is only yes or no. With a no the task waits, and a yes is still accepted later.
+  `revise`, and it is checked and reviewed again. No other answer is recorded, and **the pull request shows what you
+  write in `--instead`**. Then `gaia run <issue>`. About security, the answer is only yes or no. With a no the task waits,
+  and a yes is still accepted later.
 - **"the time ran out during the review":** the code is written and checked, and it is kept. `gaia run <issue>` continues from
   the review, with up to 10 more minutes only for it: nothing is written or checked again. If they also end, the task waits
   again, and nothing adds time by itself. Each time uses more of the subscription, so from the second one on the message

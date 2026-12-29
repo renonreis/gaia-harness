@@ -20,6 +20,7 @@ pub mod layer;
 pub mod login;
 pub mod person;
 mod plan;
+pub mod public;
 mod publish;
 pub mod record;
 pub mod review;

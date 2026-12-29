@@ -109,18 +109,7 @@ impl std::fmt::Display for Review {
         write!(f, "Review: {} finding(s), {} of them serious and proved", self.findings.len(), blocking.len())?;
         let mark = |security: bool| if security { "SECURITY. " } else { "" };
         for (x, n) in self.findings.iter().zip(1..) {
-            let how = match x.proof {
-                Proof::Ran => "seen running",
-                Proof::Read => "read in the code",
-                Proof::Doubt => "a doubt",
-            };
-            let level = match (x.severity, x.proof) {
-                (Severity::Fix, _) => format!("minor, {how}"),
-                _ if blocking.contains(&n) => format!("SERIOUS, {how}"),
-                (_, Proof::Doubt) => format!("serious, but {how}"),
-                _ if self.withdrawn.iter().any(|w| w.finding == n) => format!("serious, {how}, but withdrawn"),
-                _ => format!("serious, {how}, but without proof"),
-            };
+            let level = self.level(n);
             let place = format!("{}:{}", cmd::name(&x.file), x.line);
             write!(f, "\n{n}. {level}. {}{place}: {}", mark(x.security), x.problem)?;
             write!(f, "\n   Case: {}\n   Evidence: {}", x.case, x.evidence)?;
@@ -141,7 +130,31 @@ impl std::fmt::Display for Review {
     }
 }
 
+impl Decision {
+    /// How the person is asked about it.
+    pub fn question(&self) -> String {
+        format!("The change decided this, and it was yours: {} ({}). Keep it?", self.decision, self.place)
+    }
+}
+
 impl Review {
+    /// How serious a finding is, and how it was proved.
+    pub fn level(&self, n: usize) -> String {
+        let x = &self.findings[n - 1];
+        let how = match x.proof {
+            Proof::Ran => "seen running",
+            Proof::Read => "read in the code",
+            Proof::Doubt => "a doubt",
+        };
+        match (x.severity, x.proof) {
+            (Severity::Fix, _) => format!("minor, {how}"),
+            _ if self.blocking().contains(&n) => format!("SERIOUS, {how}"),
+            (_, Proof::Doubt) => format!("serious, but {how}"),
+            _ if self.withdrawn.iter().any(|w| w.finding == n) => format!("serious, {how}, but withdrawn"),
+            _ => format!("serious, {how}, but without proof"),
+        }
+    }
+
     /// An error if the change may not be sent. The text may also go to the person as a notice, through any service, so
     /// it only points at what is about security.
     fn allows(&self, t: &Task, next: &str) -> Result<()> {
@@ -176,6 +189,12 @@ impl Review {
         // Nothing in the text can end the block that holds it.
         let all = serde_json::to_string_pretty(&all.collect::<Vec<_>>())?.replace('<', "\\u003c");
         Ok(format!("{REWORK}\n\n<findings>\n{all}\n</findings>"))
+    }
+
+    fn about_security(&self) -> bool {
+        self.findings.iter().any(|x| x.security)
+            || self.decisions.iter().any(|d| d.security)
+            || self.false_claims.iter().any(|c| c.security)
     }
 
     /// Whether something that stops the change is about security.
@@ -277,10 +296,8 @@ impl Harness {
             // They are asked only once, so none can be left out.
             self.record.together(|| {
                 for d in secret.into_iter().chain(open) {
-                    let question =
-                        format!("The change decided this, and it was yours: {} ({}). Keep it?", d.decision, d.place);
                     let kind = if d.security { "security" } else { "review" };
-                    self.record.ask(t.id, kind, &question, &d.recommendation)?;
+                    self.record.ask(t.id, kind, &d.question(), &d.recommendation)?;
                 }
                 Ok(())
             })?;
@@ -420,6 +437,19 @@ impl Harness {
             all.filter(|k| k.tree == tree).partition(|k| !k.review.blocking().is_empty());
         let found = stopped.into_iter().next().or_else(|| others.into_iter().find(|k| k.change == t.change_run));
         Ok(found.map(|k| k.review))
+    }
+
+    /// Whether any review of the task, or of the ones before it in the same pull request, has something about security.
+    pub(crate) fn about_security(&self, t: &Task) -> Result<bool> {
+        for id in self.record.earlier(t)?.iter().map(|t| t.id).chain([t.id]) {
+            let mut runs = self.record.history(id)?.into_iter();
+            if runs.any(|step| of_run(&self.state.join("runs").join(step.run)).is_some_and(|r| r.about_security()))
+                || self.record.questions(id)?.iter().any(|q| q.kind == "security")
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn review_now(&self, t: &Task, rules: &Rules, draft: &Draft) -> Result<Review> {
