@@ -98,7 +98,8 @@ flowchart TB
 2. **Plan.** The agent reads a copy of the project and writes the contract. Whatever it changes is thrown away. A
    decision becomes a question, and the task waits for the answer, when it goes against the issue, changes how
    something else looks or behaves, or is expensive to undo. The others are written in the contract. The documents that
-   have to change are shown by name.
+   have to change are shown by name. The agent knows the limit of changed lines. When it estimates that the task
+   does not fit, the contract says so and suggests how to split it; this is only a warning, and the task goes on.
 3. **Write.** In a new sandbox, with the packages of a pnpm project already installed, the agent writes the code, the
    tests and the documents. It runs only the checks related to the change, one heavy command at a time, and says how it
    saw each new test fail. The changed files go to a second sandbox, with no network, which returns the change as text.

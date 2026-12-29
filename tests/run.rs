@@ -103,6 +103,49 @@ fn a_change_over_the_limit_stops_without_leaving_anything_behind() {
 }
 
 #[test]
+fn who_plans_and_who_writes_are_told_the_same_line_limit() {
+    let w = World::new("run-told-lines");
+    w.write("config/config.toml", "limits.lines = 500\n");
+    let (code, text) = w.gaia(&["run", "7", "--lines", "49"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute"), "{text}");
+    let told: Vec<_> = w.runs(false).iter().map(|r| fs::read_to_string(r.join("instructions.md")).unwrap()).collect();
+    let plan = told.iter().find(|t| t.contains("# Plan\n")).unwrap();
+    let write = told.iter().find(|t| t.contains("# Execute\n")).unwrap();
+    assert!(plan.contains("at most **49 added and removed lines**, tests and documents included"), "{plan}");
+    assert!(write.contains("at most 49 added and removed lines, tests and documents included"), "{write}");
+}
+
+#[test]
+fn who_plans_is_told_to_warn_only_about_a_task_that_does_not_fit() {
+    let w = World::new("run-told-size");
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(0));
+    let plan = fs::read_to_string(w.runs(false)[0].join("instructions.md")).unwrap();
+    let size = plan.split("\n## Size\n").nth(1).expect("a section about the size").split("\n## ").next().unwrap();
+    let size = size.split_whitespace().collect::<Vec<_>>().join(" ");
+    for part in [
+        "**If it fits,** write nothing about the size.",
+        "**If it does not seem to fit,** add one line right below the risk, with the limit and how to split",
+        "may not fit in the limit of 400 lines. To split it: <parts>. This contract still covers the whole request.",
+        "It is never a question and never changes the risk. Plan everything that was asked",
+    ] {
+        assert!(size.contains(part), "{part}\n{size}");
+    }
+}
+
+#[test]
+fn a_contract_that_warns_about_the_size_goes_on_to_the_pull_request() {
+    let w = World::new("run-warned");
+    let warning = "**Size:** this may not fit in the limit of 400 lines. To split it: hello first, then the rest.";
+    let warned = CONTRACT.replace("# Say hello", &format!("# Say hello\\n\\n**Risk:** low.\\n{warning}"));
+    assert_ne!(warned, CONTRACT);
+    w.agent(&answer(&warned), &format!("echo hello > hello.txt\n{}", answer(REPORT)));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute"), "{text}");
+    assert!(text.contains(warning) && w.gaia(&["status", "7"]).1.contains(warning), "the person sees it: {text}");
+    assert!(w.path("gh/pr").exists() && !text.contains("Recommendation:"), "{text}");
+}
+
+#[test]
 fn what_comes_out_of_the_sandbox_has_a_maximum_size() {
     let w = World::new("run-size");
     w.write("state/large", "");

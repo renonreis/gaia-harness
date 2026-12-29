@@ -16,6 +16,7 @@ impl Harness {
             let ask = Ask {
                 text: text + &rules.adjusting(),
                 instructions: stage::plan_instructions(
+                    rules.limits,
                     self.personal.contract_language.as_deref(),
                     &rules.standards,
                     &self.personal.preferences()?,

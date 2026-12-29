@@ -107,6 +107,19 @@ fn an_adjustment_adds_a_commit_after_what_the_pull_request_has_now() {
 }
 
 #[test]
+fn who_plans_an_adjustment_is_told_the_line_limit_too() {
+    let w = open("adjust-lines");
+    w.write("config/config.toml", "limits.lines = 49\n");
+    let (code, text) = w.gaia(&ADJUST);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute plan execute"), "{text}");
+    let runs = w.runs(false);
+    let plan = fs::read_to_string(runs[runs.len() - 2].join("instructions.md")).unwrap();
+    assert!(plan.contains("# Plan\n") && plan.contains("# Adjustment\n"), "{plan}");
+    assert!(plan.contains("at most **49 added and removed lines**, tests and documents included"), "{plan}");
+    assert!(plan.contains("For an `<adjustment>`, count\nonly what it changes"), "{plan}");
+}
+
+#[test]
 fn without_apply_a_correction_is_only_recorded() {
     let w = open("adjust-only-record");
     let (code, text) = w.gaia(&ADJUST[..5]);

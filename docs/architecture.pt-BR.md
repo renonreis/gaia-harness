@@ -101,7 +101,8 @@ flowchart TB
 2. **Planejar.** O agente lê uma cópia do projeto e escreve o contrato. O que ele altera é jogado fora. Uma decisão
    vira pergunta, e a tarefa espera a resposta, quando contradiz a issue, muda a aparência ou o comportamento de outra
    coisa, ou é cara de desfazer. As outras ficam escritas no contrato. Os documentos que têm de mudar aparecem pelo
-   nome.
+   nome. O agente conhece o limite de linhas alteradas. Quando estima que a tarefa não cabe, o contrato avisa e sugere
+   como dividir; é só um aviso, e a tarefa continua.
 3. **Escrever.** Num sandbox novo, já com os pacotes instalados se o projeto usa pnpm, o agente escreve
    o código, os testes e os documentos. Ele roda só os checks ligados à mudança, um comando pesado por vez, e diz como
    viu cada teste novo falhar. Os arquivos alterados vão pra um segundo sandbox, sem rede, que devolve a mudança como
