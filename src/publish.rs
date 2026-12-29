@@ -1,5 +1,6 @@
 //! The last stages: commit, push, pull request and CI. The agent takes no part in them.
 use crate::git::{Changed, Repo};
+use crate::github::Check;
 use crate::record::{Question, Task};
 use crate::task::{Harness, Rules};
 use crate::{Result, Stop, cmd, config, fail, github, guard, keep, person, public, stage};
@@ -137,25 +138,42 @@ impl Harness {
             let failed: Vec<_> = checks.iter().filter(|c| c.bucket == "fail" || c.bucket == "cancel").collect();
             let pending = checks.iter().any(|c| c.bucket == "pending");
             if !failed.is_empty() && !pending {
-                let names = failed.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ");
-                if failed.iter().all(|c| visual.contains(&c.name)) {
-                    let logs = failed.iter().map(|c| github::failed_log(&self.repo, c)).collect::<Vec<_>>().concat();
+                let names = |all: &[&Check]| all.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ");
+                let (images, others): (Vec<_>, Vec<_>) = failed.iter().partition(|c| visual.contains(&c.name));
+                if others.is_empty() {
                     return Err(Stop::Waiting(format!(
-                        "only the visual check did not pass ({names}).\n{}\nLook at them in CI and decide; once it \
-                         passes, run this again: {url}",
-                        github::changed_images(&String::from_utf8_lossy(&logs))
+                        "only the visual check did not pass ({}).\n{}\nLook at them in CI and decide; once it passes, run \
+                         this again: {url}",
+                        names(&images),
+                        github::images_of(&self.repo, &images)
                     )));
                 }
+                let all = names(&failed);
                 if self.record.attempts(t.id, "fix")? > 0 || failed.iter().any(|c| c.bucket == "cancel") {
-                    return Err(Stop::Waiting(format!("CI did not pass ({names}): {url}")));
+                    return Err(Stop::Waiting(format!("CI did not pass ({all}): {url}")));
                 }
-                say!("CI failed: {names}");
-                let logs = failed.iter().map(|c| {
-                    let log = cmd::tail(&github::failed_log(&self.repo, c), 60);
+                say!("CI failed: {all}");
+                let logs = others.iter().map(|c| {
+                    let log = match github::failed_log(&self.repo, c) {
+                        Ok(log) => cmd::tail(&log, 60),
+                        Err(why) => format!("(its log could not be read: {why})"),
+                    };
                     format!("CI check `{}` failed:\n{log}\n", c.name)
                 });
-                (t.feedback, t.stage) = (logs.collect(), "fix".into());
+                let images =
+                    if visual.is_empty() { "" } else { "Do not add, change or remove an image: the person decides.\n" };
+                (t.feedback, t.stage) = (logs.collect::<String>() + images, "fix".into());
                 return Ok(());
+            }
+            // Without the comparison, nobody knows if an image changed. Another run of the same check may have done it.
+            let done = |name: &str| checks.iter().any(|c| c.name == name && c.bucket == "pass");
+            let skipped = checks.iter().find(|c| c.bucket == "skipping" && visual.contains(&c.name) && !done(&c.name));
+            if let Some(check) = skipped.filter(|_| !pending) {
+                return Err(Stop::Waiting(format!(
+                    "the visual check did not run ({}), so no image was compared. Run it in CI and then run this again, \
+                     or merge it if there is nothing to compare: {url}",
+                    check.name
+                )));
             }
             // Right after the push, the checks may not be on the list yet.
             if !pending && failed.is_empty() && (!checks.is_empty() || round > 5) {
