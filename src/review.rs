@@ -338,7 +338,7 @@ impl Harness {
         let mut then = format!("Then {}", self.way_out(t)?);
         let why = match self.record.last_outcome(t.id, "revise")?.as_deref() {
             Some("out of time") => {
-                then = self.lowered(t, rules)?.unwrap_or(then);
+                then = self.after_time(t, rules)?;
                 "there was no time for what you asked for"
             }
             Some("passed") => "what came back is the change that you did not want",
@@ -360,7 +360,6 @@ impl Harness {
         let why = match stop {
             Stop::Limit(why) | Stop::Time(why) | Stop::GaveUp(why) | Stop::Refused(why) => why,
             // The round is still there.
-            Stop::NoSpace(why) => return Err(Stop::Waiting(format!("{why}. Free some space and run it again"))),
             stop => return Err(stop),
         };
         let why = why.trim_end_matches(agent::REWRITE);
@@ -382,7 +381,7 @@ impl Harness {
         let why = match self.record.last_outcome(t.id, "rework")?.as_deref() {
             _ if review.secret() => "What is about security does not go back to the author.",
             Some("out of time") => {
-                then = self.lowered(t, rules)?.unwrap_or(then);
+                then = self.after_time(t, rules)?;
                 "There was no time for the author to correct it. The checked code is kept."
             }
             Some("passed") => "The author already had one round to correct it.",

@@ -106,14 +106,31 @@ impl Layer {
         self.run_in(name, folder, &["bash", "-o", "pipefail", "-c", keep, "_", line], b"")
     }
 
-    pub fn get_diff(&self, name: &str, original: &Path) -> Result<Vec<u8>> {
-        let original = original.to_string_lossy();
-        self.limited(&["get_diff", name, &original])
+    pub fn get_diff(&self, name: &str) -> Result<Vec<u8>> {
+        self.diff(name, "diff")
+    }
+
+    /// The same, in a sandbox that may end without ending the run: the work goes on without this copy.
+    pub fn get_copy(&self, name: &str) -> Result<Vec<u8>> {
+        self.diff(name, "copy")
+    }
+
+    fn diff(&self, name: &str, kind: &str) -> Result<Vec<u8>> {
+        self.limited(&["get_diff", name, &self.folder().join("original.tar").to_string_lossy(), kind])
     }
 
     /// Whether the sandboxes of this run are within their limit of disk.
     pub fn disk(&self) -> Result<()> {
         self.limited(&["disk"]).map(|_| ())
+    }
+
+    /// For just before the agent is called: Docker may keep the sandboxes on another disk than the one of `host_disk`.
+    /// Without an answer, it is `watch` that decides.
+    pub fn space(&self) -> Result<()> {
+        match self.disk() {
+            Err(Stop::Limit(why)) => Err(full(why)),
+            _ => Ok(()),
+        }
     }
 
     /// Whether this computer still has enough free disk. It does not depend on Docker.
@@ -201,11 +218,6 @@ impl Layer {
             });
             // Apart, so that a slow answer about a sandbox does not delay the check of this computer.
             for check in [Self::host_disk, Self::disk] {
-                // Both also say it when the disk of this computer, or of Docker, is what ran out.
-                let full = |why: String| match why.ends_with("free on this computer") {
-                    true => Stop::NoSpace(why),
-                    false => Stop::Limit(why),
-                };
                 s.spawn(move || {
                     let mut good = Instant::now();
                     while !over.load(Ordering::Relaxed) && reason.get().is_none() {
@@ -237,6 +249,11 @@ impl Layer {
         });
         reached.into_inner().map_or(result, Err)
     }
+}
+
+/// Both checks of the disk also say it when the one of this computer, or of Docker, is what ran out.
+fn full(why: String) -> Stop {
+    if why.ends_with("free on this computer") { Stop::NoSpace(why) } else { Stop::Limit(why) }
 }
 
 /// Says that the work is over also when it panics; otherwise a thread that goes along with it would never end.

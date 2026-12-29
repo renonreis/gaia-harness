@@ -139,7 +139,7 @@ files alone, so nothing the agent does to that repository leaves it. The tags co
 and do not touch yours.
 
 **Work that was cut.** While the agent writes, the difference is copied to this computer once a minute. If the
-subscription runs out, `gaia` dies or something such as Docker or the network fails, the next attempt starts from the last copy. It is
+subscription runs out, `gaia` dies or something such as Docker or the network fails, and also if time or disk ends, the next attempt starts from the last copy. It is
 only a place to start from: the result goes through the contract, the checks and the review as always. A copy with the
 token of the model is not kept, and one that does not apply anymore is put aside. The reasons are in [ADR
 24](adr/0024-what-an-attempt-was-writing-is-a-place-to-start-from.md).
@@ -153,10 +153,10 @@ the pull request shares with its base. The reasons are in [ADR
 
 | Limit | Default | When it is reached |
 |---|---|---|
-| Time of agent, checks and review | 30 minutes | Everything is destroyed and the task stops. During the review, it waits, with the checked code kept: each `gaia run` of the person gives up to 10 more minutes, only for the review. See [ADR 19](adr/0019-a-review-may-go-over-the-limit-of-time.md) |
+| Time of agent, checks and review | 30 minutes | The sandboxes are destroyed and the task waits, with the last copy of the work. Before the pull request, each `gaia run` of the person gives up to 15 more minutes, or up to 10 only for the review if that is what was missing. Nothing gives time by itself. See [ADR 19](adr/0019-a-review-may-go-over-the-limit-of-time.md) and [ADR 25](adr/0025-without-time-or-disk-the-task-waits.md) |
 | Attempts | 3 | The task stops, with what was still wrong |
 | Changed lines | 400, without lock files | The task stops |
-| Disk | 5 GB for each sandbox, and 10 GB free on this computer | The task stops. With less than that free before a stage, or during a review, it waits. With no answer about a sandbox for 30 seconds, it stops, and running it again continues from the same stage |
+| Disk | 5 GB for each sandbox, and 10 GB free on this computer | A sandbox over the limit stops the task, except the one of a copy, which only loses the copy. With less than that free on this computer, the task waits, with the last copy of the work, and does not call the agent before there is space. With no answer about a sandbox for 30 seconds, it stops, and running it again continues from the same stage |
 | Size of the change | 20 MB | The task stops, before the change reaches this computer |
 | What the agent prints | 100 MB | The task stops |
 | Correction after CI | 1 | The task waits for the person |
@@ -170,7 +170,7 @@ continue. A worktree where the person changed something is never replaced or rem
 | State | Meaning |
 |---|---|
 | `running` or `interrupted` | In progress, or `gaia` died in the middle. `gaia run` continues |
-| `waiting` | A question, a permission or something only the person can solve, such as a pull request closed without a merge |
+| `waiting` | A question, a permission or something only the person can solve, such as no time, no disk or a pull request closed without a merge |
 | `paused` | The subscription ran out |
 | `failed` | Something around the agent failed, such as the network. `gaia run` tries the stage again |
 | `stopped` | A limit was reached. `gaia run` starts over |

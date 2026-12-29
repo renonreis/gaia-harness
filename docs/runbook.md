@@ -30,7 +30,7 @@ does not know all the stages and answers of a newer one, and could send what you
 ## A task stopped
 ```bash
 gaia status <issue>      # why it stopped, what was asked, and the run of each attempt
-gaia run <issue>         # continues, or starts over if it had reached a limit
+gaia run <issue>         # continues, with more time if it had none; starts over if it had reached another limit
 ```
 
 The logs of each attempt are in `~/.local/state/gaia/runs/<run>`: `events.jsonl` has what the agent did, `change.diff`
@@ -73,6 +73,11 @@ what it wrote, `check-*.log` the checks, and `review.json` what the reviewer fou
   the review, with up to 10 more minutes only for it: nothing is written or checked again. If they also end, the task waits
   again, and nothing adds time by itself. Each time uses more of the subscription, so from the second one on the message
   also says how to start over, or to ask again if a pull request is open, and how to give up.
+- **"the limit of ... minute(s) for this task was reached", before the pull request:** the task waits, with the last copy of
+  what was written. Each `gaia run <issue>` gives it up to 15 more minutes and goes on from there. Nothing gives time by
+  itself. The message also says how to start over or give up.
+- **"... MB of disk is free, and gaia needs ... MB":** the task waits, with the last copy of what was written. Free some
+  space and run it again. While there is none, it ends at once and does not call the agent.
 - **"the limit of ... minute(s) for this task was reached", with a pull request open:** there is no time left to write, for
   example, the fix of a failure in CI. Running it again does not call the agent. Ask for what is missing with `gaia correct
   ... --apply`, which has its own limit of time. If only a lower `--minutes` ended it, the message says so: `gaia run

@@ -37,14 +37,14 @@ impl Harness {
                 tools: stage::EXECUTE_TOOLS,
                 writes: Some(writes),
             };
-            let problems = self.step(t, done + 1, rules, |layer, step| {
+            let result = self.step(t, done + 1, rules, |layer, step| {
                 let answer = self.agent(layer, step, rules, change.as_deref(), ask)?;
                 let report = match stage::read::<Report>(answer) {
                     Ok(r) => r,
                     Err(e) => return Ok(vec![e]),
                 };
                 let file = layer.folder().join("change.diff");
-                let diff = layer.get_diff("agent", &layer.folder().join("original.tar"))?;
+                let diff = layer.get_diff("agent")?;
                 fs::write(&file, &diff)?;
                 // The checks take minutes, and a crash in the middle of them must not lose it either.
                 let _ = keep::save_copy(&self.repo, &t.base_commit, layer, &diff);
@@ -71,10 +71,12 @@ impl Harness {
                     let _ = fs::remove_file(layer.folder().join(keep::UNFINISHED));
                 }
                 Ok(problems)
-            })?;
+            });
+            // Also when it was cut right after the change was saved: what is in memory is older than that.
             if let Some(saved) = self.record.latest(&t.repo, t.issue)? {
                 *t = saved;
             }
+            let problems = result?;
             if problems.is_empty() {
                 return Ok(());
             }
@@ -159,6 +161,8 @@ impl Harness {
             let log = output.stdout;
             fs::write(layer.folder().join(format!("check-{}.log", i + 1)), &log)?;
             if !passed {
+                // A check that ended because its sandbox did says nothing about the change.
+                layer.must("checks", REPO, &["true"], b"")?;
                 problems.push(format!("the check `{check}` failed:\n{}", cmd::tail(&log, 60)));
                 if rules.install == Some(check) {
                     break; // Without the packages, every other check would only repeat it.

@@ -568,6 +568,38 @@ fn the_time_of_the_review_is_not_for_the_correction() {
 }
 
 #[test]
+fn without_time_for_the_correction_the_next_run_gives_it_fifteen_minutes() {
+    let w = World::new("rework-more-time");
+    writes_and_fixes(&w, "hello");
+    almost_out_of_time(&w, &RUN);
+    w.used(1800);
+    until_fixed(&w);
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.log().as_str()), (Some(3), "plan execute"), "{text}");
+    assert!(text.contains("There was no time for the author") && text.contains("up to 15 more minutes"), "{text}");
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.log().as_str(), w.reviews()), (Some(0), "plan execute execute", 3), "{text}");
+}
+
+#[test]
+fn a_full_disk_during_the_checks_of_a_correction_does_not_lose_it() {
+    for stage in ["fix", "rework"] {
+        let w = World::new(&format!("cut-{stage}"));
+        w.cut_checks("fix.txt", "echo 3 > \"$W/state/disk\"; sleep 60");
+        writes_and_fixes(&w, "hello");
+        if stage == "rework" {
+            until_fixed(&w);
+        } else {
+            w.write("gh/checks", &PASS.replace("pass", "fail"));
+            w.write("gh/checks-next", PASS);
+        }
+        let (code, text) = w.gaia(&RUN);
+        assert!(code == Some(3) && text.contains("Free some space and run it again"), "{text}");
+        w.goes_on_after_cut_checks("fix.txt", "plan execute execute execute");
+    }
+}
+
+#[test]
 fn a_task_has_one_correction_even_with_a_fix_after_ci() {
     let w = World::new("rework-ci");
     w.write("gh/checks", &PASS.replace("pass", "fail"));

@@ -8,9 +8,16 @@ use std::process::Command;
 
 /// What `disk` answers when the sandbox says `inside` and Docker says that the volume has `outside`.
 fn disk(name: &str, inside: &str, outside: &str) -> (Option<i32>, String) {
+    let (code, text, _) = disk_of("gaia-r-agent", name, inside, outside);
+    (code, text)
+}
+
+/// The same for the sandbox `all`, or more than one, with what `disk` removed.
+fn disk_of(all: &str, name: &str, inside: &str, outside: &str) -> (Option<i32>, String, String) {
     let folder = Folder::new(name);
+    let removed = folder.0.join("removed").display().to_string();
     let docker = format!(
-        "#!/bin/bash\ncase \"$1\" in\n ps) echo gaia-r-agent; echo gaia-r-agent-proxy;;\n exec) {inside};;\n \
+        "#!/bin/bash\ncase \"$1\" in\n ps) printf '%s\\n' {all} gaia-r-agent-proxy;;\n rm) echo \"$3\" >> {removed};;\n exec) {inside};;\n \
          inspect) echo volume;;\n system) printf 'other 9.9TB\\nvolume {outside}\\n';;\nesac\n"
     );
     fs::write(folder.0.join("docker"), docker).unwrap();
@@ -20,7 +27,8 @@ fn disk(name: &str, inside: &str, outside: &str) -> (Option<i32>, String) {
     c.env("PATH", format!("{}:{}", folder.0.display(), std::env::var("PATH").unwrap()));
     c.env("GAIA_RUN", "r").env("GAIA_DISK", "1000").env("GAIA_DISK_FREE", "10");
     let o = run(&mut c, "");
-    (o.status.code(), String::from_utf8(o.stderr).unwrap().trim().to_string())
+    let text = String::from_utf8(o.stderr).unwrap().trim().to_string();
+    (o.status.code(), text, fs::read_to_string(removed).unwrap_or_default())
 }
 
 /// The real words, on the standard output, when the agent has used every process it may have.
@@ -56,12 +64,44 @@ fn the_answer_of_the_sandbox_counts_when_there_is_one() {
     for (i, (inside, code, reason)) in [
         ("echo 2048 1000000 4096", 0, ""),
         ("echo 2048000 1000000 4096", 3, "the sandbox used more than 1000 MB of disk"),
-        ("echo 2048 1 4096", 3, "less than 10 MB of disk is free on this computer"),
+        ("echo 2048 3 1048576", 3, "3 MB of disk is free, and gaia needs 10 MB free on this computer"),
     ]
     .into_iter()
     .enumerate()
     {
         let answer = disk(&format!("disk-inside-{i}"), inside, "N/A");
         assert_eq!(answer, (Some(code), reason.to_string()), "{inside}");
+    }
+}
+
+#[test]
+fn the_sandbox_of_a_copy_over_the_limit_ends_alone_and_the_free_space_still_counts() {
+    let all = "gaia-r-agent-copy gaia-r-agent";
+    let big =
+        |which: &str| format!("case $2 in *{which}) echo 2048000 1000000 4096;; *) echo 2048 1000000 4096;; esac");
+    let over = "the sandbox used more than 1000 MB of disk";
+    for (i, (inside, outside, code, reason, removed)) in [
+        (big("-copy"), "N/A", 0, "", "gaia-r-agent-copy\n"),
+        (
+            "case $2 in *-copy) echo none; exit 1;; *) echo 2048 1000000 4096;; esac".into(),
+            "N/A",
+            0,
+            "",
+            "gaia-r-agent-copy\n",
+        ),
+        (big("-agent"), "N/A", 3, over, ""),
+        (
+            "echo 2048 3 1048576".into(),
+            "N/A",
+            3,
+            "3 MB of disk is free, and gaia needs 10 MB free on this computer",
+            "",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let answer = disk_of(all, &format!("disk-copy-{i}"), &inside, outside);
+        assert_eq!(answer, (Some(code), reason.into(), removed.into()), "{inside}");
     }
 }

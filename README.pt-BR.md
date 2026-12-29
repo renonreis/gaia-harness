@@ -26,7 +26,7 @@ gaia cancel 12
   a tarefa esperar você se continuar. A revisão conta
   no limite de tempo, junto com a escrita e os checks. Se o tempo acabar nela, o código checado fica guardado, e rodar a
   tarefa de novo continua da revisão.
-- A tarefa para quando chega a um limite e espera quando a decisão é sua. Nada recebe merge.
+- A tarefa para quando chega a um limite, e espera quando a decisão é sua ou quando acaba o tempo ou o disco. Nada recebe merge.
 
 ### Quando o resultado precisa de um ajuste
 O `gaia correct <issue> "<o quê>" --why "<motivo>" --apply` faz o ajuste no pull request aberto: um contrato novo só sobre

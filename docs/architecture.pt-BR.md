@@ -139,7 +139,7 @@ credenciais ficam de fora. A diferença é feita em outro sandbox, só com os ar
 repositório não muda nada fora dele. As tags vêm do servidor pra `refs/gaia/tags` e não mexem nas suas.
 
 **Trabalho interrompido.** Enquanto o agente escreve, a diferença é copiada pra este computador uma vez por minuto. Se a
-assinatura acaba, o `gaia` morre ou algo como o Docker ou a rede falha, a próxima tentativa parte da última cópia. Ela é só um
+assinatura acaba, o `gaia` morre ou algo como o Docker ou a rede falha, e também se acaba o tempo ou o disco, a próxima tentativa parte da última cópia. Ela é só um
 ponto de partida: o resultado passa pelo contrato, pelos checks e pela revisão como sempre. Uma cópia com o token do
 modelo não é guardada, e uma que não aplica mais é posta de lado. Os motivos estão no [ADR
 24](adr/0024-what-an-attempt-was-writing-is-a-place-to-start-from.md).
@@ -152,10 +152,10 @@ no [ADR 17](adr/0017-an-adjustment-is-a-new-task-on-the-same-branch.md).
 
 | Limite | Padrão | O que acontece ao chegar nele |
 |---|---|---|
-| Tempo do agente, dos checks e da revisão | 30 minutos | Tudo é destruído e a tarefa para. Durante a revisão, ela espera, com o código checado guardado: cada `gaia run` da pessoa dá até 10 minutos a mais, só pra revisão. Veja o [ADR 19](adr/0019-a-review-may-go-over-the-limit-of-time.md) |
+| Tempo do agente, dos checks e da revisão | 30 minutos | Os sandboxes são destruídos e a tarefa espera, com a última cópia do trabalho. Antes do pull request, cada `gaia run` da pessoa dá até 15 minutos a mais, ou até 10 só pra revisão se é ela que faltou. Nada dá tempo sozinho. Veja o [ADR 19](adr/0019-a-review-may-go-over-the-limit-of-time.md) e o [ADR 25](adr/0025-without-time-or-disk-the-task-waits.md) |
 | Tentativas | 3 | A tarefa para e mostra o que continuava errado |
 | Linhas alteradas | 400, sem os arquivos de lock | A tarefa para |
-| Disco | 5 GB por sandbox, e 10 GB livres neste computador | A tarefa para. Com menos que isso livre antes de uma etapa, ou durante uma revisão, ela espera. Sem resposta sobre um sandbox por 30 segundos, ela para, e rodar de novo continua da mesma etapa |
+| Disco | 5 GB por sandbox, e 10 GB livres neste computador | Um sandbox acima do limite para a tarefa, menos o de uma cópia, em que só a cópia se perde. Com menos que isso livre neste computador, a tarefa espera, com a última cópia do trabalho, e não chama o agente antes de haver espaço. Sem resposta sobre um sandbox por 30 segundos, ela para, e rodar de novo continua da mesma etapa |
 | Tamanho da mudança | 20 MB | A tarefa para, antes de a mudança chegar neste computador |
 | O que o agente imprime | 100 MB | A tarefa para |
 | Correção depois do CI | 1 | A tarefa espera a pessoa |
@@ -169,7 +169,7 @@ pra continuar. Uma worktree em que a pessoa mexeu nunca é trocada nem apagada s
 | Estado | Significado |
 |---|---|
 | `running` ou `interrupted` | Em andamento, ou o `gaia` morreu no meio. `gaia run` continua |
-| `waiting` | Uma pergunta, uma permissão ou algo que só a pessoa resolve, como um pull request fechado sem merge |
+| `waiting` | Uma pergunta, uma permissão ou algo que só a pessoa resolve, como falta de tempo, de disco ou um pull request fechado sem merge |
 | `paused` | A assinatura acabou |
 | `failed` | Algo em volta do agente falhou, como a rede. `gaia run` tenta a etapa de novo |
 | `stopped` | Chegou a um limite. `gaia run` recomeça |
