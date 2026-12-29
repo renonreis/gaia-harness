@@ -77,8 +77,8 @@ pub fn closed(url: &str, issue: u64) -> String {
     )
 }
 
-/// Removes the worktrees whose pull requests were merged or closed. A closed one leaves its task to the person. One that cannot be checked, because its project
-/// moved or GitHub refused, does not get in the way of the others.
+/// Removes the worktrees whose pull requests were merged or closed. A closed one leaves its task to the person. One that
+/// cannot be checked, because its project moved or GitHub refused, does not get in the way of the others.
 pub fn finished_worktrees(record: &Record) -> Result<()> {
     let state = record.path.parent().unwrap_or(Path::new("")).to_path_buf();
     // A closed one waits, and its worktree may still be there.
