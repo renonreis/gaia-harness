@@ -985,10 +985,13 @@ fn what_comes_from_the_server_waits_for_another_gaia_in_the_same_clone() {
     let w = World::new("run-alone");
     let other = fs::File::create(w.path("repo/.git/gaia-lock")).unwrap();
     other.lock().unwrap();
-    let mut child = w.start(&["run", "7"]);
-    sleep(Duration::from_secs(2));
-    let waiting = child.try_wait().unwrap().is_none() && !w.path("log").exists();
+    let o = common::run(w.command(&["run", "7"]).env("GAIA_CLONE_MS", "1500"), "");
+    let text = String::from_utf8(o.stderr).unwrap();
+    assert!(o.status.code() == Some(1) && text.contains("waiting for another gaia"), "{text}");
+    assert!(text.contains("did not stop using") && !w.path("log").exists(), "{text}");
+    let child = w.start(&["run", "7"]);
+    sleep(Duration::from_millis(500));
     other.unlock().unwrap();
-    assert!(child.wait().unwrap().success() && waiting);
+    assert!(child.wait_with_output().unwrap().status.success());
     assert_eq!(w.log(), "plan execute");
 }

@@ -146,6 +146,7 @@ enough() {
   [ "$1" -ge "$DISK_FREE" ] || { echo "$1 MB of disk is free, and gaia needs $DISK_FREE MB free on this computer" >&2; return 3; }
 }
 
+RESERVE=512   # MB of memory that two tasks and the other containers leave for Docker itself
 # fits: exits with 3 and what is missing if two tasks do not fit in this computer in the worst case. It only reads the
 # other containers. One of them without a limit of memory has no worst case: what it uses now is what counts.
 fits() {
@@ -153,7 +154,7 @@ fits() {
   total=$(docker info --format '{{.MemTotal}}') && number "$total" && total=$((total / 1048576)) && [ "$total" -gt 0 ] &&
     all=$(docker ps --format "{{.ID}} {{.Label \"$PREFIX\"}}") || { echo "Docker did not say how much memory it has" >&2; return 1; }
   all=$(awk 'NF == 1' <<< "$all")
-  others=$([ -z "$all" ] || { docker inspect -f 'limit {{.Id}} {{.HostConfig.Memory}}' $all; docker stats --no-stream --no-trunc --format 'now {{.ID}} {{.MemUsage}}' $all; } |
+  others=$([ -z "$all" ] || { docker inspect -f 'limit {{.Id}} {{.HostConfig.Memory}}' $all && docker stats --no-stream --no-trunc --format 'now {{.ID}} {{.MemUsage}}' $all; } |
     awk 'BEGIN { b["B"] = 1; b["KiB"] = 1024; b["MiB"] = 1024^2; b["GiB"] = 1024^3 }
       $1 == "limit" { m[$2] = $3; known[$2] = $3 > 0 }
       $1 == "now" && !known[$2] && match($3, /^[0-9.]+/) && (u = substr($3, RLENGTH + 1)) in b {
@@ -162,8 +163,8 @@ fits() {
     { echo "Docker did not say how much memory the other containers use" >&2; return 1; }
   # The agent with its proxy, and beside it the sandbox that makes the difference.
   agent=$(megabytes "$MEMORY") && diff=$(megabytes "$DIFF_MEMORY") || { echo "the memory of a sandbox has to be a whole number with g or m" >&2; return 1; }
-  task=$((agent + diff + 128)) need=$((2 * task + ${others:-0}))
-  [ "$need" -le "$total" ] || { echo "Docker has $total MB of memory, and it takes $need MB: $task for each task and ${others:-0} for the other containers. $((need - total)) MB are missing" >&2; return 3; }
+  task=$((agent + diff + 128)) need=$((2 * task + ${others:-0} + RESERVE))
+  [ "$need" -le "$total" ] || { echo "Docker has $total MB of memory, and it takes $need MB: $task for each task, ${others:-0} for the other containers and $RESERVE for Docker itself. $((need - total)) MB are missing" >&2; return 3; }
   free=$(df -Pm "$HERE" | awk 'NR == 2 { print $4 }')
   [ "${free:-0}" -ge $((2 * DISK_FREE)) ] || { echo "${free:-0} MB of disk is free, and it takes $((2 * DISK_FREE)) MB. $((2 * DISK_FREE - ${free:-0})) MB are missing" >&2; return 3; }
 }
