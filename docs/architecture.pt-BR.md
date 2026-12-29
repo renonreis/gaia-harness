@@ -120,8 +120,8 @@ flowchart TB
    [ADR 22](adr/0022-the-person-is-asked-once-about-what-was-theirs.md).
 6. **Publicar.** O código calcula o risco e recusa segredos e atribuição a IA. Se houver arquivos protegidos, espera a
    pessoa. Depois faz o commit, o push e abre o pull request, com os hooks desligados.
-   O texto termina com o que a revisão daquele conteúdo achou, menos o que é de segurança, que fica no terminal e no
-   registro. Veja o [ADR 23](adr/0023-the-pull-request-shows-the-review-as-data.md).
+   O texto termina com o que a revisão daquele conteúdo achou. Se uma parte é de segurança, ele não mostra nada dela, e o
+   terminal avisa. Veja o [ADR 23](adr/0023-the-pull-request-shows-the-review-as-data.md).
 7. **CI.** Uma falha pode voltar pro agente uma vez, e o que mudar passa pelos checks e pela revisão de novo. Se só um check visual falhar, vai pra pessoa: não cabe ao agente
    dizer se uma imagem deve mudar. A mensagem traz as imagens que mudaram e as novas. Depois, a
    pessoa revisa e faz o merge. O próximo `gaia run` dessa issue vê o merge, antes de olhar a issue, e termina a tarefa.

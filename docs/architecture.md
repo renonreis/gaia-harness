@@ -117,8 +117,8 @@ flowchart TB
    [ADR 22](adr/0022-the-person-is-asked-once-about-what-was-theirs.md).
 6. **Publish.** Code computes the risk and refuses secrets and AI attribution. If there are protected files, it waits
    for the person. Then it commits, pushes and opens the pull request, with hooks turned off.
-   The text ends with what the review of that content found, except what is about security, which stays in the terminal
-   and in the record. See [ADR 23](adr/0023-the-pull-request-shows-the-review-as-data.md).
+   The text ends with what the review of that content found. If a part is about security, it shows none of it, and the
+   terminal says so. See [ADR 23](adr/0023-the-pull-request-shows-the-review-as-data.md).
 7. **CI.** One failure may go back to the agent once, and what changes is checked and reviewed again. If only a visual check fails, it goes to the person instead: whether
    an image should change is not for the agent to say. The message has the images that changed and the new ones. Then the
    person reviews and merges. The next `gaia run` of that issue sees the merge, before it looks at the issue, and ends

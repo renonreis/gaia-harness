@@ -38,7 +38,7 @@ enum Command {
     Answer {
         issue: u64,
         answer: String,
-        /// With `no`, what you want in the place of a decision that the review found
+        /// With `no`, what you want in the place of a decision that the review found. It goes to the pull request
         #[arg(long, value_name = "WHAT")]
         instead: Option<String>,
     },

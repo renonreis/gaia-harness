@@ -50,7 +50,7 @@ fn told(w: &World, reviewer: bool) -> String {
 fn a_yes_sends_what_was_reviewed_and_a_no_is_not_enough() {
     let w = world("decision-yes", "exit 1");
     let (_, text) = w.gaia(&RUN);
-    let ways = "  To keep it: gaia answer 7 yes\n  To change it: gaia answer 7 no --instead \"<what you want>\"";
+    let ways = "  To keep it: gaia answer 7 yes\n  To change it: gaia answer 7 no --instead \"<what you want>\"\n  This text goes to the pull request.";
     let question = format!("yours: It says hello (hello.txt:1). Keep it?\n  Recommendation: Ask\n{ways}");
     assert!(text.contains(&question), "{text}");
     for wrong in [

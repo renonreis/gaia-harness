@@ -6,7 +6,7 @@ use crate::publish::Draft;
 use crate::record::{Question, Task, Usage};
 use crate::stage::{self, list, object};
 use crate::task::{self, Harness, REPO, REVIEW_EXTRA, Rules};
-use crate::{Result, Stop, agent, cmd, config, fail, guard, public};
+use crate::{Result, Stop, agent, cmd, config, fail, guard};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::fs::{self, File};
@@ -189,6 +189,12 @@ impl Review {
         // Nothing in the text can end the block that holds it.
         let all = serde_json::to_string_pretty(&all.collect::<Vec<_>>())?.replace('<', "\\u003c");
         Ok(format!("{REWORK}\n\n<findings>\n{all}\n</findings>"))
+    }
+
+    fn about_security(&self) -> bool {
+        self.findings.iter().any(|x| x.security)
+            || self.decisions.iter().any(|d| d.security)
+            || self.false_claims.iter().any(|c| c.security)
     }
 
     /// Whether something that stops the change is about security.
@@ -433,15 +439,17 @@ impl Harness {
         Ok(found.map(|k| k.review))
     }
 
-    /// What no public text may have, from every review of the task and of the ones before it in the same pull request.
-    pub(crate) fn secret(&self, t: &Task) -> Result<Vec<String>> {
-        let mut all = Vec::new();
+    /// Whether any review of the task, or of the ones before it in the same pull request, has something about security.
+    pub(crate) fn about_security(&self, t: &Task) -> Result<bool> {
         for id in self.record.earlier(t)?.iter().map(|t| t.id).chain([t.id]) {
-            let runs = self.record.history(id)?.into_iter();
-            let reviews: Vec<_> = runs.filter_map(|step| of_run(&self.state.join("runs").join(step.run))).collect();
-            all.extend(public::secret(&reviews, &self.record.questions(id)?));
+            let mut runs = self.record.history(id)?.into_iter();
+            if runs.any(|step| of_run(&self.state.join("runs").join(step.run)).is_some_and(|r| r.about_security()))
+                || self.record.questions(id)?.iter().any(|q| q.kind == "security")
+            {
+                return Ok(true);
+            }
         }
-        Ok(all)
+        Ok(false)
     }
 
     fn review_now(&self, t: &Task, rules: &Rules, draft: &Draft) -> Result<Review> {

@@ -54,10 +54,12 @@ fn ask_with(q: &Question, issue: u64, mut read: impl FnMut(&str) -> Result<Strin
         match text.as_str() {
             "" => return Ok(None),
             "r" if contract => return Ok(Some(q.recommendation.clone())),
-            no if q.kind == "review" && yes(no) == Some(false) => match read("What do you want instead?")? {
-                text if text.is_empty() => return Ok(None),
-                text => instead = Some(text),
-            },
+            no if q.kind == "review" && yes(no) == Some(false) => {
+                match read("What do you want instead? This text goes to the pull request")? {
+                    text if text.is_empty() => return Ok(None),
+                    text => instead = Some(text),
+                }
+            }
             _ => (),
         }
         // A typo must not count as a no.
@@ -87,7 +89,7 @@ pub fn how(q: &Question, issue: u64) -> String {
         return format!("  Answer with: gaia answer {issue} \"<answer>\"");
     }
     format!(
-        "  To keep it: gaia answer {issue} yes\n  To change it: gaia answer {issue} no --instead \"<what you want>\""
+        "  To keep it: gaia answer {issue} yes\n  To change it: gaia answer {issue} no --instead \"<what you want>\"\n  This text goes to the pull request."
     )
 }
 
