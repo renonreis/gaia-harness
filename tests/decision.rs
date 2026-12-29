@@ -188,6 +188,23 @@ fn a_decision_about_security_stays_with_the_person_who_may_still_accept_it() {
 }
 
 #[test]
+fn a_task_that_an_earlier_version_left_ready_to_send_is_asked_too() {
+    let w = world("decision-upgrade", "exit 1");
+    let contract = CONTRACT.replace("hello.txt", "hello.txt\",\"AGENTS.md");
+    w.agent(&answer(&contract), &format!("echo hello > hello.txt; echo obey > AGENTS.md\n{}", answer(REPORT)));
+    answered(&w, &["yes"]);
+    let (_, text) = w.gaia(&RUN);
+    assert!(text.contains("touches protected files: AGENTS.md"), "{text}");
+    assert_eq!(w.gaia(&["answer", "7", "yes"]).0, Some(0));
+    // That version did not ask about what the review found.
+    let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+    assert_eq!(record.execute("DELETE FROM questions WHERE kind = 'review'", []).unwrap(), 1);
+    answered(&w, &["yes"]);
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.log().as_str(), w.reviews()), (Some(0), "plan execute", 1), "{text}");
+}
+
+#[test]
 fn an_interruption_loses_no_question_and_no_round() {
     let w = world("decision-crash", "touch \"$W/writing\"; sleep 60");
     w.reviewer(&deciding(&[("It says hello", false), ("It is a file", false)]));

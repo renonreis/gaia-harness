@@ -24,10 +24,8 @@ scripts/version.sh rollback
 Funciona mesmo que a versão nova não abra. A versão ruim continua guardada, pra investigação. Rodar de novo volta mais uma
 versão.
 
-Antes de voltar pra uma versão sem a revisão, termine ou cancele as tarefas que o `gaia status` mostra na etapa `review`
-ou `rework`. Uma versão antiga não conhece essas etapas, e as primeiras as dão como concluídas, sem pull request.
-Antes de voltar pra uma sem as perguntas sobre decisões, faça o mesmo com as tarefas em `revise` ou com uma dessas
-perguntas aberta: ela as ignora e envia a mudança.
+Antes de voltar, termine ou cancele todas as tarefas que o `gaia status` não mostra como `done` ou `cancelled`. Uma versão
+antiga não conhece todas as etapas e respostas de uma mais nova, e poderia enviar o que você não aceitou.
 
 ## Uma tarefa parou
 ```bash

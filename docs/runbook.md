@@ -24,10 +24,8 @@ scripts/version.sh rollback
 It works even if the new version does not start. The bad version stays saved, for investigation. Running it again
 goes back one more version.
 
-Before going back to a version without the review, finish or cancel the tasks that `gaia status` shows in the stage
-`review` or `rework`. An older version does not know those stages, and the first ones call them done, with no pull
-request. Before going back to one without the questions about decisions, do the same with the tasks in `revise` or with
-one of those questions open: it ignores them, and sends the change.
+Before going back, finish or cancel every task that `gaia status` does not show as `done` or `cancelled`. An older version
+does not know all the stages and answers of a newer one, and could send what you did not accept.
 
 ## A task stopped
 ```bash

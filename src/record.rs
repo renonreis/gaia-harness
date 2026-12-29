@@ -87,6 +87,11 @@ impl Question {
         Some(format!("- {}\n  Recommendation: {}\n  Answer: {answer}\n", self.question, self.recommendation))
     }
 
+    /// About a decision that the review found.
+    pub fn found(&self) -> bool {
+        self.kind == "review" || self.kind == "security"
+    }
+
     fn declined(&self, kind: &str) -> bool {
         self.kind == kind && self.answer.as_deref().is_some_and(|a| person::yes(a) != Some(true))
     }

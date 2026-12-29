@@ -45,6 +45,11 @@ impl Harness {
             return Ok(());
         };
         self.allowed(t, rules, &review)?;
+        // A version from before these questions may have left the task here.
+        if !self.settled(t, &review)? {
+            t.stage = "review".into();
+            return Ok(());
+        }
         self.allow_protected(t, &guard::protected(&files, &rules.project.protected), &tree)?;
         t.risk = Some(risk.to_string());
         for (kind, text) in [("title", &report.title), ("text", &body), ("secrets", &body)] {

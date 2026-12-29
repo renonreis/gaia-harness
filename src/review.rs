@@ -271,8 +271,7 @@ impl Harness {
     /// Asks the person about the decisions that were theirs, once for each task. `false` if they want something else
     /// and the author has not done it yet.
     fn decided(&self, t: &mut Task, review: &Review) -> Result<bool> {
-        let ours = |kind: &str| kind == "review" || kind == "security";
-        if !self.record.questions(t.id)?.iter().any(|q| ours(&q.kind)) {
+        if !self.record.questions(t.id)?.iter().any(Question::found) {
             let (secret, open): (Vec<_>, Vec<_>) =
                 review.decisions.iter().filter(|d| d.person).partition(|d| d.security);
             // They are asked only once, so none can be left out.
@@ -293,11 +292,22 @@ impl Harness {
                  it after all: gaia answer {issue} yes\nOr {way}"
             )));
         }
-        if !self.ask(t, "review")?.iter().any(Question::instead) || self.record.attempts(t.id, "revise")? > 0 {
-            return Ok(true);
+        self.ask(t, "review")?;
+        let settled = self.settled(t, review)?;
+        if !settled {
+            t.feedback = REVISE.into();
         }
-        t.feedback = REVISE.into();
-        Ok(false)
+        Ok(settled)
+    }
+
+    /// Whether the person was asked about the decisions that were theirs, and nothing they answered is still to be done.
+    pub(crate) fn settled(&self, t: &Task, review: &Review) -> Result<bool> {
+        let asked: Vec<_> = self.record.questions(t.id)?.into_iter().filter(Question::found).collect();
+        if asked.is_empty() {
+            return Ok(!review.decisions.iter().any(|d| d.person));
+        }
+        let open = asked.iter().any(|q| q.answer.is_none() || q.refused());
+        Ok(!open && (!asked.iter().any(Question::instead) || self.record.attempts(t.id, "revise")? > 0))
     }
 
     /// The content that the person was asked about: the last one reviewed before the author got their answers.
