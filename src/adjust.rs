@@ -76,7 +76,7 @@ impl Harness {
         if (&approved.title, &approved.body) != (&earlier.title, &earlier.request) {
             return wait(format!("issue #{issue} changed since this work started. Start over with: gaia run {issue}"));
         }
-        let head = self.can_advance(&url)?.head;
+        let head = self.can_advance(&earlier, &url)?.head;
         if self.repo.fetch(&self.name, &earlier.branch)? != head {
             return wait(format!("{url} is changing right now. Try again in a minute"));
         }
@@ -105,17 +105,23 @@ impl Harness {
     }
 
     /// The pull request, if a new commit can still go into it.
-    fn can_advance(&self, url: &str) -> Result<github::PullRequest> {
-        for _ in 0..5 {
+    fn can_advance(&self, t: &Task, url: &str) -> Result<github::PullRequest> {
+        let mut seen = 0;
+        for left in (0..5).rev() {
             let pr = github::view(&self.repo, url)?;
+            if left == 0 {
+                seen = seen.max(2); // There is no other answer to wait for.
+            }
+            if let Some(why) = self.conflict(t, &pr, url, &mut seen) {
+                return Err(Stop::Waiting(format!("{why}\nThen ask again")));
+            }
             let why = match (pr.state.as_str(), pr.mergeable.as_str()) {
                 ("OPEN", "MERGEABLE") => return Ok(pr),
                 // GitHub works it out after each push.
-                ("OPEN", "UNKNOWN") => {
+                ("OPEN", _) => {
                     sleep(config::poll().min(Duration::from_secs(3)));
                     continue;
                 }
-                ("OPEN", _) => "has conflicts with its base. Solve them first, and ask again".into(),
                 ("MERGED", _) => "was already merged. Open a new issue for what is missing".into(),
                 (state, _) => format!("is {}, so nothing else can go into it", state.to_lowercase()),
             };
@@ -134,7 +140,7 @@ impl Harness {
         body: &str,
     ) -> Result<String> {
         let url = t.pr.clone().unwrap_or_default();
-        let pr = self.can_advance(&url)?;
+        let pr = self.can_advance(t, &url)?;
         let last = t.head.clone().unwrap_or_default();
         let tree_of = |commit: &str| self.repo.text(&["rev-parse", &format!("{commit}^{{tree}}")]);
         let sent = self.repo.remote(&self.name, &t.branch)?.unwrap_or_default();

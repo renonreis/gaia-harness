@@ -54,6 +54,8 @@ fn an_adjustment_adds_a_commit_after_what_the_pull_request_has_now() {
     let w = open("adjust");
     push_as_someone_else(&w, "test: approve the images");
     w.write("gh/body", "Text the person edited.\n\nCloses #7.\n");
+    // Only the same answer in a row counts.
+    w.write("gh/mergeable", "CONFLICTING\nCONFLICTING\nUNKNOWN\nCONFLICTING\nMERGEABLE\n");
     let (code, text) = w.gaia(&ADJUST);
     assert_eq!((code, w.log().as_str()), (Some(0), "plan execute plan execute"), "{text}");
     assert_eq!(commits(&w), "feat: say hello | test: approve the images | feat: say bye");
@@ -126,13 +128,19 @@ fn an_adjustment_that_cannot_go_in_stops_before_the_agent_and_says_why() {
     for (file, value, why) in [
         ("gh/state", "MERGED", "already merged. Open a new issue"),
         ("gh/state", "CLOSED", "is closed"),
-        ("gh/mergeable", "CONFLICTING", "has conflicts with its base"),
+        ("gh/mergeable", "CONFLICTING", "has conflicts with `main`. Solve them there first.\nFiles: not known"),
         ("gh/mergeable", "UNKNOWN", "did not say yet"),
+        ("gh/mergeable", "UNKNOWN\nUNKNOWN\nUNKNOWN\nUNKNOWN\nCONFLICTING\n", "Files: not known"),
     ] {
         w.write(file, value);
         refused(3, why);
         fs::remove_file(w.path(file)).unwrap();
     }
+    w.write("gh/mergeable", "CONFLICTING");
+    w.write("repo/hello.txt", "good morning\n");
+    w.commit("feat: say good morning");
+    refused(3, "has conflicts with `main`. Solve them there first.\nFiles: hello.txt\nThen ask again");
+    fs::remove_file(w.path("gh/mergeable")).unwrap();
     w.write("gh/issue.json", &ISSUE.replace("in hello.txt.", "in another file."));
     refused(3, "changed since this work started");
     w.write("gh/issue.json", ISSUE);

@@ -149,6 +149,21 @@ impl Repo {
         cmd::ok(&mut self.git(&["pack-objects", "--stdout", "--quiet", "--revs"]), trees.as_bytes())
     }
 
+    /// The files that these two commits cannot have merged. Nothing changes: the merge is only in the objects of Git.
+    pub fn conflicts(&self, ours: &str, theirs: &str) -> Result<Vec<String>> {
+        let args = ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", ours, theirs];
+        let output = cmd::run(&mut self.git(&args), b"")?;
+        match output.status.code() {
+            Some(0) => Ok(vec![]),
+            // First, the name of the tree.
+            Some(1) => {
+                let text = String::from_utf8_lossy(&output.stdout);
+                Ok(text.split('\0').skip(1).filter(|p| !p.is_empty()).map(String::from).collect())
+            }
+            _ => fail(format!("git merge-tree failed: {}", cmd::tail(&output.stderr, 5))),
+        }
+    }
+
     /// Contents of a file in a commit, or nothing if it is not there.
     pub fn show(&self, commit: &str, path: &str) -> Result<Option<String>> {
         let output = cmd::run(&mut self.git(&["show", &format!("{commit}:{path}")]), b"")?;

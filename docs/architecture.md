@@ -119,7 +119,8 @@ flowchart TB
    for the person. Then it commits, pushes and opens the pull request, with hooks turned off.
    The text ends with what the review of that content found. If a part is about security, it shows none of it, and the
    terminal says so. See [ADR 23](adr/0023-the-pull-request-shows-the-review-as-data.md).
-7. **CI.** One failure may go back to the agent once, and what changes is checked and reviewed again. If only a visual check fails, it goes to the person instead: whether
+7. **CI.** If the pull request has conflicts with its base, CI does not start: instead of waiting for it, the task waits
+   for the person and says which files conflict, when Git finds them here too. `gaia` does not solve them. One failure may go back to the agent once, and what changes is checked and reviewed again. If only a visual check fails, it goes to the person instead: whether
    an image should change is not for the agent to say. The message has the images that changed and the new ones. The agent
    does not get the log of that check when something else fails too, and its fix may not change an image. A visual check
    that was skipped also waits for the person. Then the
