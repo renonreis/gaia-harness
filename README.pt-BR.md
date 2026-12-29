@@ -74,8 +74,8 @@ cargo deny --locked check
 - **Antes do merge, rode `scripts/rules.sh merge <number>`.** No squash, o GitHub pode incluir coautores e gravar o e-mail
   da sua conta, e o CI só veria isso depois. Pra evitar, ligue "Keep my email addresses private" no GitHub e use o
   endereço `noreply` nos seus commits.
-- **Nenhum teste usa o seu login.** O `tests/isolated/run.sh` roda cada um com uma pasta pessoal temporária e sem o `gh`,
-  o Keychain ou a rede do `git`. Um teste que chame um deles falha.
+- **Os testes ficam longe do seu login.** O `tests/isolated/run.sh` roda cada um com uma pasta pessoal temporária. O `gh` e
+  o Keychain são trocados, e um teste que os chame falha. O `git` recusa a rede, mas isso sozinho não faz o teste falhar.
 - Código `unsafe` é proibido.
 
 ## Versões

@@ -98,7 +98,8 @@ fn a_token_from_the_environment_comes_first_and_stays_out_of_the_sandbox() {
 #[test]
 fn without_a_token_it_says_that_the_login_is_the_persons() {
     let w = world("login-none");
-    let (code, text) = gaia(&w, &[]);
+    // Git may call `ssh` here because it is the fake one, above.
+    let (code, text) = gaia(&w, &[("GIT_ALLOW_PROTOCOL", "file:ssh")]);
     assert_eq!(code, Some(1), "{text}");
     assert!(text.contains("using your own GitHub login"), "{text}");
     assert!(w.path("ssh-used").exists(), "the control: this is how it goes without a token");

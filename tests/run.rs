@@ -762,3 +762,13 @@ fn packages_that_do_not_install_stop_the_task_or_go_back_to_the_agent() {
     assert!(!text.contains("sh check.sh"), "{text}");
     assert_eq!(w.log().matches("execute").count(), 2, "it had the chance to fix it");
 }
+
+#[test]
+fn a_test_does_not_reach_the_network() {
+    let w = World::new("run-network");
+    // Nothing answers there, so without the protection the error would be about the connection.
+    w.git("repo", &["remote", "set-url", "origin", "https://localhost:1/o/r.git"]);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_ne!(code, Some(0));
+    assert!(text.contains("transport 'https' not allowed"), "{text}");
+}

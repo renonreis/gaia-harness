@@ -134,9 +134,9 @@ impl World {
     }
 
     pub fn command(&self, args: &[&str]) -> Command {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_gaia"));
+        let mut c = common::gaia(args);
         let path = format!("{}:{}", self.path("bin").display(), std::env::var("PATH").unwrap());
-        c.args(args).current_dir(self.path("repo")).env_clear().env("PATH", path);
+        c.current_dir(self.path("repo")).env("PATH", path);
         for (name, value) in [
             ("GAIA_STATE", self.path("state")),
             ("GAIA_CONFIG", self.path("config")),
