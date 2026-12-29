@@ -388,6 +388,57 @@ fn checks(all: &[(&str, &str)]) -> String {
 }
 
 #[test]
+fn a_conflict_with_the_base_ends_the_wait_and_names_the_files() {
+    let w = World::new("run-conflict");
+    w.write("gh/checks", &PASS.replace("pass", "cancel"));
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(3));
+
+    w.write("gh/mergeable", "CONFLICTING");
+    let stops = |base: &str, files: &str| {
+        let (code, text) = w.gaia(&["run", "7"]);
+        let why = format!("/pull/9 has conflicts with `{base}`. Solve them there first.\nFiles: {files}");
+        assert!(code == Some(3) && text.contains(&why) && text.contains("Then run: gaia run 7"), "{text}");
+    };
+    // CI does not start with a conflict, and what it said before does not count.
+    for bucket in ["pending", "pass", "fail"] {
+        w.write("gh/checks", &PASS.replace("pass", bucket));
+        stops("main", "not known, because only GitHub finds the conflict\n");
+    }
+    for (file, content) in [("repo/hello.txt", "good morning\n"), ("repo/other.txt", "no conflict\n")] {
+        w.write(file, content);
+    }
+    w.git("repo", &["add", "-A"]);
+    w.git("repo", &["commit", "-qm", "feat: say good morning"]);
+    w.git("repo", &["push", "-q", "origin", "HEAD:next"]);
+    w.write("gh/base", "next");
+    stops("next", "hello.txt\n");
+    w.git("repo", &["push", "-q", "origin", "HEAD:main"]);
+    w.write("gh/base", "main");
+    stops("main", "hello.txt\n");
+    assert_eq!(w.log(), "plan execute", "the agent is not called for it");
+    assert_eq!(w.git("origin.git", &["rev-list", "--count", &format!("main..{BRANCH}")]), "1", "nothing is sent");
+
+    // The person solves it, and GitHub still gives the old answer twice. The first one here is for the merge.
+    w.git("repo", &["fetch", "-q", "origin", BRANCH]);
+    w.git("repo", &["merge", "-q", "-X", "theirs", "-m", "chore: solve the conflict", "FETCH_HEAD"]);
+    w.git("repo", &["push", "-q", "origin", &format!("HEAD:{BRANCH}")]);
+    const OLD: &str = "MERGEABLE\nCONFLICTING\nCONFLICTING\nMERGEABLE\n";
+    w.write("gh/checks", &PASS.replace("pass", "cancel"));
+    w.write("gh/mergeable", OLD);
+    assert!(w.gaia(&["run", "7"]).1.contains("CI did not pass (checks)"));
+
+    // Without the network, nothing can be compared, and that is not a conflict.
+    let git = r#"case "$*" in *heads/main:*) echo "no connection" >&2; exit 1 ;; esac; PATH=${PATH#*:}; exec git "$@""#;
+    w.program("git", git);
+    w.write("gh/checks", PASS);
+    w.write("gh/mergeable", "CONFLICTING");
+    stops("main", "not known, because Git could not compare them: ");
+    w.write("gh/mergeable", OLD);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute"), "{text}");
+}
+
+#[test]
 fn when_only_the_visual_check_fails_the_person_decides() {
     let w = World::new("run-visual");
     w.write("repo/gaia.toml", "checks = [\"sh check.sh\"]\nvisual_checks = [\"Images\"]\n");
