@@ -69,18 +69,34 @@ pub fn forget(state: &Path, t: &Task) -> Result<()> {
     Repo((&t.folder).into()).remove_worktree(&worktree(state, t), &t.branch)
 }
 
-/// Removes the worktrees whose pull requests were merged or closed. One that cannot be checked, because its project
-/// moved or GitHub refused, does not get in the way of the others.
+/// Why a task whose pull request was closed waits.
+pub fn closed(url: &str, issue: u64) -> String {
+    format!(
+        "{url} was closed without a merge. End the task with: gaia cancel {issue}\nOr start over with: gaia run {issue} \
+         --restart"
+    )
+}
+
+/// Removes the worktrees whose pull requests were merged or closed. A closed one leaves its task to the person. One that
+/// cannot be checked, because its project moved or GitHub refused, does not get in the way of the others.
 pub fn finished_worktrees(record: &Record) -> Result<()> {
     let state = record.path.parent().unwrap_or(Path::new("")).to_path_buf();
-    for t in record.tasks()?.iter().filter(|t| t.state == "done" && worktree(&state, t).exists()) {
+    // A closed one waits, and its worktree may still be there.
+    let over = |t: &Task| t.stage == "done" && t.state != "cancelled" && worktree(&state, t).exists();
+    for mut t in record.tasks()?.into_iter().filter(over) {
+        // The worktree belongs to the last task of the issue.
+        if record.latest(&t.repo, t.issue)?.is_some_and(|last| last.id != t.id) {
+            continue;
+        }
         let repo = Repo((&t.folder).into());
         let removed = github::pull_request(&repo, &t.branch).and_then(|pr| {
-            if pr.is_some_and(|(_, pr)| pr != "OPEN") {
-                untouched(&state, record, t)?;
-                repo.remove_worktree(&worktree(&state, t), &t.branch)?;
+            let Some((url, pr)) = pr.filter(|(_, pr)| pr != "OPEN") else { return Ok(()) };
+            if pr == "CLOSED" && t.state == "done" {
+                (t.state, t.reason) = ("waiting".into(), closed(&url, t.issue));
+                record.save(&t)?;
             }
-            Ok(())
+            untouched(&state, record, &t)?;
+            repo.remove_worktree(&worktree(&state, &t), &t.branch)
         });
         if let Err(why) = removed {
             eprintln!("The worktree of issue #{} stays: {why}", t.issue);

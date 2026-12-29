@@ -1,8 +1,9 @@
-use std::process::Command;
+//! What the command answers without the personal configuration.
+#[allow(dead_code)] // only starts the command
+mod common;
 
 fn gaia(args: &[&str]) -> std::process::Output {
-    // No HOME and no variables at all: works without the personal configuration.
-    Command::new(env!("CARGO_BIN_EXE_gaia")).args(args).env_clear().output().unwrap()
+    common::gaia(args).output().unwrap()
 }
 
 #[test]

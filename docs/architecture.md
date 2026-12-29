@@ -159,11 +159,11 @@ continue. A worktree where the person changed something is never replaced or rem
 | State | Meaning |
 |---|---|
 | `running` or `interrupted` | In progress, or `gaia` died in the middle. `gaia run` continues |
-| `waiting` | A question, a permission or something only the person can solve |
+| `waiting` | A question, a permission or something only the person can solve, such as a pull request closed without a merge |
 | `paused` | The subscription ran out |
 | `failed` | Something around the agent failed, such as the network. `gaia run` tries the stage again |
 | `stopped` | A limit was reached. `gaia run` starts over |
-| `done` or `cancelled` | Pull request open with CI passing, or given up |
+| `done` or `cancelled` | Pull request open with CI passing, or already merged; or given up |
 
 **Planned:** publishing after the merge, and a queue. More than one agent on the same task
 will also be possible, but only when the person asks for it or accepts a suggestion. The default stays at one.
