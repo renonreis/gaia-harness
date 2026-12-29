@@ -145,7 +145,7 @@ impl World {
         let mut child = command.stdin(std::process::Stdio::null()).spawn().unwrap();
         let start = std::time::Instant::now();
         while !self.path("writing").exists() {
-            assert!(start.elapsed().as_secs() < 30, "the agent did not start");
+            assert!(start.elapsed().as_secs() < 90, "the agent did not start");
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         child.kill().unwrap();

@@ -31,6 +31,7 @@ get_diff() {
 }
 # The folder leaves its place first: a command that is just starting then fails, instead of being left behind.
 destroy() {
+  [ ! -e "$GAIA_STATE/slow-destroy" ] || { touch "$GAIA_STATE/../writing"; sleep 5; }
   local p gone=${D%/*}/.gone-$N-$1; mv "$D-$1" "$gone" 2>/dev/null || return 0
   for p in $(cat "$gone/pids" 2>/dev/null); do kill -9 -- "-$p" 2>/dev/null; done
   # A copy that was being made may still be writing there.
