@@ -4,6 +4,53 @@ use crate::cmd;
 use serde_json::Value;
 use std::path::Path;
 
+/// What paid for a use of the agent: the secret that the layer handed to it, and not what was asked for.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaidBy {
+    Subscription,
+    ApiKey,
+}
+
+impl PaidBy {
+    /// As the layer and the record write it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Subscription => "subscription",
+            Self::ApiKey => "api_key",
+        }
+    }
+
+    pub fn of(name: &str) -> Option<Self> {
+        [Self::Subscription, Self::ApiKey].into_iter().find(|p| p.name() == name)
+    }
+
+    /// Several uses as one. With both kinds, none of them is right for all.
+    pub fn one(uses: impl IntoIterator<Item = Self>) -> Option<Self> {
+        let mut uses = uses.into_iter();
+        let first = uses.next()?;
+        uses.all(|p| p == first).then_some(first)
+    }
+}
+
+/// An amount, and whether it is a charge or an estimate.
+pub fn cost(paid_by: Option<PaidBy>, usd: Option<f64>) -> String {
+    let what = match paid_by {
+        Some(PaidBy::ApiKey) => "Charged to an API key, about",
+        Some(PaidBy::Subscription) => "Estimate at API prices, with a subscription",
+        None => "Unknown if charged or an estimate, at API prices",
+    };
+    format!("{what}: {}.", usd.map_or("unknown".into(), |v| format!("US$ {v:.2}")))
+}
+
+/// The amounts of a whole task, one for each kind and never added together.
+pub fn costs(all: &[(Option<PaidBy>, Option<f64>)]) -> String {
+    // Without a kind and without an amount, the agent was not even called or did not say, which is counted apart.
+    let says = |(paid_by, usd): &&(Option<PaidBy>, Option<f64>)| paid_by.is_some() || usd.is_some_and(|v| v != 0.0);
+    let shown: Vec<_> = all.iter().filter(says).map(|(paid_by, usd)| cost(*paid_by, *usd)).collect();
+    if shown.is_empty() { cost(None, all.first().and_then(|c| c.1)) } else { shown.join(" ") }
+}
+
 /// Tokens and cost, of one use of the agent or of several.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
 pub struct Tokens {
@@ -17,10 +64,9 @@ pub struct Tokens {
 
 impl std::fmt::Display for Tokens {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        let usd = self.api_equivalent_usd.map_or("unknown".into(), |v| format!("US$ {v:.2}"));
         let [input, output, written, read] =
             [self.input, self.output, self.cache_written, self.cache_read].map(|v| v.map_or("unknown".into(), number));
-        write!(f, "Cost at API prices: {usd}. Tokens: {input} in, {output} out; cache: {written} written, {read} read")
+        write!(f, "Tokens: {input} in, {output} out; cache: {written} written, {read} read")
     }
 }
 
@@ -209,10 +255,25 @@ mod tests {
     fn unknown_is_not_zero() {
         assert_eq!(
             Tokens::default().to_string(),
-            "Cost at API prices: unknown. Tokens: unknown in, unknown out; cache: unknown written, unknown read"
+            "Tokens: unknown in, unknown out; cache: unknown written, unknown read"
         );
         let known =
             Tokens { input: Some(0), output: Some(19_428), cache_written: Some(1_000_000), ..Tokens::default() };
         assert!(known.to_string().contains("0 in, 19,428 out; cache: 1,000,000 written"), "{known}");
+    }
+
+    #[test]
+    fn a_charge_an_estimate_and_what_is_not_known_are_never_added_together() {
+        let (key, subscription) = (Some(PaidBy::ApiKey), Some(PaidBy::Subscription));
+        assert_eq!(
+            costs(&[(key, Some(0.5)), (subscription, Some(1.0)), (None, Some(2.0))]),
+            "Charged to an API key, about: US$ 0.50. Estimate at API prices, with a subscription: US$ 1.00. \
+             Unknown if charged or an estimate, at API prices: US$ 2.00."
+        );
+        assert_eq!(costs(&[(key, None), (None, None)]), "Charged to an API key, about: unknown.");
+        assert_eq!(costs(&[(subscription, Some(1.0)), (None, Some(0.0))]), cost(subscription, Some(1.0)));
+        assert_eq!((costs(&[]), costs(&[(None, Some(0.0))])), (cost(None, None), cost(None, Some(0.0))));
+        assert_eq!(PaidBy::one([PaidBy::ApiKey, PaidBy::ApiKey]), key);
+        assert_eq!((PaidBy::one([PaidBy::ApiKey, PaidBy::Subscription]), PaidBy::one([])), (None, None));
     }
 }

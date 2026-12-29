@@ -198,13 +198,14 @@ oom_kills() { docker exec "$N-$1" awk '$1=="oom_kill"{print $2}' /sys/fs/cgroup/
 
 # The token or the API key comes in through standard input, never in an argument or in `docker inspect`. It is read once,
 # so what was checked is what goes in. A key charges per use: only GAIA_KEYCHAIN, set for this run, asks for one.
+# Which of the two goes in is one more line in `paid-by`, next to the logs, where the agent cannot write.
 # No WebSearch: it runs on the model's servers and would bypass the proxy.
 # Switching models is off, unless GAIA_MODEL_SWITCH=1: a refusal must end the run, not change who answers.
 # agent <name> <request file> [instructions file] [JSON schema file]: writes the events to the output, with the
 # token removed. The caller chooses the tools: a stage that only reads does not get the ones that edit. GAIA_RESUME is
 # the session to continue, in the same sandbox.
 agent() {
-  local instructions='' off=1 secret variable=CLAUDE_CODE_OAUTH_TOKEN
+  local instructions='' off=1 secret variable=CLAUDE_CODE_OAUTH_TOKEN paid_by=subscription
   [ "${GAIA_MODEL_SWITCH:-}" != 1 ] || off=0
   [ -z "${3:-}" ] || { instructions=../instructions.md; run_in "$1" /work sh -c 'cat > instructions.md' < "$3" || die "instructions failed"; }
   # Fake agent: a script in place of the model, to test the path without spending the subscription.
@@ -215,8 +216,9 @@ agent() {
   if [[ $secret != sk-ant-oat* ]]; then
     [ -z "${GAIA_TOKEN_FILE:-}" ] || die "GAIA_TOKEN_FILE does not hold a subscription token. An API key is only used from the Keychain item in GAIA_KEYCHAIN, without GAIA_TOKEN_FILE"
     [ -n "${GAIA_KEYCHAIN:-}" ] || die "the Keychain item $KEYCHAIN does not hold a subscription token. An API key charges per use, so it is only used when GAIA_KEYCHAIN=<item> asks for it in that run"
-    variable=ANTHROPIC_API_KEY
+    variable=ANTHROPIC_API_KEY paid_by=api_key
   fi
+  echo $paid_by >> "$STATE/paid-by" || die "could not write what pays for this use of the agent"
   { printf '%s\n' "$secret"; cat "$2"; } |
   within "${GAIA_TIMEOUT:-1800}" \
     docker exec -i -w /work/repo -e CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=$off -e CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK=$off \

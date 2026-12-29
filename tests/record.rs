@@ -41,8 +41,8 @@ fn two_projects_write_at_the_same_time_without_losing_or_mixing_anything() {
         for issue in 1..=100 {
             let t = record.latest(repo, issue).unwrap().unwrap();
             assert_eq!((t.state.as_str(), t.folder), ("done", format!("/{repo}")));
-            let (seconds, tokens, unknown) = record.total(t.id).unwrap();
-            assert_eq!((seconds, tokens.output, unknown), (issue, Some(issue), 0));
+            let total = record.total(t.id).unwrap();
+            assert_eq!((total.seconds, total.tokens.output, total.unknown), (issue, Some(issue), 0));
         }
     }
     assert_eq!(record.tasks().unwrap().len(), 200);

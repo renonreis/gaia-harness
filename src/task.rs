@@ -6,6 +6,7 @@ use crate::git::{Release, Repo, applied};
 use crate::layer::{self, Layer};
 use crate::record::{Record, Task, Usage};
 use crate::stop::{Phase, Work};
+use crate::usage::PaidBy;
 use crate::{Result, Stop, agent, cmd, fail, github, guard, keep, login, person, stage, stop};
 use std::cell::Cell;
 use std::fs::{self, File};
@@ -165,9 +166,9 @@ pub(crate) fn recover(state: &Path, record: &Record, mine: &str) -> Result<()> {
         }
         eprintln!("gaia was interrupted during run {run}; cleaning up its sandboxes");
         // Without Docker, the step stays open in the record and the cleanup is tried again next time.
-        Layer::new(state, &run, "rust")?
-            .destroy_all()
-            .or_else(|e| fail(format!("could not clean up. Is Docker running? {e}")))?;
+        let layer = Layer::new(state, &run, "rust")?;
+        layer.destroy_all().or_else(|e| fail(format!("could not clean up. Is Docker running? {e}")))?;
+        record.save_paid_by(step, PaidBy::one(layer.paid_by()))?;
         record.end_step(step, outcome, "")?;
     }
     Ok(())

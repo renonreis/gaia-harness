@@ -7,6 +7,7 @@ use crate::record::{Question, Task, Usage};
 use crate::stage::{self, list, object};
 use crate::stop::{Phase, Work};
 use crate::task::{self, Harness, REPO, REVIEW_EXTRA, Rules};
+use crate::usage::PaidBy;
 use crate::{Result, Stop, agent, cmd, config, fail, guard, keep};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -248,6 +249,8 @@ fn schema() -> String {
 /// Several uses of the agent as one, for the record. What one of them did not say is not known for all: a part of it
 /// would look like the whole.
 fn sum(uses: &[Usage]) -> Usage {
+    // One without a kind got no secret, so it paid for nothing.
+    let paid_by = PaidBy::one(uses.iter().filter_map(|u| u.paid_by));
     let mut uses = uses.iter().cloned();
     let mut all = uses.next().unwrap_or_default();
     let add = |a: &mut Option<u64>, b: Option<u64>| *a = a.zip(b).map(|(a, b)| a + b);
@@ -263,7 +266,7 @@ fn sum(uses: &[Usage]) -> Usage {
         (all.claude, all.session) = (u.claude.or(all.claude), u.session.or(all.session));
         (all.five_hour, all.seven_day) = (u.five_hour.or(all.five_hour), u.seven_day.or(all.seven_day));
     }
-    all
+    Usage { paid_by, ..all }
 }
 
 impl Harness {

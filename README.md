@@ -43,9 +43,12 @@ use more in total than one without.
 Without `--apply`, the correction is only recorded, for example after you changed it yourself.
 
 ### What it used
-Every `gaia run` ends with the total time, tokens and their cost at API prices. With a subscription, that cost is an
-estimate, not a charge. With an API key, it is about what you pay. `gaia status <issue>` shows the same for each stage, and each tool, command, MCP tool, skill and
-web search: how many times, for how long, and how much it returned.
+Every `gaia run` ends with the total time, tokens and their cost. It says if you pay about that (`Charged to an API key`)
+or if it is only an estimate, with a subscription (`Estimate at API prices`). Both in one task appear apart, never added
+together. A stage from before `gaia` recorded this is `Unknown`: it does not guess. The pull request shows no cost.
+
+`gaia status <issue>` shows the same for each stage, and each tool, command, MCP tool, skill and web search: how many times,
+for how long, and how much it returned.
 
 Claude Code does not report tokens per tool, so there are none to show. What is not known appears as `unknown`.
 

@@ -49,8 +49,11 @@ fn run(w: &World, variables: &[(&str, &str)]) -> (String, String) {
     let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
     assert!(!output.status.success(), "{text}");
     let folder = w.runs(false).pop().unwrap();
-    // Neither in what the person sees, nor in an argument, nor in any file of the run.
-    let mut all = text.clone() + &w.read("docker");
+    // Neither in what the person sees, nor in an argument, nor in the record, nor in any file of the run.
+    let mut all = text.clone() + &w.read("docker") + &w.gaia(&["status", "7"]).1;
+    for file in ["gaia.db", "gaia.db-wal"] {
+        all += &String::from_utf8_lossy(&fs::read(w.path("state").join(file)).unwrap_or_default());
+    }
     for file in fs::read_dir(&folder).unwrap() {
         all += &String::from_utf8_lossy(&fs::read(file.unwrap().path()).unwrap());
     }
@@ -113,12 +116,22 @@ fn a_change_with_the_secret_is_refused() {
 }
 
 #[test]
-fn cost_and_pause_say_the_same_with_a_subscription_or_a_key() {
-    let w = world("secret-texts", &[("gaia-claude", TOKEN), ("key", KEYS[0])]);
-    for variables in [vec![], vec![("GAIA_KEYCHAIN", "key")]] {
+fn each_step_keeps_the_kind_of_the_secret_that_was_handed_over() {
+    let w = world("secret-paid", &[("gaia-claude", TOKEN), ("key", KEYS[0]), ("token", TOKEN)]);
+    let file = w.path("items/token").display().to_string();
+    let estimate = "Estimate at API prices, with a subscription: US$ 0.50.";
+    for (variables, kind, cost) in [
+        (vec![], "subscription", estimate),
+        (vec![("GAIA_KEYCHAIN", "key")], "api_key", "Charged to an API key, about: US$ 0.50."),
+        (vec![("GAIA_KEYCHAIN", "token")], "subscription", estimate),
+        (vec![("GAIA_KEYCHAIN", "key"), ("GAIA_TOKEN_FILE", &*file)], "subscription", estimate),
+    ] {
         let (text, _) = run(&w, &variables);
-        assert!(text.contains("the usage limit was reached"), "{text}");
-        assert!(text.contains("Cost at API prices: US$ 0.50."), "{text}");
-        assert!(!text.contains("subscription"), "{text}");
+        assert!(text.contains("the usage limit was reached") && text.contains(cost), "{variables:?}: {text}");
+        let (_, status) = w.gaia(&["status", "7"]);
+        assert_eq!(status.matches(cost).count(), 2, "the step and the total, {variables:?}: {status}");
+        let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+        let kept: String = record.query_row("SELECT paid_by FROM steps", [], |r| r.get(0)).unwrap();
+        assert_eq!(kept, kind, "{variables:?}");
     }
 }

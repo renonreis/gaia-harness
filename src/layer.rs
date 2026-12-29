@@ -2,6 +2,7 @@
 //!
 //! The work is done by `sandbox/lib.sh`, the layer that the escape tests prove. It goes inside the binary, so the
 //! installed command does not depend on this repository.
+use crate::usage::PaidBy;
 use crate::{Result, Stop, agent, cmd, config, fail, keep, stop};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -167,6 +168,12 @@ impl Layer {
         // The time limit is `watch`; this one only has to be larger.
         c.env("GAIA_TIMEOUT", "86400").env_remove("GAIA_MODEL_SWITCH");
         c
+    }
+
+    /// What paid for each use of the agent in this run, in order. The layer writes it just before it hands over the secret.
+    pub fn paid_by(&self) -> Vec<PaidBy> {
+        let text = fs::read_to_string(self.folder().join("paid-by")).unwrap_or_default();
+        text.lines().filter_map(PaidBy::of).collect()
     }
 
     pub fn has_token(&self, file: &Path) -> Result<bool> {

@@ -82,8 +82,8 @@ flowchart TB
 | Instructions | `stages/` | What the agent reads in each stage |
 | Contract checks | `src/stage.rs` | Compares what was promised with what was written |
 | Guards | `src/guard.rs` | Texts, secrets, protected paths and risk |
-| Record | `src/record.rs` | One SQLite file for every project: tasks, attempts, cost, questions and corrections |
-| Usage | `src/usage.rs` | Time, tokens, cost at API prices and tools of each stage, from what Claude Code reports |
+| Record | `src/record.rs` | One SQLite file for every project: tasks, attempts, cost and what paid for it, questions and corrections |
+| Usage | `src/usage.rs` | Time, tokens, cost and tools of each stage, from what Claude Code reports. A charge and an estimate are never added together |
 | Retention | `src/keep.rs` | Copies of the project, worktrees, and the locks of what is at work |
 | GitHub login | `src/login.rs` | Gives the restricted token to `gh` and to the Git commands that reach GitHub, and to nothing else |
 | Sandbox driver | `src/layer.rs`, `src/agent.rs` | Calls the layer, limits the time and follows the agent |
@@ -205,6 +205,8 @@ The layers of protection, and what they do not cover, are in the [sandbox docume
   no exceptions for administrators.
 - **Secrets** stay in the macOS Keychain or in a file outside the repository. An API key is used only
   from the Keychain item that the person names in that run. See [ADR 27](adr/0027-api-key-only-when-asked.md).
+  The layer writes which kind it handed over, never the secret, where the agent cannot reach. The record keeps it for each
+  step. See [ADR 28](adr/0028-each-step-says-what-paid-for-it.md).
 
 ## Accepted risks
 

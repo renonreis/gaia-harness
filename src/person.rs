@@ -1,6 +1,6 @@
 //! Everything addressed to the person: warnings, questions at the terminal and the status.
 use crate::config::Personal;
-use crate::record::{Question, Record, Task};
+use crate::record::{Question, Record, Task, Total};
 use crate::{Result, cmd, config, fail, git::Repo, keep, review, usage};
 use std::io::{self, BufRead, IsTerminal, Write};
 
@@ -163,8 +163,8 @@ pub fn cancel(issue: u64, force: bool) -> Result<()> {
 
 /// What the whole task consumed.
 pub fn total(record: &Record, task: i64) -> Result<()> {
-    let (seconds, tokens, unknown) = record.total(task)?;
-    say!("\nTotal: {} of agent and checks. {tokens}", usage::time(seconds));
+    let Total { seconds, tokens, costs, unknown } = record.total(task)?;
+    say!("\nTotal: {} of agent and checks. {} {tokens}", usage::time(seconds), usage::costs(&costs));
     if unknown > 0 {
         say!("Not included: {unknown} use(s) of the agent that did not say, such as an interrupted one.");
     }
@@ -211,7 +211,7 @@ pub fn status(issue: Option<u64>) -> Result<()> {
             let agent = step.seconds.0.map_or("unknown time".into(), usage::time);
             let part = if !adjusts { String::new() } else { format!(" (part {} of {})", i + 1, parts.len()) };
             say!("\n{}{part}\n  Agent: {agent}. Checks: {}", step.title, usage::time(step.seconds.1));
-            say!("  {}", step.tokens);
+            say!("  {} {}", usage::cost(step.paid_by, step.tokens.api_equivalent_usd), step.tokens);
             let logs = state.join("runs").join(&step.run);
             match usage::tools(&logs.join("events.jsonl")) {
                 Some(tools) => tools.iter().for_each(|t| say!("  - {t}")),

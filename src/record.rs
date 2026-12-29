@@ -1,6 +1,6 @@
 //! The record of every task of every project, in one SQLite file. It is what allows a task to continue after a crash.
 //! Only this module knows the database, so replacing it means rewriting this file.
-use crate::usage::Tokens;
+use crate::usage::{PaidBy, Tokens};
 use crate::{Result, fail, person};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use std::fs;
@@ -33,6 +33,10 @@ PRAGMA user_version = 2;";
 
 /// From the first format, made before the first release.
 const FROM_1: &str = "ALTER TABLE tasks ADD COLUMN tree TEXT; PRAGMA user_version = 2;";
+
+/// `subscription` or `api_key`; without a value, it is not known. The number of the format stays: the version before this
+/// column does not notice it, and still opens the record after a rollback.
+const PAID_BY: &str = "ALTER TABLE steps ADD COLUMN paid_by TEXT";
 
 #[derive(Debug, Clone, Default)]
 pub struct Task {
@@ -115,6 +119,7 @@ pub struct Step {
     /// Time of the agent and of the checks.
     pub seconds: (Option<u64>, u64),
     pub tokens: Tokens,
+    pub paid_by: Option<PaidBy>,
 }
 
 /// What one use of the agent cost and how it went.
@@ -126,6 +131,7 @@ pub struct Usage {
     pub seconds: Option<u64>,
     pub turns: Option<u64>,
     pub tokens: Tokens,
+    pub paid_by: Option<PaidBy>,
     /// How much of each subscription window was in use, from 0 to 1.
     pub five_hour: Option<f64>,
     pub seven_day: Option<f64>,
@@ -149,6 +155,20 @@ fn tokens(r: &Row, first: usize) -> rusqlite::Result<Tokens> {
         cache_read: r.get(first + 3)?,
         api_equivalent_usd: r.get(first + 4)?,
     })
+}
+
+fn paid_by(r: &Row, column: usize) -> rusqlite::Result<Option<PaidBy>> {
+    Ok(r.get::<_, Option<String>>(column)?.as_deref().and_then(PaidBy::of))
+}
+
+/// What a whole task used, in time of agent and checks too.
+pub struct Total {
+    pub seconds: u64,
+    pub tokens: Tokens,
+    /// One amount for each kind, a charge first. `tokens` has none.
+    pub costs: Vec<(Option<PaidBy>, Option<f64>)>,
+    /// Uses of the agent that did not say what they cost.
+    pub unknown: u64,
 }
 
 pub struct Record {
@@ -195,7 +215,11 @@ impl Record {
         // now, there is nothing left to do here.
         let _ = db.query_row("PRAGMA journal_mode = WAL", [], |r| r.get::<_, String>(0));
         let version = |db: &Connection| db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0));
-        if version(&db)? != 2 {
+        let says_who_paid = |db: &Connection| {
+            let sql = "SELECT count(*) FROM pragma_table_info('steps') WHERE name = 'paid_by'";
+            db.query_row(sql, [], |r| r.get::<_, bool>(0))
+        };
+        if version(&db)? != 2 || !says_who_paid(&db)? {
             // Asked again with the file locked: another gaia may have just done this.
             let change = Transaction::new_unchecked(&db, TransactionBehavior::Immediate)?;
             match version(&change)? {
@@ -203,6 +227,9 @@ impl Record {
                 1 => change.execute_batch(FROM_1)?,
                 2 => (),
                 v => return fail(format!("the record is in format {v}, from a newer gaia; update this one")),
+            }
+            if !says_who_paid(&change)? {
+                change.execute_batch(PAID_BY)?;
             }
             change.commit()?;
         }
@@ -294,7 +321,8 @@ impl Record {
     pub fn save_usage(&self, step: i64, u: &Usage) -> Result<()> {
         self.db.execute(
             "UPDATE steps SET claude = ?2, seconds = ?3, turns = ?4, tokens_in = ?5, tokens_cache_written = ?6,
-             tokens_cache_read = ?7, tokens_out = ?8, api_equivalent_usd = ?9, five_hour = ?10, seven_day = ?11
+             tokens_cache_read = ?7, tokens_out = ?8, api_equivalent_usd = ?9, five_hour = ?10, seven_day = ?11,
+             paid_by = ?12
              WHERE id = ?1",
             params![
                 step,
@@ -307,9 +335,17 @@ impl Record {
                 u.tokens.output,
                 u.tokens.api_equivalent_usd,
                 u.five_hour,
-                u.seven_day
+                u.seven_day,
+                u.paid_by.map(PaidBy::name)
             ],
         )?;
+        Ok(())
+    }
+
+    /// For a step whose usage was never saved.
+    pub fn save_paid_by(&self, step: i64, paid_by: Option<PaidBy>) -> Result<()> {
+        let sql = "UPDATE steps SET paid_by = coalesce(paid_by, ?2) WHERE id = ?1";
+        self.db.execute(sql, params![step, paid_by.map(PaidBy::name)])?;
         Ok(())
     }
 
@@ -442,26 +478,35 @@ impl Record {
         let mut s = self.db.prepare(
             "SELECT stage || ' ' || attempt || ': ' || coalesce(outcome, 'in progress') || ', ' || model || ' ' || effort,
              run, coalesce(detail, ''), seconds, (SELECT coalesce(sum(seconds), 0) FROM checks WHERE step = steps.id),
-             tokens_in, tokens_out, tokens_cache_written, tokens_cache_read, api_equivalent_usd
+             tokens_in, tokens_out, tokens_cache_written, tokens_cache_read, api_equivalent_usd, paid_by
              FROM steps WHERE task = ?1 ORDER BY id",
         )?;
         let step = |r: &Row| {
             let seconds = (r.get(3)?, r.get(4)?);
-            Ok(Step { title: r.get(0)?, run: r.get(1)?, detail: r.get(2)?, seconds, tokens: tokens(r, 5)? })
+            let (tokens, paid_by) = (tokens(r, 5)?, paid_by(r, 10)?);
+            Ok(Step { title: r.get(0)?, run: r.get(1)?, detail: r.get(2)?, seconds, tokens, paid_by })
         };
         Ok(s.query_map([task], step)?.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Time of agent and checks, what the whole task consumed with what it adjusts, and how many uses of the agent did
-    /// not say.
-    pub fn total(&self, task: i64) -> Result<(u64, Tokens, u64)> {
-        let sql =
+    /// What the whole task used, with what it adjusts.
+    pub fn total(&self, task: i64) -> Result<Total> {
+        const PARTS: &str =
             "WITH parts AS (SELECT p.id, p.seconds FROM tasks t JOIN tasks p ON p.repo = t.repo AND p.issue = t.issue
-                            AND p.branch = t.branch AND p.id <= t.id WHERE t.id = ?1)
-             SELECT (SELECT sum(seconds) FROM parts), count(*) - count(api_equivalent_usd), sum(tokens_in),
-                    sum(tokens_out), sum(tokens_cache_written), sum(tokens_cache_read), sum(api_equivalent_usd)
-             FROM steps WHERE task IN (SELECT id FROM parts)";
-        Ok(self.db.query_row(sql, [task], |r| Ok((r.get(0)?, tokens(r, 2)?, r.get(1)?)))?)
+                            AND p.branch = t.branch AND p.id <= t.id WHERE t.id = ?1)";
+        let sql = format!(
+            "{PARTS} SELECT paid_by, sum(api_equivalent_usd) FROM steps WHERE task IN (SELECT id FROM parts)
+             GROUP BY paid_by ORDER BY paid_by IS NULL, paid_by"
+        );
+        let mut s = self.db.prepare(&sql)?;
+        let costs = s.query_map([task], |r| Ok((paid_by(r, 0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+        let sql = format!(
+            "{PARTS} SELECT (SELECT sum(seconds) FROM parts), count(*) - count(api_equivalent_usd), sum(tokens_in),
+                    sum(tokens_out), sum(tokens_cache_written), sum(tokens_cache_read), NULL
+             FROM steps WHERE task IN (SELECT id FROM parts)"
+        );
+        let total = |r: &Row| Ok(Total { seconds: r.get(0)?, tokens: tokens(r, 2)?, costs, unknown: r.get(1)? });
+        Ok(self.db.query_row(&sql, [task], total)?)
     }
 
     pub fn corrections(&self, task: i64) -> Result<Vec<(String, String)>> {
