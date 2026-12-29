@@ -28,6 +28,7 @@ changes, a new record replaces the old one and says so.
 | [21](0021-what-uses-up-the-round-of-the-author.md) | What uses up the round of the author |
 | [22](0022-the-person-is-asked-once-about-what-was-theirs.md) | The person is asked, once, about what was theirs to decide |
 | [23](0023-the-pull-request-shows-the-review-as-data.md) | The pull request shows the review, as data and without security |
+| [24](0024-what-an-attempt-was-writing-is-a-place-to-start-from.md) | What an attempt was writing is a place to start from |
 
 **Format:** context, decision, alternatives and consequences, in up to one page. Only list alternatives that were
 really considered.

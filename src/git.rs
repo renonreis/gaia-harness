@@ -2,7 +2,7 @@
 //! files are only read through Git.
 use crate::{Result, cmd, fail, login};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 
 pub struct Repo(pub PathBuf);
 
@@ -39,6 +39,11 @@ fn family(tag: &str) -> &str {
         c.is_ascii_digit() && (!word(last) || last == Some('v') && !word(before.next()))
     });
     version.map_or(tag, |(i, _)| &tag[..start + i])
+}
+
+/// Whether `git apply` did all of it. Git leaves out a file whose patch was cut short, says so and still ends well.
+pub fn applied(output: &Output) -> bool {
+    output.status.success() && !String::from_utf8_lossy(&output.stderr).lines().any(|l| l.starts_with("error:"))
 }
 
 /// The tree with no files. Reading attributes from it turns off what `.gitattributes` could do on the host: run a
@@ -257,8 +262,32 @@ impl Repo {
 
     /// Added lines, for the checks that look at the content.
     pub fn added(&self, commit: &str) -> Result<String> {
+        self.added_with(commit, |args| self.git(args))
+    }
+
+    /// The same, for a change that is not in the worktree. An error if it does not apply to the commit, as when it was cut
+    /// short. The work is done in the folder `place`: this repository gets nothing.
+    pub fn added_by(&self, commit: &str, diff: &[u8], place: &Path) -> Result<String> {
+        let (index, objects) = (place.join("index"), place.join("objects"));
+        std::fs::create_dir_all(&objects)?;
+        let ours = self.text(&["rev-parse", "--path-format=absolute", "--git-path", "objects"])?;
+        let git = |args: &[&str]| {
+            let mut c = self.git(args);
+            c.env("GIT_INDEX_FILE", &index).env("GIT_OBJECT_DIRECTORY", &objects);
+            c.env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &ours);
+            c
+        };
+        cmd::ok(&mut git(&["read-tree", commit]), b"")?;
+        let output = cmd::run(&mut git(&["apply", "--cached", "--binary", "--whitespace=nowarn", "-"]), diff)?;
+        if !applied(&output) {
+            return fail(format!("the change does not apply: {}", cmd::tail(&output.stderr, 5)));
+        }
+        self.added_with(commit, git)
+    }
+
+    fn added_with(&self, commit: &str, git: impl Fn(&[&str]) -> Command) -> Result<String> {
         let args = ["diff", "--cached", "--no-ext-diff", "--no-textconv", "--text", "--unified=0", commit];
-        let diff = cmd::ok(&mut self.git(&args), b"")?;
+        let diff = cmd::ok(&mut git(&args), b"")?;
         let mut header = true;
         let mut all = String::new();
         for line in String::from_utf8_lossy(&diff).lines() {

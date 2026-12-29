@@ -2,7 +2,7 @@
 //! command again continues from where it stopped, after an answer, a pause or a crash.
 use crate::adjust::Adjustment;
 use crate::config::{self, Effective, Limits, Personal, Project};
-use crate::git::{Release, Repo};
+use crate::git::{Release, Repo, applied};
 use crate::layer::{self, Layer};
 use crate::record::{Record, Task, Usage};
 use crate::{Result, Stop, agent, cmd, fail, github, guard, keep, login, person, stage};
@@ -506,14 +506,35 @@ impl Harness {
     ) -> Result<Option<String>> {
         layer.create(name, Some(&rules.domains))?;
         self.repository(layer, name, REPO, &rules.releases)?;
-        if let Some(change) = change {
-            let output = layer.run_in(name, REPO, &["git", "apply", "--whitespace=nowarn", "-"], change)?;
-            // Git leaves out a file whose patch was cut short, says so and still ends well.
-            let said = String::from_utf8_lossy(&output.stderr);
-            if !output.status.success() || said.lines().any(|l| l.starts_with("error:")) {
-                return fail(format!("the change could not be applied: {}", cmd::tail(&output.stderr, 5)));
-            }
+        change.map_or(Ok(()), |change| self.apply(layer, name, change))?;
+        self.install(layer, name, rules)
+    }
+
+    fn apply(&self, layer: &Layer, name: &str, change: &[u8]) -> Result<()> {
+        let output = layer.run_in(name, REPO, &["git", "apply", "--whitespace=nowarn", "-"], change)?;
+        if applied(&output) {
+            return Ok(());
         }
+        fail(format!("the change could not be applied: {}", cmd::tail(&output.stderr, 5)))
+    }
+
+    /// Puts in place what an attempt that was cut had written. `false` if it does not apply anymore: it is left aside, so
+    /// that the task does not stop at it every time.
+    fn go_on(&self, layer: &Layer, name: &str, copy: &Path) -> Result<bool> {
+        let Err(why) = self.apply(layer, name, &fs::read(copy)?) else {
+            say!("Going on from what was written before it was cut: {}", copy.display());
+            return Ok(true);
+        };
+        // Part of it may be there. This also fails if the sandbox is what broke, and then the copy is still good.
+        layer.must(name, REPO, &["sh", "-c", "git reset -q --hard && git clean -ffdxq"], b"")?;
+        let aside = copy.with_extension("not-applied");
+        fs::rename(copy, &aside)?;
+        say!("What was written before it was cut does not apply, so this attempt starts without it.");
+        say!("It is in {}: {why}", aside.display());
+        Ok(false)
+    }
+
+    fn install(&self, layer: &Layer, name: &str, rules: &Rules) -> Result<Option<String>> {
         let Some(install) = rules.install else { return Ok(None) };
         let output = layer.shell(name, REPO, install)?;
         fs::write(layer.folder().join("install.log"), &output.stdout)?;
@@ -530,14 +551,22 @@ impl Harness {
         change: Option<&[u8]>,
         ask: Ask,
     ) -> Result<serde_json::Value> {
+        const NAME: &str = "agent";
+        layer.create(NAME, Some(&rules.domains))?;
+        self.repository(layer, NAME, REPO, &rules.releases)?;
+        let copy = ask.writes.as_ref().and_then(|w| w.unfinished.as_ref());
+        let going_on = copy.map_or(Ok(false), |copy| self.go_on(layer, NAME, copy))?;
+        if let Some(change) = change.filter(|_| !going_on) {
+            self.apply(layer, NAME, change)?;
+        }
         // With a change of the agent in place, the failure may be its own, and it is the one to fix it.
-        if let Some(why) = self.prepare(layer, "agent", rules, change)?.filter(|_| change.is_none()) {
+        if let Some(why) = self.install(layer, NAME, rules)?.filter(|_| change.is_none() && !going_on) {
             return fail(why);
         }
         let adjust = if rules.adjustment.is_some() { format!("{}\n", stage::ADJUST) } else { String::new() };
         let request = agent::Request {
-            sandbox: "agent",
-            text: &ask.text,
+            sandbox: NAME,
+            text: &if going_on { ask.text + stage::UNFINISHED } else { ask.text },
             instructions: &format!("{}\n{adjust}{}", stage::sandbox(&layer.limits()?), ask.instructions),
             schema: &ask.schema,
             model: self.model(),
@@ -545,7 +574,16 @@ impl Harness {
             tools: ask.tools,
             resume: None,
         };
-        let (usage, answer) = agent::run(layer, &request);
+        let (usage, answer) = match &ask.writes {
+            None => agent::run(layer, &request),
+            Some(Writes { base, .. }) => {
+                let result = keep::while_copying(&self.repo, base, layer, || agent::run(layer, &request));
+                if result.1.is_err() {
+                    keep::copy(&self.repo, base, layer);
+                }
+                result
+            }
+        };
         self.record.save_usage(step, &usage)?;
         answer
     }
@@ -556,6 +594,15 @@ pub(crate) struct Ask {
     pub instructions: String,
     pub schema: String,
     pub tools: &'static str,
+    /// Only for an agent that writes code.
+    pub writes: Option<Writes>,
+}
+
+pub(crate) struct Writes {
+    /// Commit that the change is compared with.
+    pub base: String,
+    /// What an attempt that was cut had written.
+    pub unfinished: Option<PathBuf>,
 }
 
 /// Minutes that a review gets from the person who runs it again, after `from` seconds of the task. Only when the last one

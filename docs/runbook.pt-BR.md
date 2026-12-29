@@ -36,7 +36,10 @@ gaia run <issue>         # continua, ou recomeça se tinha chegado a um limite
 Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `events.jsonl` tem o que o agente fez,
 `change.diff` o que ele escreveu, `check-*.log` os checks, e `review.json` o que o revisor achou.
 
-- **`interrupted`:** o `gaia` morreu no meio. Rodar de novo limpa o que sobrou e continua.
+- **`interrupted`:** o `gaia` morreu no meio. Rodar de novo limpa o que sobrou e continua. Se o agente estava
+  escrevendo, ele parte da última cópia do que tinha escrito, de no máximo cerca de um minuto antes.
+- **"does not apply, so this attempt starts without it":** a cópia de uma tentativa interrompida não pôde ser usada, e o
+  trabalho recomeça. A cópia fica na pasta que a mensagem mostra, e você não precisa fazer nada.
 - **Você fez o merge do pull request com a tarefa esperando:** o `gaia run <issue>` vê o merge e termina a tarefa como
   concluída, mesmo com a issue fechada ou com commits de outra pessoa. Se você fechou sem merge, o `gaia` explica como
   cancelar ou recomeçar.

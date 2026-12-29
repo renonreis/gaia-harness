@@ -2,7 +2,7 @@
 use crate::layer::Layer;
 use crate::record::{Question, Task};
 use crate::stage::{self, Contract, Report};
-use crate::task::{Ask, Harness, REPO, Rules};
+use crate::task::{Ask, Harness, REPO, Rules, Writes};
 use crate::{Result, Stop, cmd, guard, keep};
 use std::fs;
 use std::time::Instant;
@@ -22,6 +22,9 @@ impl Harness {
             }
             let change = t.change(&self.state)?;
             let told = contract.to_carry_out();
+            let runs = self.record.cut(t)?.into_iter();
+            let mut copies = runs.map(|run| self.state.join("runs").join(run).join(keep::UNFINISHED));
+            let writes = Writes { base: t.base_commit.clone(), unfinished: copies.find(|file| file.is_file()) };
             let ask = Ask {
                 text: stage::request(&t.title, &t.request, Some(&told), &questions, &t.feedback) + &rules.adjusting(),
                 instructions: stage::execute_instructions(
@@ -32,6 +35,7 @@ impl Harness {
                 ),
                 schema: stage::report_schema(),
                 tools: stage::EXECUTE_TOOLS,
+                writes: Some(writes),
             };
             let problems = self.step(t, done + 1, rules, |layer, step| {
                 let answer = self.agent(layer, step, rules, change.as_deref(), ask)?;
@@ -42,6 +46,8 @@ impl Harness {
                 let file = layer.folder().join("change.diff");
                 let diff = layer.get_diff("agent", &layer.folder().join("original.tar"))?;
                 fs::write(&file, &diff)?;
+                // The checks take minutes, and a crash in the middle of them must not lose it either.
+                let _ = keep::save_copy(&self.repo, &t.base_commit, layer, &diff);
                 layer.destroy("agent")?;
                 let (mut problems, others) = self.compare(t, layer, rules, &contract, &report, &diff)?;
                 if problems.is_empty() {
@@ -62,6 +68,7 @@ impl Harness {
                 // What the review saw had passed the checks, so only something that passes them too takes its place.
                 if problems.is_empty() || !["rework", "revise"].contains(&t.stage.as_str()) {
                     self.record.save(&new)?;
+                    let _ = fs::remove_file(layer.folder().join(keep::UNFINISHED));
                 }
                 Ok(problems)
             })?;

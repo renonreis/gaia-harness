@@ -174,6 +174,12 @@ pub fn poll() -> Duration {
     Duration::from_millis(set.unwrap_or(20_000))
 }
 
+/// Between two copies of what the agent is writing.
+pub fn copy_every() -> Duration {
+    let set = std::env::var("GAIA_COPY_MS").ok().and_then(|v| v.parse().ok());
+    Duration::from_millis(set.unwrap_or(60_000))
+}
+
 /// How long the disk of a sandbox may go without an answer. This computer's is another check, and does not stop.
 pub fn disk_patience() -> Duration {
     let set = std::env::var("GAIA_DISK_PATIENCE_MS").ok().and_then(|v| v.parse().ok());

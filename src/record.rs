@@ -337,6 +337,16 @@ impl Record {
         Ok(self.db.query_row(sql, params![task, stage], |r| r.get(0))?)
     }
 
+    /// Runs of this stage that something around the agent cut, the last one first, since an attempt got to its end.
+    pub fn cut(&self, t: &Task) -> Result<Vec<String>> {
+        let sql = "SELECT run FROM steps WHERE task = ?1 AND stage = ?2 AND id > coalesce(
+                     (SELECT max(id) FROM steps
+                      WHERE task = ?1 AND outcome NOT IN ('paused', 'interrupted', 'error')), 0)
+                   ORDER BY id DESC";
+        let mut s = self.db.prepare(sql)?;
+        Ok(s.query_map(params![t.id, t.stage], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// How many times a stage ended because the time of the task did.
     pub fn out_of_time(&self, task: i64, stage: &str) -> Result<u64> {
         let sql = "SELECT count(*) FROM steps WHERE task = ?1 AND stage = ?2 AND outcome = 'out of time'";
@@ -477,6 +487,8 @@ mod tests {
         for (i, outcome) in ["failed", "interrupted", "paused", "error", "passed"].iter().enumerate() {
             let step = record.start_step(&t, 1, &i.to_string(), "m", "e").unwrap();
             record.end_step(step, outcome, "").unwrap();
+            let cut: [&[&str]; 5] = [&[], &["1"], &["2", "1"], &["3", "2", "1"], &[]];
+            assert_eq!(record.cut(&t).unwrap(), cut[i], "after {outcome}");
         }
         assert_eq!(record.attempts(t.id, "execute").unwrap(), 2);
         let crashed = record.start_step(&t, 3, "r3", "m", "e").unwrap();

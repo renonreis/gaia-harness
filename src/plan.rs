@@ -22,6 +22,7 @@ impl Harness {
                 ),
                 schema: stage::contract_schema(),
                 tools: stage::PLAN_TOOLS,
+                writes: None,
             };
             let mut contract = None;
             let problems = self.step(t, attempt, rules, |layer, step| {

@@ -137,6 +137,12 @@ por release, com a tag, e um pra base. O resto do histórico, as mensagens, os r
 credenciais ficam de fora. A diferença é feita em outro sandbox, só com os arquivos, então o que o agente fizer nesse
 repositório não muda nada fora dele. As tags vêm do servidor pra `refs/gaia/tags` e não mexem nas suas.
 
+**Trabalho interrompido.** Enquanto o agente escreve, a diferença é copiada pra este computador uma vez por minuto. Se a
+assinatura acaba, o `gaia` morre ou algo em volta do agente falha, a próxima tentativa parte da última cópia. Ela é só um
+ponto de partida: o resultado passa pelo contrato, pelos checks e pela revisão como sempre. Uma cópia com o token do
+modelo não é guardada, e uma que não aplica mais é posta de lado. Os motivos estão no [ADR
+24](adr/0024-what-an-attempt-was-writing-is-a-place-to-start-from.md).
+
 **Ajuste.** Com `gaia correct --apply`, o que a pessoa pede vira uma tarefa nova na mesma branch, a partir do último
 commit do pull request, e passa pelas etapas 2 a 7. O contrato e a diferença são só do ajuste, e os limites abaixo
 contam do zero em cada um. Publicar põe mais um commit e uma seção no texto do pull request, e para se a branch mudou
@@ -154,7 +160,7 @@ no [ADR 17](adr/0017-an-adjustment-is-a-new-task-on-the-same-branch.md).
 | Correção depois do CI | 1 | A tarefa espera a pessoa |
 | Correção depois da revisão | 1, e nenhuma pra segurança | A tarefa espera a pessoa, com o código checado guardado. Um corte por tempo, ou por algo em volta do agente, como uma troca de modelo, não gasta a rodada. Veja o [ADR 21](adr/0021-what-uses-up-the-round-of-the-author.md) |
 | O que a pessoa responde sobre uma decisão | 1 | O mesmo, e o que havia antes não é enviado |
-| Assinatura | - | A tarefa pausa e continua quando ela volta |
+| Assinatura | - | A tarefa pausa e continua quando ela volta, do que já estava escrito |
 
 Com um pull request já aberto, chegar a um limite faz a tarefa esperar em vez de parar: o que está no GitHub é da pessoa
 pra continuar. Uma worktree em que a pessoa mexeu nunca é trocada nem apagada sem `--force`.

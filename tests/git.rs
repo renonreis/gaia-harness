@@ -50,6 +50,26 @@ fn the_change_is_applied_and_described_without_running_a_hook() {
 }
 
 #[test]
+fn a_change_is_read_without_touching_the_repository_and_only_if_it_is_whole() {
+    let folder = Folder::new("git-added-by");
+    let (repo, base) = start(&folder);
+    fs::write(repo.0.join("a.txt"), "b\n").unwrap();
+    fs::write(repo.0.join("new.bin"), [b"key\0".as_slice(), &[7; 900]].concat()).unwrap();
+    git(&repo, &["add", "-A"]);
+    let diff = git(&repo, &["diff", "--cached", "--binary"]);
+    git(&repo, &["reset", "-q", "--hard"]);
+    git(&repo, &["prune"]);
+    let before = git(&repo, &["count-objects", "-v"]);
+    let read = |diff: &str| repo.added_by(&base, diff.as_bytes(), &folder.0.join("place"));
+    let added = read(&diff).unwrap();
+    assert!(added.starts_with("b\n") && added.contains("key\0"), "{added}");
+    for cut in [diff.len() - 1, diff.len() - 12, diff.find("GIT binary").unwrap() + 30] {
+        assert!(read(&diff[..cut]).is_err(), "cut at {cut} of {}", diff.len());
+    }
+    assert_eq!((git(&repo, &["status", "--porcelain"]), git(&repo, &["count-objects", "-v"])), (String::new(), before));
+}
+
+#[test]
 fn a_change_cannot_leave_the_worktree() {
     let folder = Folder::new("git-outside");
     let (repo, base) = start(&folder);
