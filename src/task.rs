@@ -52,8 +52,8 @@ struct Extra {
 }
 
 impl Extra {
-    fn of(options: &Options, t: &Task, writing_had_none: bool) -> Option<Self> {
-        let review = t.stage == "review" && !writing_had_none;
+    fn of(options: &Options, t: &Task, writing_is_next: bool) -> Option<Self> {
+        let review = t.stage == "review" && !writing_is_next;
         options.extra_time.then_some(Self { from: t.seconds, review })
     }
 }
@@ -156,7 +156,7 @@ fn recover(state: &Path, record: &Record) -> Result<()> {
 
 impl Harness {
     fn go(mut self, mut t: Task) -> Result<bool> {
-        self.extra = Extra::of(&self.options, &t, self.record.writing_had_no_time(t.id)?);
+        self.extra = Extra::of(&self.options, &t, self.record.writing_is_next(t.id)?);
         let done = self.repo.fetch_tags(&self.name).and_then(|()| self.finish(&mut t));
         self.end(&t, done)
     }
@@ -384,10 +384,15 @@ impl Harness {
 
     /// What to do when the time of the task did not end, and only a lower `--minutes` of this run did.
     pub(crate) fn lowered(&self, t: &Task, rules: &Rules) -> Result<Option<String>> {
-        let all = config::limits(self.personal.limits, rules.project.limits, Limits::default()).minutes;
+        let all = self.all_minutes(rules);
         let used = self.record.latest(&t.repo, t.issue)?.map_or(0, |t| t.seconds);
         let next = format!("There is time without the lower --minutes. To go on: gaia run {}", t.issue);
         Ok((used < all * 60).then_some(next))
+    }
+
+    /// The limit of time without what this run lowered.
+    fn all_minutes(&self, rules: &Rules) -> u64 {
+        config::limits(self.personal.limits, rules.project.limits, Limits::default()).minutes
     }
 
     fn advance_one(&self, t: &mut Task, rules: &Rules) -> Result<()> {
@@ -451,8 +456,11 @@ impl Harness {
         // With a pull request open, what is missing is asked for with another task, which has its own time.
         let extra = self.extra.as_ref().filter(|e| if e.review { t.stage == "review" } else { t.pr.is_none() });
         if let Some(Extra { from, review }) = extra {
-            let (most, had_none) =
-                if *review { (REVIEW_EXTRA, self.record.review_had_no_time(t.id)?) } else { (EXTRA, false) };
+            // A lower --minutes must not make a task that has time look like one without it, and get more.
+            let (minutes, most, had_none) = match review {
+                true => (minutes, REVIEW_EXTRA, self.record.review_had_no_time(t.id)?),
+                false => (self.all_minutes(rules), EXTRA, false),
+            };
             if let Some(more) = more_time(minutes, self.options.limits.minutes, *from, had_none, most) {
                 let what = if *review { "this review, and for nothing else" } else { "this task" };
                 say!("Up to {more} minute(s) for {what}");

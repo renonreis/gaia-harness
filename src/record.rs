@@ -362,10 +362,11 @@ impl Record {
         Ok(self.db.query_row(sql, [task], |r| r.get(0)).optional()?.unwrap_or(false))
     }
 
-    /// Whether what ended last, before a review or after it, was the writing, and because the time did.
-    pub fn writing_had_no_time(&self, task: i64) -> Result<bool> {
+    /// Whether what is missing is to write, and not a review: the last one ended, or the writing after it had no time.
+    pub fn writing_is_next(&self, task: i64) -> Result<bool> {
         let sql =
-            "SELECT stage != 'review' AND outcome = 'out of time' FROM steps WHERE task = ?1 ORDER BY id DESC LIMIT 1";
+            "SELECT CASE stage WHEN 'review' THEN outcome IN ('passed', 'failed') ELSE outcome = 'out of time' END
+                   FROM steps WHERE task = ?1 ORDER BY id DESC LIMIT 1";
         Ok(self.db.query_row(sql, [task], |r| r.get(0)).optional()?.flatten().unwrap_or(false))
     }
 

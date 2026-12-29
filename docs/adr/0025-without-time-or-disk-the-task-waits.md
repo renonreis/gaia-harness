@@ -7,6 +7,9 @@ Without time or without free disk, a task before its pull request was stopped an
 its work ([record 24](0024-what-an-attempt-was-writing-is-a-place-to-start-from.md)).
 
 ## Decision
+This changes one consequence of record 24 and one of [record 21](0021-what-uses-up-the-round-of-the-author.md), which said
+that work cut by time or disk starts over, or goes on only if there is still time. The rest of them stays.
+
 - **The task waits,** with the last copy and the worktree. The next attempt starts from that copy, by the same rules.
 - **Each `gaia run` that the person types gives up to 15 more minutes** to write, check and review. The 10 minutes of
   [record 19](0019-a-review-may-go-over-the-limit-of-time.md) stay for a task where only the review was missing.

@@ -151,6 +151,15 @@ fn without_space_on_the_disk_the_task_waits_before_it_starts() {
 }
 
 #[test]
+fn a_full_disk_of_docker_is_seen_before_the_agent_is_called() {
+    let w = World::new("run-docker-full");
+    w.write("state/docker-full", "");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert!(code == Some(3) && text.contains("Free some space and run it again"), "{text}");
+    assert!(w.path("state/created").exists() && !w.path("log").exists(), "{text}");
+}
+
+#[test]
 fn a_full_disk_ends_the_agent() {
     let w = World::new("run-disk");
     w.agent("echo 3 > \"$W/state/disk\"; sleep 60", "");

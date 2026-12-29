@@ -194,6 +194,10 @@ fn a_copy_that_could_not_start_does_not_get_in_the_way_of_the_next_one() {
 #[test]
 fn without_time_the_task_waits_and_the_person_gives_it_fifteen_minutes_from_the_copy() {
     let w = killed("unfinished-time", &format!("echo hello > hello.txt\n{}", until_copied("+hello")));
+    w.used(1500);
+    let (code, text) = w.gaia(&["run", "7", "--minutes", "20"]);
+    assert_eq!((code, w.log().as_str()), (Some(3), "plan execute"), "a lower limit does not give more: {text}");
+    assert!(text.contains("There is time without the lower --minutes"), "{text}");
     w.used(1800);
     let (code, text) = w.gaia(&["run", "7", "--minutes", "0"]);
     assert!(code == Some(3) && text.contains("with up to 15 more minutes: gaia run 7"), "{text}");

@@ -233,6 +233,16 @@ fn a_task_that_an_earlier_version_left_ready_to_send_is_asked_too() {
 }
 
 #[test]
+fn what_the_person_asks_for_after_the_time_ended_gets_more_at_once() {
+    let w = world("decision-more-time", "echo x > fix.txt");
+    answered(&w, &["Say it in fix.txt too"]);
+    w.used(1800);
+    let (code, text) = w.gaia(&RUN);
+    assert!(text.contains("Up to 15 minute(s) for this task\n== revise 1"), "{text}");
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute execute"), "{text}");
+}
+
+#[test]
 fn an_interruption_loses_no_question_and_no_round() {
     let w = world("decision-crash", "touch \"$W/writing\"; sleep 60");
     w.reviewer(&deciding(&[("It says hello", false), ("It is a file", false)]));

@@ -114,6 +114,9 @@ fn plain(v: &mut Value) {
 
 /// Returns the answer and what it cost. The usage comes even when the agent fails.
 pub fn run(layer: &Layer, r: &Request) -> (Usage, Result<Value>) {
+    if let Err(stop) = layer.space() {
+        return (Usage::nothing(), Err(stop));
+    }
     let mut events = Events::default();
     let result = follow(layer, r, &mut events);
     let result = result.and_then(|()| {
