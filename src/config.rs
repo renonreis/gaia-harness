@@ -180,6 +180,12 @@ pub fn copy_every() -> Duration {
     Duration::from_millis(set.unwrap_or(60_000))
 }
 
+/// How long to wait for another `gaia` that is using the same clone.
+pub fn clone_patience() -> Duration {
+    let set = std::env::var("GAIA_CLONE_MS").ok().and_then(|v| v.parse().ok());
+    Duration::from_millis(set.unwrap_or(300_000))
+}
+
 /// How long the disk of a sandbox may go without an answer. This computer's is another check, and does not stop.
 pub fn disk_patience() -> Duration {
     let set = std::env::var("GAIA_DISK_PATIENCE_MS").ok().and_then(|v| v.parse().ok());

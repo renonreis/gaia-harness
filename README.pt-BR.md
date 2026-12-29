@@ -5,7 +5,7 @@
 Um programa que leva uma tarefa até um PR usando um agente de código: o código controla as etapas, os limites e a
 publicação; o agente escreve dentro de um [sandbox](sandbox/README.pt-BR.md); uma pessoa decide e faz o merge.
 
-Esta é a primeira versão. Funciona em projetos Rust e web hospedados no GitHub, uma tarefa por vez.
+Esta é a primeira versão. Funciona em projetos Rust e web hospedados no GitHub, até duas tarefas por vez.
 
 ## Usar
 Precisa do que o [sandbox](sandbox/README.pt-BR.md) precisa, mais o `git` 2.41 ou mais novo e o `gh`, com login feito. Na

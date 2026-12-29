@@ -77,7 +77,7 @@ fn a_pause_of_the_subscription_keeps_what_was_written() {
     w.agent(&answer(CONTRACT), &(first + &goes_on()));
     let (code, text) = w.gaia(&["run", "7", "--attempts", "1"]);
     assert_eq!((code, w.log().as_str()), (Some(0), "plan execute execute"), "{text}");
-    assert!(last_request(&w).contains("<unfinished>"));
+    assert!(last_request(&w).contains("broken on purpose"));
 }
 
 #[test]

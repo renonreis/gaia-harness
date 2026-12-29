@@ -31,7 +31,7 @@ fn only_old_copies_that_git_can_make_again_are_deleted() {
     }
     fs::write(copy(1), "something that is not in Git").unwrap();
 
-    assert_eq!(keep::old_copies(&state, &record).unwrap(), 3);
+    assert_eq!(keep::old_copies(&state, &record, "").unwrap(), 3);
     let left: Vec<usize> = (0..24).filter(|i| copy(*i).exists()).collect();
     assert_eq!(left, [vec![1], (4..24).collect()].concat(), "the 20 newest and the one that cannot be made again");
     assert!((0..24).all(|i| state.join(format!("runs/{i}/events.jsonl")).exists()), "logs always stay");

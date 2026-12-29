@@ -220,7 +220,8 @@ pub const UNFINISHED: &str = "
 <unfinished>
 An earlier attempt was cut in the middle, by something around it. What it had written is already in the project, not
 committed: see it with `git status` and `git diff`, and go on from there instead of starting over. Nothing of it was
-checked, and the last file may be half written. What you hand in is all of it, not only what you add now.
+checked, and the last file may be half written. It may also have code that was broken on purpose to prove a test, such as
+`if false`: put it right. What you hand in is all of it, not only what you add now.
 </unfinished>
 ";
 

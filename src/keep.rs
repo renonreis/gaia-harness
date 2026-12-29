@@ -12,19 +12,102 @@ use std::time::{Duration, Instant};
 /// Runs that keep their copy of the project.
 const COPIES: usize = 20;
 
-/// Only one task at a time. The system releases the lock when `gaia` ends, even in a crash.
-pub fn lock(state: &Path) -> Result<Option<File>> {
-    fs::create_dir_all(state)?;
-    let file = File::options().create(true).append(true).open(state.join("lock"))?;
-    match file.try_lock() {
+/// How many `gaia` may use the sandboxes at the same time.
+const PLACES: usize = 2;
+
+/// The locks of a `gaia` at work. The system releases them when it ends, even in a crash.
+pub struct Place {
+    _held: Vec<File>,
+    /// Another one was already at work.
+    pub second: bool,
+}
+
+fn open(path: &Path) -> Result<File> {
+    fs::create_dir_all(path.parent().unwrap_or(path))?;
+    Ok(File::options().create(true).read(true).append(true).open(path)?)
+}
+
+/// `None` if another process has it. Asked twice: `gaia status` has it for an instant, to look.
+fn take(path: &Path, how: fn(&File) -> std::result::Result<(), TryLockError>) -> Result<Option<File>> {
+    let file = open(path)?;
+    let first = how(&file);
+    if matches!(first, Err(TryLockError::WouldBlock)) {
+        thread::sleep(Duration::from_millis(50));
+    }
+    match if first.is_ok() { first } else { how(&file) } {
         Ok(()) => Ok(Some(file)),
         Err(TryLockError::WouldBlock) => Ok(None),
         Err(TryLockError::Error(e)) => Err(e.into()),
     }
 }
 
+/// A version from before two tasks could run holds this file alone, so it does not start while any of these is at work,
+/// and none of these starts while it is.
+pub fn with_others(state: &Path) -> Result<File> {
+    let wait =
+        "an earlier version of gaia is at work, and it does not know how to share. Run it again when that one ends";
+    take(&state.join("lock"), File::try_lock_shared)?.map_or_else(|| fail(wait), Ok)
+}
+
+/// One of the places, for what uses sandboxes and the subscription.
+pub fn place(state: &Path) -> Result<Place> {
+    let others = with_others(state)?;
+    // One at a time from here, so that looking at a place does not make it seem taken.
+    let door = open(&state.join("locks/door"))?;
+    door.lock()?;
+    let (mut mine, mut taken) = (None, vec![]);
+    for n in 0..PLACES {
+        let path = state.join(format!("locks/place-{n}"));
+        match take(&path, File::try_lock)? {
+            Some(file) => mine = mine.or(Some((path, file))),
+            None => taken.push(fs::read_to_string(path)?),
+        }
+    }
+    let Some((path, file)) = mine else {
+        return fail(format!("{PLACES} are already at work; see `gaia status`. Run it again when one of them ends"));
+    };
+    // The images, the files of the sandbox and the record are the same for both.
+    if let Some(other) = taken.iter().find(|v| **v != crate::version()) {
+        return fail(format!("another version of gaia is at work, {other}. Run it again when that one ends"));
+    }
+    fs::write(path, crate::version())?;
+    Ok(Place { _held: vec![others, file], second: !taken.is_empty() })
+}
+
+/// The lock of a task, or of the review of files. `None` if another `gaia` is working on it.
+pub fn lock(state: &Path, name: &str) -> Result<Option<File>> {
+    take(&state.join("locks").join(name), File::try_lock)
+}
+
+/// For what only looks. The lock of a version that did not share says that some task is at work, not which.
+pub fn is_free(state: &Path, t: &Task) -> bool {
+    let shared = |path: PathBuf| open(&path).is_ok_and(|file| file.try_lock_shared().is_ok());
+    shared(state.join("lock")) && shared(state.join("locks").join(name(&t.repo, t.issue)))
+}
+
+/// The name of an issue, for its lock and its worktree.
+pub fn name(repo: &str, issue: u64) -> String {
+    format!("{}-{issue}", repo.replace('/', "-"))
+}
+
+/// Keeps a task from starting while something of it is cleaned up.
+pub struct Free {
+    _lock: Option<File>,
+}
+
+/// Whether a cleanup may touch what is of this task: it is the one of this process, or nobody is working on it.
+fn free(state: &Path, mine: &str, name: &str) -> Result<Option<Free>> {
+    if mine == name { Ok(Some(Free { _lock: None })) } else { Ok(lock(state, name)?.map(|f| Free { _lock: Some(f) })) }
+}
+
+/// The same for what is of a run. One that is not in the record is of no task.
+pub fn free_run(state: &Path, record: &Record, mine: &str, run: &str) -> Result<Option<Free>> {
+    let owner = record.owner(run)?;
+    owner.map_or(Ok(Some(Free { _lock: None })), |(repo, issue)| free(state, mine, &name(&repo, issue)))
+}
+
 pub fn worktree(state: &Path, t: &Task) -> PathBuf {
-    state.join("worktrees").join(format!("{}-{}", t.repo.replace('/', "-"), t.issue))
+    state.join("worktrees").join(name(&t.repo, t.issue))
 }
 
 /// Ends a task and removes its worktree and local branch. The change stays in the logs, and what was sent stays sent.
@@ -83,10 +166,14 @@ pub const CHANGE: &str = "change.diff";
 const SEARCHED: &str = "unfinished";
 
 /// Removes what was still being searched when `gaia` died, in any run: it may have the token.
-pub fn not_searched(state: &Path) -> Result<()> {
+pub fn not_searched(state: &Path, record: &Record) -> Result<()> {
     for run in fs::read_dir(state.join("runs")).into_iter().flatten() {
-        let place = run?.path().join(SEARCHED);
-        if place.exists() {
+        let run = run?;
+        let place = run.path().join(SEARCHED);
+        if place.exists()
+            && let Some(_free) = free_run(state, record, "", &run.file_name().to_string_lossy())?
+            && place.exists()
+        {
             fs::remove_dir_all(place)?;
         }
     }
@@ -171,15 +258,15 @@ pub fn closed(url: &str, issue: u64) -> String {
 
 /// Removes the worktrees whose pull requests were merged or closed. A closed one leaves its task to the person. One that
 /// cannot be checked, because its project moved or GitHub refused, does not get in the way of the others.
-pub fn finished_worktrees(record: &Record) -> Result<()> {
+pub fn finished_worktrees(record: &Record, mine: &str) -> Result<()> {
     let state = record.path.parent().unwrap_or(Path::new("")).to_path_buf();
     // A closed one waits, and its worktree may still be there.
     let over = |t: &Task| t.stage == "done" && t.state != "cancelled" && worktree(&state, t).exists();
-    for mut t in record.tasks()?.into_iter().filter(over) {
-        // The worktree belongs to the last task of the issue.
-        if record.latest(&t.repo, t.issue)?.is_some_and(|last| last.id != t.id) {
-            continue;
-        }
+    for t in record.tasks()?.into_iter().filter(over) {
+        let Some(_free) = free(&state, mine, &name(&t.repo, t.issue))? else { continue };
+        // The worktree belongs to the last task of the issue. Read again: until now, it could change.
+        let last = record.latest(&t.repo, t.issue)?.filter(|last| last.id == t.id && over(last));
+        let Some(mut t) = last else { continue };
         let repo = Repo((&t.folder).into());
         let removed = github::pull_request(&repo, &t.branch).and_then(|pr| {
             let Some((url, pr)) = pr.filter(|(_, pr)| pr != "OPEN") else { return Ok(()) };
@@ -198,11 +285,16 @@ pub fn finished_worktrees(record: &Record) -> Result<()> {
 }
 
 /// Deletes the copy of the project from older runs, only when Git can make an identical one. Logs are not touched.
-pub fn old_copies(state: &Path, record: &Record) -> Result<u64> {
+pub fn old_copies(state: &Path, record: &Record, mine: &str) -> Result<u64> {
     let mut deleted = 0;
     for (run, folder, commit) in record.runs()?.into_iter().skip(COPIES) {
-        let copy = state.join("runs").join(run).join("original.tar");
+        let copy = state.join("runs").join(&run).join("original.tar");
+        if !copy.is_file() {
+            continue;
+        }
+        let Some(_free) = free_run(state, record, mine, &run)? else { continue };
         let repo = Repo(folder.into());
+        // Until the lock, another one could delete it.
         if copy.is_file() && repo.has(&commit) && repo.archive(&commit)? == fs::read(&copy)? {
             fs::remove_file(copy)?;
             deleted += 1;
