@@ -427,7 +427,12 @@ fn when_only_the_visual_check_fails_the_person_decides() {
     assert_eq!((code, w.log().as_str()), (Some(3), "plan execute execute"), "{text}");
     assert!(text.contains("CI failed: tests, Images") && text.contains("only the visual check"), "{text}");
     let told = fs::read_to_string(w.runs(false).pop().unwrap().join("request.md")).unwrap();
-    assert!(told.contains("CI check `tests` failed") && !told.contains("Images"), "it is not for the agent: {told}");
+    assert!(
+        told.contains("CI check `tests` failed")
+            && told.contains("Do not add, change or remove an image")
+            && !told.contains("Images"),
+        "it is not for the agent: {told}"
+    );
 
     // It did not run, unless another run of the same name did.
     w.write("gh/checks", &checks(&[("tests", "pass"), ("Images", "skipping")]));

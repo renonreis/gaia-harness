@@ -212,19 +212,25 @@ pub fn failed_log(repo: &Repo, check: &Check) -> Result<Vec<u8>> {
 /// The images in the log of a visual check, as Playwright writes them, without the ending: the ones that changed and the
 /// new ones. By path, because two folders may have the same name.
 fn images(log: &str) -> [BTreeSet<&str>; 2] {
-    let after = |line, start| Some(str::split_once(line, start)?.1.split_once(".png")?.0);
-    let new: BTreeSet<_> = log.lines().filter_map(|l| after(l, "snapshot doesn't exist at ")).collect();
-    // Each one has its name first and then, in most versions, its path.
-    let (mut changed, mut name) = (BTreeSet::new(), None);
-    for line in log.lines() {
-        if let Some(next) = after(line, "  Snapshot: ") {
-            changed.extend(name.replace(next));
-        } else if let Some(path) = after(line, "  Expected: ").filter(|_| name.is_some()) {
-            name = None;
+    let after = |start: &str| -> BTreeSet<_> {
+        log.lines().filter_map(|l| Some(l.split_once(start)?.1.split_once(".png")?.0)).collect()
+    };
+    let new = after("snapshot doesn't exist at ");
+    // Each one that changed has its name and, in most versions, its path, not always one after the other. The file may
+    // have more after the name, such as the system.
+    let (mut changed, paths) = (after("  Snapshot: "), after("  Expected: "));
+    let names = changed.clone();
+    for path in paths {
+        let of = |name: &&&str| {
+            path.rsplit_once(**name).is_some_and(|(folder, more)| {
+                (folder.is_empty() || folder.ends_with('/')) && (more.is_empty() || more.starts_with('-'))
+            })
+        };
+        if let Some(name) = names.iter().filter(of).max_by_key(|name| name.len()) {
+            changed.remove(name);
             changed.insert(path);
         }
     }
-    changed.extend(name);
     // A new one is written, so the next attempt may find that it changed.
     changed.retain(|path| !new.iter().any(|n| n == path || n.ends_with(&format!("/{path}"))));
     [changed, new]
@@ -305,6 +311,12 @@ mod tests {
         let log = [new("a/icon"), changed("b/icon"), changed("a/icon"), changed("b/other")].concat();
         let expected = "Existing images that changed (2): other.png, tests/shots/b/icon.png\nNew images (1): /w/tests/shots/a/icon.png";
         assert_eq!(changed_images(&log.replace("/w/shots", "/w/tests/shots")), expected);
+        // A test that goes on after the first difference writes all the names, and then all the paths.
+        let names = "x  Snapshot: a.png\nx  Snapshot: a-b.png\nx  Snapshot: c.png\n";
+        let log = format!("{names}x  Expected: s/a-linux.png\nx  Expected: s/a-b-linux.png\nx  Expected: \"z.png\"\n");
+        assert!(
+            changed_images(&log).starts_with("Existing images that changed (3): a-b-linux.png, a-linux.png, c.png\n")
+        );
         assert!(changed_images("the browser did not start").contains("does not say"));
     }
 

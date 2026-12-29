@@ -123,8 +123,9 @@ flowchart TB
    O texto termina com o que a revisão daquele conteúdo achou. Se uma parte é de segurança, ele não mostra nada dela, e o
    terminal avisa. Veja o [ADR 23](adr/0023-the-pull-request-shows-the-review-as-data.md).
 7. **CI.** Uma falha pode voltar pro agente uma vez, e o que mudar passa pelos checks e pela revisão de novo. Se só um check visual falhar, vai pra pessoa: não cabe ao agente
-   dizer se uma imagem deve mudar. A mensagem traz as imagens que mudaram e as novas. Depois, a
-   pessoa revisa e faz o merge. O próximo `gaia run` dessa issue vê o merge, antes de olhar a issue, e termina a tarefa.
+   dizer se uma imagem deve mudar. A mensagem traz as imagens que mudaram e as novas. O agente
+   não recebe o log desse check quando outra coisa falha junto, e a correção dele não pode mudar uma imagem. Um check
+   visual pulado também espera a pessoa. Depois, a pessoa revisa e faz o merge. O próximo `gaia run` dessa issue vê o merge, antes de olhar a issue, e termina a tarefa.
 
 **O que o sandbox tem do Git.** Os arquivos do commit base e, pros checks que comparam com a última versão publicada, os
 da última release de cada família de tags, como `v` ou `@me/pkg@`. O sandbox faz um repositório novo com eles: um commit

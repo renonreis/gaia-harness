@@ -160,7 +160,9 @@ impl Harness {
                     };
                     format!("CI check `{}` failed:\n{log}\n", c.name)
                 });
-                (t.feedback, t.stage) = (logs.collect(), "fix".into());
+                let images =
+                    if visual.is_empty() { "" } else { "Do not add, change or remove an image: the person decides.\n" };
+                (t.feedback, t.stage) = (logs.collect::<String>() + images, "fix".into());
                 return Ok(());
             }
             // Without the comparison, nobody knows if an image changed. Another run of the same check may have done it.
