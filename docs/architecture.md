@@ -209,7 +209,7 @@ The layers of protection, and what they do not cover, are in the [sandbox docume
 | The disk limit is a check every second, not a wall | It is for accidents. A file hidden on purpose can fill the disk for a while, and so can a sandbox that gives no answer, for up to 30 seconds. The free space of this computer is checked apart, all the time. Docker needs more privileges to give a volume a fixed size |
 | Without a GitHub token, `gaia` uses the person's login | It says so every time. The [runbook](runbook.md#the-github-token) explains how to restrict it |
 | A dangerous change in an ordinary file comes out as medium risk | Paths do not explain intent. A person reads every pull request |
-| A macOS-only bug can reach `main` | See [ADR 8](adr/0008-macos-check-does-not-block.md) |
+| A macOS-only bug can reach `main` | CI does not test on macOS for now; installing a version there does. Before, it was a warning: see [ADR 8](adr/0008-macos-check-does-not-block.md) |
 
 **Not proven:** large Rust projects within the default 3 GB of memory, or whose difference needs more than the 256 MB of
 its sandbox, and the images on Intel or AMD.

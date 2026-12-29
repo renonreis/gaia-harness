@@ -192,7 +192,6 @@ gh pr checks <number>
 gh run list --branch <branch>
 ```
 
-- **Só o macOS está esperando:** ele não bloqueia o merge. O GitHub pode não ter máquina disponível.
 - **Um check obrigatório espera uma máquina:** cancele e rode de novo.
 
   ```bash
