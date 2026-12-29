@@ -3,7 +3,7 @@ mod common;
 mod world;
 
 use std::fs;
-use world::{CONTRACT, REPORT, World, answer, review};
+use world::{CONTRACT, PASS, REPORT, World, answer, review};
 
 const RUN: [&str; 2] = ["run", "7"];
 const SERIOUS: &str = r#"[{"file":"hello.txt","line":1,"severity":"blocks","problem":"It leaks a name","case":"Read it","proof":"ran","evidence":"cat hello.txt","security":false}]"#;
@@ -110,6 +110,34 @@ fn an_answer_may_undo_a_document_that_the_contract_promised() {
     let (code, text) = w.gaia(&RUN);
     assert_eq!((code, w.log().as_str()), (Some(0), "plan execute execute execute"), "{text}");
     assert_eq!(w.git("origin.git", &["show", "gaia/7-say-hello:note.md"]), "old");
+}
+
+#[test]
+fn after_a_fix_of_ci_the_person_may_still_ask_for_an_image() {
+    let w = world("decision-image", "");
+    w.write("repo/gaia.toml", "checks = [\"sh check.sh\"]\nvisual_checks = [\"checks\"]\n");
+    w.commit("chore: name the visual check");
+    w.git("repo", &["push", "-q", "origin", "HEAD:main"]);
+    let tests = PASS.replace("pass", "fail").replace("checks", "tests");
+    w.write("gh/checks", &tests.replace(']', &format!(",{}", PASS.trim_start_matches('['))));
+    w.write("gh/checks-next", PASS);
+    let contract = CONTRACT.replace(r#"["hello.txt"]"#, r#"["hello.txt","fix.txt","a.svg"]"#);
+    let again = "if [ -e fix.txt ]; then echo x >> a.svg; else echo x > fix.txt; fi";
+    let write = format!("if [ -e hello.txt ]; then {again}; else echo hello > hello.txt; fi\n{}", answer(REPORT));
+    w.agent(&answer(&contract), &write);
+    // The image comes in the round of the person, and changes again in the correction of what the next review finds.
+    let found = format!("if [ \"$(cat a.svg)\" = x ]; then\n{}else\n{}fi", review(SERIOUS), review("[]"));
+    let decides = deciding(&[("It has no image", false)]);
+    w.reviewer(&format!(
+        "if [ -e a.svg ]; then\n{found}\nelif [ -e fix.txt ]; then\n{decides}else\n{}fi",
+        review("[]")
+    ));
+    let (code, text) = w.gaia(&RUN);
+    assert!(code == Some(3) && text.contains("yours: It has no image"), "{text}");
+    assert_eq!(w.gaia(&["answer", "7", "no", "--instead", "Add an image"]).0, Some(0));
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute execute execute execute"), "{text}");
+    assert_eq!(w.git("origin.git", &["show", "gaia/7-say-hello:a.svg"]), "x\nx");
 }
 
 #[test]

@@ -120,16 +120,18 @@ impl Harness {
         ] {
             others.extend(guard::rule(kind, text).err().map(|e| format!("{what}: {e}")));
         }
+        let instead = self.record.questions(t.id)?.iter().any(Question::instead);
         // Whether an image should change is for the person, who sees it in the visual check. A new one there would pass.
+        // What they asked for in the place of a decision may be exactly an image.
         let after_ci = t.stage == "fix" || self.record.attempts(t.id, "fix")? > 0;
-        if let Some(sent) = t.head.as_ref().filter(|_| after_ci && !rules.project.visual_checks.is_empty()) {
-            let image =
-                |path: &str| [".png", ".jpg", ".jpeg", ".webp"].iter().any(|e| path.to_lowercase().ends_with(e));
+        let theirs = after_ci && !instead && !rules.project.visual_checks.is_empty();
+        if let Some(sent) = t.head.as_ref().filter(|_| theirs) {
+            const IMAGES: [&str; 7] = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".avif"];
+            let image = |path: &str| IMAGES.iter().any(|e| path.to_lowercase().ends_with(e));
             for f in worktree.changed(sent)?.iter().filter(|f| image(&f.path)) {
                 others.push(format!("`{}` is an image: leave it as it was, the person decides", cmd::name(&f.path)));
             }
         }
-        let instead = self.record.questions(t.id)?.iter().any(Question::instead);
         Ok((stage::change_problems(c, r, &files, instead), others))
     }
 

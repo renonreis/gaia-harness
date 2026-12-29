@@ -411,7 +411,7 @@ fn when_only_the_visual_check_fails_the_person_decides() {
     }
     assert!(w.gaia(&["status", "7"]).1.contains("does not say which images are new"), "it does not guess");
     w.write("gh/log", "x  Error: A snapshot doesn't exist at /w/a.png, writing actual.\nx    Snapshot: b.png\n");
-    let images = "Existing images that changed (1): b.png\nNew images (1): a.png\n";
+    let images = "New images (1): /w/a.png\nImages that differ (1): b.png\n";
     assert!(w.gaia(&["run", "7"]).1.contains(images) && w.gaia(&["status", "7"]).1.contains(images));
 
     // It never showed up.
@@ -450,12 +450,17 @@ fn the_fix_of_a_failure_in_ci_changes_no_image() {
     w.write("repo/gaia.toml", "checks = [\"sh check.sh\"]\nvisual_checks = [\"Images\"]\n");
     w.commit("chore: name the visual check");
     // The first version may bring one, and the fix may not change it.
-    let contract = CONTRACT.replace(r#"["hello.txt"]"#, r#"["hello.txt","a.PNG"]"#);
-    w.agent(&answer(&contract), &format!("echo x >> a.PNG; echo hello > hello.txt\n{}", answer(REPORT)));
+    let contract = CONTRACT.replace(r#"["hello.txt"]"#, r#"["hello.txt","a.PNG","a.gif"]"#);
+    w.agent(
+        &answer(&contract),
+        &format!("echo x >> a.PNG; echo x >> a.gif; echo hello > hello.txt\n{}", answer(REPORT)),
+    );
     w.write("gh/checks", &checks(&[("tests", "fail"), ("Images", "pass")]));
     let (code, text) = w.gaia(&["run", "7"]);
     assert_eq!((code, w.log().as_str()), (Some(3), "plan execute execute"), "{text}");
-    assert!(text.contains("`a.PNG` is an image: leave it as it was"), "{text}");
+    for name in ["a.PNG", "a.gif"] {
+        assert!(text.contains(&format!("`{name}` is an image: leave it as it was")), "{text}");
+    }
 }
 
 #[test]
@@ -472,7 +477,7 @@ fn a_visual_check_without_a_log_does_not_look_like_one_without_images() {
     let (code, text) = w.gaia(&["run", "7"]);
     assert_eq!(code, Some(3), "{text}");
     let images = "Images:\nIts images are not known, because the log could not be read: gh run failed (exit status: 1): no log\n\
-                  Pages:\nExisting images that changed (1): b.png\nNew images (0): none\n";
+                  Pages:\nNew images (0): none\nImages that differ (1): b.png\n";
     assert!(text.contains(images), "{text}");
 }
 
