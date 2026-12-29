@@ -6,7 +6,7 @@ use crate::publish::Draft;
 use crate::record::{Question, Task, Usage};
 use crate::stage::{self, list, object};
 use crate::task::{self, Harness, REPO, REVIEW_EXTRA, Rules};
-use crate::{Result, Stop, agent, cmd, config, fail, guard};
+use crate::{Result, Stop, agent, cmd, config, fail, guard, public};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::fs::{self, File};
@@ -431,6 +431,17 @@ impl Harness {
             all.filter(|k| k.tree == tree).partition(|k| !k.review.blocking().is_empty());
         let found = stopped.into_iter().next().or_else(|| others.into_iter().find(|k| k.change == t.change_run));
         Ok(found.map(|k| k.review))
+    }
+
+    /// What no public text may have, from every review of the task and of the ones before it in the same pull request.
+    pub(crate) fn secret(&self, t: &Task) -> Result<Vec<String>> {
+        let mut all = Vec::new();
+        for id in self.record.earlier(t)?.iter().map(|t| t.id).chain([t.id]) {
+            let runs = self.record.history(id)?.into_iter();
+            let reviews: Vec<_> = runs.filter_map(|step| of_run(&self.state.join("runs").join(step.run))).collect();
+            all.extend(public::secret(&reviews, &self.record.questions(id)?));
+        }
+        Ok(all)
     }
 
     fn review_now(&self, t: &Task, rules: &Rules, draft: &Draft) -> Result<Review> {

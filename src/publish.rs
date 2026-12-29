@@ -53,7 +53,7 @@ impl Harness {
         self.allow_protected(t, &guard::protected(&files, &rules.project.protected), &tree)?;
         // Of the review of exactly this content. The reviewer had the rest of the text to compare.
         let level = if rules.adjustment.is_some() { "###" } else { "##" };
-        body += &public::section(&review, &self.record.questions(t.id)?, level);
+        body += &public::section(&review, &self.record.questions(t.id)?, &self.secret(t)?, level);
         t.risk = Some(risk.to_string());
         for (kind, text) in [("title", &report.title), ("text", &body), ("secrets", &body)] {
             guard::rule(kind, text).or_else(|e| fail(format!("the pull request was refused: {e}")))?;

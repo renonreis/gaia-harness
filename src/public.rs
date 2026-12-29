@@ -12,42 +12,72 @@ const ITEMS: usize = 20;
 /// What it is, in our words, and the texts of the reviewer or of the person about it.
 struct Item(String, Vec<(&'static str, String)>);
 
-/// The section, with the title at `level`. `questions` are the ones of the task.
-pub fn section(review: &Review, questions: &[Question], level: &str) -> String {
-    let all = items(review, questions);
-    let raw: Vec<_> = all.iter().flat_map(|i| &i.1).map(|(_, text)| visible(text)).collect();
-    let raw = raw.join("\n");
-    let refused = ["text", "secrets"].iter().find_map(|kind| guard::rule(kind, &raw).err());
-    let text = match refused {
-        // Read before anything is cut or changed, because half of a secret has no known format.
-        Some(why) => {
-            say!("What the review found does not go to the pull request: {why}");
-            "What the review found cannot be shown here.\n".into()
+/// The section, with the title at `level`. `questions` are the ones of the task, and `secret` is what `secret` gives.
+pub fn section(review: &Review, questions: &[Question], secret: &[String], level: &str) -> String {
+    let mut all = items(review, questions);
+    all.retain(|item| !item.1.iter().any(|(_, text)| secret.iter().any(|s| visible(text).to_lowercase().contains(s))));
+    let whole: Vec<_> = all.iter().flat_map(|i| &i.1).map(|(_, text)| visible(text)).collect();
+    let more = all.len().saturating_sub(ITEMS);
+    let mut shown = String::from("What a review of this change found, and did not stop it.\n\n");
+    shown += &all.iter().take(ITEMS).map(Item::shown).collect::<String>();
+    if more > 0 {
+        shown += &format!("- And {more} more.\n");
+    }
+    // The whole texts, because half of a secret has no known format, and what is shown, because it is in other lines.
+    let refused = [whole.join("\n"), shown.clone()]
+        .iter()
+        .find_map(|text| ["text", "secrets"].iter().find_map(|kind| guard::rule(kind, text).err()));
+    if let Some(why) = refused {
+        say!("What the review found does not go to the pull request: {why}");
+        shown = "What the review found cannot be shown here.\n".into();
+    } else if all.is_empty() {
+        shown = "The review found nothing to report.\n".into();
+    }
+    format!("\n{level} Review\n{shown}")
+}
+
+/// What gives away something about security: the words and the files of all that any review of the task marked. A later
+/// review may say the same in other words and without the mark, so whatever has one of these stays out, without a sign.
+pub fn secret(reviews: &[Review], questions: &[Question]) -> Vec<String> {
+    let mut all = Vec::new();
+    for r in reviews {
+        for x in r.findings.iter().filter(|x| x.security) {
+            all.extend([x.problem.clone(), last_name(&x.file)]);
         }
-        None if all.is_empty() => "The review found nothing to report.\n".into(),
-        None => {
-            let more = all.len().saturating_sub(ITEMS);
-            let mut text = String::from("What a review of this change found, and did not stop it.\n\n");
-            text += &all.iter().take(ITEMS).map(Item::shown).collect::<String>();
-            text + &if more > 0 { format!("- And {more} more.\n") } else { String::new() }
+        for d in r.decisions.iter().filter(|d| d.security) {
+            all.push(d.decision.clone());
+            all.extend(files(&d.place));
         }
-    };
-    format!("\n{level} Review\n{text}")
+        for c in r.false_claims.iter().filter(|c| c.security) {
+            all.push(c.claim.clone());
+            all.extend(files(&format!("{} {}", c.claim, c.evidence)));
+        }
+    }
+    all.extend(questions.iter().filter(|q| q.kind == "security").flat_map(|q| files(&q.question)));
+    all.iter().map(|text| visible(text).trim().to_lowercase()).filter(|text| !text.is_empty()).collect()
+}
+
+fn last_name(path: &str) -> String {
+    path.rsplit('/').next().unwrap_or(path).to_string()
+}
+
+/// The names of the files that a text points at, such as `a.rs` in "see src/a.rs:10".
+fn files(text: &str) -> Vec<String> {
+    let words = text.split(|c: char| c.is_whitespace() || ",;()`'\"".contains(c));
+    let words = words.map(|w| w.trim_end_matches(['.', ':', '?', '!']));
+    let named = words.filter_map(|w| {
+        let (path, line) = w.split_once(':').unwrap_or((w, ""));
+        let (name, numbered) = (last_name(path), line.starts_with(|c: char| c.is_ascii_digit()));
+        // Of "n/a", the last part alone would be in almost any text.
+        let name = if numbered || name.contains('.') { name } else { path.to_string() };
+        (numbered || path.contains(['/', '.'])).then_some(name)
+    });
+    named.collect()
 }
 
 fn items(review: &Review, questions: &[Question]) -> Vec<Item> {
     let mut all = Vec::new();
-    for (x, n) in review.findings.iter().zip(1..).filter(|(x, _)| !x.security) {
-        let place = format!("{}:{}", cmd::name(&x.file), x.line);
-        let mut texts = vec![("", x.problem.clone()), ("Where", place), ("Case", x.case.clone())];
-        texts.push(("Evidence", x.evidence.clone()));
-        texts.extend(review.withdrawn.iter().filter(|w| w.finding == n).map(|w| ("Withdrawn", w.reason.clone())));
-        all.push(Item(format!("Finding, {}", review.level(n)), texts));
-    }
-    for c in review.false_claims.iter().filter(|c| !c.security) {
-        let texts = vec![("", c.claim.clone()), ("Evidence", c.evidence.clone())];
-        all.push(Item("Not true, in the text above".into(), texts));
-    }
+    // Only some fit, so what was for the person comes first.
     let asked: Vec<_> = questions.iter().filter(|q| q.kind == "review").collect();
     for (d, n) in review.decisions.iter().zip(1..).filter(|(d, _)| !d.security) {
         let left = d.person && !asked.iter().any(|q| q.question == d.question());
@@ -63,6 +93,17 @@ fn items(review: &Review, questions: &[Question]) -> Vec<Item> {
         if let Some(answer) = &q.answer {
             all.push(Item("Asked to the person".into(), vec![("", q.question.clone()), ("Answer", answer.clone())]));
         }
+    }
+    for (x, n) in review.findings.iter().zip(1..).filter(|(x, _)| !x.security) {
+        let place = format!("{}:{}", cmd::name(&x.file), x.line);
+        let mut texts = vec![("", x.problem.clone()), ("Where", place), ("Case", x.case.clone())];
+        texts.push(("Evidence", x.evidence.clone()));
+        texts.extend(review.withdrawn.iter().filter(|w| w.finding == n).map(|w| ("Withdrawn", w.reason.clone())));
+        all.push(Item(format!("Finding, {}", review.level(n)), texts));
+    }
+    for c in review.false_claims.iter().filter(|c| !c.security) {
+        let texts = vec![("", c.claim.clone()), ("Evidence", c.evidence.clone())];
+        all.push(Item("Not true, in the text above".into(), texts));
     }
     all
 }
@@ -117,6 +158,12 @@ fn inert(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_gives_the_names_of_its_files() {
+        let text = "See src/a.rs:10-12, `Makefile:3` (docs/b.md) or c.sh. Not here: n/a.";
+        assert_eq!(files(text), ["a.rs", "Makefile", "b.md", "c.sh", "n/a"]);
+    }
 
     #[test]
     fn a_text_of_the_reviewer_does_nothing() {
