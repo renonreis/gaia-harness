@@ -32,6 +32,7 @@ changes, a new record replaces the old one and says so.
 | [25](0025-without-time-or-disk-the-task-waits.md) | Without time or disk, the task waits |
 | [26](0026-two-tasks-at-a-time-with-a-lock-each.md) | Two tasks at a time, with a lock each |
 | [27](0027-api-key-only-when-asked.md) | An API key only when asked, in that run |
+| [28](0028-each-step-says-what-paid-for-it.md) | Each step says what paid for it |
 
 **Format:** context, decision, alternatives and consequences, in up to one page. Only list alternatives that were
 really considered.

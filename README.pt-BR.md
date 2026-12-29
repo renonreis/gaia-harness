@@ -44,9 +44,12 @@ pode gastar mais no total do que uma sem.
 Sem `--apply`, a correção é só registrada, por exemplo depois de você mesmo mudar.
 
 ### O que foi usado
-Todo `gaia run` termina com o tempo total, os tokens e o custo deles a preços da API. Com assinatura, esse custo é uma
-estimativa, não uma cobrança. Com chave de API, é mais ou menos o que você paga. O `gaia status <issue>` mostra o mesmo por etapa, e também cada ferramenta, comando,
-ferramenta MCP, skill e busca na web: quantas vezes, por quanto tempo e quanto devolveu.
+Todo `gaia run` termina com o tempo total, os tokens e o custo deles. Ele diz se o custo foi cobrado de uma chave de API, mais ou
+menos (`Charged to an API key`), ou se é uma estimativa, com assinatura (`Estimate at API prices`). Os dois numa tarefa aparecem
+à parte, nunca somados. Uma etapa de antes de o `gaia` registrar isso é `Unknown`: ele não adivinha. O pull request não mostra custo.
+
+O `gaia status <issue>` mostra o mesmo por etapa, e também cada ferramenta, comando, ferramenta MCP, skill e busca na web:
+quantas vezes, por quanto tempo e quanto devolveu.
 
 O Claude Code não informa os tokens de cada ferramenta, então eles não aparecem. O que não dá pra saber aparece como
 `unknown`.

@@ -98,6 +98,11 @@ impl World {
         self.write("agent.sh", &text);
     }
 
+    /// Shell line that says, as the real layer does, that this use of the agent got a `subscription` token or an `api_key`.
+    pub fn paid_by(kind: &str) -> String {
+        format!("echo {kind} >> \"$GAIA_STATE/runs/$GAIA_RUN/paid-by\"\n")
+    }
+
     /// Shell lines for both answers of the reviewer. How many times it worked is in `reviews`, apart from the log.
     pub fn reviewer(&self, lines: &str) {
         self.write("reviewer.sh", &format!("[ -n \"$GAIA_RESUME\" ] || echo review >> \"$W/reviews\"\n{lines}"));

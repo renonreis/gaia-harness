@@ -118,7 +118,9 @@ pub fn run(layer: &Layer, r: &Request) -> (Usage, Result<Value>) {
         return (Usage::nothing(), Err(stop));
     }
     let mut events = Events::default();
+    let earlier = layer.paid_by().len();
     let result = follow(layer, r, &mut events);
+    events.usage.paid_by = layer.paid_by().get(earlier).copied();
     let result = result.and_then(|()| {
         if let Some(resumes_at) = events.exhausted {
             return Err(Stop::Paused(resumes_at));

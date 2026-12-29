@@ -127,6 +127,7 @@ gaia review --base <commit ou pasta> --diff mudanca.diff --request pedido.md --c
 - **`--report`:** o que o autor diz. O revisor só recebe depois da primeira resposta.
 - **`--output`:** um arquivo novo. `review` tem as duas respostas, `blocking` os números dos achados que parariam a
   mudança, `uses` o que cada resposta custou e quanto demorou, e `seconds` o tempo todo. Se falhar, `error` diz por quê.
+  Em `uses`, `paid_by` é `api_key` se o custo foi cobrado, `subscription` se é uma estimativa, ou `null` se não dá pra saber.
 
 Ele usa a assinatura, ou a [chave de API que você pedir](#usar-uma-chave-de-api-numa-execução), os limites e a vaga de uma tarefa: roda junto com uma, mas não com duas nem com outra revisão. Não acessa o GitHub nem abre o registro das
 tarefas. Os arquivos dele ficam em `~/.local/state/gaia/reviews`.
@@ -199,7 +200,8 @@ Ela cobra da sua conta do Console a cada uso, então o `gaia` nunca faz isso soz
    ```
 
 Também funciona com `gaia correct --apply` e `gaia review`. O próximo `gaia run` sem a variável volta pra assinatura, mesmo na
-mesma issue. O Console mostra o que foi cobrado.
+mesma issue. O `gaia status <issue>` diz quais etapas foram cobradas de uma chave e mais ou menos quanto, à parte das
+estimativas da assinatura. O Console mostra o que foi cobrado.
 
 - **"does not hold a subscription token":** há uma chave de API no `gaia-claude` ou no `GAIA_TOKEN_FILE`, e a execução não
   pediu por ela. Nada foi cobrado. Guarde o token ali de novo, e a chave num item só dela.

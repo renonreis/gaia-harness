@@ -68,9 +68,13 @@ fn the_reviewer_answers_before_it_sees_what_the_author_says() {
         "[ \"$(cat hello.txt)\" = bye ] && [ ! -e ../seen ] || exit 1\ntouch ../seen; echo spoiled > hello.txt\n";
     let w = world(
         "review-blind",
-        &format!("{spoil}{START}{}", answer(ALONE)),
+        &format!("{spoil}{START}{}{}", World::paid_by("api_key"), answer(ALONE)),
         // Claude Code reports the cost of the whole session.
-        &format!("[ -e ../seen ] || exit 1\n{START}{}", answer(COMPARED).replace("0.5", "0.75")),
+        &format!(
+            "[ -e ../seen ] || exit 1\n{START}{}{}",
+            World::paid_by("subscription"),
+            answer(COMPARED).replace("0.5", "0.75")
+        ),
     );
     let (code, text) = w.gaia(&ARGS);
     assert_eq!(code, Some(0), "{text}");
@@ -81,6 +85,8 @@ fn the_reviewer_answers_before_it_sees_what_the_author_says() {
     assert_eq!(all["review"]["false_claims"][0]["claim"], "It says hello");
     let cost = |i: usize| all["uses"][i]["tokens"]["api_equivalent_usd"].as_f64().unwrap();
     assert_eq!((cost(0), cost(1)), (0.5, 0.25), "each one alone");
+    let paid_by = |i: usize| all["uses"][i]["paid_by"].as_str().unwrap();
+    assert_eq!((paid_by(0), paid_by(1)), ("api_key", "subscription"), "each one its own");
     assert_eq!(w.log(), "new s-1", "the same session");
 
     let logs = std::path::Path::new(all["logs"].as_str().unwrap());
@@ -222,11 +228,11 @@ fn a_doubt_is_shown_and_does_not_stop_the_task() {
     w.reviewer(&format!("if [ -z \"$GAIA_RESUME\" ]; then\n{}else\n{}fi", used("0.5"), used("0.75")));
     let (code, text) = w.gaia(&RUN);
     assert_eq!(code, Some(0), "{text}");
-    assert!(text.contains("Cost at API prices: US$ 1.75."), "with the 1.00 of the other stages: {text}");
+    assert!(text.contains("an estimate, at API prices: US$ 1.75."), "with the 1.00 of the other stages: {text}");
     let (_, status) = w.gaia(&["status", "7"]);
     let stage = status.split("\nreview 1: passed").nth(1).unwrap();
     assert!(
-        stage.contains("Agent: 2 min 2 s. Checks: 0 s\n  Cost at API prices: US$ 0.75. Tokens: 6 in, 1,400 out"),
+        stage.contains("Agent: 2 min 2 s. Checks: 0 s\n  Unknown if charged or an estimate, at API prices: US$ 0.75. Tokens: 6 in, 1,400 out"),
         "{stage}"
     );
     assert!(stage.contains("80 read"), "{stage}");
@@ -246,7 +252,10 @@ fn a_cost_that_only_one_answer_says_is_not_shown_as_the_whole() {
     w.reviewer(&format!("if [ -z \"$GAIA_RESUME\" ]; then\n{known}else\n{unknown}fi"));
     let (code, text) = w.gaia(&RUN);
     assert_eq!(code, Some(0), "{text}");
-    assert!(text.contains("Cost at API prices: US$ 1.00.") && text.contains("Not included: 1 use(s)"), "{text}");
+    assert!(
+        text.contains("an estimate, at API prices: US$ 1.00.") && text.contains("Not included: 1 use(s)"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -455,7 +464,7 @@ fn the_author_corrects_what_stops_the_change_and_another_review_does_not_know() 
     let (_, status) = w.gaia(&["status", "7"]);
     let (cause, round) = status.split_once("\nrework 1: passed").unwrap();
     assert!(
-        cause.contains("finding 1 goes back to the author") && round.contains("Cost at API prices: US$ 0.50"),
+        cause.contains("finding 1 goes back to the author") && round.contains("an estimate, at API prices: US$ 0.50"),
         "{status}"
     );
 }

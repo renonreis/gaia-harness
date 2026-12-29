@@ -309,7 +309,7 @@ fn a_killed_gaia_continues_from_the_stage_where_it_was() {
     assert!(status.contains("execute 1: interrupted"), "and the attempt does not count: {status}");
     for text in [text, status] {
         assert!(
-            text.contains("Total: ") && text.contains("Cost at API prices: US$ 1.00. Tokens: unknown in"),
+            text.contains("Total: ") && text.contains("an estimate, at API prices: US$ 1.00. Tokens: unknown in"),
             "{text}"
         );
         assert!(text.contains("Not included: 1 use(s) of the agent"), "{text}");

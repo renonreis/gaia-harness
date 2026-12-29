@@ -127,6 +127,7 @@ gaia review --base <commit or folder> --diff change.diff --request request.md --
 - **`--report`:** what the author says. The reviewer gets it only after its first answer.
 - **`--output`:** a new file. `review` has both answers, `blocking` the numbers of the findings that would stop the
   change, `uses` what each answer cost and how long it took, and `seconds` the whole time. If it fails, `error` says why.
+  In `uses`, `paid_by` is `api_key` if the cost was charged, `subscription` if it is an estimate, or `null` if it is not known.
 
 It uses the subscription, or the [API key you ask for](#use-an-api-key-in-one-run), the limits and the place of a task: it runs next to one, but not next to two or to another review. It does not reach GitHub or open the
 record of the tasks. Its own files are in `~/.local/state/gaia/reviews`.
@@ -199,7 +200,8 @@ It charges your Console account for each use, so `gaia` never does it by itself,
    ```
 
 It also works with `gaia correct --apply` and `gaia review`. The next `gaia run` without the variable goes back to the subscription,
-even for the same issue. The Console shows what was charged.
+even for the same issue. `gaia status <issue>` says which stages were charged to a key and about how much, apart from the
+estimates of the subscription. The Console shows what was charged.
 
 - **"does not hold a subscription token":** there is an API key in `gaia-claude` or in `GAIA_TOKEN_FILE`, and the run did not
   ask for it. Nothing was charged. Store the token there again, and the key in an item of its own.

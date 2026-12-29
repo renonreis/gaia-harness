@@ -84,8 +84,8 @@ flowchart TB
 | Instruções | `stages/` | O que o agente lê em cada etapa |
 | Conferência do contrato | `src/stage.rs` | Compara o que foi prometido com o que foi escrito |
 | Guardas | `src/guard.rs` | Textos, segredos, caminhos protegidos e risco |
-| Registro | `src/record.rs` | Um arquivo SQLite pra todos os projetos: tarefas, tentativas, custo, perguntas e correções |
-| Uso | `src/usage.rs` | Tempo, tokens, custo a preços da API e ferramentas de cada etapa, pelo que o Claude Code informa |
+| Registro | `src/record.rs` | Um arquivo SQLite pra todos os projetos: tarefas, tentativas, custo e o que pagou por ele, perguntas e correções |
+| Uso | `src/usage.rs` | Tempo, tokens, custo e ferramentas de cada etapa, pelo que o Claude Code informa. Cobrança e estimativa nunca são somadas |
 | Retenção | `src/keep.rs` | Cópias do projeto, worktrees e as travas do que está em andamento |
 | Login no GitHub | `src/login.rs` | Entrega o token restrito ao `gh` e aos comandos do Git que falam com o GitHub, e a mais ninguém |
 | Motor do sandbox | `src/layer.rs`, `src/agent.rs` | Chama a camada, limita o tempo e acompanha o agente |
@@ -203,6 +203,8 @@ As camadas de proteção, e o que elas não cobrem, estão na [documentação do
   sem exceção pra administradores.
 - **Segredos** ficam no Keychain do macOS ou num arquivo fora do repositório. Uma chave de API só é usada
   a partir do item do Keychain que a pessoa indica naquela execução. Veja o [ADR 27](adr/0027-api-key-only-when-asked.md).
+  A camada escreve qual tipo entregou, nunca o segredo, onde o agente não alcança. O registro guarda isso em cada etapa. Veja
+  o [ADR 28](adr/0028-each-step-says-what-paid-for-it.md).
 
 ## Riscos aceitos
 
