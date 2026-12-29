@@ -88,8 +88,8 @@ scripts/version.sh list
 Elas ficam em `~/.local/share/gaia/versions`, e o comando ativo é um link em `~/.local/bin/gaia`. Voltar de versão não
 depende do `gaia`: funciona mesmo que a versão nova não abra.
 
-No CI, o teste no macOS é só um aviso, porque o GitHub pode não ter máquina disponível. Por isso o `install` roda os
-testes neste computador; se eles falharem, a versão atual continua em uso.
+Por enquanto, o CI testa só no Linux, porque as máquinas macOS do GitHub muitas vezes eram lentas demais. Por isso o
+`install` roda os testes neste computador; se eles falharem, a versão atual continua em uso.
 
 ## Configuração
 [Esta página](docs/configuration.pt-BR.md) tem todas as opções, com o padrão e um exemplo para copiar.

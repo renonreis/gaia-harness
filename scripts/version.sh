@@ -45,7 +45,7 @@ install() {
   [ -z "$(git status --porcelain)" ] || die "there are uncommitted changes; a version must point to a commit"
   local want; want=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
   [[ $(cargo --version) == "cargo $want "* ]] || die "Rust $want is required (rustup); found $(cargo --version)"
-  # The macOS check in CI does not block merges; this test is what protects this computer.
+  # CI does not test on macOS; this test is what protects this computer.
   cargo test --locked --quiet >&2 || die "the tests failed; nothing changed"
   GAIA_COMMIT=$(git rev-parse --short=10 HEAD) cargo build --release --locked --quiet
   save "${CARGO_TARGET_DIR:-target}/release/gaia"

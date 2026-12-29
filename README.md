@@ -86,7 +86,7 @@ scripts/version.sh list
 They are kept in `~/.local/share/gaia/versions`, and the active command is a link in `~/.local/bin/gaia`. Rolling
 back does not depend on `gaia`: it works even if the new version does not start.
 
-In CI, the macOS test is only a warning, because GitHub may have no runner available. That is why `install` runs the
+CI tests only on Linux for now, because the macOS machines of GitHub were often too slow. That is why `install` runs the
 tests on this computer; if they fail, the current version stays in use.
 
 ## Configuration

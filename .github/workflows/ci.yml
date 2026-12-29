@@ -14,9 +14,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS runs on PRs as a warning: it is not required to merge, because GitHub may have no runner available.
-        # main only repeats Linux.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04","macos-15"]' || '["ubuntu-24.04"]') }}
+        # Without macOS for now: its runners were often too slow to end in time. `scripts/version.sh install` tests there.
+        # The matrix stays, because the name of the required check comes from it.
+        os: [ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
