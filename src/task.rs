@@ -463,8 +463,8 @@ impl Harness {
             };
             if let Some(more) = more_time(minutes, self.options.limits.minutes, *from, had_none, most) {
                 let what = if *review { "this review, and for nothing else" } else { "this task" };
-                say!("Up to {more} minute(s) for {what}");
                 limit = from + more * 60;
+                say!("Up to {} minute(s) for {what}", limit.saturating_sub(before).div_ceil(60));
             }
         }
         let limit = Duration::from_secs(limit);

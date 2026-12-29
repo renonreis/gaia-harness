@@ -30,7 +30,7 @@ does not know all the stages and answers of a newer one, and could send what you
 ## A task stopped
 ```bash
 gaia status <issue>      # why it stopped, what was asked, and the run of each attempt
-gaia run <issue>         # continues, or starts over if it had reached a limit
+gaia run <issue>         # continues, with more time if it had none; starts over if it had reached another limit
 ```
 
 The logs of each attempt are in `~/.local/state/gaia/runs/<run>`: `events.jsonl` has what the agent did, `change.diff`

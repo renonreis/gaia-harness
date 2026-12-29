@@ -243,6 +243,15 @@ fn what_the_person_asks_for_after_the_time_ended_gets_more_at_once() {
 }
 
 #[test]
+fn a_full_disk_during_the_checks_of_what_the_person_asked_for_does_not_lose_it() {
+    let w = world("decision-cut", "echo x > fix.txt");
+    w.cut_checks("fix.txt", "echo 3 > \"$W/state/disk\"; sleep 60");
+    answered(&w, &["Say it in fix.txt too"]);
+    assert_eq!(w.gaia(&RUN).0, Some(3));
+    w.goes_on_after_cut_checks("fix.txt", "plan execute execute execute");
+}
+
+#[test]
 fn an_interruption_loses_no_question_and_no_round() {
     let w = world("decision-crash", "touch \"$W/writing\"; sleep 60");
     w.reviewer(&deciding(&[("It says hello", false), ("It is a file", false)]));

@@ -23,5 +23,5 @@ that work cut by time or disk starts over, or goes on only if there is still tim
 | A higher limit of disk for the copy | It would fill the computer to save work that is already in the agent's sandbox |
 
 ## Consequences
-- With a pull request open, nothing changes: what is missing is asked for with `gaia correct --apply`.
-- A sandbox of the agent over its limit of disk still stops the task.
+- With a pull request open, nothing changes: what is missing to write is asked for with `gaia correct --apply`.
+- A sandbox of the agent, or the one of the final difference, over its limit of disk still stops the task.

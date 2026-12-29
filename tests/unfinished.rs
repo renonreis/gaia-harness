@@ -154,17 +154,30 @@ fn a_crash_before_the_first_copy_goes_on_from_the_one_before() {
 }
 
 #[test]
-fn a_crash_during_the_checks_keeps_what_the_agent_handed_in() {
-    let w = World::new("unfinished-in-checks");
-    let slow = format!("if [ -e '{0}/slow' ]; then touch '{0}/writing'; sleep 60; fi\n", w.folder.0.display());
-    w.write("repo/check.sh", &format!("{slow}test \"$(cat hello.txt)\" = hello\n"));
-    w.commit("test: a slow check");
-    w.write("slow", "");
+fn what_cuts_the_checks_does_not_lose_what_the_agent_handed_in() {
     // There is no copy while it writes: the default time between two is longer than this test.
-    w.kill_while_writing(&RUN);
-    fs::remove_file(w.path("slow")).unwrap();
-    finishes(&w, &goes_on(), "plan execute execute");
-    assert_eq!(copies(&w).len(), 1, "what was handed in and checked is already in the change of the task");
+    for (name, cut, code, log) in [
+        ("crash", "touch \"$W/writing\"; sleep 60", None, "plan execute execute"),
+        ("disk", "echo 3 > \"$W/state/disk\"; sleep 60", Some(3), "plan execute execute"),
+        ("time", "sleep 60", Some(3), "plan plan execute execute"),
+        // It passed and was saved, and then the sandboxes could not be removed.
+        ("end", "touch \"$W/state/docker-down\"", Some(1), "plan execute"),
+    ] {
+        let w = World::new(&format!("unfinished-checks-{name}"));
+        w.cut_checks("hello.txt", cut);
+        if name == "time" {
+            w.agent("touch \"$W/writing\"; sleep 60", "");
+            w.kill_while_writing(&RUN);
+            w.agent(&answer(CONTRACT), &format!("echo hello > hello.txt\n{}", answer(REPORT)));
+            w.used(1770);
+        }
+        match code {
+            None => w.kill_while_writing(&RUN),
+            _ => assert_eq!(w.gaia(&RUN).0, code, "{name}"),
+        }
+        w.goes_on_after_cut_checks("hello.txt", log);
+        assert_eq!(copies(&w).len(), usize::from(name != "end"), "{name}: what was checked is already in the task");
+    }
 }
 
 #[test]

@@ -25,7 +25,7 @@ gaia cancel 12
 - **Another agent reviews the change before it is sent.** A serious and proved problem goes back to be corrected
   once, and makes the task wait for you if it stays. The review counts in the time limit, with the writing and the checks. If the time ends there, the checked code is kept, and
   running the task again continues from the review.
-- The task stops at a limit and waits when a decision is yours. Nothing is merged.
+- The task stops at a limit, and waits when a decision is yours or when time or disk ends. Nothing is merged.
 
 ### When the result needs an adjustment
 `gaia correct <issue> "<what>" --why "<reason>" --apply` has it done in the open pull request: a new contract about the

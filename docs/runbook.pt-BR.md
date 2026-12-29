@@ -30,7 +30,7 @@ antiga não conhece todas as etapas e respostas de uma mais nova, e poderia envi
 ## Uma tarefa parou
 ```bash
 gaia status <issue>      # por que parou, o que foi perguntado e a execução de cada tentativa
-gaia run <issue>         # continua, ou recomeça se tinha chegado a um limite
+gaia run <issue>         # continua, com mais tempo se ele tinha acabado; recomeça se tinha chegado a outro limite
 ```
 
 Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `events.jsonl` tem o que o agente fez,

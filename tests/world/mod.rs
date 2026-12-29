@@ -115,6 +115,27 @@ impl World {
         all
     }
 
+    /// Checks that pass with `hello.txt`. While `cut` exists and `file` does too, they run these lines first.
+    pub fn cut_checks(&self, file: &str, lines: &str) {
+        let slow =
+            format!("W='{}'; if [ -e \"$W/cut\" ] && [ -e {file} ]; then {lines}; fi\n", self.folder.0.display());
+        self.write("repo/check.sh", &(slow + "test \"$(cat hello.txt)\" = hello\n"));
+        self.commit("test: a check that is cut");
+        self.write("cut", "");
+    }
+
+    /// After checks that were cut, the next run goes on from `file`, which an agent handed in, and gets to the end.
+    pub fn goes_on_after_cut_checks(&self, file: &str, log: &str) {
+        for file in ["cut", "state/disk", "state/docker-down"] {
+            let _ = fs::remove_file(self.path(file));
+        }
+        self.agent("exit 1", &format!("[ -e {file} ] || exit 1\n{}", answer(REPORT)));
+        let (code, text) = self.gaia(&["run", "7"]);
+        assert_eq!((code, self.log().as_str()), (Some(0), log), "{text}");
+        let request = fs::read_to_string(self.runs(false).pop().unwrap().join("request.md")).unwrap();
+        assert!(!request.contains("check.sh` failed"), "a check that was cut says nothing about the change: {request}");
+    }
+
     /// Kills gaia once the agent creates the file `writing`: no chance to clean up.
     pub fn kill_while_writing(&self, args: &[&str]) {
         self.kill_command(&mut self.command(args));
