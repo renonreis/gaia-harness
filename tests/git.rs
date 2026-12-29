@@ -2,7 +2,7 @@ mod common;
 
 use common::{Folder, run};
 use gaia::git::Repo;
-use std::fs;
+use std::fs::{self, File};
 use std::process::Command;
 
 fn git(repo: &Repo, args: &[&str]) -> String {
@@ -141,4 +141,25 @@ fn the_last_release_is_the_one_git_describe_finds() {
         assert_eq!(found.trim(), name);
     }
     assert!(repo.pack(&releases).unwrap().starts_with(b"PACK"));
+}
+
+#[test]
+fn what_changes_the_same_references_of_a_clone_waits_for_the_one_that_is_at_it() {
+    let folder = Folder::new("git-alone");
+    let (repo, base) = start(&folder);
+    let other = File::create(repo.0.join(".git/gaia-lock")).unwrap();
+    let path = folder.0.join("w");
+    let all: [&(dyn Fn() + Sync); 2] =
+        [&|| drop(repo.worktree(&path, "task", &base).unwrap()), &|| repo.remove_worktree(&path, "task").unwrap()];
+    for (i, work) in all.into_iter().enumerate() {
+        other.lock().unwrap();
+        std::thread::scope(|s| {
+            let working = s.spawn(work);
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            assert!(!working.is_finished(), "{i}");
+            other.unlock().unwrap();
+            working.join().unwrap();
+        });
+        assert_eq!(path.exists(), i == 0, "{i}");
+    }
 }

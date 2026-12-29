@@ -37,21 +37,7 @@ pub struct Layer {
 impl Layer {
     /// Prepares the layer for one run. Nothing is created until `create`.
     pub fn new(state: &Path, run: &str, stack: &'static str) -> Result<Self> {
-        let script = match env::var_os("GAIA_LAYER") {
-            // Another layer has not been proven to isolate anything, so it never gets the real agent or the token.
-            Some(_) if fake_agent().is_none() => {
-                return fail("GAIA_LAYER replaces the sandbox and only works together with GAIA_FAKE_AGENT");
-            }
-            Some(path) => PathBuf::from(path),
-            None => {
-                let folder = state.join("layer");
-                fs::create_dir_all(&folder)?;
-                for (name, content) in FILES {
-                    fs::write(folder.join(name), content)?;
-                }
-                folder.join("lib.sh")
-            }
-        };
+        let script = script(state)?;
         let mut layer = Self { script, state: state.to_path_buf(), run: run.to_string(), stack, reaper: None };
         fs::create_dir_all(layer.folder())?;
         // It waits for the end of its input, which the system closes when `gaia` dies for any reason. It is in its
@@ -138,12 +124,13 @@ impl Layer {
         self.limited(&["host_disk"]).map(|_| ())
     }
 
-    /// An operation that ends with 3 when what it found is over a limit.
+    /// An operation that ends with 3 when what it found is over a limit, and with 4 when it is what did not fit in one.
     fn limited(&self, args: &[&str]) -> Result<Vec<u8>> {
         let output = cmd::run(&mut self.command(args), b"")?;
         match output.status.code() {
             Some(0) => Ok(output.stdout),
             Some(3) => Err(Stop::Limit(cmd::tail(&output.stderr, 1))),
+            Some(4) => fail(cmd::tail(&output.stderr, 1)),
             _ => fail(format!("{} failed ({}): {}", args[0], output.status, cmd::tail(&output.stderr, 15))),
         }
     }
@@ -249,6 +236,44 @@ impl Layer {
         });
         reached.into_inner().map_or(result, Err)
     }
+}
+
+/// Where the layer is, with its files in place.
+fn script(state: &Path) -> Result<PathBuf> {
+    match env::var_os("GAIA_LAYER") {
+        // Another layer has not been proven to isolate anything, so it never gets the real agent or the token.
+        Some(_) if fake_agent().is_none() => {
+            fail("GAIA_LAYER replaces the sandbox and only works together with GAIA_FAKE_AGENT")
+        }
+        Some(path) => Ok(PathBuf::from(path)),
+        None => {
+            let folder = state.join("layer");
+            fs::create_dir_all(&folder)?;
+            for (name, content) in FILES {
+                write_whole(&folder.join(name), content)?;
+            }
+            Ok(folder.join("lib.sh"))
+        }
+    }
+}
+
+/// An error if this computer cannot take one more task at the same time, even in the worst case.
+pub fn fits(state: &Path) -> Result<()> {
+    let output = cmd::run(cmd::new("bash").args(["-c", r#". "$0" && fits"#]).arg(script(state)?), b"")?;
+    if output.status.success() {
+        return Ok(());
+    }
+    fail(format!("a second task does not fit now, and nothing was started: {}", cmd::tail(&output.stderr, 5)))
+}
+
+/// Another task may be reading this file, so it changes only if it has to, and at once.
+fn write_whole(path: &Path, content: &str) -> Result<()> {
+    if fs::read(path).is_ok_and(|now| now == content.as_bytes()) {
+        return Ok(());
+    }
+    let new = path.with_extension(format!("new-{}", std::process::id()));
+    fs::write(&new, content)?;
+    Ok(fs::rename(new, path)?)
 }
 
 /// Both checks of the disk also say it when the one of this computer, or of Docker, is what ran out.

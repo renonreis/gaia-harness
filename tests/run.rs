@@ -979,3 +979,16 @@ fn a_test_does_not_reach_the_network() {
     assert_ne!(code, Some(0));
     assert!(text.contains("transport 'https' not allowed"), "{text}");
 }
+
+#[test]
+fn what_comes_from_the_server_waits_for_another_gaia_in_the_same_clone() {
+    let w = World::new("run-alone");
+    let other = fs::File::create(w.path("repo/.git/gaia-lock")).unwrap();
+    other.lock().unwrap();
+    let mut child = w.start(&["run", "7"]);
+    sleep(Duration::from_secs(2));
+    let waiting = child.try_wait().unwrap().is_none() && !w.path("log").exists();
+    other.unlock().unwrap();
+    assert!(child.wait().unwrap().success() && waiting);
+    assert_eq!(w.log(), "plan execute");
+}

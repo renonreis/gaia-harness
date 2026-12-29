@@ -55,6 +55,9 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
 - **"the disk could not be checked":** por 30 segundos, nem o sandbox nem o Docker disseram quanto disco ele usa. Veja se
   o Docker está funcionando e rode de novo: a tarefa continua da mesma etapa. O agente parte
   da última cópia do que tinha escrito.
+- **"the sandbox that makes the difference used all of its 256 MB of memory":** o que o agente escreveu não saiu do
+  sandbox. O `gaia run <issue>` parte da última cópia. Se acontecer de novo, pare: cada vez gasta o agente. Procure um
+  arquivo muito grande no projeto.
 - **Sobrou uma worktree:** ela fica até o pull request receber merge ou ser fechado, e o próximo `gaia run` a remove. Pra
   remover agora, `gaia cancel <issue>`.
 - **"the review found ... serious problem(s)":** esse conteúdo não foi enviado. O `gaia status <issue>` mostra cada achado,

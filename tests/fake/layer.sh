@@ -19,9 +19,11 @@ disk() {
   [ ! -e "$GAIA_STATE/used" ] || { echo "the sandbox used more than 1 MB of disk" >&2; return 3; }
   [ ! -e "$GAIA_STATE/disk" ] || { echo "no disk left is free on this computer" >&2; return "$(cat "$GAIA_STATE/disk")"; }
 }
+fits() { [ ! -e "$GAIA_STATE/no-room" ] || { echo "9 MB are missing" >&2; return 3; }; }
 has_token() { [ ! -e "$GAIA_STATE/slow-search" ] || { touch "$GAIA_STATE/../writing"; sleep 5; }; grep -q MODEL-TOKEN "$1"; }
 get_diff() {
   echo "$3" >> "$GAIA_STATE/diffs"
+  [ ! -e "$GAIA_STATE/no-memory" ] || [ "${3:-}" = copy ] || { echo 'all of its 1 MB of memory' >&2; return 4; }
   [ ! -e "$GAIA_STATE/large" ] || { echo 'the change is too large' >&2; return 3; }
   local t=$D-${3:-diff}; rm -rf "$t"; mkdir -p "$t"; tar -xf "$2" -C "$t"
   (cd "$t" && git init -q && git add -A && git -c user.name=a -c user.email=a@localhost commit -qm base

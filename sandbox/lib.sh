@@ -1,5 +1,5 @@
-# Sandbox layer. Callers only need eight operations:
-#   create, limits, copy_in, run_in, get_diff, disk, host_disk and destroy.
+# Sandbox layer. Callers only need nine operations:
+#   create, limits, copy_in, run_in, get_diff, disk, host_disk, fits and destroy.
 # Replacing Docker with another engine means rewriting this file.
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -13,6 +13,7 @@ esac
 PROXY_IMAGE=${GAIA_PROXY_IMAGE:-gaia-proxy}
 DOMAINS=${GAIA_DOMAINS:-api.anthropic.com}   # what the agent can reach, besides the package gateway
 CPUS=${GAIA_CPUS:-2} MEMORY=${GAIA_MEMORY:-3g} PIDS=${GAIA_PIDS:-512}
+DIFF_MEMORY=${GAIA_DIFF_MEMORY:-256m}      # for the sandbox that makes the difference, next to the one of the agent
 DISK=${GAIA_DISK:-5120} DISK_FREE=${GAIA_DISK_FREE:-10240}   # MB: what one sandbox may use, and what must stay free
 DIFF=${GAIA_DIFF:-20}                      # MB: the largest change that leaves the sandbox
 KEYCHAIN=${GAIA_KEYCHAIN:-gaia-claude}     # Keychain service that holds the token
@@ -87,8 +88,9 @@ run_in() { local s=$N-$1 d=$2; shift 2; docker exec -i -w "$d" "$s" "$@"; }
 # reach the git that compares, and none of its files are opened on the host. Installed packages are left out on both sides.
 # Exits with 3 when the change is too large: the caller keeps it in memory.
 # With `copy`, that sandbox has a name of its own, which `disk` ends without ending the run.
+# It has less memory than the others, and exits with 4 and the reason when that was not enough.
 get_diff() {
-  local d=$1-${3:-diff} g='git -c user.name=gaia -c user.email=gaia@localhost -c core.hooksPath=/dev/null'
+  local MEMORY=$DIFF_MEMORY d=$1-${3:-diff} g='git -c user.name=gaia -c user.email=gaia@localhost -c core.hooksPath=/dev/null'
   destroy "$d"   # one that failed to start may still be there
   create "$d" no-network
   copy_in "$d" /work/a < "$2" && run_in "$d" /work/a find . -name node_modules -prune -exec rm -rf {} + </dev/null &&
@@ -97,7 +99,11 @@ get_diff() {
   run_in "$d" /work/b sh -c "export GIT_DIR=/work/git GIT_WORK_TREE=/work/b; $g add -A && $g diff --cached --binary > /work/diff || exit 1
     [ \$(stat -c %s /work/diff) -le $((DIFF * 1048576)) ] || { echo 'the change is larger than $DIFF MB' >&2; exit 3; }
     cat /work/diff" </dev/null
-  local r=$?; destroy "$d"; return $r
+  local r=$?
+  if [ $r != 0 ] && [ "$(oom_kills "$d" 2>/dev/null)" -gt 0 ] 2>/dev/null; then
+    r=4; echo "the sandbox that makes the difference used all of its $(megabytes "$MEMORY") MB of memory. Running it again goes on from the last copy, if there is one" >&2
+  fi
+  destroy "$d"; return $r
 }
 
 # host_disk: exits with 3 and the reason when too little is left on this computer. It does not ask Docker: what Docker
@@ -138,6 +144,32 @@ number() { [[ ${1:-} =~ ^[0-9]+$ ]]; }
 enough() {
   number "${1:-}" || { echo "the free disk of this computer could not be read" >&2; return 1; }
   [ "$1" -ge "$DISK_FREE" ] || { echo "$1 MB of disk is free, and gaia needs $DISK_FREE MB free on this computer" >&2; return 3; }
+}
+
+# fits: exits with 3 and what is missing if two tasks do not fit in this computer in the worst case. It only reads the
+# other containers. One of them without a limit of memory has no worst case: what it uses now is what counts.
+fits() {
+  local total others agent diff task need free all
+  total=$(docker info --format '{{.MemTotal}}') && number "$total" && total=$((total / 1048576)) && [ "$total" -gt 0 ] &&
+    all=$(docker ps --format "{{.ID}} {{.Label \"$PREFIX\"}}") || { echo "Docker did not say how much memory it has" >&2; return 1; }
+  all=$(awk 'NF == 1' <<< "$all")
+  others=$([ -z "$all" ] || { docker inspect -f 'limit {{.Id}} {{.HostConfig.Memory}}' $all; docker stats --no-stream --no-trunc --format 'now {{.ID}} {{.MemUsage}}' $all; } |
+    awk 'BEGIN { b["B"] = 1; b["KiB"] = 1024; b["MiB"] = 1024^2; b["GiB"] = 1024^3 }
+      $1 == "limit" { m[$2] = $3; known[$2] = $3 > 0 }
+      $1 == "now" && !known[$2] && match($3, /^[0-9.]+/) && (u = substr($3, RLENGTH + 1)) in b {
+        m[$2] = substr($3, 1, RLENGTH) * b[u]; known[$2] = 1 }
+      END { for (i in m) { if (!known[i]) exit 1; t += m[i] }; printf "%d", t / 1048576 }') ||
+    { echo "Docker did not say how much memory the other containers use" >&2; return 1; }
+  # The agent with its proxy, and beside it the sandbox that makes the difference.
+  agent=$(megabytes "$MEMORY") && diff=$(megabytes "$DIFF_MEMORY") || { echo "the memory of a sandbox has to be a whole number with g or m" >&2; return 1; }
+  task=$((agent + diff + 128)) need=$((2 * task + ${others:-0}))
+  [ "$need" -le "$total" ] || { echo "Docker has $total MB of memory, and it takes $need MB: $task for each task and ${others:-0} for the other containers. $((need - total)) MB are missing" >&2; return 3; }
+  free=$(df -Pm "$HERE" | awk 'NR == 2 { print $4 }')
+  [ "${free:-0}" -ge $((2 * DISK_FREE)) ] || { echo "${free:-0} MB of disk is free, and it takes $((2 * DISK_FREE)) MB. $((2 * DISK_FREE - ${free:-0})) MB are missing" >&2; return 3; }
+}
+megabytes() {
+  [[ $1 =~ ^([0-9]+)([gGmM])[bB]?$ ]] || return
+  case ${BASH_REMATCH[2]} in [gG]) echo $((BASH_REMATCH[1] * 1024)) ;; *) echo "${BASH_REMATCH[1]}" ;; esac
 }
 
 destroy() {

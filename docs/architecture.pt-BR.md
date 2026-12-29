@@ -88,7 +88,7 @@ flowchart TB
 | Retenção | `src/keep.rs` | Cópias do projeto e worktrees |
 | Login no GitHub | `src/login.rs` | Entrega o token restrito ao `gh` e aos comandos do Git que falam com o GitHub, e a mais ninguém |
 | Motor do sandbox | `src/layer.rs`, `src/agent.rs` | Chama a camada, limita o tempo e acompanha o agente |
-| Camada do sandbox | `sandbox/lib.sh` | Oito operações: `create`, `limits`, `copy_in`, `run_in`, `get_diff`, `disk`, `host_disk`, `destroy`. O único arquivo que conhece o Docker |
+| Camada do sandbox | `sandbox/lib.sh` | Nove operações: `create`, `limits`, `copy_in`, `run_in`, `get_diff`, `disk`, `host_disk`, `fits`, `destroy`. O único arquivo que conhece o Docker |
 | Testes de fuga | `sandbox/test.sh`, `sandbox/agent-escape.sh` | Provam o isolamento, por script e com um agente de verdade |
 | Versões | `scripts/version.sh` | Instala, guarda e volta |
 | Regras de commit e PR | `scripts/rules.sh` | Usadas pelo `gaia`, pelo hook do Git e pelo CI |
@@ -160,6 +160,7 @@ no [ADR 17](adr/0017-an-adjustment-is-a-new-task-on-the-same-branch.md).
 | Tentativas | 3 | A tarefa para e mostra o que continuava errado |
 | Linhas alteradas | 400, sem os arquivos de lock | A tarefa para |
 | Disco | 5 GB por sandbox, e 10 GB livres neste computador | Um sandbox acima do limite para a tarefa, menos o de uma cópia, em que só a cópia se perde. Com menos que isso livre neste computador, a tarefa espera, com a última cópia do trabalho, e não chama o agente antes de haver espaço. Sem resposta sobre um sandbox por 30 segundos, ela para, e rodar de novo continua da mesma etapa |
+| Memória da diferença | 256 MB, ao lado do sandbox do agente | A tarefa falha com o motivo, e o próximo `gaia run` parte da última cópia. Se era uma cópia, só ela se perde |
 | Tamanho da mudança | 20 MB | A tarefa para, antes de a mudança chegar neste computador |
 | O que o agente imprime | 100 MB | A tarefa para |
 | Correção depois do CI | 1 | A tarefa espera a pessoa |
@@ -207,4 +208,5 @@ As camadas de proteção, e o que elas não cobrem, estão na [documentação do
 | Uma mudança perigosa num arquivo comum sai como risco médio | Caminhos não explicam a intenção. Uma pessoa lê todo pull request |
 | Um defeito que só existe no macOS pode chegar à `main` | Veja o [ADR 8](adr/0008-macos-check-does-not-block.md) |
 
-**Sem prova:** projetos Rust grandes nos 3 GB de memória padrão, e as imagens em Intel ou AMD.
+**Sem prova:** projetos Rust grandes nos 3 GB de memória padrão, ou com uma diferença que precise de mais que os 256 MB do
+sandbox dela, e as imagens em Intel ou AMD.

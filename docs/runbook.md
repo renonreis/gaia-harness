@@ -55,6 +55,9 @@ what it wrote, `check-*.log` the checks, and `review.json` what the reviewer fou
 - **"the disk could not be checked":** for 30 seconds, neither the sandbox nor Docker said how much disk it uses. See if
   Docker is working and run it again: it continues from the same stage. The agent goes
   on from the last copy of what it had written.
+- **"the sandbox that makes the difference used all of its 256 MB of memory":** what the agent wrote did not come out.
+  `gaia run <issue>` goes on from the last copy. If it happens again, stop: each time uses the agent. Look for a very large
+  file in the project.
 - **A worktree was left behind:** it stays until the pull request is merged or closed, and the next `gaia run` removes
   it. To remove it now, `gaia cancel <issue>`.
 - **"the review found ... serious problem(s)":** this content was not sent. `gaia status <issue>` has each finding, with its
