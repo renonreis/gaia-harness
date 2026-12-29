@@ -601,6 +601,57 @@ fn work_done_by_the_person_in_the_worktree_is_never_lost() {
 }
 
 #[test]
+fn why_a_task_stopped_is_recorded_even_if_its_worktree_cannot_be_removed() {
+    let w = World::new("run-stopped");
+    // While the checks run, another process takes the clone and keeps it.
+    let hold = "use Fcntl q(:flock); setpgrp; open F, q(>>), shift; flock F, LOCK_EX; open O, q(>), shift; sleep 60";
+    let hold =
+        format!("perl -e '{hold}' \"$W/repo/.git/gaia-lock\" \"$W/held\" >/dev/null 2>&1 & echo $! > \"$W/holder\"");
+    w.cut_checks("hello.txt", &format!("{hold}; until [ -e \"$W/held\" ]; do sleep 0.1; done"));
+    w.agent(&answer(CONTRACT), &format!("echo bye > hello.txt\n{}", answer(REPORT)));
+    let o = common::run(w.command(&["run", "7", "--attempts", "1"]).env("GAIA_CLONE_MS", "3000"), "");
+    let text = String::from_utf8([o.stdout, o.stderr].concat()).unwrap();
+    assert!(o.status.code() == Some(4) && text.contains("the worktree stays: another gaia did not stop"), "{text}");
+    common::run(std::process::Command::new("kill").arg(w.read("holder").trim()), "");
+    let status = w.gaia(&["status", "7"]).1;
+    assert!(
+        status.contains("State: stopped") && status.contains("Reason: ") && status.contains("check.sh"),
+        "{status}"
+    );
+}
+
+#[test]
+fn an_ignored_file_of_the_person_in_the_worktree_is_not_lost_and_a_build_does_not_count() {
+    let w = World::new("run-ignored");
+    // One of them is in Git all the same, so it is not of the person. It goes through two attempts.
+    w.write("repo/.gitignore", ".env\nbuild/\n*.log\n");
+    w.write("repo/old.log", "in Git\n");
+    w.git("repo", &["add", "-f", "old.log"]);
+    w.commit("chore: ignore");
+    let write = "[ -e hello.txt ] && echo hello > hello.txt || echo bye > hello.txt; echo more >> old.log\n";
+    w.agent(&answer(CONTRACT), &format!("{write}{}", answer(REPORT)));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute execute"), "{text}");
+    let folder = "state/worktrees/o-r-7";
+    w.write(&format!("{folder}/build/out"), "made by a build");
+    w.write(&format!("{folder}/conf/.env"), "mine");
+    for args in [&["run", "7", "--restart"][..], &["cancel", "7"]] {
+        let (code, text) = w.gaia(args);
+        assert!(code == Some(3) && text.contains("gaia did not make: conf/.env. Save"), "{args:?}: {text}");
+        assert_eq!(w.read(&format!("{folder}/conf/.env")), "mine");
+    }
+    w.write(&format!("{folder}/new.txt"), "mine");
+    let text = w.gaia(&["cancel", "7"]).1;
+    assert!(text.contains("has changes that gaia did not make, and files that Git ignores"), "{text}");
+    fs::remove_file(w.path(&format!("{folder}/new.txt"))).unwrap();
+    w.write("gh/state", "MERGED");
+    assert!(w.gaia(&["run", "7"]).1.contains("The worktree of issue #7 stays"));
+    fs::remove_file(w.path(&format!("{folder}/conf/.env"))).unwrap();
+    w.gaia(&["run", "7"]);
+    assert_eq!(w.worktrees(), 0, "the folder of the build does not hold it");
+}
+
+#[test]
 fn a_merged_pull_request_frees_the_worktree_and_a_missing_project_does_not_block() {
     let w = World::new("run-merged");
     w.gaia(&["run", "7"]);

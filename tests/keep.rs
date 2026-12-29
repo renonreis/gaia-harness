@@ -31,6 +31,9 @@ fn only_old_copies_that_git_can_make_again_are_deleted() {
     }
     fs::write(copy(1), "something that is not in Git").unwrap();
 
+    let task = keep::lock(&state, &keep::name("", 0)).unwrap().unwrap();
+    assert_eq!(keep::old_copies(&state, &record, "").unwrap(), 0, "the task is at work");
+    drop(task);
     assert_eq!(keep::old_copies(&state, &record, "").unwrap(), 3);
     let left: Vec<usize> = (0..24).filter(|i| copy(*i).exists()).collect();
     assert_eq!(left, [vec![1], (4..24).collect()].concat(), "the 20 newest and the one that cannot be made again");

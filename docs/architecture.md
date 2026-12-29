@@ -172,7 +172,8 @@ the pull request shares with its base. The reasons are in [ADR
 | Subscription | - | The task pauses and continues when it comes back, from what was already written |
 
 With a pull request already open, reaching a limit makes the task wait instead: what is on GitHub is for the person to
-continue. A worktree where the person changed something is never replaced or removed without `--force`.
+continue. A worktree where the person changed something is never replaced or removed without `--force`. A file that Git
+ignores counts too, but not a folder that is ignored as a whole, such as `target/`.
 
 | State | Meaning |
 |---|---|
@@ -209,6 +210,7 @@ The layers of protection, and what they do not cover, are in the [sandbox docume
 | The disk limit is a check every second, not a wall | It is for accidents. A file hidden on purpose can fill the disk for a while, and so can a sandbox that gives no answer, for up to 30 seconds. The free space of this computer is checked apart, all the time. Docker needs more privileges to give a volume a fixed size |
 | Without a GitHub token, `gaia` uses the person's login | It says so every time. The [runbook](runbook.md#the-github-token) explains how to restrict it |
 | A dangerous change in an ordinary file comes out as medium risk | Paths do not explain intent. A person reads every pull request |
+| A file of the person inside a folder that Git ignores as a whole, such as `target/`, is lost with the worktree | Builds fill these folders, and asking about each one would stop every task. A loose ignored file makes the task wait |
 | A macOS-only bug can reach `main` | CI does not test on macOS for now; installing a version there does. Before, it was a warning: see [ADR 8](adr/0008-macos-check-does-not-block.md) |
 
 **Not proven:** large Rust projects within the default 3 GB of memory, or whose difference needs more than the 256 MB of

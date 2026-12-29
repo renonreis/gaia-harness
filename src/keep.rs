@@ -2,7 +2,7 @@
 use crate::git::{Changed, Repo};
 use crate::layer::{Done, Layer};
 use crate::record::{Record, Task};
-use crate::{Result, Stop, config, fail, github};
+use crate::{Result, Stop, cmd, config, fail, github};
 use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -74,15 +74,34 @@ pub fn place(state: &Path) -> Result<Place> {
     Ok(Place { _held: vec![others, file], second: !taken.is_empty() })
 }
 
-/// The lock of a task, or of the review of files. `None` if another `gaia` is working on it.
+/// What the lock of a task says while it is held only to clean up what a dead `gaia` left.
+const CLEANING: &str = "cleaning";
+
+/// The lock of a task, or of the review of files. `None` if another `gaia` is working on it. A cleanup is waited for.
 pub fn lock(state: &Path, name: &str) -> Result<Option<File>> {
-    take(&state.join("locks").join(name), File::try_lock)
+    let path = state.join("locks").join(name);
+    let mut said = false;
+    loop {
+        if let Some(file) = take(&path, File::try_lock)? {
+            fs::write(&path, "")?;
+            return Ok(Some(file));
+        }
+        if fs::read_to_string(&path)? != CLEANING {
+            return Ok(None);
+        }
+        if !said {
+            eprintln!("gaia: waiting for another gaia that is cleaning up what is of this issue");
+            said = true;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// For what only looks. The lock of a version that did not share says that some task is at work, not which.
 pub fn is_free(state: &Path, t: &Task) -> bool {
     let shared = |path: PathBuf| open(&path).is_ok_and(|file| file.try_lock_shared().is_ok());
-    shared(state.join("lock")) && shared(state.join("locks").join(name(&t.repo, t.issue)))
+    let own = state.join("locks").join(name(&t.repo, t.issue));
+    shared(state.join("lock")) && (shared(own.clone()) || fs::read_to_string(own).is_ok_and(|text| text == CLEANING))
 }
 
 /// The name of an issue, for its lock and its worktree.
@@ -97,7 +116,13 @@ pub struct Free {
 
 /// Whether a cleanup may touch what is of this task: it is the one of this process, or nobody is working on it.
 fn free(state: &Path, mine: &str, name: &str) -> Result<Option<Free>> {
-    if mine == name { Ok(Some(Free { _lock: None })) } else { Ok(lock(state, name)?.map(|f| Free { _lock: Some(f) })) }
+    if mine == name {
+        return Ok(Some(Free { _lock: None }));
+    }
+    let path = state.join("locks").join(name);
+    let Some(file) = take(&path, File::try_lock)? else { return Ok(None) };
+    fs::write(path, CLEANING)?;
+    Ok(Some(Free { _lock: Some(file) }))
 }
 
 /// The same for what is of a run. One that is not in the record is of no task.
@@ -132,12 +157,23 @@ pub fn untouched(state: &Path, record: &Record, t: &Task) -> Result<()> {
     // The same as the base, or as what is already on GitHub, is not lost either.
     let known = [Some(&t.base_commit), t.head.as_ref()].into_iter().flatten();
     let known = known.filter_map(|c| w.text(&["rev-parse", "--verify", "--quiet", &format!("{c}^{{tree}}")]).ok());
-    if saved.into_iter().chain(known).any(|tree| tree == now) {
+    let ignored = w.ignored()?;
+    let mut what = vec![];
+    if !saved.into_iter().chain(known).any(|tree| tree == now) {
+        what.push("changes that gaia did not make".to_string());
+    }
+    if !ignored.is_empty() {
+        let names: Vec<_> = ignored.iter().take(5).map(|p| cmd::name(p)).collect();
+        let more = if ignored.len() > 5 { format!(" and {} more", ignored.len() - 5) } else { String::new() };
+        what.push(format!("files that Git ignores and gaia did not make: {}{more}", names.join(", ")));
+    }
+    if what.is_empty() {
         return Ok(());
     }
     Err(Stop::Waiting(format!(
-        "{} has changes that gaia did not make. Save them somewhere else, or lose them with: gaia cancel {} --force",
+        "{} has {}. Save them somewhere else, or lose them with: gaia cancel {} --force",
         w.0.display(),
+        what.join(", and "),
         t.issue
     )))
 }
@@ -166,12 +202,12 @@ pub const CHANGE: &str = "change.diff";
 const SEARCHED: &str = "unfinished";
 
 /// Removes what was still being searched when `gaia` died, in any run: it may have the token.
-pub fn not_searched(state: &Path, record: &Record) -> Result<()> {
+pub fn not_searched(state: &Path, record: &Record, mine: &str) -> Result<()> {
     for run in fs::read_dir(state.join("runs")).into_iter().flatten() {
         let run = run?;
         let place = run.path().join(SEARCHED);
         if place.exists()
-            && let Some(_free) = free_run(state, record, "", &run.file_name().to_string_lossy())?
+            && let Some(_free) = free_run(state, record, mine, &run.file_name().to_string_lossy())?
             && place.exists()
         {
             fs::remove_dir_all(place)?;

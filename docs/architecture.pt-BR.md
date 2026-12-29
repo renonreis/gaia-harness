@@ -170,7 +170,8 @@ no [ADR 17](adr/0017-an-adjustment-is-a-new-task-on-the-same-branch.md).
 | Assinatura | - | A tarefa pausa e continua quando ela volta, do que já estava escrito |
 
 Com um pull request já aberto, chegar a um limite faz a tarefa esperar em vez de parar: o que está no GitHub é da pessoa
-pra continuar. Uma worktree em que a pessoa mexeu nunca é trocada nem apagada sem `--force`.
+pra continuar. Uma worktree em que a pessoa mexeu nunca é trocada nem apagada sem `--force`. Um arquivo que
+o Git ignora também conta, mas não uma pasta ignorada inteira, como `target/`.
 
 | Estado | Significado |
 |---|---|
@@ -207,6 +208,7 @@ As camadas de proteção, e o que elas não cobrem, estão na [documentação do
 | O limite de disco é uma conferência a cada segundo, não uma parede | Serve pra acidentes. Um arquivo escondido de propósito pode encher o disco por um tempo, e um sandbox sem resposta também, por até 30 segundos. O espaço livre deste computador é conferido à parte, o tempo todo. O Docker precisa de mais privilégios pra dar tamanho fixo a um volume |
 | Sem um token do GitHub, o `gaia` usa o login da pessoa | Ele avisa toda vez. O [runbook](runbook.pt-BR.md#o-token-do-github) explica como restringir |
 | Uma mudança perigosa num arquivo comum sai como risco médio | Caminhos não explicam a intenção. Uma pessoa lê todo pull request |
+| Um arquivo da pessoa dentro de uma pasta que o Git ignora inteira, como `target/`, se perde com a worktree | Compilações enchem essas pastas, e perguntar por cada uma pararia toda tarefa. Um arquivo ignorado solto faz a tarefa esperar |
 | Um defeito que só existe no macOS pode chegar à `main` | Por enquanto, o CI não testa no macOS; instalar uma versão nele testa. Antes, era um aviso: veja o [ADR 8](adr/0008-macos-check-does-not-block.md) |
 
 **Sem prova:** projetos Rust grandes nos 3 GB de memória padrão, ou com uma diferença que precise de mais que os 256 MB do

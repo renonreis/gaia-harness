@@ -53,7 +53,7 @@ what it wrote, `check-*.log` the checks, and `review.json` what the reviewer fou
   correction done on top of them with `gaia correct <issue> "<what>" --why "<reason>" --apply`. If you correct it yourself
   and CI passes, `gaia run <issue>` ends the task.
 - **"another gaia did not stop using":** the other one has had the clone for 5 minutes, probably in a download that hangs.
-  Run it again when that one ends.
+  End that one, if it does not end by itself, and run it again: both go on from where they were.
 - **"the disk could not be checked":** for 30 seconds, neither the sandbox nor Docker said how much disk it uses. See if
   Docker is working and run it again: it continues from the same stage. The agent goes
   on from the last copy of what it had written.
@@ -91,8 +91,10 @@ what it wrote, `check-*.log` the checks, and `review.json` what the reviewer fou
   example, the fix of a failure in CI. Running it again does not call the agent. Ask for what is missing with `gaia correct
   ... --apply`, which has its own limit of time. If only a lower `--minutes` ended it, the message says so: `gaia run
   <issue>` without it goes on.
-- **"has changes that gaia did not make":** you worked in the worktree, and `gaia` does not touch it. Send or copy what you
-  want to keep. `gaia cancel <issue> --force` deletes the worktree and its local branch.
+- **"has changes that gaia did not make" or "has files that Git ignores":** you worked in the worktree, and `gaia` does not
+  touch it. Send or copy what you want to keep. `gaia cancel <issue> --force` deletes the worktree and its local branch.
+  Folders that Git ignores as a whole, such as `node_modules/`, do not count, and neither does
+  `.DS_Store`: keep nothing of yours in them.
 - **"could not clean up":** start Docker and run it again.
 
 ## Try the reviewer alone

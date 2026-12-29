@@ -145,12 +145,14 @@ fn start(options: Options) -> Result<Harness> {
         layer::fits(&state)?;
     }
     let mut h = open(options, Repo::here()?, state, place)?;
-    recover(&h.state, &h.record)?;
+    recover(&h.state, &h.record, "")?;
     (h.name, h.default_branch) = github::repository(&h.repo)?;
     h._lock = keep::lock(&h.state, &h.lock_name())?;
     if h._lock.is_none() {
         return fail(format!("issue #{} is already being worked on; see `gaia status`", h.options.issue));
     }
+    // Whoever was cleaning up what is of this issue may have died before the end.
+    recover(&h.state, &h.record, &h.lock_name())?;
     if let Some(warning) = github::login_warning(&h.repo, &h.name)? {
         eprintln!("gaia: {warning}");
         if login::token().is_some() {
@@ -162,10 +164,10 @@ fn start(options: Options) -> Result<Harness> {
 
 /// Removes what a dead `gaia` left behind. Sandboxes, only of the runs that this record knows and that never ended. What is
 /// of a task at work stays.
-fn recover(state: &Path, record: &Record) -> Result<()> {
-    keep::not_searched(state, record)?;
+fn recover(state: &Path, record: &Record, mine: &str) -> Result<()> {
+    keep::not_searched(state, record, mine)?;
     for (step, run, outcome) in record.unfinished()? {
-        let Some(_free) = keep::free_run(state, record, "", &run)? else { continue };
+        let Some(_free) = keep::free_run(state, record, mine, &run)? else { continue };
         // Read again: until now, whoever was working on it could end it.
         if !record.unfinished()?.iter().any(|(s, ..)| *s == step) {
             continue;
@@ -357,8 +359,12 @@ impl Harness {
                 }
                 Stop::Waiting(_) | Stop::Refused(_) | Stop::NoSpace(_) | Stop::Time(_) => t.state = "waiting".into(),
                 Stop::Limit(_) => {
+                    t.state = "stopped".into();
                     let reason = t.reason.clone();
-                    keep::discard(&self.state, &self.record, t, "stopped", &reason)?;
+                    // Why it stopped is still worth more than a worktree that could not be removed.
+                    if let Err(why) = keep::discard(&self.state, &self.record, t, "stopped", &reason) {
+                        eprintln!("gaia: the worktree stays: {why}");
+                    }
                 }
                 // The stage can be tried again: what failed was around the agent.
                 Stop::Failed(_) | Stop::GaveUp(_) => t.state = "failed".into(),

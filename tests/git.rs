@@ -163,3 +163,41 @@ fn what_changes_the_same_references_of_a_clone_waits_for_the_one_that_is_at_it()
         assert_eq!(path.exists(), i == 0, "{i}");
     }
 }
+
+#[test]
+fn a_clone_that_is_not_let_go_of_is_waited_for_once_and_does_not_change_the_wait_for_another() {
+    // In a process of its own, with a short wait: the others here have the normal one.
+    if std::env::var_os("GAIA_CLONE_MS").is_none() {
+        let mut own = Command::new(std::env::current_exe().unwrap());
+        own.args([
+            "--exact",
+            "a_clone_that_is_not_let_go_of_is_waited_for_once_and_does_not_change_the_wait_for_another",
+        ]);
+        let o = own.env("GAIA_CLONE_MS", "2000").output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+        return;
+    }
+    let folders = [Folder::new("git-stuck"), Folder::new("git-other")];
+    let repos = folders.each_ref().map(|f| start(f).0);
+    let locks = repos.each_ref().map(|r| File::create(r.0.join(".git/gaia-lock")).unwrap());
+    locks.iter().for_each(|l| l.lock().unwrap());
+    let time = |repo: &Repo| {
+        let start = std::time::Instant::now();
+        let done = repo.remove_worktree(&repo.0.join("none"), "none").is_ok();
+        (done, start.elapsed().as_millis())
+    };
+    let (first, again) = (time(&repos[0]), time(&repos[0]));
+    assert!(!first.0 && first.1 >= 2000 && !again.0 && again.1 < 1500, "{first:?} {again:?}");
+    std::thread::scope(|s| {
+        let other = s.spawn(|| time(&repos[1]));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        locks[1].unlock().unwrap();
+        assert!(other.join().unwrap().0, "the other clone is still waited for");
+    });
+    // Once it is seen free, it is waited for again.
+    locks[0].unlock().unwrap();
+    assert!(time(&repos[0]).0);
+    locks[0].lock().unwrap();
+    let after = time(&repos[0]);
+    assert!(!after.0 && after.1 >= 2000, "{after:?}");
+}
