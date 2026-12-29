@@ -12,13 +12,14 @@ cut and the sandbox still answers. The next attempt of the same stage starts wit
 agent is told so.
 
 - **It is never the result.** What the agent hands in is compared with the contract, checked and reviewed as always.
-- **It is searched for the token of the model before it is kept,** in plain text and as a difference.
+- **It is searched for the token of the model before it is kept,** in plain text and as a difference. What
+  a crash leaves in the middle of the search is removed by the next run.
 - **It takes the place of the one before only when it is whole:** it was applied to the base commit, outside the
   worktree, and then the file is replaced at once.
 - **It does not hold the task.** One that does not apply anymore is put aside, and the attempt starts without it and
   says so.
 - **It is only for what was cut by something around the agent:** the subscription, a crash or a failure such as the
-  network. An attempt that got to its end leaves its own change, as before.
+  network. Only an attempt that got to its end, or a change already saved, takes the place of the copies before it.
 
 ## Alternatives
 | Alternative | Why not |

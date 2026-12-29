@@ -93,6 +93,37 @@ fn a_copy_that_fails_or_has_the_token_does_not_replace_the_good_one() {
 }
 
 #[test]
+fn a_crash_during_the_search_does_not_leave_the_token_behind() {
+    let w = World::new("unfinished-search");
+    w.write("state/slow-search", "");
+    w.agent(&answer(CONTRACT), "echo MODEL-TOKEN > hello.txt; sleep 60");
+    w.kill_command(w.command(&RUN).env("GAIA_COPY_MS", "100"));
+    w.write("state/runs/older/unfinished/added", "MODEL-TOKEN");
+    let with_token = || {
+        let o = std::process::Command::new("grep").args(["-rl", "MODEL-TOKEN"]).arg(w.path("state/runs")).output();
+        String::from_utf8(o.unwrap().stdout).unwrap()
+    };
+    assert_eq!(with_token().lines().count(), 2, "{}", with_token());
+    fs::remove_file(w.path("state/slow-search")).unwrap();
+    // Even when nothing else can be cleaned up yet.
+    w.write("state/docker-down", "");
+    assert_eq!((w.gaia(&RUN).0, with_token().as_str()), (Some(1), ""));
+    fs::remove_file(w.path("state/docker-down")).unwrap();
+    fs::remove_dir_all(w.path("state/runs/older")).unwrap();
+    finishes(&w, &format!("echo hello > hello.txt\n{}", answer(REPORT)), "plan execute execute");
+}
+
+#[test]
+fn an_attempt_that_did_not_get_to_its_end_does_not_drop_the_copy_before_it() {
+    let w = killed("unfinished-waiting", &format!("echo hello > hello.txt\n{}", until_copied("+hello")));
+    w.agent("exit 1", r#"echo '{"type":"assistant","message":{"model":"claude-other"}}'; sleep 1"#);
+    let (code, text) = w.gaia(&RUN);
+    assert!(code == Some(3) && text.contains("the model changed by itself"), "{text}");
+    let text = finishes(&w, &goes_on(), "plan execute execute execute");
+    assert!(text.contains("Going on from what was written"), "{text}");
+}
+
+#[test]
 fn a_copy_that_does_not_apply_anymore_does_not_hold_the_task() {
     let w = killed("unfinished-broken", &format!("echo hello > hello.txt\n{}", until_copied("+hello")));
     let file = w.runs(false).pop().unwrap().join("unfinished.diff");

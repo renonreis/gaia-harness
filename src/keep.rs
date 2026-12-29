@@ -76,6 +76,20 @@ pub fn forget(state: &Path, t: &Task) -> Result<()> {
 /// What an attempt had written when it was cut, in the folder of its run. It is only a place to start from.
 pub const UNFINISHED: &str = "unfinished.diff";
 
+/// Where a copy is before it is searched for the token of the model.
+const SEARCHED: &str = "unfinished";
+
+/// Removes what was still being searched when `gaia` died, in any run: it may have the token.
+pub fn not_searched(state: &Path) -> Result<()> {
+    for run in fs::read_dir(state.join("runs")).into_iter().flatten() {
+        let place = run?.path().join(SEARCHED);
+        if place.exists() {
+            fs::remove_dir_all(place)?;
+        }
+    }
+    Ok(())
+}
+
 /// Runs `work` while keeping a copy, from time to time, of what the agent wrote in its sandbox.
 pub fn while_copying<T>(repo: &Repo, base: &str, layer: &Layer, work: impl FnOnce() -> T) -> T {
     let over = AtomicBool::new(false);
@@ -111,7 +125,7 @@ pub fn save_copy(repo: &Repo, base: &str, layer: &Layer, diff: &[u8]) -> Result<
     if diff.is_empty() {
         return Ok(());
     }
-    let place = layer.folder().join("unfinished");
+    let place = layer.folder().join(SEARCHED);
     let good = || -> Result<bool> {
         fs::create_dir_all(&place)?;
         // In plain text: in the change itself, a file marked as binary would be encoded.

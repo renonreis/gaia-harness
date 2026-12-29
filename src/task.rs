@@ -119,8 +119,9 @@ fn start(options: Options) -> Result<Harness> {
     Ok(h)
 }
 
-/// Destroys what a dead `gaia` left behind: only the runs that this record knows and that never ended.
+/// Removes what a dead `gaia` left behind. Sandboxes, only of the runs that this record knows and that never ended.
 fn recover(state: &Path, record: &Record) -> Result<()> {
+    keep::not_searched(state)?;
     for (step, run, outcome) in record.unfinished()? {
         eprintln!("gaia was interrupted during run {run}; cleaning up its sandboxes");
         // Without Docker, the step stays open in the record and the cleanup is tried again next time.
