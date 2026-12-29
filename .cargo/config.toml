@@ -1,0 +1,3 @@
+# Every test goes through this script, so none can reach the login of the person.
+[target.'cfg(unix)']
+runner = "tests/isolated/run.sh"
