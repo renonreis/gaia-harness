@@ -123,7 +123,11 @@ flowchart TB
    for the person and says which files conflict, when Git finds them here too. `gaia` does not solve them. One failure may go back to the agent once, and what changes is checked and reviewed again. If only a visual check fails, it goes to the person instead: whether
    an image should change is not for the agent to say. The message has the images that changed and the new ones. The agent
    does not get the log of that check when something else fails too, and its fix may not change an image. A visual check
-   that was skipped also waits for the person. Then the
+   that was skipped also waits for the person. Before the agent is called for a failure, also when its correction was cut
+   and goes on, in the writing or in its review, `gaia` checks that the latest commit of the branch on GitHub is the one it
+   sent. If it is not, the correction could not be sent: CI is looked at again, and if it did not pass, the task waits and
+   the message says how to ask for the correction on top of those commits, with an adjustment. If CI passes with them,
+   nothing changes. Then the
    person reviews and merges. The next `gaia run` of that issue sees the merge, before it looks at the issue, and ends
    the task.
 8. **More work on the same issue.** With the pull request merged or closed, `gaia run` compares the title and the text of

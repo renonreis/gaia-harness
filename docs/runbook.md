@@ -48,6 +48,10 @@ what it wrote, `check-*.log` the checks, and `review.json` what the reviewer fou
   another pull request. The earlier task stays as done. If the text is the same, nothing starts.
 - **"changed while the adjustment was being made":** someone sent a commit to the pull request, and nothing of the
   adjustment was sent. Ask for it again with `gaia correct ... --apply`; it starts from the new commit.
+- **"has commits that gaia did not make", after CI did not pass:** someone sent a commit to the branch, for example a merge
+  to settle a conflict or the "Update branch" button of GitHub. The agent was not called, and those commits stay. Have the
+  correction done on top of them with `gaia correct <issue> "<what>" --why "<reason>" --apply`. If you correct it yourself
+  and CI passes, `gaia run <issue>` ends the task.
 - **"the disk could not be checked":** for 30 seconds, neither the sandbox nor Docker said how much disk it uses. See if
   Docker is working and run it again: it continues from the same stage. The agent goes
   on from the last copy of what it had written.

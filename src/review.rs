@@ -275,6 +275,7 @@ impl Harness {
         }
         let review = match self.reviewed(t, &draft.tree)? {
             Some(review) => review,
+            None if self.outdated(t)? => return Ok(()),
             None => self.review_now(t, rules, &draft)?,
         };
         if self.goes_back(t, &review)? {

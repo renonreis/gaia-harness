@@ -20,6 +20,9 @@ impl Harness {
                 let text = format!("{done} attempt(s) were not enough. What was still wrong:\n{}", t.feedback);
                 return Err(Stop::Limit(text));
             }
+            if self.outdated(t)? {
+                return Ok(());
+            }
             let change = t.change(&self.state)?;
             let told = contract.to_carry_out();
             let runs = self.record.cut(t)?.into_iter();

@@ -48,6 +48,10 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
   abre outro pull request. A tarefa anterior fica como concluída. Se o texto é o mesmo, nada começa.
 - **"changed while the adjustment was being made":** alguém enviou um commit pro pull request, e nada do ajuste foi
   enviado. Peça de novo com `gaia correct ... --apply`; ele parte do commit novo.
+- **"has commits that gaia did not make", depois de o CI não passar:** alguém enviou um commit pra branch, por exemplo um
+  merge pra resolver um conflito ou o botão "Update branch" do GitHub. O agente não foi chamado, e esses commits ficam. Peça
+  a correção por cima deles com `gaia correct <issue> "<o quê>" --why "<motivo>" --apply`. Se você mesmo corrigir e o CI
+  passar, o `gaia run <issue>` termina a tarefa.
 - **"the disk could not be checked":** por 30 segundos, nem o sandbox nem o Docker disseram quanto disco ele usa. Veja se
   o Docker está funcionando e rode de novo: a tarefa continua da mesma etapa. O agente parte
   da última cópia do que tinha escrito.

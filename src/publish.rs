@@ -148,6 +148,32 @@ impl Harness {
         Some(format!("{url} has conflicts with `{}`. Solve them there first.\nFiles: {files}", pr.base))
     }
 
+    /// Whether the latest commit of the branch on GitHub is not the one that gaia sent. It asks Git, because right after a
+    /// push the pull request may still show the commit before it.
+    pub(crate) fn moved(&self, t: &Task) -> Result<bool> {
+        let Some(sent) = &t.head else { return Ok(false) };
+        Ok(self.repo.remote(&self.name, &t.branch)?.is_some_and(|latest| latest != *sent))
+    }
+
+    /// Goes back to CI, before the agent is called, if the correction after it was cut, in any of its stages, and could
+    /// not be sent anymore: what failed was about an older commit.
+    pub(crate) fn outdated(&self, t: &mut Task) -> Result<bool> {
+        let correcting = t.stage == "fix" || self.record.attempts(t.id, "fix")? > 0;
+        if !correcting || !self.continuing.get() || !self.moved(t)? {
+            return Ok(false);
+        }
+        say!("The branch {} has commits that gaia did not make, so CI is looked at again", t.branch);
+        t.stage = "ci".into();
+        Ok(true)
+    }
+
+    /// Whether the last content of the task is not in the commit that gaia sent. The tree comes from the record, because
+    /// what is in memory may be older.
+    fn unsent(&self, t: &Task) -> Result<bool> {
+        let (Some(sent), Some(saved)) = (&t.head, self.record.latest(&t.repo, t.issue)?) else { return Ok(false) };
+        Ok(saved.tree != Some(self.repo.text(&["rev-parse", &format!("{sent}^{{tree}}")])?))
+    }
+
     /// Waits for CI. It does not count as time of the task: nothing of ours is running.
     pub(crate) fn ci(&self, t: &mut Task, visual: &[String]) -> Result<()> {
         let url = t.pr.clone().unwrap_or_default();
@@ -178,7 +204,17 @@ impl Harness {
                     )));
                 }
                 let all = names(&failed);
-                if self.record.attempts(t.id, "fix")? > 0 || failed.iter().any(|c| c.bucket == "cancel") {
+                let used = self.record.attempts(t.id, "fix")? > 0;
+                let cancelled = failed.iter().any(|c| c.bucket == "cancel");
+                // The correction could not be sent, so the agent is not called for it.
+                if !cancelled && (!used || self.unsent(t)?) && self.moved(t)? {
+                    return Err(Stop::Waiting(format!(
+                        "CI did not pass ({all}), and the branch {} has commits that gaia did not make: {url}\nTo have the \
+                         correction done on top of them: gaia correct {} \"<what>\" --why \"<reason>\" --apply",
+                        t.branch, t.issue
+                    )));
+                }
+                if used || cancelled {
                     return Err(Stop::Waiting(format!("CI did not pass ({all}): {url}")));
                 }
                 say!("CI failed: {all}");
