@@ -6,7 +6,7 @@ use crate::publish::Draft;
 use crate::record::{Question, Task, Usage};
 use crate::stage::{self, list, object};
 use crate::task::{self, Harness, REPO, REVIEW_EXTRA, Rules};
-use crate::{Result, Stop, agent, cmd, config, fail, guard, person};
+use crate::{Result, Stop, agent, cmd, config, fail, guard};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::fs::{self, File};
@@ -19,7 +19,7 @@ const REWORK: &str = "Someone read this change and found what is in <findings>. 
     real, with the smallest change and a test for each new behavior, and leave the rest as it is. Your answer is about \
     the whole change, as if this were its first version: do not mention the findings or that something was corrected.";
 const REVISE: &str = "The person read what this change decides, and their answers are above. Do what each one asks for, \
-    with the smallest change and a test for each new behavior. They win over the contract. A yes keeps what is there. \
+    with the smallest change and a test for each new behavior. They win over the contract. A yes keeps what is there, whatever was recommended. \
     Your answer is about the whole change, as if this were its first version: do not mention the questions.";
 const COMPARE: &str = include_str!("../stages/compare.md");
 
@@ -286,7 +286,6 @@ impl Harness {
                 Ok(())
             })?;
         }
-        let kept = |q: &Question| q.answer.as_deref().and_then(person::yes) == Some(true);
         if self.ask(t, "security")?.iter().any(Question::refused) {
             let (issue, way) = (t.issue, self.way_out(t)?);
             return Err(Stop::Waiting(format!(
@@ -294,7 +293,7 @@ impl Harness {
                  it after all: gaia answer {issue} yes\nOr {way}"
             )));
         }
-        if self.ask(t, "review")?.iter().all(kept) || self.record.attempts(t.id, "revise")? > 0 {
+        if !self.ask(t, "review")?.iter().any(Question::instead) || self.record.attempts(t.id, "revise")? > 0 {
             return Ok(true);
         }
         t.feedback = REVISE.into();

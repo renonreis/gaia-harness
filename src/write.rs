@@ -1,6 +1,6 @@
 //! The second stage: the code, compared with the contract and checked in a clean sandbox.
 use crate::layer::Layer;
-use crate::record::Task;
+use crate::record::{Question, Task};
 use crate::stage::{self, Contract, Report};
 use crate::task::{Ask, Harness, REPO, Rules};
 use crate::{Result, Stop, cmd, guard, keep};
@@ -120,7 +120,8 @@ impl Harness {
         ] {
             others.extend(guard::rule(kind, text).err().map(|e| format!("{what}: {e}")));
         }
-        Ok((stage::change_problems(c, r, &files), others))
+        let instead = self.record.questions(t.id)?.iter().any(Question::instead);
+        Ok((stage::change_problems(c, r, &files, instead), others))
     }
 
     /// The project's checks, in a clean copy, without the token and without access to the model.

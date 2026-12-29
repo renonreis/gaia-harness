@@ -240,7 +240,7 @@ fn a_question_about_the_adjustment_waits_and_gaia_run_continues_it() {
     assert_eq!(code, Some(0), "{text}");
     let request = told(&w, "request.md");
     assert!(
-        request.contains("before the adjustment, so do not ask it again:\n- In which language?\n  Answer: Portuguese")
+        request.contains("before the adjustment, so do not ask it again:\n- In which language?\n  Recommendation: R\n  Answer: Portuguese")
     );
     let earlier = request.split("<earlier_contract>").nth(1).unwrap();
     assert_eq!(earlier.matches("# Say hello").count(), 2, "{request}");

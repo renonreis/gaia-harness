@@ -34,7 +34,11 @@ fn answered(w: &World, answers: &[&str]) {
     let (code, text) = w.gaia(&RUN);
     assert_eq!((code, w.branches().as_str()), (Some(3), "main"), "{text}");
     for text in answers {
-        assert_eq!(w.gaia(&["answer", "7", text]).0, Some(0), "{text}");
+        let (code, out) = match *text {
+            "yes" => w.gaia(&["answer", "7", "Yes."]),
+            other => w.gaia(&["answer", "7", "no", "--instead", other]),
+        };
+        assert_eq!(code, Some(0), "{text}: {out}");
     }
 }
 
@@ -46,15 +50,22 @@ fn told(w: &World, reviewer: bool) -> String {
 fn a_yes_sends_what_was_reviewed_and_a_no_is_not_enough() {
     let w = world("decision-yes", "exit 1");
     let (_, text) = w.gaia(&RUN);
-    for part in ["yours: It says hello (hello.txt:1). Keep it?\n  Recommendation: Ask\n", "gaia answer 7 \"<answer>\""]
-    {
-        assert!(text.contains(part), "{part}\n{text}");
+    let ways = "  To keep it: gaia answer 7 yes\n  To change it: gaia answer 7 no --instead \"<what you want>\"";
+    let question = format!("yours: It says hello (hello.txt:1). Keep it?\n  Recommendation: Ask\n{ways}");
+    assert!(text.contains(&question), "{text}");
+    for wrong in [
+        &["No."][..],
+        &["Go ahead"],
+        &["não sei"],
+        &["use blue"],
+        &[""],
+        &["no", "--instead", " "],
+        &["yes", "--instead", "use blue"],
+    ] {
+        let (code, text) = w.gaia(&[&["answer", "7"], wrong].concat());
+        assert!(code == Some(1) && text.contains(ways), "{wrong:?}: {text}");
     }
-    for wrong in ["no", "No.", "Nope", "sim, pode manter", "r", ""] {
-        let (code, text) = w.gaia(&["answer", "7", wrong]);
-        assert!(code == Some(1) && text.contains("or what you want instead"), "{wrong}: {text}");
-    }
-    answered(&w, &["Yes."]);
+    answered(&w, &["yes"]);
     let (code, text) = w.gaia(&RUN);
     assert_eq!((code, w.log().as_str(), w.reviews()), (Some(0), "plan execute", 1), "{text}");
 }
@@ -70,11 +81,35 @@ fn another_answer_is_done_once_and_nothing_else_is_asked() {
     assert!(w.git("origin.git", &["ls-tree", "--name-only", "gaia/7-say-hello"]).contains("fix.txt"));
     for reviewer in [false, true] {
         let told = told(&w, reviewer);
-        assert!(told.contains("It says hello (hello.txt:1). Keep it?\n  Answer: yes"), "{told}");
-        assert!(told.contains("It is a file (hello.txt:1). Keep it?\n  Answer: Say it in fix.txt too"), "{told}");
+        assert!(
+            told.contains("It says hello (hello.txt:1). Keep it?\n  Recommendation: Ask\n  Answer: yes\n"),
+            "{told}"
+        );
+        let second = "It is a file (hello.txt:1). Keep it?\n  Recommendation: Ask\n  Answer: no. Instead: Say it in";
+        assert!(told.contains(second), "{told}");
         assert_eq!(told.contains("Do what each one asks for"), !reviewer, "{told}");
     }
     assert!(w.gaia(&["status", "7"]).1.contains("\nrevise 1: passed"));
+}
+
+#[test]
+fn an_answer_may_undo_a_document_that_the_contract_promised() {
+    let w = world("decision-document", "");
+    w.write("repo/note.md", "old\n");
+    w.commit("note");
+    w.git("repo", &["push", "-q", "origin", "HEAD:main"]);
+    let contract = CONTRACT.replace(r#"["hello.txt"]"#, r#"["hello.txt","fix.txt"]"#);
+    let contract = contract.replace(r#""docs":[]"#, r#""docs":["note.md"]"#);
+    let first = "echo new > note.md; echo hello > hello.txt";
+    let write = format!("if [ -e hello.txt ]; then echo old > note.md; echo x >> fix.txt; else {first}; fi\n");
+    w.agent(&answer(&contract), &(write + &answer(REPORT)));
+    // The correction of what the next review finds leaves the document as the person wants too.
+    let decides = deciding(&[("It changes the note", false)]);
+    w.reviewer(&format!("if [ \"$(cat fix.txt)\" = x ]; then\n{}else\n{decides}fi", review(SERIOUS)));
+    answered(&w, &["Leave the note as it was"]);
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute execute execute"), "{text}");
+    assert_eq!(w.git("origin.git", &["show", "gaia/7-say-hello:note.md"]), "old");
 }
 
 #[test]
@@ -105,7 +140,7 @@ fn what_the_person_did_not_want_is_never_sent() {
 #[test]
 fn without_time_for_the_answer_the_task_waits_and_does_it_later() {
     let w = world("decision-time", "echo x > fix.txt");
-    answered(&w, &["não, use fix.txt"]);
+    answered(&w, &["Use fix.txt"]);
     let (code, text) = w.gaia(&["run", "7", "--minutes", "0"]);
     assert_eq!((code, w.log().as_str()), (Some(3), "plan execute"), "{text}");
     assert!(text.contains("no time for what you asked for") && text.contains("To go on: gaia run 7"), "{text}");

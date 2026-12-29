@@ -80,14 +80,25 @@ pub struct Question {
 }
 
 impl Question {
-    /// Whether the agents get the answer. What is about security stays with the person.
-    pub fn told(&self) -> bool {
-        self.kind == "contract" || self.kind == "review"
+    /// For the agents, once it is answered. The answer may be about the recommendation. What is about security stays
+    /// with the person.
+    pub fn told(&self) -> Option<String> {
+        let answer = self.answer.as_ref().filter(|_| self.kind == "contract" || self.kind == "review")?;
+        Some(format!("- {}\n  Recommendation: {}\n  Answer: {answer}\n", self.question, self.recommendation))
+    }
+
+    fn declined(&self, kind: &str) -> bool {
+        self.kind == kind && self.answer.as_deref().is_some_and(|a| person::yes(a) != Some(true))
     }
 
     /// A no about security, which the person may still change.
     pub fn refused(&self) -> bool {
-        self.kind == "security" && self.answer.as_deref().is_some_and(|a| person::yes(a) != Some(true))
+        self.declined("security")
+    }
+
+    /// The person wants something else in the place of a decision that the review found.
+    pub fn instead(&self) -> bool {
+        self.declined("review")
     }
 }
 

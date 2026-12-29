@@ -8,10 +8,12 @@ person: they go against the request, change what nobody asked for, or are hard t
 
 ## Decision
 When the review lets the change pass, the task asks about all of them before anything is sent. A yes keeps the decision,
-and the same review counts. An answer that says what to do instead gives the author one round for it, apart from
-the one for a serious finding, and what it writes is checked and reviewed again. Both agents get the answers.
+and the same review counts. A no needs what the person wants instead, in `--instead`: the author gets one round for it,
+apart from the one for a serious finding, and what it writes is checked and reviewed again. Any other answer is not
+recorded.
 
-A short answer that does not say what to do, or that may mean two things, is not taken: the person is asked again.
+Both agents get the question, what the reviewer recommended and the answer. The answer wins over the contract, so from
+then on a promised document that did not change is no longer a problem. The rest is compared as before.
 
 It asks once for each task or adjustment. If that round does not get there, the earlier content is kept, but not sent.
 A decision about security is only accepted or not: it never goes to the agents, nor to the notice. A no makes the task
@@ -21,6 +23,7 @@ wait, and can still become a yes, because a slip of the keyboard must not throw 
 | Alternative | Why not |
 |---|---|
 | Ask about what every review finds | The person could be asked without end |
+| Take any other text as what the person wants | "Looks good" would use up the only round. No list of words covers every answer |
 | Send it and only mention the decision | What is hard to undo would already be there |
 
 ## Consequences

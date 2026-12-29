@@ -28,9 +28,7 @@ impl Adjustment {
         };
         let mut answers = String::new();
         for q in earlier.iter().map(|t| record.questions(t.id)).collect::<Result<Vec<_>>>()?.concat() {
-            if let (true, Some(answer)) = (q.told(), &q.answer) {
-                answers += &format!("- {}\n  Answer: {answer}\n", q.question);
-            }
+            answers += &q.told().unwrap_or_default();
         }
         let contracts = earlier.iter().filter_map(Task::contract_text).collect::<Vec<_>>().join("\n\n");
         let risk = last.risk.as_deref().and_then(guard::Risk::read);

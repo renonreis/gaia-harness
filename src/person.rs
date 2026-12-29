@@ -32,88 +32,70 @@ pub fn notify(personal: &Personal, text: &str) {
 }
 
 /// Asks at the terminal. `None` when nobody is there or the person prefers to leave it for later.
-pub fn ask(q: &Question) -> Result<Option<String>> {
+pub fn ask(q: &Question, issue: u64) -> Result<Option<String>> {
     if !io::stdin().is_terminal() {
         return Ok(None);
     }
     say!("\n{}\n  Recommendation: {}", q.question, q.recommendation);
-    let hint = match q.kind.as_str() {
-        "contract" => "`r` accepts the recommendation",
-        "review" => "yes keeps it, or say what you want instead",
-        _ => "yes or no",
-    };
-    loop {
-        print!("Your answer ({hint}; empty leaves it for later): ");
+    ask_with(q, issue, |text| {
+        print!("{text} (empty leaves it for later): ");
         io::stdout().flush()?;
         let mut line = String::new();
         io::stdin().lock().read_line(&mut line)?;
-        match line.trim() {
+        Ok(line.trim().to_string())
+    })
+}
+
+fn ask_with(q: &Question, issue: u64, mut read: impl FnMut(&str) -> Result<String>) -> Result<Option<String>> {
+    let contract = q.kind == "contract";
+    loop {
+        let text = read(if contract { "Your answer, or `r` to accept the recommendation" } else { "Yes or no" })?;
+        let mut instead = None;
+        match text.as_str() {
             "" => return Ok(None),
-            "r" if q.kind == "contract" => return Ok(Some(q.recommendation.clone())),
-            // A typo must not count as a no.
-            text => match wrong(q, text) {
-                None => return Ok(Some(text.to_string())),
-                Some(why) => say!("{why}"),
+            "r" if contract => return Ok(Some(q.recommendation.clone())),
+            no if q.kind == "review" && yes(no) == Some(false) => match read("What do you want instead?")? {
+                text if text.is_empty() => return Ok(None),
+                text => instead = Some(text),
             },
+            _ => (),
+        }
+        // A typo must not count as a no.
+        match given(q, issue, &text, instead.as_deref()) {
+            Ok(answer) => return Ok(Some(answer)),
+            Err(why) => say!("{why}"),
         }
     }
 }
 
-/// What a short answer means. Punctuation, case and spaces do not matter.
-#[derive(PartialEq)]
-enum Reply {
-    Yes,
-    No,
-    /// Neither: for example a yes that goes on, which may be a yes or something else.
-    Unclear,
-    /// Something to be done.
-    Other,
-}
-
-fn reply(text: &str) -> Reply {
-    const YES: [&str; 4] = ["yes", "y", "sim", "s"];
-    const NO: [&str; 11] = ["no", "n", "nope", "nah", "not", "don", "never", "não", "nao", "nunca", "nem"];
-    const AGREES: [&str; 8] = ["yep", "yeah", "yup", "ok", "okay", "sure", "claro", "certo"];
-    // With only these around it, an answer to "Keep it?" still does not say what to do.
-    const SMALL: &str = " i do t want keep it this that as is way at all please thanks thank you quero gosto pode deixa \
-                         deixar manter mantém mantem mantenha isso assim como está esta de jeito nenhum por favor obrigado \
-                         obrigada ";
-    let text = text.to_lowercase();
-    let words: Vec<_> = text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
-    let any = |list: &[&str]| words.iter().any(|w| list.contains(w));
-    let small = |w: &&str| SMALL.contains(&format!(" {w} ")) || [&YES[..], &NO, &AGREES].concat().contains(w);
-    match words.first() {
-        None => Reply::Unclear,
-        _ if words.iter().all(|w| YES.contains(w)) => Reply::Yes,
-        _ if words.iter().all(small) => {
-            if any(&NO) && !any(&YES) && !any(&AGREES) {
-                Reply::No
-            } else {
-                Reply::Unclear
-            }
-        }
-        Some(first) if YES.contains(first) || AGREES.contains(first) => Reply::Unclear,
-        // One or two letters are a typo.
-        _ if text.trim().chars().count() < 3 => Reply::Unclear,
-        _ => Reply::Other,
+/// What goes to the record, or why the answer cannot be used. About a decision that the review found, the person says
+/// which of the two it is, so nothing has to guess it from their words.
+fn given(q: &Question, issue: u64, text: &str, instead: Option<&str>) -> std::result::Result<String, String> {
+    match (q.kind.as_str(), yes(text), instead.map(str::trim)) {
+        ("review", Some(true), None) => Ok("yes".into()),
+        ("review", Some(false), Some(instead)) if !instead.is_empty() => Ok(format!("no. Instead: {instead}")),
+        ("review", ..) => Err(format!("this answer was not recorded.\n{}", how(q, issue))),
+        (_, _, Some(_)) => Err("`--instead` is only for a decision that the review found".into()),
+        ("contract", ..) | (_, Some(_), _) => Ok(text.into()),
+        _ => Err("this question needs a yes or a no".into()),
     }
 }
 
-/// Why an answer cannot be used, if it cannot.
-fn wrong(q: &Question, text: &str) -> Option<&'static str> {
-    match (q.kind.as_str(), reply(text)) {
-        ("contract", _) | (_, Reply::Yes) | ("review", Reply::Other) => None,
-        ("review", _) => Some("this needs only a yes, which keeps it, or what you want instead"),
-        (_, Reply::No) => None,
-        _ => Some("this question needs a yes or a no"),
+/// How to answer a question later, from the command line.
+pub fn how(q: &Question, issue: u64) -> String {
+    if q.kind != "review" {
+        return format!("  Answer with: gaia answer {issue} \"<answer>\"");
     }
+    format!(
+        "  To keep it: gaia answer {issue} yes\n  To change it: gaia answer {issue} no --instead \"<what you want>\""
+    )
 }
 
 /// `None` when it is neither a yes nor a no.
 pub fn yes(text: &str) -> Option<bool> {
-    match reply(text) {
-        Reply::Yes => Some(true),
-        Reply::No => Some(false),
+    match text.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase().as_str() {
+        "yes" | "y" | "sim" | "s" => Some(true),
+        "no" | "n" | "não" | "nao" => Some(false),
         _ => None,
     }
 }
@@ -134,7 +116,7 @@ fn find(record: &Record, issue: u64) -> Result<Task> {
     }
 }
 
-pub fn answer(issue: u64, text: &str) -> Result<()> {
+pub fn answer(issue: u64, text: &str, instead: Option<&str>) -> Result<()> {
     let record = Record::open(&config::state_folder()?)?;
     let t = find(&record, issue)?;
     // A no about security only makes the task wait, so it can still be accepted, and it comes before the others.
@@ -142,14 +124,11 @@ pub fn answer(issue: u64, text: &str) -> Result<()> {
     let Some(q) = next()? else {
         return fail(format!("issue #{issue} has no open question"));
     };
-    if let Some(why) = wrong(&q, text) {
-        return fail(why);
-    }
-    record.answer(q.id, text)?;
+    record.answer(q.id, &given(&q, issue, text, instead).or_else(fail)?)?;
     say!("Answered: {}", q.question);
     match next()? {
         Some(q) if q.refused() => say!("The task waits. To accept it after all: gaia answer {issue} yes"),
-        Some(next) => say!("Next question: {}\n  Recommendation: {}", next.question, next.recommendation),
+        Some(q) => say!("Next question: {}\n  Recommendation: {}\n{}", q.question, q.recommendation, how(&q, issue)),
         None => say!("No more questions. Continue with: gaia run {issue}"),
     }
     Ok(())
@@ -256,37 +235,44 @@ pub fn status(issue: Option<u64>) -> Result<()> {
 mod tests {
     use super::*;
 
+    fn about(kind: &str) -> Question {
+        let (id, question, recommendation) = (1, "Keep it?".into(), "Ask".into());
+        Question { id, kind: kind.into(), question, recommendation, answer: None }
+    }
+
     #[test]
-    fn an_answer_is_never_taken_for_its_opposite() {
-        for text in ["yes", "Yes.", " SIM! ", "y", "s", "\"yes\"", "yes, yes"] {
-            assert!(reply(text) == Reply::Yes, "{text}");
-        }
-        for text in
-            ["No.", "no!", "Nope", "não", "NÃO...", "nao", "n", "no, thanks", "Não quero isso.", "don't keep it"]
-        {
-            assert!(reply(text) == Reply::No, "{text}");
-        }
-        for text in [
-            "sim, pode manter",
-            "yes, but in blue",
-            "Yes please",
-            "ok",
-            "Yeah, fine",
-            "keep it",
-            "pode manter",
-            "claro!",
-            "yes and no",
-            "não, sim",
-            "r",
-            "",
-            "?!",
+    fn only_a_yes_or_a_no_counts_as_one() {
+        for (text, meaning) in [
+            ("Yes.", Some(true)),
+            (" SIM! ", Some(true)),
+            ("No.", Some(false)),
+            ("NÃO...", Some(false)),
+            ("yes, but in blue", None),
+            ("não sei", None),
+            ("", None),
         ] {
-            assert!(reply(text) == Reply::Unclear, "{text}");
+            assert_eq!(yes(text), meaning, "{text}");
         }
-        for text in
-            ["não, use azul", "No, greet in Portuguese", "Use blue", "keep the old name", "mantenha o nome antigo"]
-        {
-            assert!(reply(text) == Reply::Other, "{text}");
+        for kind in ["security", "protected"] {
+            assert_eq!(given(&about(kind), 7, "no", None).as_deref(), Ok("no"));
+            assert!(
+                given(&about(kind), 7, "no", Some("use blue")).is_err() && given(&about(kind), 7, "ok", None).is_err()
+            );
+        }
+        assert_eq!(given(&about("contract"), 7, "Use blue", None).as_deref(), Ok("Use blue"));
+    }
+
+    #[test]
+    fn at_the_terminal_a_no_asks_what_to_do_instead() {
+        for (lines, recorded) in [
+            (&["Go ahead", "Sim"][..], Some("yes")),
+            (&["não", "yes"], Some("no. Instead: yes")),
+            (&["no", ""], None),
+            (&[""], None),
+        ] {
+            let mut left = lines.iter();
+            let answer = ask_with(&about("review"), 7, |_| Ok(left.next().unwrap().to_string())).unwrap();
+            assert_eq!((answer.as_deref(), left.len()), (recorded, 0), "{lines:?}");
         }
     }
 }
