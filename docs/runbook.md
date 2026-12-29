@@ -52,6 +52,20 @@ what it wrote, `check-*.log` the checks, and `review.json` what the reviewer fou
   to settle a conflict or the "Update branch" button of GitHub. The agent was not called, and those commits stay. Have the
   correction done on top of them with `gaia correct <issue> "<what>" --why "<reason>" --apply`. If you correct it yourself
   and CI passes, `gaia run <issue>` ends the task.
+- **"has commits that gaia did not make", when publishing:** someone sent a commit to the branch before `gaia` could
+  finish, for example while the agent was correcting a failure in CI. The agent may already have been called, and those
+  commits stay. The message says if the change **was not sent**, if it **was already sent** and is under those commits,
+  because only the step of the pull request failed, or if the branch **may not have it anymore**, as after a rebase:
+  look at it first. CI passing does not end the task, and `gaia run <issue>` alone gives the same answer while the pull
+  request is open or there is none.
+  - **With the pull request open:** `gaia correct <issue> "<what>" --why "<reason>" --apply` starts from those commits.
+    A change that was not sent does not go along, so ask for it too. It is in `change.diff`. One that was already sent
+    does not have to be asked for again: if nothing else is missing, merge the pull request.
+  - **No pull request, or it was closed without a merge:** `gaia run <issue> --restart` starts over on another branch,
+    which does the work again and uses more of the subscription. `gaia cancel <issue>` gives up. If the change was
+    already sent, you can also open the pull request yourself, from that branch. A pull request that `gaia` did not open
+    or record counts as none, because `gaia correct` refuses it.
+  - **The pull request was merged:** `gaia run <issue>` ends the task.
 - **"another gaia did not stop using":** the other one has had the clone for 5 minutes, probably in a download that hangs.
   End that one, if it does not end by itself, and run it again: both go on from where they were.
 - **"the disk could not be checked":** for 30 seconds, neither the sandbox nor Docker said how much disk it uses. See if

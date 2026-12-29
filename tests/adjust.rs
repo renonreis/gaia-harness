@@ -503,3 +503,128 @@ fn after_the_correction_was_sent_a_failed_ci_says_the_same_as_before() {
     assert_eq!((code, w.log().as_str()), (Some(3), "plan execute execute"), "{text}");
     assert!(text.contains("CI did not pass (checks): ") && !text.contains("did not make"), "{text}");
 }
+
+const NOT_SENT: &str = "has commits that gaia did not make, so the change was not sent";
+const SENT: &str = "has commits that gaia did not make, on top of the change, which was already sent";
+const CORRECT: &str = r#"gaia correct 7 "<what>" --why "<reason>" --apply"#;
+
+/// CI fails, and while the agent corrects it someone else sends a commit and the pull request gets to this state.
+fn overtaken(name: &str, state: &str) -> World {
+    let w = World::new(name);
+    w.write("gh/checks", &PASS.replace("pass", "fail"));
+    w.git("", &["clone", "-q", "origin.git", "other"]);
+    let theirs = format!(
+        "if [ -e hello.txt ]; then (cd \"$W/other\" && git fetch -q && git switch -qC work origin/{BRANCH} &&
+        git -c user.name=Other -c user.email=other@localhost commit -q --allow-empty -m 'fix: theirs' &&
+        git push -q origin HEAD:{BRANCH}) >&2 || exit 1; echo {state} > \"$W/gh/state\"; echo fixed > fix.txt; fi"
+    );
+    let fixed = REPORT.replace(r#""unplanned":[]"#, r#""unplanned":[{"path":"fix.txt","reason":"CI"}]"#);
+    w.agent(&answer(CONTRACT), &format!("{theirs}\necho hello > hello.txt\n{}", answer(&fixed)));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(3), "plan execute execute"), "{text}");
+    assert!(text.contains(NOT_SENT), "{text}");
+    assert_eq!(text.contains(CORRECT), state == "OPEN", "{state}: {text}");
+    assert_eq!(commits(&w), "feat: say hello | fix: theirs");
+    w
+}
+
+#[test]
+fn a_correction_overtaken_by_someone_else_says_how_to_go_on_top_of_their_commits() {
+    let w = overtaken("adjust-overtaken", "OPEN");
+    // CI passing does not end the task: the correction was not sent.
+    w.write("gh/checks", PASS);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(3), "plan execute execute"), "{text}");
+    assert!(text.contains(NOT_SENT) && text.contains(CORRECT) && !text.contains("--restart"), "{text}");
+
+    w.agent(&answer(&contract()), &format!("echo bye > bye.txt\n{}", answer(&report())));
+    let (code, text) = w.gaia(&ADJUST);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(commits(&w), "feat: say hello | fix: theirs | feat: say bye");
+}
+
+#[test]
+fn a_correction_overtaken_in_a_pull_request_that_is_over_does_not_suggest_correct() {
+    let (restart, cancel) = ("gaia run 7 --restart", "gaia cancel 7");
+    let w = overtaken("adjust-overtaken-closed", "CLOSED");
+    let (_, status) = w.gaia(&["status", "7"]);
+    for part in ["pull/9 was closed without a merge", restart, cancel, "uses more of the subscription"] {
+        assert!(status.contains(part), "{part}\n{status}");
+    }
+
+    let w = overtaken("adjust-overtaken-merged", "MERGED");
+    let (_, status) = w.gaia(&["status", "7"]);
+    assert!(status.contains("pull/9 was merged. To end the task: gaia run 7"), "{status}");
+    assert!(!status.contains(restart) && !status.contains(cancel), "{status}");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(0), "{text}");
+}
+
+#[test]
+fn commits_of_someone_else_before_the_pull_request_opens_leave_starting_over_or_giving_up() {
+    let w = World::new("adjust-before-open");
+    w.git("", &["clone", "-q", "origin.git", "other"]);
+    let theirs = format!(
+        "(cd \"$W/other\" && git -c user.name=Other -c user.email=other@localhost commit -q --allow-empty -m 'fix: theirs' &&
+        git push -q origin HEAD:{BRANCH}) >&2 || exit 1; echo hello > hello.txt"
+    );
+    w.agent(&answer(CONTRACT), &format!("{theirs}\n{}", answer(REPORT)));
+    // Also with a pull request that gaia did not record: `gaia correct` would refuse it.
+    for by_hand in [false, true] {
+        if by_hand {
+            w.write("gh/pr", "");
+        }
+        let (code, text) = w.gaia(&["run", "7"]);
+        assert_eq!((code, w.log().as_str()), (Some(3), "plan execute"), "{text}");
+        for part in [NOT_SENT, "uses more of the subscription: gaia run 7 --restart\n", "gaia cancel 7"] {
+            assert!(text.contains(part), "{part}\n{text}");
+        }
+        assert!(!text.contains("gaia correct") && !text.contains("yourself"), "{text}");
+    }
+
+    w.agent(&answer(CONTRACT), &format!("echo hello > hello.txt\n{}", answer(REPORT)));
+    let (code, text) = w.gaia(&["run", "7", "--restart"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(commits(&w), "fix: theirs", "the new work is on another branch");
+    assert!(w.branches().contains(&format!("{BRANCH}-2")), "{}", w.branches());
+}
+
+#[test]
+fn a_change_sent_before_the_pull_request_step_failed_is_not_said_to_be_missing() {
+    let w = World::new("adjust-sent-no-pr");
+    w.write("gh/refuse", "");
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(1));
+    fs::remove_file(w.path("gh/refuse")).unwrap();
+    push_as_someone_else(&w, "fix: theirs");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(3), "plan execute"), "{text}");
+    for part in [SENT, "open the pull request yourself", "gaia run 7 --restart\n", "gaia cancel 7"] {
+        assert!(text.contains(part), "{part}\n{text}");
+    }
+    assert!(!text.contains("gaia correct") && !text.contains("not sent"), "{text}");
+    assert_eq!(commits(&w), "feat: say hello | fix: theirs");
+
+    // Someone else writes the branch again, without the commit of gaia.
+    w.git("other", &["switch", "-qC", "work", "origin/main"]);
+    w.git("other", &["commit", "-q", "--allow-empty", "-m", "fix: only theirs"]);
+    w.git("other", &["push", "-qf", "origin", &format!("HEAD:{BRANCH}")]);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(3), "{text}");
+    assert!(text.contains("may not have the change that was sent before them anymore. Look at it first"), "{text}");
+    assert!(!text.contains("not sent") && !text.contains("already sent"), "{text}");
+    assert_eq!(commits(&w), "fix: only theirs");
+}
+
+#[test]
+fn a_correction_sent_before_the_pull_request_step_failed_is_not_asked_for_again() {
+    let w = corrected("adjust-sent-fix", "touch \"$W/gh/no-edit\"");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(1), "plan execute execute"), "{text}");
+    fs::remove_file(w.path("gh/no-edit")).unwrap();
+    push_as_someone_else(&w, "fix: theirs");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(3), "plan execute execute"), "{text}");
+    assert!(text.contains(SENT) && text.contains("To have anything else done on top of them"), "{text}");
+    assert!(text.contains(CORRECT) && !text.contains("not sent") && !text.contains("--restart"), "{text}");
+    assert!(w.git("origin.git", &["ls-tree", "--name-only", BRANCH]).contains("fix.txt"));
+}

@@ -52,6 +52,20 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
   merge pra resolver um conflito ou o botão "Update branch" do GitHub. O agente não foi chamado, e esses commits ficam. Peça
   a correção por cima deles com `gaia correct <issue> "<o quê>" --why "<motivo>" --apply`. Se você mesmo corrigir e o CI
   passar, o `gaia run <issue>` termina a tarefa.
+- **"has commits that gaia did not make", na publicação:** alguém enviou um commit pra branch antes de o `gaia`
+  terminar, por exemplo enquanto o agente corrigia uma falha no CI. O agente pode já ter sido chamado, e esses commits
+  ficam. A mensagem diz se a mudança **não foi enviada** ("was not sent"), se **já foi enviada** ("was already sent") e
+  está embaixo desses commits, porque só a etapa do pull request falhou, ou se a branch **pode não ter mais a mudança**
+  ("may not have"), como depois de um rebase: olhe a branch antes. O CI passar não termina a tarefa, e o `gaia run
+  <issue>` sozinho dá a mesma resposta enquanto o pull request está aberto ou não existe.
+  - **Com o pull request aberto:** o `gaia correct <issue> "<o quê>" --why "<motivo>" --apply` parte desses commits. Uma
+    mudança que não foi enviada não vai junto, então peça também. Ela está no `change.diff`. A que já foi enviada não
+    precisa ser pedida de novo: se não falta mais nada, faça o merge do pull request.
+  - **Sem pull request, ou com ele fechado sem merge:** o `gaia run <issue> --restart` recomeça em outra branch, o que
+    refaz o trabalho e gasta mais da assinatura. O `gaia cancel <issue>` desiste. Se a mudança já foi enviada, você
+    também pode abrir o pull request, a partir dessa branch. Um pull request que o `gaia` não abriu ou não registrou
+    conta como inexistente, porque o `gaia correct` o recusa.
+  - **O pull request recebeu merge:** o `gaia run <issue>` termina a tarefa.
 - **"another gaia did not stop using":** o outro está com o clone há 5 minutos, talvez em um download travado. Encerre
   o outro, se ele não terminar sozinho, e rode de novo: os dois continuam de onde estavam.
 - **"the disk could not be checked":** por 30 segundos, nem o sandbox nem o Docker disseram quanto disco ele usa. Veja se
