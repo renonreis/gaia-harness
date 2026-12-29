@@ -5,11 +5,10 @@ use crate::config::{self, Effective, Limits, Personal, Project};
 use crate::git::{Release, Repo, applied};
 use crate::layer::{self, Layer};
 use crate::record::{Record, Task, Usage};
-use crate::{Result, Stop, agent, cmd, fail, github, guard, keep, login, person, stage};
+use crate::{Result, Stop, agent, cmd, fail, github, guard, keep, login, person, stage, stop};
 use std::cell::Cell;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
-use std::thread::sleep;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const MODEL: &str = "claude-opus-5-6";
@@ -164,7 +163,7 @@ fn start(options: Options) -> Result<Harness> {
 
 /// Removes what a dead `gaia` left behind. Sandboxes, only of the runs that this record knows and that never ended. What is
 /// of a task at work stays.
-fn recover(state: &Path, record: &Record, mine: &str) -> Result<()> {
+pub(crate) fn recover(state: &Path, record: &Record, mine: &str) -> Result<()> {
     keep::not_searched(state, record, mine)?;
     for (step, run, outcome) in record.unfinished()? {
         let Some(_free) = keep::free_run(state, record, mine, &run)? else { continue };
@@ -354,8 +353,14 @@ impl Harness {
                     };
                     let wait = at.saturating_sub(now);
                     say!("The subscription ran out. It comes back in {} min; waiting.", wait.div_ceil(60));
-                    sleep(Duration::from_secs(wait));
+                    let _ = stop::wait(Duration::from_secs(wait));
                     continue;
+                }
+                // Without a notice: the person is who asked.
+                Stop::Asked => {
+                    t.state = "interrupted".into();
+                    self.record.save(t)?;
+                    return Err(stop);
                 }
                 Stop::Waiting(_) | Stop::Refused(_) | Stop::NoSpace(_) | Stop::Time(_) => t.state = "waiting".into(),
                 Stop::Limit(_) => {
@@ -386,9 +391,11 @@ impl Harness {
     }
 
     fn advance(&self, t: &mut Task) -> Result<()> {
+        stop::check()?;
         let rules = self.rules(t)?;
         self.continuing.set(true);
         while t.stage != "done" {
+            stop::check()?;
             match (self.advance_one(t, &rules), &t.pr) {
                 (Err(Stop::Time(why)), pr) => {
                     let pr = pr.as_ref().map_or_else(|| KEPT.into(), |pr| format!("The pull request stays open: {pr}"));
@@ -538,6 +545,7 @@ impl Harness {
             Err(Stop::Refused(e)) => ("refused", e.trim_end_matches(agent::REWRITE).into()),
             Err(Stop::Time(e)) => ("out of time", e.clone()),
             Err(Stop::Paused(_)) => ("paused", String::new()),
+            Err(e @ Stop::Asked) => ("interrupted", e.to_string()),
             Err(Stop::Waiting(e)) => ("waiting", e.clone()),
             Err(Stop::GaveUp(e)) => ("gave up", e.clone()),
             Err(Stop::Failed(e)) => ("error", e.clone()),
@@ -662,8 +670,8 @@ impl Harness {
             None => agent::run(layer, &request),
             Some(Writes { base, .. }) => {
                 let result = keep::while_copying(&self.repo, base, layer, || agent::run(layer, &request));
-                if result.1.is_err() {
-                    keep::copy(&self.repo, base, layer);
+                if result.1.is_err() && layer.unsaved.load(std::sync::atomic::Ordering::Relaxed) {
+                    let _ = keep::copy(&self.repo, base, layer);
                 }
                 result
             }

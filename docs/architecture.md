@@ -151,6 +151,10 @@ token of the model is not kept, and one that does not apply anymore is put aside
 the same way before it gets to the folder of the run, whole. The reasons are in [ADR
 24](adr/0024-what-an-attempt-was-writing-is-a-place-to-start-from.md).
 
+**Stop.** `gaia stop` (`src/stop.rs`) holds a lock while it works. Each `gaia` at work looks at it, makes a last copy if the
+agent is writing, destroys its sandboxes and ends as `interrupted`; the attempt does not count, but its time does. What is being
+sent is finished first. One that does not end in 1 minute is forced to, and keeps the copy it had. Nothing new starts meanwhile, and after 2 minutes `gaia stop` fails and says what is still at work.
+
 **Adjustment.** With `gaia correct --apply`, what the person asks for becomes a new task on the same branch, from the
 latest commit of the pull request, and goes through the stages 2 to 7. The contract and the difference are about the
 adjustment alone, and the limits below count from zero for each one. Publishing adds a commit and a section to the text

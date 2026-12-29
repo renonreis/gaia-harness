@@ -16,6 +16,7 @@ gaia run 12                    # leva a issue 12 até um pull request; rode de n
 gaia status                    # todas as tarefas; com um número, os detalhes de uma
 gaia answer 12 "keep the data" # responde a uma pergunta que parou a tarefa
 gaia correct 12 "rename the flag to --quiet" --why "clearer for beginners" --apply
+gaia stop                      # para tudo o que está em andamento neste computador e guarda o que foi escrito
 gaia cancel 12
 ```
 
