@@ -5,6 +5,7 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 use std::process::Command;
 
+#[derive(PartialEq)]
 pub struct Issue {
     pub title: String,
     pub body: String,
@@ -63,8 +64,22 @@ pub fn login_warning(repo: &Repo, name: &str) -> Result<Option<String>> {
 
 /// The issue, only if the person marked it as ready and nothing changed after that.
 pub fn ready_issue(repo: &Repo, name: &str, number: u64, label: &str) -> Result<Issue> {
+    approved(&read(repo, name, number)?, label).map_err(|why| Stop::Waiting(format!("issue #{number} {why}")))
+}
+
+/// The issue, only if it is open and its text is not the one from `before`. The new text needs the same approval.
+pub fn changed_issue(repo: &Repo, name: &str, number: u64, label: &str, before: &Issue) -> Result<Option<Issue>> {
+    let data = read(repo, name, number)?;
+    let issue = &data["repository"]["issue"];
+    if issue["state"] != "OPEN" || text(issue) == *before {
+        return Ok(None);
+    }
+    approved(&data, label).map(Some).map_err(|why| Stop::Waiting(format!("issue #{number} {why}")))
+}
+
+fn read(repo: &Repo, name: &str, number: u64) -> Result<Value> {
     let (owner, name) = name.split_once('/').unwrap_or_default();
-    let v = json(&mut gh(
+    let mut v = json(&mut gh(
         repo,
         &[
             "api",
@@ -79,7 +94,12 @@ pub fn ready_issue(repo: &Repo, name: &str, number: u64, label: &str) -> Result<
             &format!("query={ISSUE}"),
         ],
     ))?;
-    approved(&v["data"], label).map_err(|why| Stop::Waiting(format!("issue #{number} {why}")))
+    Ok(v["data"].take())
+}
+
+fn text(issue: &Value) -> Issue {
+    let text = |k: &str| issue[k].as_str().unwrap_or_default().replace('\r', "");
+    Issue { title: text("title"), body: text("body") }
 }
 
 fn approved(data: &Value, label: &str) -> std::result::Result<Issue, String> {
@@ -104,8 +124,7 @@ fn approved(data: &Value, label: &str) -> std::result::Result<Issue, String> {
     if renamed.chain([&issue["lastEditedAt"]]).filter_map(Value::as_str).any(|t| t >= at) {
         return Err(format!("changed after being marked as ready. Read it, then remove and add the label `{label}`"));
     }
-    let text = |k: &str| issue[k].as_str().unwrap_or_default().replace('\r', "");
-    Ok(Issue { title: text("title"), body: text("body") })
+    Ok(text(issue))
 }
 
 /// Address of the latest pull request of a branch, and its state. The branch name is public, so someone else may use it

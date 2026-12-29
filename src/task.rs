@@ -63,18 +63,26 @@ impl Rules {
     }
 }
 
+/// What a pull request that is over leaves to do.
+enum Next {
+    /// It is not over, or there is none.
+    Pick,
+    End(Task),
+    /// The issue changed after the task and was approved again.
+    Again(Task, github::Issue),
+}
+
 /// `true` when the task ended in a pull request with the checks passing.
 pub fn run(options: Options) -> Result<bool> {
     let h = start(options)?;
-    let merged = h.merged();
+    let next = h.after_pull_request();
     keep::finished_worktrees(&h.record)?;
-    match merged? {
-        Some(t) => h.end(&t, Ok(true)),
-        None => {
-            let t = h.pick()?;
-            h.go(t)
-        }
-    }
+    let t = match next? {
+        Next::End(t) => return h.end(&t, Ok(true)),
+        Next::Again(earlier, issue) => h.again(earlier, issue)?,
+        Next::Pick => h.pick()?,
+    };
+    h.go(t)
 }
 
 /// The same for an adjustment of the pull request that the task opened.
@@ -141,19 +149,22 @@ impl Harness {
         self.personal.ready_label.as_deref().unwrap_or("ready")
     }
 
-    /// The task, if its pull request was merged. This comes before the issue, which the merge closes, and it does not
-    /// matter who made the commits: the person accepted them.
-    fn merged(&self) -> Result<Option<Task>> {
+    /// Ends the task if its pull request was merged. This comes before the issue, which the merge closes, and it does not
+    /// matter who made the commits: the person accepted them. Only an issue open again with another text starts more work.
+    fn after_pull_request(&self) -> Result<Next> {
         let latest = self.record.latest(&self.name, self.options.issue)?;
         let over = |t: &Task| self.options.restart || t.state == "cancelled" || t.state == "stopped";
-        let Some(mut t) = latest.filter(|t| !over(t)) else { return Ok(None) };
-        let Some(url) = t.pr.clone() else { return Ok(None) };
+        let Some(mut t) = latest.filter(|t| !over(t)) else { return Ok(Next::Pick) };
+        let Some(url) = t.pr.clone() else { return Ok(Next::Pick) };
         match github::view(&self.repo, &url)?.state.as_str() {
             "MERGED" => {
                 (t.state, t.stage, t.reason) = ("done".into(), "done".into(), String::new());
                 self.record.save(&t)?;
                 say!("Issue #{}: the pull request was merged, so the task is done. {url}", t.issue);
-                Ok(Some(t))
+                Ok(match self.changed(&t)? {
+                    Some(issue) => Next::Again(t, issue),
+                    None => Next::End(t),
+                })
             }
             "CLOSED" => {
                 let why = keep::closed(&url, t.issue);
@@ -161,18 +172,50 @@ impl Harness {
                     (t.state, t.reason) = ("waiting".into(), why.clone());
                     self.record.save(&t)?;
                 }
-                Err(Stop::Waiting(why))
+                match self.changed(&t)? {
+                    Some(issue) => {
+                        t.reason =
+                            format!("{url} was closed without a merge; the issue changed and was approved again");
+                        Ok(Next::Again(t, issue))
+                    }
+                    None => Err(Stop::Waiting(why)),
+                }
             }
-            _ => Ok(None),
+            _ => Ok(Next::Pick),
         }
+    }
+
+    /// The issue, if it is not what the task did. One that cannot be read, such as a deleted one, asks for nothing new.
+    fn changed(&self, t: &Task) -> Result<Option<github::Issue>> {
+        let before = github::Issue { title: t.title.clone(), body: t.request.clone() };
+        match github::changed_issue(&self.repo, &self.name, t.issue, self.ready_label(), &before) {
+            Err(Stop::Failed(why)) => {
+                eprintln!("gaia: could not see if issue #{} changed: {why}", t.issue);
+                Ok(None)
+            }
+            result => result,
+        }
+    }
+
+    /// A new task for an issue whose pull request is over. The earlier one ends only when this one is recorded.
+    fn again(&self, mut earlier: Task, issue: github::Issue) -> Result<Task> {
+        no_secret(&issue)?;
+        let mut t = self.new_task(issue)?;
+        keep::untouched(&self.state, &self.record, &earlier)?;
+        say!("Issue #{}: the issue changed and was approved again; starting a new task", t.issue);
+        if keep::worktree(&self.state, &earlier).exists() {
+            keep::forget(&self.state, &earlier)?;
+        }
+        (earlier.state, earlier.stage) = ("done".into(), "done".into());
+        self.record.together(|| self.record.save(&earlier).and_then(|()| self.record.add_task(&mut t)))?;
+        Ok(t)
     }
 
     /// The task to continue, or a new one.
     fn pick(&self) -> Result<Task> {
         let number = self.options.issue;
         let issue = github::ready_issue(&self.repo, &self.name, number, self.ready_label())?;
-        guard::rule("secrets", &issue.body)
-            .map_err(|e| Stop::Waiting(format!("the issue seems to have a secret: {e}")))?;
+        no_secret(&issue)?;
         let latest = self.record.latest(&self.name, number)?;
         if let Some(mut t) = latest {
             let same = t.title == issue.title && t.request == issue.body;
@@ -190,6 +233,14 @@ impl Harness {
             say!("Issue #{number}: {why}");
             keep::discard(&self.state, &self.record, &mut t, "cancelled", why)?;
         }
+        let mut t = self.new_task(issue)?;
+        self.record.add_task(&mut t)?;
+        Ok(t)
+    }
+
+    /// From the current base branch, on a branch of its own. It is not in the record yet.
+    fn new_task(&self, issue: github::Issue) -> Result<Task> {
+        let number = self.options.issue;
         let base = self.options.base.clone();
         let base = match base {
             Some(base) => base,
@@ -199,7 +250,7 @@ impl Harness {
             }
         };
         let earlier = self.record.tasks()?.iter().filter(|t| t.repo == self.name && t.issue == number).count();
-        let mut t = Task {
+        Ok(Task {
             repo: self.name.clone(),
             issue: number,
             base_commit: self.repo.fetch(&self.name, &base)?,
@@ -211,9 +262,7 @@ impl Harness {
             stage: "plan".into(),
             folder: self.repo.0.to_string_lossy().into_owned(),
             ..Task::default()
-        };
-        self.record.add_task(&mut t)?;
-        Ok(t)
+        })
     }
 
     /// Goes through the stages and records how it ended.
@@ -513,6 +562,10 @@ pub(crate) struct Ask {
 /// had no time, or when there is none now. They replace what is left of the limit, even if it is higher this time.
 fn more_time(minutes: u64, asked: Option<u64>, from: u64, had_no_time: bool) -> Option<u64> {
     (had_no_time || from >= minutes * 60).then_some(asked.unwrap_or(REVIEW_EXTRA).min(REVIEW_EXTRA))
+}
+
+fn no_secret(issue: &github::Issue) -> Result<()> {
+    guard::rule("secrets", &issue.body).map_err(|e| Stop::Waiting(format!("the issue seems to have a secret: {e}")))
 }
 
 fn branch(issue: u64, title: &str, earlier: usize) -> String {
