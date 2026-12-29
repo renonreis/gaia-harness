@@ -116,7 +116,7 @@ impl Harness {
             |all: Vec<Question>| all.into_iter().rfind(|q| q.kind == "protected" && q.question.starts_with(&start));
         if find(self.record.questions(t.id)?).is_none() {
             let run = t.change_run.as_deref().unwrap_or_default();
-            let file = self.state.join("runs").join(run).join("change.diff");
+            let file = self.state.join("runs").join(run).join(keep::CHANGE);
             let question = format!("{start} {}. Send it? (yes or no) Read it in {}", files.join(", "), file.display());
             self.record.ask(t.id, "protected", &question, "read the change before answering")?;
         }

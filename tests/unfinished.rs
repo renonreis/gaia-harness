@@ -96,13 +96,20 @@ fn a_copy_that_fails_or_has_the_token_does_not_replace_the_good_one() {
 
 #[test]
 fn a_crash_during_the_search_does_not_leave_the_token_behind() {
-    let w = World::new("unfinished-search");
+    // In a copy while it writes, and in what it hands in: then there is no copy, as the default time is longer.
+    crash_during_the_search("copy", "sleep 60", "300");
+    crash_during_the_search("end", &answer(REPORT), "600000");
+}
+
+fn crash_during_the_search(name: &str, then: &str, every: &str) {
+    let w = World::new(&format!("unfinished-search-{name}"));
     w.write("state/slow-search", "");
-    w.agent(&answer(CONTRACT), "echo MODEL-TOKEN > hello.txt; sleep 60");
-    w.kill_command(w.command(&RUN).env("GAIA_COPY_MS", "300"));
+    w.agent(&answer(CONTRACT), &format!("echo MODEL-TOKEN > hello.txt\n{then}"));
+    w.kill_command(w.command(&RUN).env("GAIA_COPY_MS", every));
     w.write("state/runs/older/unfinished/added", "MODEL-TOKEN");
     let with_token = || {
         let o = std::process::Command::new("grep").args(["-rl", "MODEL-TOKEN"]).arg(w.path("state/runs")).output();
+        assert_eq!(w.worktrees(), 0, "it is not there either");
         String::from_utf8(o.unwrap().stdout).unwrap()
     };
     assert_eq!(with_token().lines().count(), 2, "{}", with_token());
