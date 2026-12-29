@@ -1,7 +1,7 @@
 //! An adjustment the person asked for in an open pull request. It is a new task that starts from what the pull request
 //! has now, on the same branch, so it goes through the same stages. It only adds commits: nothing sent is replaced.
 use crate::git::Repo;
-use crate::record::{Record, Task};
+use crate::record::{Question, Record, Task};
 use crate::task::Harness;
 use crate::{Result, Stop, config, fail, github, guard, keep, stage};
 use std::thread::sleep;
@@ -28,9 +28,7 @@ impl Adjustment {
         };
         let mut answers = String::new();
         for q in earlier.iter().map(|t| record.questions(t.id)).collect::<Result<Vec<_>>>()?.concat() {
-            if let ("contract", Some(answer)) = (q.kind.as_str(), &q.answer) {
-                answers += &format!("- {}\n  Answer: {answer}\n", q.question);
-            }
+            answers += &q.told().unwrap_or_default();
         }
         let contracts = earlier.iter().filter_map(Task::contract_text).collect::<Vec<_>>().join("\n\n");
         let risk = last.risk.as_deref().and_then(guard::Risk::read);
@@ -63,7 +61,9 @@ impl Harness {
         let Some(url) = earlier.pr.clone().filter(|_| earlier.state != "cancelled") else {
             return fail(format!("issue #{issue} has no pull request to adjust"));
         };
-        if self.record.questions(earlier.id)?.iter().any(|q| q.answer.is_none()) {
+        // After a no about security, the others wait for nothing.
+        let questions = self.record.questions(earlier.id)?;
+        if questions.iter().any(|q| q.answer.is_none()) && !questions.iter().any(Question::refused) {
             return wait(format!("issue #{issue} has an open question. Answer it first: gaia status {issue}"));
         }
         if earlier.state != "waiting" && earlier.state != "done" {

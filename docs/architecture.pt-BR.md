@@ -115,6 +115,8 @@ flowchart TB
    Se a correção não passar ou não tiver tempo, o código checado fica guardado. O resto aparece no terminal e no `gaia status`, e não para a tarefa. A revisão só vale pro conteúdo
    exato que ela viu: qualquer outro é revisado de novo antes do push. O
    que parou um conteúdo continua parando na tarefa toda, mesmo que o autor devolva o mesmo com outro texto.
+   Se a mudança passa e decide algo que era da pessoa, a tarefa pergunta antes de qualquer envio. Veja o
+   [ADR 22](adr/0022-the-person-is-asked-once-about-what-was-theirs.md).
 6. **Publicar.** O código calcula o risco e recusa segredos e atribuição a IA. Se houver arquivos protegidos, espera a
    pessoa. Depois faz o commit, o push e abre o pull request, com os hooks desligados.
 7. **CI.** Uma falha pode voltar pro agente uma vez, e o que mudar passa pelos checks e pela revisão de novo. Se só um check visual falhar, vai pra pessoa: não cabe ao agente
@@ -138,11 +140,12 @@ no [ADR 17](adr/0017-an-adjustment-is-a-new-task-on-the-same-branch.md).
 | Tempo do agente, dos checks e da revisão | 30 minutos | Tudo é destruído e a tarefa para. Durante a revisão, ela espera, com o código checado guardado: cada `gaia run` da pessoa dá até 10 minutos a mais, só pra revisão. Veja o [ADR 19](adr/0019-a-review-may-go-over-the-limit-of-time.md) |
 | Tentativas | 3 | A tarefa para e mostra o que continuava errado |
 | Linhas alteradas | 400, sem os arquivos de lock | A tarefa para |
-| Disco | 5 GB por sandbox, e 10 GB livres neste computador | A tarefa para. Com menos que isso livre antes de uma etapa, ela espera. Sem resposta sobre um sandbox por 30 segundos, ela para, e rodar de novo continua da mesma etapa |
+| Disco | 5 GB por sandbox, e 10 GB livres neste computador | A tarefa para. Com menos que isso livre antes de uma etapa, ou durante uma revisão, ela espera. Sem resposta sobre um sandbox por 30 segundos, ela para, e rodar de novo continua da mesma etapa |
 | Tamanho da mudança | 20 MB | A tarefa para, antes de a mudança chegar neste computador |
 | O que o agente imprime | 100 MB | A tarefa para |
 | Correção depois do CI | 1 | A tarefa espera a pessoa |
-| Correção depois da revisão | 1, e nenhuma pra segurança | A tarefa espera a pessoa, com o código checado guardado. Um corte por tempo, ou por algo em volta do agente, não gasta a rodada. Veja o [ADR 21](adr/0021-what-uses-up-the-round-of-the-author.md) |
+| Correção depois da revisão | 1, e nenhuma pra segurança | A tarefa espera a pessoa, com o código checado guardado. Um corte por tempo, ou por algo em volta do agente, como uma troca de modelo, não gasta a rodada. Veja o [ADR 21](adr/0021-what-uses-up-the-round-of-the-author.md) |
+| O que a pessoa responde sobre uma decisão | 1 | O mesmo, e o que havia antes não é enviado |
 | Assinatura | - | A tarefa pausa e continua quando ela volta |
 
 Com um pull request já aberto, chegar a um limite faz a tarefa esperar em vez de parar: o que está no GitHub é da pessoa
@@ -157,7 +160,7 @@ pra continuar. Uma worktree em que a pessoa mexeu nunca é trocada nem apagada s
 | `stopped` | Chegou a um limite. `gaia run` recomeça |
 | `done` ou `cancelled` | Pull request aberto com o CI passando, ou desistência |
 
-**Planejado:** perguntar sobre uma decisão que a revisão encontrou, a revisão no
+**Planejado:** a revisão no
 texto do pull request, a publicação depois do merge e uma fila. Também vai dar pra usar mais de um
 agente na mesma tarefa, mas só quando a pessoa pedir ou aceitar uma sugestão. O padrão continua sendo um.
 

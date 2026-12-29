@@ -35,7 +35,13 @@ enum Command {
     /// Shows every task, or the details of one
     Status { issue: Option<u64> },
     /// Answers the first open question of a task
-    Answer { issue: u64, answer: String },
+    Answer {
+        issue: u64,
+        answer: String,
+        /// With `no`, what you want in the place of a decision that the review found
+        #[arg(long, value_name = "WHAT")]
+        instead: Option<String>,
+    },
     /// Records something you had to correct in the result, and why. With --apply, has it done in the open pull request
     Correct {
         issue: u64,
@@ -64,7 +70,7 @@ fn main() -> ExitCode {
             task::run(task::Options { issue, base, limits, restart }).map(|_| ())
         }
         Command::Status { issue } => person::status(issue),
-        Command::Answer { issue, answer } => person::answer(issue, &answer),
+        Command::Answer { issue, answer, instead } => person::answer(issue, &answer, instead.as_deref()),
         Command::Correct { issue, correction, why, apply: true } => {
             task::adjust(task::Options { issue, ..Default::default() }, &correction, &why).map(|_| ())
         }

@@ -32,30 +32,68 @@ pub fn notify(personal: &Personal, text: &str) {
 }
 
 /// Asks at the terminal. `None` when nobody is there or the person prefers to leave it for later.
-pub fn ask(q: &Question) -> Result<Option<String>> {
+pub fn ask(q: &Question, issue: u64) -> Result<Option<String>> {
     if !io::stdin().is_terminal() {
         return Ok(None);
     }
     say!("\n{}\n  Recommendation: {}", q.question, q.recommendation);
-    let hint = if q.kind == "contract" { "`r` accepts the recommendation" } else { "yes or no" };
-    loop {
-        print!("Your answer ({hint}; empty leaves it for later): ");
+    ask_with(q, issue, |text| {
+        print!("{text} (empty leaves it for later): ");
         io::stdout().flush()?;
         let mut line = String::new();
         io::stdin().lock().read_line(&mut line)?;
-        match line.trim() {
+        Ok(line.trim().to_string())
+    })
+}
+
+fn ask_with(q: &Question, issue: u64, mut read: impl FnMut(&str) -> Result<String>) -> Result<Option<String>> {
+    let contract = q.kind == "contract";
+    loop {
+        let text = read(if contract { "Your answer, or `r` to accept the recommendation" } else { "Yes or no" })?;
+        let mut instead = None;
+        match text.as_str() {
             "" => return Ok(None),
-            "r" if q.kind == "contract" => return Ok(Some(q.recommendation.clone())),
-            // A typo must not count as a no.
-            text if q.kind == "contract" || yes(text).is_some() => return Ok(Some(text.to_string())),
+            "r" if contract => return Ok(Some(q.recommendation.clone())),
+            no if q.kind == "review" && yes(no) == Some(false) => match read("What do you want instead?")? {
+                text if text.is_empty() => return Ok(None),
+                text => instead = Some(text),
+            },
             _ => (),
+        }
+        // A typo must not count as a no.
+        match given(q, issue, &text, instead.as_deref()) {
+            Ok(answer) => return Ok(Some(answer)),
+            Err(why) => say!("{why}"),
         }
     }
 }
 
+/// What goes to the record, or why the answer cannot be used. About a decision that the review found, the person says
+/// which of the two it is, so nothing has to guess it from their words.
+fn given(q: &Question, issue: u64, text: &str, instead: Option<&str>) -> std::result::Result<String, String> {
+    match (q.kind.as_str(), yes(text), instead.map(str::trim)) {
+        ("review", Some(true), None) => Ok("yes".into()),
+        ("review", Some(false), Some(instead)) if !instead.is_empty() => Ok(format!("no. Instead: {instead}")),
+        ("review", ..) => Err(format!("this answer was not recorded.\n{}", how(q, issue))),
+        (_, _, Some(_)) => Err("`--instead` is only for a decision that the review found".into()),
+        ("contract", ..) | (_, Some(_), _) => Ok(text.into()),
+        _ => Err("this question needs a yes or a no".into()),
+    }
+}
+
+/// How to answer a question later, from the command line.
+pub fn how(q: &Question, issue: u64) -> String {
+    if q.kind != "review" {
+        return format!("  Answer with: gaia answer {issue} \"<answer>\"");
+    }
+    format!(
+        "  To keep it: gaia answer {issue} yes\n  To change it: gaia answer {issue} no --instead \"<what you want>\""
+    )
+}
+
 /// `None` when it is neither a yes nor a no.
 pub fn yes(text: &str) -> Option<bool> {
-    match text.trim().to_lowercase().as_str() {
+    match text.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase().as_str() {
         "yes" | "y" | "sim" | "s" => Some(true),
         "no" | "n" | "não" | "nao" => Some(false),
         _ => None,
@@ -78,20 +116,19 @@ fn find(record: &Record, issue: u64) -> Result<Task> {
     }
 }
 
-pub fn answer(issue: u64, text: &str) -> Result<()> {
+pub fn answer(issue: u64, text: &str, instead: Option<&str>) -> Result<()> {
     let record = Record::open(&config::state_folder()?)?;
     let t = find(&record, issue)?;
-    let mut open = record.questions(t.id)?.into_iter().filter(|q| q.answer.is_none());
-    let Some(q) = open.next() else {
+    // A no about security only makes the task wait, so it can still be accepted, and it comes before the others.
+    let next = || Ok::<_, crate::Stop>(record.questions(t.id)?.into_iter().find(|q| q.refused() || q.answer.is_none()));
+    let Some(q) = next()? else {
         return fail(format!("issue #{issue} has no open question"));
     };
-    if q.kind != "contract" && yes(text).is_none() {
-        return fail("this question needs a yes or a no");
-    }
-    record.answer(q.id, text)?;
+    record.answer(q.id, &given(&q, issue, text, instead).or_else(fail)?)?;
     say!("Answered: {}", q.question);
-    match open.next() {
-        Some(next) => say!("Next question: {}\n  Recommendation: {}", next.question, next.recommendation),
+    match next()? {
+        Some(q) if q.refused() => say!("The task waits. To accept it after all: gaia answer {issue} yes"),
+        Some(q) => say!("Next question: {}\n  Recommendation: {}\n{}", q.question, q.recommendation, how(&q, issue)),
         None => say!("No more questions. Continue with: gaia run {issue}"),
     }
     Ok(())
@@ -192,4 +229,50 @@ pub fn status(issue: Option<u64>) -> Result<()> {
     }
     say!("\nLogs and record: {:.1} MB in {}", keep::size(&state) as f64 / 1e6, state.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn about(kind: &str) -> Question {
+        let (id, question, recommendation) = (1, "Keep it?".into(), "Ask".into());
+        Question { id, kind: kind.into(), question, recommendation, answer: None }
+    }
+
+    #[test]
+    fn only_a_yes_or_a_no_counts_as_one() {
+        for (text, meaning) in [
+            ("Yes.", Some(true)),
+            (" SIM! ", Some(true)),
+            ("No.", Some(false)),
+            ("NÃO...", Some(false)),
+            ("yes, but in blue", None),
+            ("não sei", None),
+            ("", None),
+        ] {
+            assert_eq!(yes(text), meaning, "{text}");
+        }
+        for kind in ["security", "protected"] {
+            assert_eq!(given(&about(kind), 7, "no", None).as_deref(), Ok("no"));
+            assert!(
+                given(&about(kind), 7, "no", Some("use blue")).is_err() && given(&about(kind), 7, "ok", None).is_err()
+            );
+        }
+        assert_eq!(given(&about("contract"), 7, "Use blue", None).as_deref(), Ok("Use blue"));
+    }
+
+    #[test]
+    fn at_the_terminal_a_no_asks_what_to_do_instead() {
+        for (lines, recorded) in [
+            (&["Go ahead", "Sim"][..], Some("yes")),
+            (&["não", "yes"], Some("no. Instead: yes")),
+            (&["no", ""], None),
+            (&[""], None),
+        ] {
+            let mut left = lines.iter();
+            let answer = ask_with(&about("review"), 7, |_| Ok(left.next().unwrap().to_string())).unwrap();
+            assert_eq!((answer.as_deref(), left.len()), (recorded, 0), "{lines:?}");
+        }
+    }
 }

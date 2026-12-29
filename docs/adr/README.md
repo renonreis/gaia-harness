@@ -26,6 +26,7 @@ changes, a new record replaces the old one and says so.
 | [19](0019-a-review-may-go-over-the-limit-of-time.md) | A review may go over the limit of time, when the person asks |
 | [20](0020-a-serious-finding-goes-back-to-the-author-once.md) | A serious finding goes back to the author, once |
 | [21](0021-what-uses-up-the-round-of-the-author.md) | What uses up the round of the author |
+| [22](0022-the-person-is-asked-once-about-what-was-theirs.md) | The person is asked, once, about what was theirs to decide |
 
 **Format:** context, decision, alternatives and consequences, in up to one page. Only list alternatives that were
 really considered.

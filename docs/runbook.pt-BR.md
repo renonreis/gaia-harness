@@ -24,8 +24,8 @@ scripts/version.sh rollback
 Funciona mesmo que a versão nova não abra. A versão ruim continua guardada, pra investigação. Rodar de novo volta mais uma
 versão.
 
-Antes de voltar pra uma versão sem a revisão, termine ou cancele as tarefas que o `gaia status` mostra na etapa `review`
-ou `rework`. Uma versão antiga não conhece essas etapas, e as primeiras as dão como concluídas, sem pull request.
+Antes de voltar, termine ou cancele todas as tarefas que o `gaia status` não mostra como `done` ou `cancelled`. Uma versão
+antiga não conhece todas as etapas e respostas de uma mais nova, e poderia enviar o que você não aceitou.
 
 ## Uma tarefa parou
 ```bash
@@ -57,6 +57,10 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
   - **Nunca copie um achado de segurança pra issue ou pro pull request:** eles podem ser públicos. Uma correção fica neste
     computador, mas o texto do pull request é escrito a partir dela: diga o que fazer, não qual é a falha.
   - **Se você não concorda,** a mudança está no `change.diff`, pra você enviar à mão.
+- **"The change decided this, and it was yours":** nada foi enviado ainda. O `gaia answer <issue> yes` mantém a decisão, e o
+  `gaia answer <issue> no --instead "use azul"` diz o que você quer no lugar: o autor faz uma vez, mostrado como `revise`,
+  e tudo é checado e revisado de novo. Nenhuma outra resposta é gravada. Depois, `gaia run <issue>`. Sobre segurança, a
+  resposta é só sim ou não. Com um não a tarefa espera, e um sim ainda é aceito depois.
 - **"the time ran out during the review":** o código está escrito e checado, e fica guardado. O `gaia run <issue>` continua da
   revisão, com até 10 minutos a mais só pra ela: nada é escrito nem checado de novo. Se eles também acabarem, a tarefa volta
   a esperar, e nada soma tempo sozinho. Cada vez gasta mais da assinatura, então a partir da segunda a mensagem também diz

@@ -1,6 +1,6 @@
 //! The second stage: the code, compared with the contract and checked in a clean sandbox.
 use crate::layer::Layer;
-use crate::record::Task;
+use crate::record::{Question, Task};
 use crate::stage::{self, Contract, Report};
 use crate::task::{Ask, Harness, REPO, Rules};
 use crate::{Result, Stop, cmd, guard, keep};
@@ -13,7 +13,7 @@ impl Harness {
         let contract = t.contract()?;
         let questions = self.record.questions(t.id)?;
         // After CI, or after the review, there is one round of correction, besides the attempts of the first version.
-        let limit = if t.stage == "fix" || t.stage == "rework" { 1 } else { rules.limits.attempts };
+        let limit = if ["fix", "rework", "revise"].contains(&t.stage.as_str()) { 1 } else { rules.limits.attempts };
         loop {
             let done = self.record.attempts(t.id, &t.stage)?;
             if done >= limit {
@@ -60,7 +60,7 @@ impl Harness {
                     new.stage = "review".into();
                 }
                 // What the review saw had passed the checks, so only something that passes them too takes its place.
-                if problems.is_empty() || t.stage != "rework" {
+                if problems.is_empty() || !["rework", "revise"].contains(&t.stage.as_str()) {
                     self.record.save(&new)?;
                 }
                 Ok(problems)
@@ -120,7 +120,8 @@ impl Harness {
         ] {
             others.extend(guard::rule(kind, text).err().map(|e| format!("{what}: {e}")));
         }
-        Ok((stage::change_problems(c, r, &files), others))
+        let instead = self.record.questions(t.id)?.iter().any(Question::instead);
+        Ok((stage::change_problems(c, r, &files, instead), others))
     }
 
     /// The project's checks, in a clean copy, without the token and without access to the model.

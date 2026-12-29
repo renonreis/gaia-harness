@@ -24,9 +24,8 @@ scripts/version.sh rollback
 It works even if the new version does not start. The bad version stays saved, for investigation. Running it again
 goes back one more version.
 
-Before going back to a version without the review, finish or cancel the tasks that `gaia status` shows in the stage
-`review` or `rework`. An older version does not know those stages, and the first ones call them done, with no pull
-request.
+Before going back, finish or cancel every task that `gaia status` does not show as `done` or `cancelled`. An older version
+does not know all the stages and answers of a newer one, and could send what you did not accept.
 
 ## A task stopped
 ```bash
@@ -58,6 +57,10 @@ what it wrote, `check-*.log` the checks, and `review.json` what the reviewer fou
   - **Never copy a finding about security to the issue or the pull request:** they may be public. A correction stays on this
     computer, but the text of the pull request is written from it: say what to do, not what the weakness is.
   - **If you do not agree,** the change is in `change.diff`, for you to send by hand.
+- **"The change decided this, and it was yours":** nothing was sent yet. `gaia answer <issue> yes` keeps the decision, and
+  `gaia answer <issue> no --instead "use blue"` says what you want in its place: the author does it once, shown as
+  `revise`, and it is checked and reviewed again. No other answer is recorded. Then `gaia run <issue>`. About
+  security, the answer is only yes or no. With a no the task waits, and a yes is still accepted later.
 - **"the time ran out during the review":** the code is written and checked, and it is kept. `gaia run <issue>` continues from
   the review, with up to 10 more minutes only for it: nothing is written or checked again. If they also end, the task waits
   again, and nothing adds time by itself. Each time uses more of the subscription, so from the second one on the message
