@@ -111,8 +111,17 @@ gaia review --base <commit or folder> --diff change.diff --request request.md --
 - **`--output`:** a new file. `review` has both answers, `blocking` the numbers of the findings that would stop the
   change, `uses` what each answer cost and how long it took, and `seconds` the whole time. If it fails, `error` says why.
 
-It uses the subscription and the limits of a task, and does not run next to one. It does not reach GitHub or open the
+It uses the subscription, the limits and the place of a task: it runs next to one, but not next to two or to another review. It does not reach GitHub or open the
 record of the tasks. Its own files are in `~/.local/state/gaia/reviews`.
+
+## Two at the same time
+Run each one in its own terminal. `gaia run`, `gaia correct --apply` and `gaia review` take one of two places;
+`gaia cancel` takes none, and is refused only while its own issue, or an earlier version of `gaia`, is at work. When one does not start, nothing was spent:
+
+- **"2 are already at work":** wait for one to end. `gaia status` shows the tasks, but not a `gaia review`.
+- **"a second task does not fit now":** the message says how much memory of Docker or free disk is missing. Close other
+  containers, give Docker more memory, or wait for the first one to end.
+- **"an earlier version" or "another version of gaia is at work":** wait for that one to end.
 
 ## Clean up an abandoned sandbox
 `gaia` and the scripts clean up after themselves, and the next `gaia run` cleans up what a crash left. The steps below are

@@ -44,7 +44,9 @@ pub(crate) struct Harness {
     extra: Option<Extra>,
     /// Until the first step of this run, or of what goes on after a pause: what comes next was left by an earlier one.
     pub continuing: Cell<bool>,
-    _lock: File,
+    _place: keep::Place,
+    /// Of this task. Nothing else works on it.
+    _lock: Option<File>,
 }
 
 /// The time that this run may give, counted from the seconds that the task had used when it started.
@@ -100,7 +102,7 @@ enum Next {
 pub fn run(options: Options) -> Result<bool> {
     let h = start(options)?;
     let next = h.after_pull_request();
-    keep::finished_worktrees(&h.record)?;
+    keep::finished_worktrees(&h.record, &h.lock_name())?;
     let t = match next? {
         Next::End(t) => return h.end(&t, Ok(true)),
         Next::Again(earlier, issue) => h.again(earlier, issue)?,
@@ -116,25 +118,39 @@ pub fn adjust(options: Options, text: &str, reason: &str) -> Result<bool> {
     h.go(t)
 }
 
-/// The only `gaia` at work, for as long as the file stays open.
-pub(crate) fn alone(state: &Path) -> Result<File> {
-    keep::lock(state)?.map_or_else(|| fail("another task is running; see `gaia status`"), Ok)
-}
-
 /// Everything that does not need GitHub. The record is the one in `state`.
-pub(crate) fn open(options: Options, repo: Repo, state: PathBuf, lock: File) -> Result<Harness> {
+pub(crate) fn open(options: Options, repo: Repo, state: PathBuf, place: keep::Place) -> Result<Harness> {
     let (name, default_branch) = (String::new(), String::new());
     let (personal, record) = (Personal::load(config::personal_folder())?, Record::open(&state)?);
     let continuing = Cell::new(true);
-    Ok(Harness { state, record, personal, repo, name, default_branch, options, extra: None, continuing, _lock: lock })
+    Ok(Harness {
+        state,
+        record,
+        personal,
+        repo,
+        name,
+        default_branch,
+        options,
+        extra: None,
+        continuing,
+        _place: place,
+        _lock: None,
+    })
 }
 
 fn start(options: Options) -> Result<Harness> {
     let state = config::state_folder()?;
-    let lock = alone(&state)?;
-    let mut h = open(options, Repo::here()?, state, lock)?;
+    let place = keep::place(&state)?;
+    if place.second {
+        layer::fits(&state)?;
+    }
+    let mut h = open(options, Repo::here()?, state, place)?;
     recover(&h.state, &h.record)?;
     (h.name, h.default_branch) = github::repository(&h.repo)?;
+    h._lock = keep::lock(&h.state, &h.lock_name())?;
+    if h._lock.is_none() {
+        return fail(format!("issue #{} is already being worked on; see `gaia status`", h.options.issue));
+    }
     if let Some(warning) = github::login_warning(&h.repo, &h.name)? {
         eprintln!("gaia: {warning}");
         if login::token().is_some() {
@@ -144,10 +160,16 @@ fn start(options: Options) -> Result<Harness> {
     Ok(h)
 }
 
-/// Removes what a dead `gaia` left behind. Sandboxes, only of the runs that this record knows and that never ended.
+/// Removes what a dead `gaia` left behind. Sandboxes, only of the runs that this record knows and that never ended. What is
+/// of a task at work stays.
 fn recover(state: &Path, record: &Record) -> Result<()> {
-    keep::not_searched(state)?;
+    keep::not_searched(state, record)?;
     for (step, run, outcome) in record.unfinished()? {
+        let Some(_free) = keep::free_run(state, record, "", &run)? else { continue };
+        // Read again: until now, whoever was working on it could end it.
+        if !record.unfinished()?.iter().any(|(s, ..)| *s == step) {
+            continue;
+        }
         eprintln!("gaia was interrupted during run {run}; cleaning up its sandboxes");
         // Without Docker, the step stays open in the record and the cleanup is tried again next time.
         Layer::new(state, &run, "rust")?
@@ -167,8 +189,12 @@ impl Harness {
 
     fn end(&self, t: &Task, done: Result<bool>) -> Result<bool> {
         person::total(&self.record, t.id)?;
-        keep::old_copies(&self.state, &self.record)?;
+        keep::old_copies(&self.state, &self.record, &self.lock_name())?;
         done
+    }
+
+    fn lock_name(&self) -> String {
+        keep::name(&self.name, self.options.issue)
     }
 
     pub(crate) fn ready_label(&self) -> &str {

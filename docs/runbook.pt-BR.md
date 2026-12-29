@@ -111,8 +111,17 @@ gaia review --base <commit ou pasta> --diff mudanca.diff --request pedido.md --c
 - **`--output`:** um arquivo novo. `review` tem as duas respostas, `blocking` os números dos achados que parariam a
   mudança, `uses` o que cada resposta custou e quanto demorou, e `seconds` o tempo todo. Se falhar, `error` diz por quê.
 
-Ele usa a assinatura e os limites de uma tarefa, e não roda junto com uma. Não acessa o GitHub nem abre o registro das
+Ele usa a assinatura, os limites e a vaga de uma tarefa: roda junto com uma, mas não com duas nem com outra revisão. Não acessa o GitHub nem abre o registro das
 tarefas. Os arquivos dele ficam em `~/.local/state/gaia/reviews`.
+
+## Duas ao mesmo tempo
+Rode cada uma em seu terminal. `gaia run`, `gaia correct --apply` e `gaia review` ocupam uma de duas vagas; o
+`gaia cancel` não ocupa nenhuma, e só é recusado enquanto a própria issue, ou uma versão anterior do `gaia`, trabalha. Quando uma não começa, nada foi gasto:
+
+- **"2 are already at work":** espere uma terminar. O `gaia status` mostra as tarefas, mas não um `gaia review`.
+- **"a second task does not fit now":** a mensagem diz quanto falta de memória do Docker ou de disco livre. Feche outros
+  contêineres, dê mais memória ao Docker ou espere a primeira terminar.
+- **"an earlier version" ou "another version of gaia is at work":** espere essa terminar.
 
 ## Limpar um sandbox abandonado
 O `gaia` e os scripts limpam o que criam, e o próximo `gaia run` limpa o que uma queda deixou. Os passos abaixo são pros
