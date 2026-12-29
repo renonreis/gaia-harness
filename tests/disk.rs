@@ -2,7 +2,9 @@
 mod common;
 
 use common::{Folder, project, run};
+use gaia::layer::Layer;
 use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
@@ -104,4 +106,88 @@ fn the_sandbox_of_a_copy_over_the_limit_ends_alone_and_the_free_space_still_coun
         let answer = disk_of(all, &format!("disk-copy-{i}"), &inside, outside);
         assert_eq!(answer, (Some(code), reason.into(), removed.into()), "{inside}");
     }
+}
+
+/// The memory of each sandbox that Docker was asked for, and what `get_diff` answers when Git fails and the sandbox says
+/// that this many of its processes ended without memory.
+#[test]
+fn the_sandbox_of_the_difference_has_less_memory_and_says_when_it_was_not_enough() {
+    let script = r#". "$0"; verify() { :; }; copy_in() { command cat >/dev/null; }; destroy() { :; }
+        run_in() { [[ "$*" != *"diff --cached"* ]]; }
+        docker() { case $1 in run) echo "$*" | grep -o -- '--memory [^ ]* --memory-swap [^ ]*' >&2 ;;
+            exec) [[ "$*" != *memory.events* ]] || echo "$KILLS" ;; esac; }
+        create checks no-network; get_diff agent /dev/null"#;
+    for (kills, code, says) in [("1", 4, "used all of its 256 MB of memory. Running it again"), ("0", 1, "")] {
+        let mut c = Command::new("bash");
+        let o = run(c.args(["-c", script]).arg(project().join("sandbox/lib.sh")).env("KILLS", kills), "");
+        let text = String::from_utf8(o.stderr).unwrap();
+        let memory = "--memory 3g --memory-swap 3g\n--memory 256m --memory-swap 256m\n";
+        assert!(o.status.code() == Some(code) && text.starts_with(memory) && text.contains(says), "{text}");
+        assert_eq!(text.lines().count(), if kills == "1" { 3 } else { 2 }, "{text}");
+    }
+}
+
+#[test]
+fn a_size_that_is_not_understood_is_not_taken_as_nothing() {
+    for (size, answer) in [("3g", "3072 0"), ("3GB", "3072 0"), ("256m", "256 0"), ("1.5g", " 1"), ("3221225472", " 1")]
+    {
+        let mut c = Command::new("bash");
+        c.args(["-c", r#". "$0"; n=$(megabytes "$1"); echo "$n $?""#]).arg(project().join("sandbox/lib.sh")).arg(size);
+        assert_eq!(String::from_utf8(run(&mut c, "").stdout).unwrap().trim_end(), answer, "{size}");
+    }
+}
+
+/// What `fits` answers when Docker has this much memory, in MB, and besides a sandbox of gaia there are two containers:
+/// `a`, with a limit of 1 GB, and `b`, without one, that uses `now`.
+fn fits(name: &str, total: u64, now: &str, free: &str) -> (Option<i32>, String) {
+    let folder = Folder::new(name);
+    let docker = format!(
+        "#!/bin/bash\ncase \"$1\" in\n info) [ {total} != 0 ] && echo {};;\n ps) printf '%s\\n' 'a ' 'b ' 'c run-1';;\n \
+         inspect) echo limit a 1073741824; echo limit b 0; [[ \" $* \" != *\" c \"* ]] || echo limit c 1073741824;;\n stats) echo 'now a 9GiB / 9GiB'; echo 'now b {now} / 9GiB';;\n \
+         *) exit 9;;\nesac\n",
+        total * 1024 * 1024
+    );
+    fs::write(folder.0.join("docker"), docker).unwrap();
+    fs::set_permissions(folder.0.join("docker"), fs::Permissions::from_mode(0o755)).unwrap();
+    let mut c = Command::new("bash");
+    c.args(["-c", r#". "$0" && fits"#]).arg(project().join("sandbox/lib.sh"));
+    c.env("PATH", format!("{}:{}", folder.0.display(), std::env::var("PATH").unwrap())).env("GAIA_DISK_FREE", free);
+    let o = run(&mut c, "");
+    (o.status.code(), String::from_utf8(o.stderr).unwrap().trim().to_string())
+}
+
+#[test]
+fn two_tasks_need_the_memory_of_the_worst_case_and_twice_the_free_disk() {
+    // Each task: 3 GB for the agent, 256 MB for the sandbox of the difference and 128 MB for the proxy.
+    let need = 2 * (3072 + 256 + 128) + 1024 + 512;
+    assert_eq!(fits("fits", need, "512MiB", "1"), (Some(0), String::new()));
+    let (code, text) = fits("fits-memory", need - 7, "0.5GiB", "1");
+    assert_eq!(code, Some(3));
+    assert!(text.contains("1536 for the other containers. 7 MB are missing"), "{text}");
+    let (code, text) = fits("fits-disk", need, "512MiB", "500000000");
+    assert!(code == Some(3) && text.contains("it takes 1000000000 MB"), "{text}");
+    assert_eq!(fits("fits-restarting", need - 512, "0B", "1"), (Some(0), String::new()));
+    let (code, text) = fits("fits-stopped", 0, "512MiB", "1");
+    assert_eq!((code, text.as_str()), (Some(1), "Docker did not say how much memory it has"));
+    let (code, text) = fits("fits-silent", need, "--", "1");
+    assert!(code == Some(1) && text.contains("did not say how much memory the other"), "{text}");
+}
+
+#[test]
+fn the_files_of_the_sandbox_change_at_once_and_only_if_they_have_to() {
+    let folder = Folder::new("layer-files");
+    let file = folder.0.join("layer/lib.sh");
+    let write = || {
+        Layer::new(&folder.0, "r", "rust").unwrap();
+        fs::metadata(&file).unwrap().ino()
+    };
+    let first = write();
+    assert_eq!(write(), first, "the same file");
+    // Whoever has it open goes on with the one it had.
+    fs::write(&file, "old").unwrap();
+    assert_ne!(write(), first);
+    assert_eq!(fs::read_to_string(&file).unwrap(), include_str!("../sandbox/lib.sh"));
+    assert!(
+        fs::read_dir(folder.0.join("layer")).unwrap().all(|f| !f.unwrap().path().to_string_lossy().contains("new-"))
+    );
 }

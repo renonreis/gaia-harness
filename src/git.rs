@@ -1,6 +1,7 @@
 //! Git on the host. The worktree receives what the agent wrote, so nothing in it is executed: hooks are off, and its
 //! files are only read through Git.
 use crate::{Result, cmd, fail, login};
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -106,17 +107,32 @@ impl Repo {
         c
     }
 
+    /// Held by one `gaia` at a time while it fetches, or creates or removes a worktree: two tasks of the same project would
+    /// change the same references, and Git refuses instead of waiting. What a task commits and sends is only on its own
+    /// branch, so that does not wait. The system releases it when the process ends.
+    fn alone(&self) -> Result<File> {
+        let folder = self.text(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+        let file = File::options().create(true).append(true).open(Path::new(&folder).join("gaia-lock"))?;
+        file.lock()?;
+        Ok(file)
+    }
+
+    fn receive(&self, name: &str, options: &[&str], refs: &str) -> Result<()> {
+        let _alone = self.alone()?;
+        let all = [&["--quiet", "--no-tags", "--no-recurse-submodules"], options].concat();
+        cmd::text(&mut self.server(name, "fetch", &all, refs)).map(|_| ())
+    }
+
     /// Latest commit of a branch on the server.
     pub fn fetch(&self, name: &str, branch: &str) -> Result<String> {
         let refs = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
-        cmd::text(&mut self.server(name, "fetch", &["--quiet", "--no-tags", "--no-recurse-submodules"], &refs))?;
+        self.receive(name, &[], &refs)?;
         self.text(&["rev-parse", "--verify", &format!("refs/remotes/origin/{branch}^{{commit}}")])
     }
 
     /// Copies the tags of the server to a place of their own. The person's tags stay as they are.
     pub fn fetch_tags(&self, name: &str) -> Result<()> {
-        let options = ["--quiet", "--no-tags", "--prune", "--no-recurse-submodules"];
-        cmd::text(&mut self.server(name, "fetch", &options, "+refs/tags/*:refs/gaia/tags/*")).map(|_| ())
+        self.receive(name, &["--prune"], "+refs/tags/*:refs/gaia/tags/*")
     }
 
     /// The last release of each family of tags that this commit includes, the nearest at the end. The last one is what
@@ -190,13 +206,19 @@ impl Repo {
 
     /// Worktree of the task, in the base commit and with nothing else.
     pub fn worktree(&self, path: &Path, branch: &str, commit: &str) -> Result<Repo> {
-        self.remove_worktree(path, branch)?;
+        let _alone = self.alone()?;
+        self.remove(path, branch)?;
         let text = path.to_string_lossy();
         self.text(&["worktree", "add", "--quiet", "-B", branch, &text, commit])?;
         Ok(Repo(path.to_path_buf()))
     }
 
     pub fn remove_worktree(&self, path: &Path, branch: &str) -> Result<()> {
+        let _alone = self.alone()?;
+        self.remove(path, branch)
+    }
+
+    fn remove(&self, path: &Path, branch: &str) -> Result<()> {
         if path.exists() {
             // Twice: also when it is locked, which is how a crash in the middle of its creation leaves it.
             self.text(&["worktree", "remove", "--force", "--force", &path.to_string_lossy()])?;

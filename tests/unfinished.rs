@@ -244,3 +244,16 @@ fn a_full_computer_makes_the_task_wait_and_does_not_use_the_agent_again() {
     fs::remove_file(w.path("state/disk")).unwrap();
     finishes(&w, &goes_on(), "plan execute execute");
 }
+
+#[test]
+fn a_difference_that_does_not_fit_in_its_memory_says_so_and_the_last_copy_is_used() {
+    let w = World::new("unfinished-memory");
+    let first = format!("echo hello > hello.txt\n{}{}", until_copied("+hello"), answer(REPORT));
+    w.agent(&answer(CONTRACT), &first);
+    w.write("state/no-memory", "");
+    let o = common::run(w.command(&RUN).env("GAIA_COPY_MS", "300"), "");
+    let text = String::from_utf8(o.stderr).unwrap();
+    assert!(o.status.code() == Some(1) && text.contains("gaia: all of its 1 MB of memory\n"), "{text}");
+    fs::remove_file(w.path("state/no-memory")).unwrap();
+    finishes(&w, &goes_on(), "plan execute execute");
+}

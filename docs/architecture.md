@@ -86,7 +86,7 @@ flowchart TB
 | Retention | `src/keep.rs` | Copies of the project and worktrees |
 | GitHub login | `src/login.rs` | Gives the restricted token to `gh` and to the Git commands that reach GitHub, and to nothing else |
 | Sandbox driver | `src/layer.rs`, `src/agent.rs` | Calls the layer, limits the time and follows the agent |
-| Sandbox layer | `sandbox/lib.sh` | Eight operations: `create`, `limits`, `copy_in`, `run_in`, `get_diff`, `disk`, `host_disk`, `destroy`. The only file that knows Docker |
+| Sandbox layer | `sandbox/lib.sh` | Nine operations: `create`, `limits`, `copy_in`, `run_in`, `get_diff`, `disk`, `host_disk`, `fits`, `destroy`. The only file that knows Docker |
 | Escape tests | `sandbox/test.sh`, `sandbox/agent-escape.sh` | Prove the isolation, by script and with a real agent |
 | Versions | `scripts/version.sh` | Installs, saves and rolls back |
 | Commit and PR rules | `scripts/rules.sh` | Used by `gaia`, by the Git hook and by CI |
@@ -162,6 +162,7 @@ the pull request shares with its base. The reasons are in [ADR
 | Attempts | 3 | The task stops, with what was still wrong |
 | Changed lines | 400, without lock files | The task stops |
 | Disk | 5 GB for each sandbox, and 10 GB free on this computer | A sandbox over the limit stops the task, except the one of a copy, which only loses the copy. With less than that free on this computer, the task waits, with the last copy of the work, and does not call the agent before there is space. With no answer about a sandbox for 30 seconds, it stops, and running it again continues from the same stage |
+| Memory for the difference | 256 MB, next to the sandbox of the agent | The task fails with the reason, and the next `gaia run` goes on from the last copy. If it was a copy, only the copy is lost |
 | Size of the change | 20 MB | The task stops, before the change reaches this computer |
 | What the agent prints | 100 MB | The task stops |
 | Correction after CI | 1 | The task waits for the person |
@@ -209,4 +210,5 @@ The layers of protection, and what they do not cover, are in the [sandbox docume
 | A dangerous change in an ordinary file comes out as medium risk | Paths do not explain intent. A person reads every pull request |
 | A macOS-only bug can reach `main` | See [ADR 8](adr/0008-macos-check-does-not-block.md) |
 
-**Not proven:** large Rust projects within the default 3 GB of memory, and the images on Intel or AMD.
+**Not proven:** large Rust projects within the default 3 GB of memory, or whose difference needs more than the 256 MB of
+its sandbox, and the images on Intel or AMD.
