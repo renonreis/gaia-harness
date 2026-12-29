@@ -40,6 +40,9 @@ what it wrote, `check-*.log` the checks, and `review.json` what the reviewer fou
 - **You merged the pull request while the task was waiting:** `gaia run <issue>` sees the merge and ends the task as done,
   even with the issue closed or with commits from someone else. If you closed it without a merge, `gaia` explains
   how to cancel or start over.
+- **You want more work on an issue whose pull request was merged or closed:** reopen the issue if it is closed, change its
+  text, then remove and add the label `ready`. `gaia run <issue>` starts a new task from the current base branch and opens
+  another pull request. The earlier task stays as done. If the text is the same, nothing starts.
 - **"changed while the adjustment was being made":** someone sent a commit to the pull request, and nothing of the
   adjustment was sent. Ask for it again with `gaia correct ... --apply`; it starts from the new commit.
 - **"the disk could not be checked":** for 30 seconds, neither the sandbox nor Docker said how much disk it uses. See if

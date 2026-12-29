@@ -126,6 +126,10 @@ flowchart TB
    dizer se uma imagem deve mudar. A mensagem traz as imagens que mudaram e as novas. O agente
    não recebe o log desse check quando outra coisa falha junto, e a correção dele não pode mudar uma imagem. Um check
    visual pulado também espera a pessoa. Depois, a pessoa revisa e faz o merge. O próximo `gaia run` dessa issue vê o merge, antes de olhar a issue, e termina a tarefa.
+8. **Mais trabalho na mesma issue.** Com o pull request mesclado ou fechado, o `gaia run` compara o título e o texto da
+   issue, se ela está aberta, com os do registro. Se mudaram e a pessoa aprovou de novo, uma tarefa nova começa da base
+   atual, em outro branch, e a anterior fica no registro como concluída. Sem a aprovação, ele pede. Com o mesmo texto,
+   nada começa.
 
 **O que o sandbox tem do Git.** Os arquivos do commit base e, pros checks que comparam com a última versão publicada, os
 da última release de cada família de tags, como `v` ou `@me/pkg@`. O sandbox faz um repositório novo com eles: um commit

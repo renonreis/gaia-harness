@@ -125,6 +125,10 @@ flowchart TB
    that was skipped also waits for the person. Then the
    person reviews and merges. The next `gaia run` of that issue sees the merge, before it looks at the issue, and ends
    the task.
+8. **More work on the same issue.** With the pull request merged or closed, `gaia run` compares the title and the text of
+   the issue, if it is open, with the ones in the record. If they changed and the person approved them again, a new task
+   starts from the current base branch, on another branch, and the earlier one stays in the record as done. Without the
+   approval, it asks for it. With the same text, nothing starts.
 
 **What the sandbox has of Git.** The files of the base commit and, for the checks that compare with what was published,
 the ones of the last release of each family of tags, such as `v` or `@me/pkg@`. The sandbox makes a new repository with

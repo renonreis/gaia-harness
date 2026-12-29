@@ -40,6 +40,9 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
 - **Você fez o merge do pull request com a tarefa esperando:** o `gaia run <issue>` vê o merge e termina a tarefa como
   concluída, mesmo com a issue fechada ou com commits de outra pessoa. Se você fechou sem merge, o `gaia` explica como
   cancelar ou recomeçar.
+- **Você quer mais trabalho em uma issue com o pull request já mesclado ou fechado:** reabra a issue se ela está fechada,
+  mude o texto, depois tire e ponha de novo o rótulo `ready`. O `gaia run <issue>` começa uma tarefa nova da base atual e
+  abre outro pull request. A tarefa anterior fica como concluída. Se o texto é o mesmo, nada começa.
 - **"changed while the adjustment was being made":** alguém enviou um commit pro pull request, e nada do ajuste foi
   enviado. Peça de novo com `gaia correct ... --apply`; ele parte do commit novo.
 - **"the disk could not be checked":** por 30 segundos, nem o sandbox nem o Docker disseram quanto disco ele usa. Veja se
