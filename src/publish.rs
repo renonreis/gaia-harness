@@ -130,7 +130,7 @@ impl Harness {
 
     /// Why nothing goes on while the pull request has conflicts, and in which files. `seen` counts the answers in a row
     /// that said so. Right after a push, GitHub may still be talking about the commit before it, so the first ones are
-    /// not enough if Git finds no conflict here.
+    /// not enough if Git finds no conflict here, or cannot compare. Until then, nothing is known about the pull request.
     pub(crate) fn conflict(&self, t: &Task, pr: &github::PullRequest, url: &str, seen: &mut u32) -> Option<String> {
         if pr.state != "OPEN" || pr.mergeable != "CONFLICTING" {
             *seen = 0;
@@ -140,9 +140,9 @@ impl Harness {
         let latest = |branch: &str| self.repo.fetch(&self.name, branch);
         let files = latest(&pr.base).and_then(|base| self.repo.conflicts(&base, &latest(&t.branch)?));
         let files = match files {
-            Ok(files) if files.is_empty() && *seen < 3 => return None,
-            Ok(files) if files.is_empty() => "not known, because only GitHub finds the conflict".into(),
-            Ok(files) => files.iter().map(|f| cmd::name(f)).collect::<Vec<_>>().join(", "),
+            Ok(files) if !files.is_empty() => files.iter().map(|f| cmd::name(f)).collect::<Vec<_>>().join(", "),
+            _ if *seen < 3 => return None,
+            Ok(_) => "not known, because only GitHub finds the conflict".into(),
             Err(why) => format!("not known, because Git could not compare them: {why}"),
         };
         Some(format!("{url} has conflicts with `{}`. Solve them there first.\nFiles: {files}", pr.base))
@@ -155,10 +155,13 @@ impl Harness {
         let mut seen = 0;
         for round in 0..90 {
             sleep(config::poll());
-            // CI does not start with a conflict, and what it says about an older commit does not matter.
+            // CI does not start with a conflict.
             let pr = github::view(&self.repo, &url)?;
             if let Some(why) = self.conflict(t, &pr, &url, &mut seen) {
                 return Err(Stop::Waiting(format!("{why}\nThen run: gaia run {}", t.issue)));
+            }
+            if seen > 0 {
+                continue; // The checks may be of an older commit too.
             }
             let checks = github::checks(&self.repo, &url, &self.name, [&t.base, &self.default_branch], visual)?;
             let failed: Vec<_> = checks.iter().filter(|c| c.bucket == "fail" || c.bucket == "cancel").collect();
