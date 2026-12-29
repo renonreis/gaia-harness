@@ -556,6 +556,28 @@ fn a_pull_request_closed_without_a_merge_does_not_leave_the_task_done() {
 }
 
 #[test]
+fn a_closed_pull_request_takes_no_work_of_the_person_or_of_a_newer_task() {
+    let w = World::new("run-closed-work");
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(0));
+    w.write("state/worktrees/o-r-7/mine.txt", "mine");
+    w.write("gh/state", "CLOSED");
+    let (_, text) = w.gaia(&["run", "8"]);
+    assert!(text.contains("The worktree of issue #7 stays"), "{text}");
+    assert_eq!(w.read("state/worktrees/o-r-7/mine.txt"), "mine");
+    assert!(w.gaia(&["status", "7"]).1.contains("State: waiting (done)"));
+
+    // The same folder is now of another task, which is not over.
+    fs::remove_file(w.path("state/worktrees/o-r-7/mine.txt")).unwrap();
+    w.write("gh/checks", &PASS.replace("pass", "cancel"));
+    fs::remove_file(w.path("gh/pr")).unwrap();
+    w.write("gh/state", "OPEN");
+    assert_eq!(w.gaia(&["run", "7", "--restart"]).0, Some(3));
+    w.write("gh/state", "CLOSED");
+    w.gaia(&["run", "8"]);
+    assert!(w.path("state/worktrees/o-r-7/hello.txt").exists());
+}
+
+#[test]
 fn a_cancelled_task_stays_cancelled_after_the_merge() {
     let w = World::new("run-merged-cancelled");
     w.gaia(&["run", "7"]);

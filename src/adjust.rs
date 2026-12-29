@@ -144,16 +144,20 @@ impl Harness {
                 && self.repo.text(&["rev-parse", &format!("{sent}^")])? == last
                 && tree_of(&sent)? == tree;
             if !ours {
-                // It may be under what someone else sent later.
-                let since = self.repo.text(&["log", "--format=%T", &format!("{}..{sent}", t.base_commit)])?;
-                let what = if since.lines().any(|t| t == tree) {
+                // It may be under what someone else sent later, or not be there anymore.
+                let since = self.repo.text(&["log", "--format=%H %T", &format!("{}..{sent}", t.base_commit)])?;
+                let commit = since.lines().filter_map(|line| line.split_once(' ')).find(|(_, t)| *t == tree);
+                let what = if let Some((commit, _)) = commit {
+                    t.head = Some(commit.into());
+                    self.record.save(t)?;
                     "after the adjustment was sent. Its commit is there, and only the text about it is missing. Ask for \
                      what is still to be done"
-                } else if last != t.base_commit {
-                    "after the adjustment was sent. Its commit is there, and only the correction of what failed in CI was \
-                     not sent. Ask for it"
-                } else {
+                } else if last == t.base_commit {
                     "while the adjustment was being made, so nothing was sent. Ask for it again"
+                } else if since.contains(&last) {
+                    "after the adjustment was sent. Its commit is there, and only a later correction was not sent. Ask for it"
+                } else {
+                    "after the adjustment was sent, and may not have its commit anymore. Look at it before you ask again"
                 };
                 return Err(Stop::Waiting(format!(
                     "{url} changed {what}, to start from what is there now: gaia correct {} \"...\" --why \"...\" --apply",

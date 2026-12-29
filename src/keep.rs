@@ -81,19 +81,22 @@ pub fn closed(url: &str, issue: u64) -> String {
 /// moved or GitHub refused, does not get in the way of the others.
 pub fn finished_worktrees(record: &Record) -> Result<()> {
     let state = record.path.parent().unwrap_or(Path::new("")).to_path_buf();
-    for t in record.tasks()?.iter().filter(|t| t.stage == "done" && worktree(&state, t).exists()) {
+    // A closed one waits, and its worktree may still be there.
+    let over = |t: &Task| t.stage == "done" && t.state != "cancelled" && worktree(&state, t).exists();
+    for mut t in record.tasks()?.into_iter().filter(over) {
+        // The worktree belongs to the last task of the issue.
+        if record.latest(&t.repo, t.issue)?.is_some_and(|last| last.id != t.id) {
+            continue;
+        }
         let repo = Repo((&t.folder).into());
         let removed = github::pull_request(&repo, &t.branch).and_then(|pr| {
-            if let Some((url, pr)) = pr.filter(|(_, pr)| pr != "OPEN") {
-                let last = record.latest(&t.repo, t.issue)?.filter(|last| last.branch == t.branch);
-                if let Some(mut last) = last.filter(|last| pr == "CLOSED" && last.state == "done") {
-                    (last.state, last.reason) = ("waiting".into(), closed(&url, t.issue));
-                    record.save(&last)?;
-                }
-                untouched(&state, record, t)?;
-                repo.remove_worktree(&worktree(&state, t), &t.branch)?;
+            let Some((url, pr)) = pr.filter(|(_, pr)| pr != "OPEN") else { return Ok(()) };
+            if pr == "CLOSED" && t.state == "done" {
+                (t.state, t.reason) = ("waiting".into(), closed(&url, t.issue));
+                record.save(&t)?;
             }
-            Ok(())
+            untouched(&state, record, &t)?;
+            repo.remove_worktree(&worktree(&state, &t), &t.branch)
         });
         if let Err(why) = removed {
             eprintln!("The worktree of issue #{} stays: {why}", t.issue);

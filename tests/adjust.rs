@@ -233,8 +233,43 @@ fn a_later_commit_does_not_hide_that_the_adjustment_was_sent() {
     let write = format!("if [ -e bye.txt ]; then {late}; echo fixed > bye.txt; else echo bye > bye.txt; fi\n");
     w.agent(&answer(&contract()), &(write + &answer(&report())));
     let (code, text) = w.gaia(&ADJUST);
-    assert!(code == Some(3) && text.contains("only the correction of what failed in CI was not sent"), "{text}");
+    assert!(
+        code == Some(3) && text.contains("Its commit is there, and only a later correction was not sent"),
+        "{text}"
+    );
     assert_eq!(commits(&w), "feat: say hello | feat: say bye | test: later");
+}
+
+#[test]
+fn a_push_that_only_seemed_to_fail_counts_as_sent() {
+    let w = open("adjust-seemed");
+    let git = "PATH=${PATH#*:}\ngit \"$@\" || exit\ncase \" $* \" in *\" push \"*) exit 1;; esac";
+    w.program("git", git);
+    w.agent(
+        &answer(&contract().replace("# Say hello", "# Sent")),
+        &format!("echo bye > bye.txt\n{}", answer(&report())),
+    );
+    assert_eq!(w.gaia(&ADJUST).0, Some(1));
+    fs::remove_file(w.path("bin/git")).unwrap();
+    push_as_someone_else(&w, "test: later");
+    let (_, text) = w.gaia(&["run", "7"]);
+    assert!(text.contains("Its commit is there, and only the text about it is missing"), "{text}");
+    w.agent(&answer(&contract()), &format!("echo again > bye.txt\n{}", answer(&report())));
+    let (code, text) = w.gaia(&ADJUST);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(told(&w, "request.md").contains("# Sent"));
+}
+
+#[test]
+fn an_adjustment_that_someone_took_out_is_not_said_to_be_there() {
+    let w = open("adjust-out");
+    w.write("gh/no-edit", "");
+    assert_eq!(w.gaia(&ADJUST).0, Some(1));
+    w.git("repo", &["push", "-q", "--force", "origin", &format!("origin/{BRANCH}~1:refs/heads/{BRANCH}")]);
+    push_as_someone_else(&w, "test: rewritten");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert!(code == Some(3) && text.contains("may not have its commit anymore. Look at it"), "{text}");
+    assert_eq!(commits(&w), "feat: say hello | test: rewritten");
 }
 
 #[test]
