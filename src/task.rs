@@ -5,6 +5,7 @@ use crate::config::{self, Effective, Limits, Personal, Project};
 use crate::git::{Release, Repo, applied};
 use crate::layer::{self, Layer};
 use crate::record::{Record, Task, Usage};
+use crate::stop::{Phase, Work};
 use crate::{Result, Stop, agent, cmd, fail, github, guard, keep, login, person, stage, stop};
 use std::cell::Cell;
 use std::fs::{self, File};
@@ -43,7 +44,6 @@ pub(crate) struct Harness {
     extra: Option<Extra>,
     /// Until the first step of this run, or of what goes on after a pause: what comes next was left by an earlier one.
     pub continuing: Cell<bool>,
-    _place: keep::Place,
     /// Of this task. Nothing else works on it.
     _lock: Option<File>,
 }
@@ -99,6 +99,10 @@ enum Next {
 
 /// `true` when the task ended in a pull request with the checks passing.
 pub fn run(options: Options) -> Result<bool> {
+    keep::in_place(Work::new(Phase::Starting, options.issue), || run_in_place(options))
+}
+
+fn run_in_place(options: Options) -> Result<bool> {
     let h = start(options)?;
     let next = h.after_pull_request();
     keep::finished_worktrees(&h.record, &h.lock_name())?;
@@ -112,40 +116,28 @@ pub fn run(options: Options) -> Result<bool> {
 
 /// The same for an adjustment of the pull request that the task opened.
 pub fn adjust(options: Options, text: &str, reason: &str) -> Result<bool> {
-    let h = start(options)?;
-    let t = h.start_adjustment(text, reason)?;
-    h.go(t)
+    keep::in_place(Work::new(Phase::Adjusting, options.issue), || {
+        let h = start(options)?;
+        let t = h.start_adjustment(text, reason)?;
+        h.go(t)
+    })
 }
 
 /// Everything that does not need GitHub. The record is the one in `state`.
-pub(crate) fn open(options: Options, repo: Repo, state: PathBuf, place: keep::Place) -> Result<Harness> {
+pub(crate) fn open(options: Options, repo: Repo, state: PathBuf) -> Result<Harness> {
     let (name, default_branch) = (String::new(), String::new());
     let (personal, record) = (Personal::load(config::personal_folder())?, Record::open(&state)?);
     let continuing = Cell::new(true);
-    Ok(Harness {
-        state,
-        record,
-        personal,
-        repo,
-        name,
-        default_branch,
-        options,
-        extra: None,
-        continuing,
-        _place: place,
-        _lock: None,
-    })
+    Ok(Harness { state, record, personal, repo, name, default_branch, options, extra: None, continuing, _lock: None })
 }
 
 fn start(options: Options) -> Result<Harness> {
     let state = config::state_folder()?;
-    let place = keep::place(&state)?;
-    if place.second {
-        layer::fits(&state)?;
-    }
-    let mut h = open(options, Repo::here()?, state, place)?;
+    let mut h = open(options, Repo::here()?, state)?;
     recover(&h.state, &h.record, "")?;
     (h.name, h.default_branch) = github::repository(&h.repo)?;
+    // Before the lock, so that `gaia stop` never sees one of nobody.
+    stop::now(|| Ok(()), |w| w.name = h.lock_name())?;
     h._lock = keep::lock(&h.state, &h.lock_name())?;
     if h._lock.is_none() {
         return fail(format!("issue #{} is already being worked on; see `gaia status`", h.options.issue));
@@ -322,7 +314,7 @@ impl Harness {
     fn finish(&self, t: &mut Task) -> Result<bool> {
         loop {
             (t.state, t.reason, t.resumes_at) = ("running".into(), String::new(), None);
-            self.record.save(t)?;
+            stop::now(|| self.record.save(t), |w| w.phase = Phase::Working)?;
             // What is already on GitHub is for the person to continue, not something to start over.
             let result = self.advance(t).map_err(|stop| match (stop, &t.pr) {
                 (Stop::Limit(why), Some(pr)) => Stop::Waiting(format!("{why}\nThe pull request stays open: {pr}")),

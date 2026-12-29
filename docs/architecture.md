@@ -154,6 +154,7 @@ the same way before it gets to the folder of the run, whole. The reasons are in 
 **Stop.** `gaia stop` (`src/stop.rs`) holds a lock while it works. Each `gaia` at work looks at it, makes a last copy if the
 agent is writing, destroys its sandboxes and ends as `interrupted`; the attempt does not count, but its time does. What is being
 sent is finished first. One that does not end in 1 minute is forced to, and keeps the copy it had. Nothing new starts meanwhile, and after 2 minutes `gaia stop` fails and says what is still at work.
+The file of each place says how far its `gaia` got, for what the record does not know: a start, an adjustment not recorded yet or a review.
 
 **Adjustment.** With `gaia correct --apply`, what the person asks for becomes a new task on the same branch, from the
 latest commit of the pull request, and goes through the stages 2 to 7. The contract and the difference are about the
@@ -182,7 +183,7 @@ ignores counts too, but not a folder that is ignored as a whole, such as `target
 
 | State | Meaning |
 |---|---|
-| `running` or `interrupted` | In progress, or `gaia` died in the middle. `gaia run` continues |
+| `running` or `interrupted` | In progress, or stopped by `gaia stop`, with a last copy made then, or `gaia` died in the middle, with a copy up to about a minute old. `gaia run` continues |
 | `waiting` | A question, a permission or something only the person can solve, such as no time, no disk or a pull request closed without a merge |
 | `paused` | The usage limit of the subscription or API key was reached |
 | `failed` | Something around the agent failed, such as the network. `gaia run` tries the stage again |

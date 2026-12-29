@@ -36,8 +36,9 @@ gaia run <issue>         # continues, with more time if it had none; starts over
 The logs of each attempt are in `~/.local/state/gaia/runs/<run>`: `events.jsonl` has what the agent did, `change.diff`
 what it wrote, `check-*.log` the checks, and `review.json` what the reviewer found.
 
-- **`interrupted`:** `gaia` died in the middle. Running it again cleans up what was left and continues. If the agent
-  was writing, it starts from the last copy of what it had written, at most about a minute old.
+- **`interrupted`:** you stopped it with `gaia stop`, or `gaia` died in the middle. `gaia run <issue>` cleans up what was
+  left and continues. If the agent was writing, it starts from the last copy: `gaia stop` makes one at that moment, and
+  after a crash, or when forced to end, it is up to about a minute old.
 - **"does not apply, so this attempt starts without it":** the copy of an attempt that was cut could not be used, so the
   work starts over. The copy stays in the folder that the message shows, and there is nothing for you to do.
 - **You merged the pull request while the task was waiting:** `gaia run <issue>` sees the merge and ends the task as done,
@@ -142,7 +143,9 @@ Run each one in its own terminal. `gaia run`, `gaia correct --apply` and `gaia r
 ## Stop everything
 `gaia stop` works from any folder, says where each issue stopped and how to go on, and starts nothing by itself.
 
-- **"forced to end":** that `gaia` did not answer for 1 minute. `gaia run <issue>` goes on from the copy before.
+- **"forced to end":** that `gaia` did not answer for 1 minute. A recorded task goes on from the copy before.
+- **"had not started its task", "before it was recorded" or "starts over":** `gaia run` does not bring it back. Run the same
+  command again, with a new `--output` for a review.
 - **"still at work" or "an earlier version of gaia is at work":** end that one in its terminal and run `gaia stop` again.
 
 ## Clean up an abandoned sandbox
