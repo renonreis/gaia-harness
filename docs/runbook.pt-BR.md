@@ -93,7 +93,8 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
   <issue>` sem ele continua.
 - **"has changes that gaia did not make" ou "has files that Git ignores":** você mexeu na worktree, e o `gaia` não toca
   nela. Envie ou copie o que quiser guardar. O `gaia cancel <issue> --force` apaga a worktree e a branch local dela.
-  Pastas que o Git ignora inteiras, como `node_modules/`, não contam: não guarde nada seu nelas.
+  Pastas que o Git ignora inteiras, como `node_modules/`, não contam, nem o `.DS_Store`: não guarde nada seu
+  nelas.
 - **"could not clean up":** abra o Docker e rode de novo.
 
 ## Testar só o revisor

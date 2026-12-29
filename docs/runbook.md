@@ -93,7 +93,8 @@ what it wrote, `check-*.log` the checks, and `review.json` what the reviewer fou
   <issue>` without it goes on.
 - **"has changes that gaia did not make" or "has files that Git ignores":** you worked in the worktree, and `gaia` does not
   touch it. Send or copy what you want to keep. `gaia cancel <issue> --force` deletes the worktree and its local branch.
-  Folders that Git ignores as a whole, such as `node_modules/`, do not count: keep nothing of yours in them.
+  Folders that Git ignores as a whole, such as `node_modules/`, do not count, and neither does
+  `.DS_Store`: keep nothing of yours in them.
 - **"could not clean up":** start Docker and run it again.
 
 ## Try the reviewer alone

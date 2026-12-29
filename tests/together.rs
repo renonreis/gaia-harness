@@ -3,7 +3,7 @@ mod common;
 mod world;
 
 use std::fs::{self, File};
-use std::process::Child;
+use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 use world::{CONTRACT, REPORT, World, answer};
 
@@ -79,17 +79,22 @@ fn a_task_that_is_being_cleaned_up_is_not_shown_as_at_work_and_can_go_on() {
     kill(first);
     // The next one takes 5 seconds to remove each sandbox of the dead one.
     w.write("state/slow-destroy", "");
-    let mut other = w.start(&["run", "7"]);
+    let other = w.start(&["run", "7"]);
     let start = Instant::now();
     while !w.path("writing").exists() {
         assert!(start.elapsed().as_secs() < 30, "the cleanup did not start");
         std::thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(state(&w, "8"), "interrupted");
-    let (code, text) = w.gaia(&["cancel", "8"]);
-    assert!(code == Some(0) && text.contains("waiting for another gaia that is cleaning up"), "{text}");
+    // It dies before the end of the cleanup, so who was waiting for it does the cleanup.
+    let waiting = w.command(&["run", "8"]).stderr(Stdio::piped()).spawn().unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    kill(other);
     fs::remove_file(w.path("state/slow-destroy")).unwrap();
-    assert!(other.wait().unwrap().success());
+    let o = waiting.wait_with_output().unwrap();
+    let text = String::from_utf8(o.stderr).unwrap();
+    assert!(o.status.success() && text.contains("waiting for another gaia that is cleaning up"), "{text}");
+    assert!(text.contains("gaia was interrupted during run") && w.sandboxes() == 0, "{text}");
 }
 
 #[test]

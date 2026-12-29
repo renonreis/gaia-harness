@@ -80,13 +80,13 @@ const CLEANING: &str = "cleaning";
 /// The lock of a task, or of the review of files. `None` if another `gaia` is working on it. A cleanup is waited for.
 pub fn lock(state: &Path, name: &str) -> Result<Option<File>> {
     let path = state.join("locks").join(name);
-    let (start, mut said) = (Instant::now(), false);
+    let mut said = false;
     loop {
         if let Some(file) = take(&path, File::try_lock)? {
             fs::write(&path, "")?;
             return Ok(Some(file));
         }
-        if fs::read_to_string(&path)? != CLEANING || start.elapsed() >= Duration::from_secs(60) {
+        if fs::read_to_string(&path)? != CLEANING {
             return Ok(None);
         }
         if !said {
@@ -158,18 +158,22 @@ pub fn untouched(state: &Path, record: &Record, t: &Task) -> Result<()> {
     let known = [Some(&t.base_commit), t.head.as_ref()].into_iter().flatten();
     let known = known.filter_map(|c| w.text(&["rev-parse", "--verify", "--quiet", &format!("{c}^{{tree}}")]).ok());
     let ignored = w.ignored()?;
-    let what = if !saved.into_iter().chain(known).any(|tree| tree == now) {
-        "changes that gaia did not make".to_string()
-    } else if !ignored.is_empty() {
+    let mut what = vec![];
+    if !saved.into_iter().chain(known).any(|tree| tree == now) {
+        what.push("changes that gaia did not make".to_string());
+    }
+    if !ignored.is_empty() {
         let names: Vec<_> = ignored.iter().take(5).map(|p| cmd::name(p)).collect();
         let more = if ignored.len() > 5 { format!(" and {} more", ignored.len() - 5) } else { String::new() };
-        format!("files that Git ignores and gaia did not make: {}{more}", names.join(", "))
-    } else {
+        what.push(format!("files that Git ignores and gaia did not make: {}{more}", names.join(", ")));
+    }
+    if what.is_empty() {
         return Ok(());
-    };
+    }
     Err(Stop::Waiting(format!(
-        "{} has {what}. Save them somewhere else, or lose them with: gaia cancel {} --force",
+        "{} has {}. Save them somewhere else, or lose them with: gaia cancel {} --force",
         w.0.display(),
+        what.join(", and "),
         t.issue
     )))
 }
@@ -198,12 +202,12 @@ pub const CHANGE: &str = "change.diff";
 const SEARCHED: &str = "unfinished";
 
 /// Removes what was still being searched when `gaia` died, in any run: it may have the token.
-pub fn not_searched(state: &Path, record: &Record) -> Result<()> {
+pub fn not_searched(state: &Path, record: &Record, mine: &str) -> Result<()> {
     for run in fs::read_dir(state.join("runs")).into_iter().flatten() {
         let run = run?;
         let place = run.path().join(SEARCHED);
         if place.exists()
-            && let Some(_free) = free_run(state, record, "", &run.file_name().to_string_lossy())?
+            && let Some(_free) = free_run(state, record, mine, &run.file_name().to_string_lossy())?
             && place.exists()
         {
             fs::remove_dir_all(place)?;

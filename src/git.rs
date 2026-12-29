@@ -4,7 +4,7 @@ use crate::{Result, cmd, config, fail, login};
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -116,18 +116,22 @@ impl Repo {
     fn alone(&self) -> Result<File> {
         let folder = self.text(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
         let file = File::options().create(true).append(true).open(Path::new(&folder).join("gaia-lock"))?;
+        // The clones that were not let go of. Once is enough for each, until it is seen free again.
+        static STUCK: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        let stuck = || STUCK.lock().unwrap_or_else(|e| e.into_inner());
         let start = Instant::now();
         let mut said = false;
         loop {
             match file.try_lock() {
-                Ok(()) => return Ok(file),
+                Ok(()) => {
+                    stuck().retain(|f| *f != folder);
+                    return Ok(file);
+                }
                 Err(TryLockError::Error(e)) => return Err(e.into()),
                 Err(TryLockError::WouldBlock) => (),
             }
-            // Once is enough: whoever holds it did not stop.
-            static GAVE_UP: AtomicBool = AtomicBool::new(false);
-            if start.elapsed() >= config::clone_patience() || GAVE_UP.load(Ordering::Relaxed) {
-                GAVE_UP.store(true, Ordering::Relaxed);
+            if start.elapsed() >= config::clone_patience() || stuck().contains(&folder) {
+                stuck().push(folder.clone());
                 return fail(format!(
                     "another gaia did not stop using {folder}. Run it again when that one ends, or end it"
                 ));

@@ -640,6 +640,10 @@ fn an_ignored_file_of_the_person_in_the_worktree_is_not_lost_and_a_build_does_no
         assert!(code == Some(3) && text.contains("gaia did not make: conf/.env. Save"), "{args:?}: {text}");
         assert_eq!(w.read(&format!("{folder}/conf/.env")), "mine");
     }
+    w.write(&format!("{folder}/new.txt"), "mine");
+    let text = w.gaia(&["cancel", "7"]).1;
+    assert!(text.contains("has changes that gaia did not make, and files that Git ignores"), "{text}");
+    fs::remove_file(w.path(&format!("{folder}/new.txt"))).unwrap();
     w.write("gh/state", "MERGED");
     assert!(w.gaia(&["run", "7"]).1.contains("The worktree of issue #7 stays"));
     fs::remove_file(w.path(&format!("{folder}/conf/.env"))).unwrap();
