@@ -139,6 +139,12 @@ Run each one in its own terminal. `gaia run`, `gaia correct --apply` and `gaia r
   containers, give Docker more memory, or wait for the first one to end.
 - **"an earlier version" or "another version of gaia is at work":** wait for that one to end.
 
+## Stop everything
+`gaia stop` works from any folder, says where each issue stopped and how to go on, and starts nothing by itself.
+
+- **"forced to end":** that `gaia` did not answer for 1 minute. `gaia run <issue>` goes on from the copy before.
+- **"still at work" or "an earlier version of gaia is at work":** end that one in its terminal and run `gaia stop` again.
+
 ## Clean up an abandoned sandbox
 `gaia` and the scripts clean up after themselves, and the next `gaia run` cleans up what a crash left. The steps below are
 for the scripts in `sandbox/`, which leave something behind only if they are killed by force or the computer shuts down.

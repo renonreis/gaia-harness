@@ -139,6 +139,12 @@ Rode cada uma em seu terminal. `gaia run`, `gaia correct --apply` e `gaia review
   contêineres, dê mais memória ao Docker ou espere a primeira terminar.
 - **"an earlier version" ou "another version of gaia is at work":** espere essa terminar.
 
+## Parar tudo
+O `gaia stop` funciona de qualquer pasta, diz onde cada issue parou e como continuar, e não começa nada sozinho.
+
+- **"forced to end":** esse `gaia` não respondeu por 1 minuto. `gaia run <issue>` continua da cópia anterior.
+- **"still at work" ou "an earlier version of gaia is at work":** encerre esse no terminal dele e rode `gaia stop` de novo.
+
 ## Limpar um sandbox abandonado
 O `gaia` e os scripts limpam o que criam, e o próximo `gaia run` limpa o que uma queda deixou. Os passos abaixo são pros
 scripts de `sandbox/`, que só deixam algo pra trás se forem mortos à força ou se o computador desligar.

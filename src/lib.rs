@@ -25,6 +25,7 @@ mod publish;
 pub mod record;
 pub mod review;
 pub mod stage;
+pub mod stop;
 pub mod task;
 pub mod usage;
 mod write;
@@ -49,6 +50,8 @@ pub enum Stop {
     Time(String),
     /// The usage limit of the subscription or of the API key was reached. Holds when it comes back, in seconds since 1970.
     Paused(Option<u64>),
+    /// The person asked for it, with `gaia stop`.
+    Asked,
     /// The agent worked until the end and has nothing to hand in. What fails around it is `Failed`.
     GaveUp(String),
     Failed(String),
@@ -70,6 +73,7 @@ impl std::fmt::Display for Stop {
             | Self::Time(text)
             | Self::GaveUp(text)
             | Self::Failed(text) => f.write_str(text),
+            Self::Asked => f.write_str("stopped by `gaia stop`. Running it again goes on from there"),
             Self::Paused(_) => f.write_str("the usage limit was reached"),
         }
     }

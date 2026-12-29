@@ -42,7 +42,7 @@ pub struct Task {
     pub title: String,
     /// The approved text. If the issue changes later, this one is still what was approved.
     pub request: String,
-    /// `running`, `waiting`, `paused`, `stopped`, `done` or `cancelled`.
+    /// `running`, `interrupted`, `waiting`, `paused`, `stopped`, `done` or `cancelled`.
     pub state: String,
     /// `plan`, `execute`, `fix`, `review`, `rework`, `revise`, `publish`, `ci` or `done`.
     pub stage: String,

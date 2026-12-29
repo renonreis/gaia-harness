@@ -192,6 +192,12 @@ pub fn disk_patience() -> Duration {
     Duration::from_millis(set.unwrap_or(30_000))
 }
 
+/// How long `gaia stop` waits. After half of it, a `gaia` that did not end by itself is forced to.
+pub fn stop_patience() -> Duration {
+    let set = std::env::var("GAIA_STOP_MS").ok().and_then(|v| v.parse().ok());
+    Duration::from_millis(set.unwrap_or(120_000))
+}
+
 pub fn state_folder() -> Result<PathBuf> {
     match env::var_os("GAIA_STATE").map(PathBuf::from).or_else(|| home(".local/state/gaia")) {
         Some(p) => Ok(p),

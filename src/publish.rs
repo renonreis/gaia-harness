@@ -3,8 +3,7 @@ use crate::git::{Changed, Repo};
 use crate::github::Check;
 use crate::record::{Question, Task};
 use crate::task::{Harness, Rules};
-use crate::{Result, Stop, cmd, config, fail, github, guard, keep, person, public, stage};
-use std::thread::sleep;
+use crate::{Result, Stop, cmd, config, fail, github, guard, keep, person, public, stage, stop};
 
 /// What is about to be sent.
 pub(crate) struct Draft {
@@ -214,7 +213,7 @@ impl Harness {
         say!("Waiting for CI");
         let mut seen = 0;
         for round in 0..90 {
-            sleep(config::poll());
+            stop::wait(config::poll())?;
             // CI does not start with a conflict.
             let pr = github::view(&self.repo, &url)?;
             if let Some(why) = self.conflict(t, &pr, &url, &mut seen) {

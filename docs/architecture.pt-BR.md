@@ -150,6 +150,10 @@ modelo não é guardada, e uma que não aplica mais é posta de lado. O que o ag
 chegar inteiro na pasta da execução. Os motivos estão no [ADR
 24](adr/0024-what-an-attempt-was-writing-is-a-place-to-start-from.md).
 
+**Parada.** O `gaia stop` (`src/stop.rs`) segura uma trava enquanto trabalha. Cada `gaia` em andamento olha pra ela, faz uma última
+cópia se o agente estiver escrevendo, destrói os seus sandboxes e termina como `interrupted`; a tentativa não conta, mas o tempo sim. O que
+está sendo enviado termina antes. Um que não termina em 1 minuto é forçado, e fica com a cópia que tinha. Nada novo começa enquanto isso, e depois de 2 minutos o `gaia stop` falha e diz o que continua em andamento.
+
 **Ajuste.** Com `gaia correct --apply`, o que a pessoa pede vira uma tarefa nova na mesma branch, a partir do último
 commit do pull request, e passa pelas etapas 2 a 7. O contrato e a diferença são só do ajuste, e os limites abaixo
 contam do zero em cada um. Publicar põe mais um commit e uma seção no texto do pull request, e para se a branch mudou
