@@ -166,7 +166,7 @@ pra continuar. Uma worktree em que a pessoa mexeu nunca é trocada nem apagada s
 | `paused` | A assinatura acabou |
 | `failed` | Algo em volta do agente falhou, como a rede. `gaia run` tenta a etapa de novo |
 | `stopped` | Chegou a um limite. `gaia run` recomeça |
-| `done` ou `cancelled` | Pull request aberto com o CI passando, ou já mesclado; ou desistência |
+| `done` ou `cancelled` | Pull request aberto com o CI passando, já mesclado, ou fechado sem merge e seguido de uma nova tarefa; ou desistência |
 
 **Planejado:** a publicação depois do merge e uma fila. Também vai dar pra usar mais de um
 agente na mesma tarefa, mas só quando a pessoa pedir ou aceitar uma sugestão. O padrão continua sendo um.

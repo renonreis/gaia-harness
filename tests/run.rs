@@ -738,6 +738,40 @@ fn a_new_task_after_the_pull_request_is_over_takes_no_work_of_the_person() {
 }
 
 #[test]
+fn a_new_task_takes_the_place_of_a_worktree_that_was_waiting_in_ci() {
+    let w = World::new("run-again-ci");
+    w.write("gh/checks", &PASS.replace("pass", "cancel"));
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(3));
+    w.write("gh/state", "CLOSED");
+    w.write("gh/checks", PASS);
+    w.write("gh/issue.json", &edited("04"));
+    assert!(w.path("state/worktrees/o-r-7/hello.txt").exists(), "the earlier task left it there");
+    let plan = format!("rm \"$W/gh/pr\" \"$W/gh/state\"\n{}", answer(CONTRACT));
+    w.agent(&plan, &format!("echo hello > hello.txt\n{}", answer(REPORT)));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute plan execute"), "{text}");
+    let branch = w.git("state/worktrees/o-r-7", &["branch", "--show-current"]);
+    assert_eq!(branch, format!("{BRANCH}-2"), "the worktree is of the new task");
+    let states: Vec<_> = recorded(&w).into_iter().map(|[state, stage, ..]| [state, stage]).collect();
+    assert_eq!(states, [["done", "done"], ["done", "done"]]);
+}
+
+#[test]
+fn an_issue_with_a_secret_starts_nothing_after_the_pull_request_is_over() {
+    // Made up, and put together only here, so that no file has something with the format of a key.
+    let secret = ["gh", "p_", &"a".repeat(36)].concat();
+    for (state, kept) in [("MERGED", "done"), ("CLOSED", "waiting")] {
+        let w = over("again-secret", state);
+        w.write("gh/issue.json", &edited("04").replace("louder.", &format!("louder with {secret}")));
+        let (code, text) = w.gaia(&["run", "7"]);
+        assert_eq!(code, Some(3), "{state}: {text}");
+        assert!(text.contains("the issue seems to have a secret") && !text.contains(&secret), "{state}: {text}");
+        let tasks = recorded(&w);
+        assert_eq!((w.log().as_str(), tasks.len(), tasks[0][0].as_str()), ("plan execute", 1, kept), "{state}");
+    }
+}
+
+#[test]
 fn a_cancelled_task_stays_cancelled_after_the_merge() {
     let w = World::new("run-merged-cancelled");
     w.gaia(&["run", "7"]);
