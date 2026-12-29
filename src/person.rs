@@ -143,11 +143,14 @@ pub fn correct(issue: u64, correction: &str, reason: &str) -> Result<()> {
 
 pub fn cancel(issue: u64, force: bool) -> Result<()> {
     let state = config::state_folder()?;
-    let Some(_lock) = keep::lock(&state)? else {
-        return fail("a task is running; stop it first");
-    };
+    let _others = keep::with_others(&state)?;
     let record = Record::open(&state)?;
     let mut t = find(&record, issue)?;
+    let Some(_lock) = keep::lock(&state, &keep::name(&t.repo, issue))? else {
+        return fail(format!("issue #{issue} is being worked on; stop it first"));
+    };
+    // It may have gone on while this waited.
+    t = find(&record, issue)?;
     if force {
         keep::forget(&state, &t)?;
     } else {
@@ -171,9 +174,11 @@ pub fn total(record: &Record, task: i64) -> Result<()> {
 pub fn status(issue: Option<u64>) -> Result<()> {
     let state = config::state_folder()?;
     let record = Record::open(&state)?;
-    // Without the lock, nobody is running: whatever says so was interrupted.
-    let running = keep::lock(&state)?.is_none();
-    let shown = |t: &Task| if t.state == "running" && !running { "interrupted".to_string() } else { t.state.clone() };
+    // Without its lock, nobody is working on it: whatever says so was interrupted.
+    let shown = |t: &Task| {
+        let interrupted = t.state == "running" && keep::is_free(&state, t);
+        if interrupted { "interrupted".to_string() } else { t.state.clone() }
+    };
     if let Some(issue) = issue {
         let Some(t) = search(&record, issue)? else {
             return fail(format!("{}. Start one with: gaia run {issue}", missing(issue)));

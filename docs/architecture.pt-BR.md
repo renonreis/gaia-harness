@@ -23,7 +23,8 @@ checks e a publicação.
 - O agente é o Claude Code, em versão fixa. As tarefas são de projetos Rust ou web: há uma imagem pra cada
   tipo, e os arquivos do projeto escolhem qual. Veja o
   [ADR 16](adr/0016-one-sandbox-image-per-kind-of-project.md) (em inglês).
-- Uma tarefa por vez, iniciada à mão. As issues e os pull requests ficam no GitHub, pelo comando `gh`.
+- Até duas tarefas por vez, cada uma iniciada à mão em seu terminal ([registro 26](adr/0026-two-tasks-at-a-time-with-a-lock-each.md)).
+  As issues e os pull requests ficam no GitHub, pelo comando `gh`.
 
 ## Contexto
 C4 nível 1: com quem e com o que o projeto conversa.
@@ -85,7 +86,7 @@ flowchart TB
 | Guardas | `src/guard.rs` | Textos, segredos, caminhos protegidos e risco |
 | Registro | `src/record.rs` | Um arquivo SQLite pra todos os projetos: tarefas, tentativas, custo, perguntas e correções |
 | Uso | `src/usage.rs` | Tempo, tokens, equivalente na API e ferramentas de cada etapa, pelo que o Claude Code informa |
-| Retenção | `src/keep.rs` | Cópias do projeto e worktrees |
+| Retenção | `src/keep.rs` | Cópias do projeto, worktrees e as travas do que está em andamento |
 | Login no GitHub | `src/login.rs` | Entrega o token restrito ao `gh` e aos comandos do Git que falam com o GitHub, e a mais ninguém |
 | Motor do sandbox | `src/layer.rs`, `src/agent.rs` | Chama a camada, limita o tempo e acompanha o agente |
 | Camada do sandbox | `sandbox/lib.sh` | Nove operações: `create`, `limits`, `copy_in`, `run_in`, `get_diff`, `disk`, `host_disk`, `fits`, `destroy`. O único arquivo que conhece o Docker |
@@ -159,7 +160,7 @@ no [ADR 17](adr/0017-an-adjustment-is-a-new-task-on-the-same-branch.md).
 | Tempo do agente, dos checks e da revisão | 30 minutos | Os sandboxes são destruídos e a tarefa espera, com a última cópia do trabalho. Antes do pull request, cada `gaia run` da pessoa dá até 15 minutos a mais, ou até 10 só pra revisão se é ela que faltou. Nada dá tempo sozinho. Veja o [ADR 19](adr/0019-a-review-may-go-over-the-limit-of-time.md) e o [ADR 25](adr/0025-without-time-or-disk-the-task-waits.md) |
 | Tentativas | 3 | A tarefa para e mostra o que continuava errado |
 | Linhas alteradas | 400, sem os arquivos de lock | A tarefa para |
-| Disco | 5 GB por sandbox, e 10 GB livres neste computador | Um sandbox acima do limite para a tarefa, menos o de uma cópia, em que só a cópia se perde. Com menos que isso livre neste computador, a tarefa espera, com a última cópia do trabalho, e não chama o agente antes de haver espaço. Sem resposta sobre um sandbox por 30 segundos, ela para, e rodar de novo continua da mesma etapa |
+| Disco | 5 GB por sandbox, e 10 GB livres neste computador, ou 20 para começar uma segunda tarefa | Um sandbox acima do limite para a tarefa, menos o de uma cópia, em que só a cópia se perde. Com menos que isso livre neste computador, a tarefa espera, com a última cópia do trabalho, e não chama o agente antes de haver espaço. Sem resposta sobre um sandbox por 30 segundos, ela para, e rodar de novo continua da mesma etapa |
 | Memória da diferença | 256 MB, ao lado do sandbox do agente | A tarefa falha com o motivo, e o próximo `gaia run` parte da última cópia. Se era uma cópia, só ela se perde |
 | Tamanho da mudança | 20 MB | A tarefa para, antes de a mudança chegar neste computador |
 | O que o agente imprime | 100 MB | A tarefa para |

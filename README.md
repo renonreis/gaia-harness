@@ -5,7 +5,7 @@
 A program that takes a task to a PR using a coding agent: the code controls the steps, the limits and the publishing;
 the agent writes inside a [sandbox](sandbox/README.md); a person decides and merges.
 
-This is the first version. It works on Rust and web projects hosted on GitHub, one task at a time.
+This is the first version. It works on Rust and web projects hosted on GitHub, up to two tasks at a time.
 
 ## Use
 Requires what the [sandbox](sandbox/README.md) requires, plus `git` 2.41 or newer and `gh`, logged in. In the

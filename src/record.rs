@@ -329,6 +329,12 @@ impl Record {
         Ok(s.query_map([], step)?.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Repository and issue of the task that a run is of.
+    pub fn owner(&self, run: &str) -> Result<Option<(String, u64)>> {
+        let sql = "SELECT repo, issue FROM steps JOIN tasks ON tasks.id = steps.task WHERE run = ?1";
+        Ok(self.db.query_row(sql, [run], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
+    }
+
     /// Attempts that count: a crash or a pause of the subscription is not the agent's failure. The author corrects a
     /// finding, or does what the person answered, only once, so there a limit, a refusal, or an end without an answer, counts too.
     pub fn attempts(&self, task: i64, stage: &str) -> Result<u64> {

@@ -21,7 +21,8 @@ checks and the publishing.
 - The sandbox needs Docker 28 or newer. It runs Linux containers; the tools around it run on macOS and Linux.
 - The agent is Claude Code, in a pinned version. Tasks are Rust or web projects: there is one image for
   each, and the project's files choose it. See [ADR 16](adr/0016-one-sandbox-image-per-kind-of-project.md).
-- One task at a time, started by hand. Issues and pull requests are on GitHub, through the `gh` command.
+- Up to two tasks at a time, each started by hand in its own terminal ([record 26](adr/0026-two-tasks-at-a-time-with-a-lock-each.md)).
+  Issues and pull requests are on GitHub, through the `gh` command.
 
 ## Context
 C4 level 1: who and what the project talks to.
@@ -83,7 +84,7 @@ flowchart TB
 | Guards | `src/guard.rs` | Texts, secrets, protected paths and risk |
 | Record | `src/record.rs` | One SQLite file for every project: tasks, attempts, cost, questions and corrections |
 | Usage | `src/usage.rs` | Time, tokens, API equivalent and tools of each stage, from what Claude Code reports |
-| Retention | `src/keep.rs` | Copies of the project and worktrees |
+| Retention | `src/keep.rs` | Copies of the project, worktrees, and the locks of what is at work |
 | GitHub login | `src/login.rs` | Gives the restricted token to `gh` and to the Git commands that reach GitHub, and to nothing else |
 | Sandbox driver | `src/layer.rs`, `src/agent.rs` | Calls the layer, limits the time and follows the agent |
 | Sandbox layer | `sandbox/lib.sh` | Nine operations: `create`, `limits`, `copy_in`, `run_in`, `get_diff`, `disk`, `host_disk`, `fits`, `destroy`. The only file that knows Docker |
@@ -161,7 +162,7 @@ the pull request shares with its base. The reasons are in [ADR
 | Time of agent, checks and review | 30 minutes | The sandboxes are destroyed and the task waits, with the last copy of the work. Before the pull request, each `gaia run` of the person gives up to 15 more minutes, or up to 10 only for the review if that is what was missing. Nothing gives time by itself. See [ADR 19](adr/0019-a-review-may-go-over-the-limit-of-time.md) and [ADR 25](adr/0025-without-time-or-disk-the-task-waits.md) |
 | Attempts | 3 | The task stops, with what was still wrong |
 | Changed lines | 400, without lock files | The task stops |
-| Disk | 5 GB for each sandbox, and 10 GB free on this computer | A sandbox over the limit stops the task, except the one of a copy, which only loses the copy. With less than that free on this computer, the task waits, with the last copy of the work, and does not call the agent before there is space. With no answer about a sandbox for 30 seconds, it stops, and running it again continues from the same stage |
+| Disk | 5 GB for each sandbox, and 10 GB free on this computer, or 20 to start a second task | A sandbox over the limit stops the task, except the one of a copy, which only loses the copy. With less than that free on this computer, the task waits, with the last copy of the work, and does not call the agent before there is space. With no answer about a sandbox for 30 seconds, it stops, and running it again continues from the same stage |
 | Memory for the difference | 256 MB, next to the sandbox of the agent | The task fails with the reason, and the next `gaia run` goes on from the last copy. If it was a copy, only the copy is lost |
 | Size of the change | 20 MB | The task stops, before the change reaches this computer |
 | What the agent prints | 100 MB | The task stops |

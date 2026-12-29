@@ -1,0 +1,109 @@
+//! More than one `gaia` at the same time.
+mod common;
+mod world;
+
+use std::fs::{self, File};
+use std::process::Child;
+use std::time::{Duration, Instant};
+use world::{CONTRACT, REPORT, World, answer};
+
+/// Waits until this many attempts are writing.
+fn writing(w: &World, many: usize) {
+    let start = Instant::now();
+    while fs::read_to_string(w.path("log")).unwrap_or_default().matches("execute").count() < many {
+        assert!(start.elapsed().as_secs() < 30, "the agent did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn kill(mut child: Child) {
+    child.kill().unwrap();
+    child.wait().unwrap();
+}
+
+fn state(w: &World, issue: &str) -> String {
+    w.gaia(&["status", issue])
+        .1
+        .lines()
+        .find(|l| l.starts_with("State: "))
+        .unwrap()
+        .split(' ')
+        .nth(1)
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn a_task_does_not_touch_the_one_next_to_it_and_cleans_up_after_it_dies() {
+    let w = World::new("two");
+    let write = format!("mkdir \"$W/first\" 2>/dev/null && sleep 60\necho hello > hello.txt\n{}", answer(REPORT));
+    w.agent(&answer(CONTRACT), &write);
+    let first = w.start(&["run", "8"]);
+    writing(&w, 1);
+    let left = |run: &str| w.path(&format!("state/runs/{run}/unfinished"));
+    let active = w.runs(false).pop().unwrap().file_name().unwrap().to_string_lossy().into_owned();
+    fs::create_dir_all(left(&active)).unwrap();
+    fs::create_dir_all(left("of-no-task")).unwrap();
+
+    let (code, text) = w.gaia(&["run", "8"]);
+    assert!(code == Some(1) && text.contains("issue #8 is already being worked on"), "{text}");
+    let (code, text) = w.gaia(&["cancel", "8", "--force"]);
+    assert!(code == Some(1) && text.contains("issue #8 is being worked on"), "{text}");
+    w.write("state/no-room", "");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert!(code == Some(1) && text.contains("does not fit now") && text.contains("9 MB are missing"), "{text}");
+    assert_eq!(w.log(), "plan execute", "nothing was spent");
+    fs::remove_file(w.path("state/no-room")).unwrap();
+
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute plan execute"), "{text}");
+    assert!(!text.contains("was interrupted"), "{text}");
+    assert!(w.sandboxes() > 0 && left(&active).exists() && !left("of-no-task").exists());
+    assert_eq!((state(&w, "8").as_str(), state(&w, "7").as_str()), ("running", "done"));
+
+    kill(first);
+    assert_eq!(state(&w, "8"), "interrupted");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert!(code == Some(0) && text.contains(&format!("interrupted during run {active}")), "{text}");
+    assert!(w.sandboxes() == 0 && !left(&active).exists());
+    assert_eq!(w.gaia(&["cancel", "8"]).0, Some(0));
+}
+
+#[test]
+fn there_are_two_places_and_the_third_spends_nothing() {
+    let w = World::new("three");
+    w.agent(&answer(CONTRACT), "sleep 60");
+    let both = [w.start(&["run", "7"]), w.start(&["run", "8"])];
+    writing(&w, 2);
+    let (log, before) = (w.log(), w.read("state/created"));
+    let change = w.path("change.diff").display().to_string();
+    w.write("change.diff", "text");
+    let files = ["--base", "HEAD", "--diff", &change, "--request", &change, "--contract", &change, "--report", &change];
+    let out = w.path("out.json").display().to_string();
+    let review = [&["review", "--output", &out], &files[..]].concat();
+    for args in [&["run", "9"][..], &review] {
+        let (code, text) = w.gaia(args);
+        assert!(code == Some(1) && text.contains("2 are already at work; see `gaia status`"), "{text}");
+    }
+    assert_eq!((w.log(), w.read("state/created")), (log, before));
+    let alone = File::open(w.path("state/lock")).unwrap();
+    assert!(alone.try_lock().is_err(), "an earlier version, which needs this file alone, does not start");
+    both.into_iter().for_each(kill);
+    // A program that one of them was just starting may still hold it for an instant.
+    let start = Instant::now();
+    while alone.try_lock().is_err() {
+        assert!(start.elapsed().as_secs() < 5, "the lock outlived its process");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    for args in [&["run", "9"][..], &["cancel", "8"]] {
+        let (code, text) = w.gaia(args);
+        assert!(code == Some(1) && text.contains("an earlier version of gaia is at work"), "{text}");
+    }
+    drop(alone);
+
+    w.write("state/locks/place-0", "gaia 9.9.9");
+    let other = File::open(w.path("state/locks/place-0")).unwrap();
+    other.lock().unwrap();
+    let (code, text) = w.gaia(&["run", "9"]);
+    assert!(code == Some(1) && text.contains("another version of gaia is at work, gaia 9.9.9"), "{text}");
+}
