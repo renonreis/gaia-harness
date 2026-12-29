@@ -388,6 +388,32 @@ fn checks(all: &[(&str, &str)]) -> String {
 }
 
 #[test]
+fn a_conflict_with_the_base_ends_the_wait_and_names_the_files() {
+    let w = World::new("run-conflict");
+    w.write("gh/checks", &PASS.replace("pass", "cancel"));
+    w.write("gh/mergeable", "CONFLICTING");
+    let (_, text) = w.gaia(&["run", "7"]);
+    assert!(text.contains("CI did not pass (checks)"), "Git finds no conflict here, so it goes on\n{text}");
+
+    // CI does not start with a conflict.
+    w.write("gh/checks", &PASS.replace("pass", "pending"));
+    for (file, content) in [("repo/hello.txt", "good morning\n"), ("repo/other.txt", "no conflict\n")] {
+        w.write(file, content);
+    }
+    w.commit("feat: say good morning");
+    let (code, text) = w.gaia(&["run", "7"]);
+    let why = "/pull/9 has conflicts with `main`. Solve them there first.\nFiles: hello.txt\nThen run: gaia run 7";
+    assert!(code == Some(3) && text.contains(why), "{text}");
+    assert_eq!(w.log(), "plan execute", "the agent is not called for it");
+    assert_eq!(w.git("origin.git", &["rev-list", "--count", &format!("main..{BRANCH}")]), "1", "nothing is sent");
+
+    w.write("gh/mergeable", "MERGEABLE");
+    w.write("gh/checks", PASS);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(0), "{text}");
+}
+
+#[test]
 fn when_only_the_visual_check_fails_the_person_decides() {
     let w = World::new("run-visual");
     w.write("repo/gaia.toml", "checks = [\"sh check.sh\"]\nvisual_checks = [\"Images\"]\n");

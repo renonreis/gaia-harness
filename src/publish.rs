@@ -128,12 +128,31 @@ impl Harness {
         self.record.save(t)
     }
 
+    /// Why nothing goes on while the pull request has conflicts, and in which files. Nothing, if Git does not find any
+    /// here: right after a push, GitHub may still be talking about the commit before it.
+    pub(crate) fn conflict(&self, t: &Task, url: &str) -> Option<String> {
+        let latest = |branch: &str| self.repo.fetch(&self.name, branch);
+        let files = latest(&t.base).and_then(|base| self.repo.conflicts(&base, &latest(&t.branch)?));
+        let files = match files {
+            Ok(files) if files.is_empty() => return None,
+            Ok(files) => files.iter().map(|f| cmd::name(f)).collect::<Vec<_>>().join(", "),
+            Err(why) => format!("not known, because Git could not compare them: {why}"),
+        };
+        Some(format!("{url} has conflicts with `{}`. Solve them there first.\nFiles: {files}", t.base))
+    }
+
     /// Waits for CI. It does not count as time of the task: nothing of ours is running.
     pub(crate) fn ci(&self, t: &mut Task, visual: &[String]) -> Result<()> {
         let url = t.pr.clone().unwrap_or_default();
         say!("Waiting for CI");
         for round in 0..90 {
             sleep(config::poll());
+            // CI does not start with a conflict, and what it says about an older commit does not matter.
+            let pr = github::view(&self.repo, &url)?;
+            let conflicting = pr.state == "OPEN" && pr.mergeable == "CONFLICTING";
+            if let Some(why) = conflicting.then(|| self.conflict(t, &url)).flatten() {
+                return Err(Stop::Waiting(format!("{why}\nThen run: gaia run {}", t.issue)));
+            }
             let checks = github::checks(&self.repo, &url, &self.name, [&t.base, &self.default_branch], visual)?;
             let failed: Vec<_> = checks.iter().filter(|c| c.bucket == "fail" || c.bucket == "cancel").collect();
             let pending = checks.iter().any(|c| c.bucket == "pending");

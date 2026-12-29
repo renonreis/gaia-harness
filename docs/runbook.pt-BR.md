@@ -169,6 +169,8 @@ gh run list --branch <branch>
   gh run cancel <run-id>
   gh run rerun <run-id> --failed
   ```
+- **O pull request tem conflitos:** o CI não começa, e o `gaia` diz quais arquivos conflitam. Faça o merge da base na branch,
+  resolva e envie. Depois rode `gaia run <issue>` de novo, ou peça o ajuste outra vez se havia um em andamento.
 - **A branch está desatualizada:** `gh pr update-branch <number>`. Os checks rodam de novo.
 
 ## Um check obrigatório nunca começa

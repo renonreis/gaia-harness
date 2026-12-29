@@ -122,7 +122,8 @@ flowchart TB
    pessoa. Depois faz o commit, o push e abre o pull request, com os hooks desligados.
    O texto termina com o que a revisão daquele conteúdo achou. Se uma parte é de segurança, ele não mostra nada dela, e o
    terminal avisa. Veja o [ADR 23](adr/0023-the-pull-request-shows-the-review-as-data.md).
-7. **CI.** Uma falha pode voltar pro agente uma vez, e o que mudar passa pelos checks e pela revisão de novo. Se só um check visual falhar, vai pra pessoa: não cabe ao agente
+7. **CI.** Se o pull request tem conflito com a base, o CI não começa: a tarefa espera a pessoa na hora e diz quais arquivos
+   conflitam. O `gaia` não resolve o conflito. Uma falha pode voltar pro agente uma vez, e o que mudar passa pelos checks e pela revisão de novo. Se só um check visual falhar, vai pra pessoa: não cabe ao agente
    dizer se uma imagem deve mudar. A mensagem traz as imagens que mudaram e as novas. O agente
    não recebe o log desse check quando outra coisa falha junto, e a correção dele não pode mudar uma imagem. Um check
    visual pulado também espera a pessoa. Depois, a pessoa revisa e faz o merge. O próximo `gaia run` dessa issue vê o merge, antes de olhar a issue, e termina a tarefa.

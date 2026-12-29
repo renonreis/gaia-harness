@@ -126,13 +126,19 @@ fn an_adjustment_that_cannot_go_in_stops_before_the_agent_and_says_why() {
     for (file, value, why) in [
         ("gh/state", "MERGED", "already merged. Open a new issue"),
         ("gh/state", "CLOSED", "is closed"),
-        ("gh/mergeable", "CONFLICTING", "has conflicts with its base"),
+        // Git finds none here.
+        ("gh/mergeable", "CONFLICTING", "did not say yet"),
         ("gh/mergeable", "UNKNOWN", "did not say yet"),
     ] {
         w.write(file, value);
         refused(3, why);
         fs::remove_file(w.path(file)).unwrap();
     }
+    w.write("gh/mergeable", "CONFLICTING");
+    w.write("repo/hello.txt", "good morning\n");
+    w.commit("feat: say good morning");
+    refused(3, "has conflicts with `main`. Solve them there first.\nFiles: hello.txt\nThen ask again");
+    fs::remove_file(w.path("gh/mergeable")).unwrap();
     w.write("gh/issue.json", &ISSUE.replace("in hello.txt.", "in another file."));
     refused(3, "changed since this work started");
     w.write("gh/issue.json", ISSUE);
