@@ -48,7 +48,7 @@ pub enum Stop {
     NoSpace(String),
     /// The limit of time, which the review treats apart: the code is already written and checked.
     Time(String),
-    /// The subscription ran out. Holds when it comes back, in seconds since 1970.
+    /// The usage limit of the subscription or of the API key was reached. Holds when it comes back, in seconds since 1970.
     Paused(Option<u64>),
     /// The person asked for it, with `gaia stop`.
     Asked,
@@ -74,7 +74,7 @@ impl std::fmt::Display for Stop {
             | Self::GaveUp(text)
             | Self::Failed(text) => f.write_str(text),
             Self::Asked => write!(f, "stopped by `gaia stop`. {}", stop::work().cut()),
-            Self::Paused(_) => f.write_str("the subscription limit was reached"),
+            Self::Paused(_) => f.write_str("the usage limit was reached"),
         }
     }
 }

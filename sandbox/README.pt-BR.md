@@ -7,6 +7,8 @@ Roda um agente de verdade num contêiner Docker. O código entra como cópia e s
 ## Usar
 Precisa do Docker 28 ou mais novo, `bash`, `jq`, `perl` e `python3`. O token do `claude setup-token` é lido do Keychain do
 macOS (serviço `gaia-claude`) ou, em outros sistemas, do arquivo em `GAIA_TOKEN_FILE`.
+`GAIA_KEYCHAIN=<item>` escolhe outro item do Keychain naquela execução, e só esse item pode ter uma chave de API, que cobra
+por uso. O que começa com `sk-ant-oat` é token de assinatura; qualquer outra coisa é chave. O `GAIA_TOKEN_FILE` vem antes.
 
 ```bash
 ./test.sh                                    # fuga por script, com um contêiner solto como controle
@@ -32,7 +34,7 @@ fora do ar, a execução termina. Só o `agent-escape.sh` mantém a troca, porqu
 | Pacotes | Gateway só de leitura com destino fixo (`nginx.conf`): crates.io ou npm, nunca os dois |
 | Imagem web | Node, pnpm e Chromium sem janela em versões fixas, já dentro dela. Nenhum navegador é baixado durante a tarefa |
 | Limites | CPU, memória, processos, tempo, disco e tamanho da mudança |
-| Token | Chega pela entrada padrão, é tirado dos registros e bloqueia o diff se aparecer nele |
+| Token ou chave de API | Chega pela entrada padrão, é tirado dos registros e bloqueia o diff se aparecer nele |
 | Checks | Outro sandbox, sem o token e sem acesso ao modelo |
 
 O `verify`, em `lib.sh`, lê o que o Docker aplicou e exige um 403 do proxy. Se faltar algo, nada roda.
@@ -49,11 +51,11 @@ público de quem construiu cada um. Uma tarefa ainda pode instalar qualquer paco
 quem decide são as regras do projeto.
 
 ## O que ele não protege
-- O agente consegue ler o token do modelo. Com ele, pode usar a API pelo domínio liberado, inclusive ferramentas que
+- O agente consegue ler o token ou a chave de API do modelo. Com isso, pode usar a API pelo domínio liberado, inclusive ferramentas que
   acessam a web a partir dos servidores do modelo.
 - O contêiner divide o kernel com a VM do Docker.
 - O limite de disco é uma conferência que o `gaia` faz a cada segundo, não uma parede, e serve pra acidentes. Um arquivo
   escondido de propósito, como um apagado e ainda aberto, não conta pro seu sandbox. Só o espaço livre do computador
   mostra ele, e um rápido pode passar disso antes de tudo ser destruído. Os scripts desta pasta não fazem essa conferência.
 - Quando o agente usa todos os processos que pode, não dá pra perguntar ao sandbox dele, e o Docker mede por fora.
-- A retirada do token dos registros procura o texto exato, não versões codificadas.
+- A retirada do token ou da chave dos registros procura o texto exato, não versões codificadas.

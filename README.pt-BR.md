@@ -27,6 +27,8 @@ gaia cancel 12
   a tarefa esperar você se continuar. A revisão conta
   no limite de tempo, junto com a escrita e os checks. Se o tempo acabar nela, o código checado fica guardado, e rodar a
   tarefa de novo continua da revisão.
+- **Ele usa a sua assinatura do Claude.** Pra pagar uma execução com uma chave de API, peça: `GAIA_KEYCHAIN=<item> gaia run 12`.
+  O [runbook](docs/runbook.pt-BR.md#usar-uma-chave-de-api-numa-execução) explica como.
 - A tarefa para quando chega a um limite, e espera quando a decisão é sua ou quando acaba o tempo ou o disco. Nada recebe merge.
 
 ### Quando o resultado precisa de um ajuste
@@ -42,8 +44,8 @@ pode gastar mais no total do que uma sem.
 Sem `--apply`, a correção é só registrada, por exemplo depois de você mesmo mudar.
 
 ### O que foi usado
-Todo `gaia run` termina com o tempo total, os tokens e quanto eles custariam na API. Com assinatura, esse custo é uma
-estimativa, não uma cobrança. O `gaia status <issue>` mostra o mesmo por etapa, e também cada ferramenta, comando,
+Todo `gaia run` termina com o tempo total, os tokens e o custo deles a preços da API. Com assinatura, esse custo é uma
+estimativa, não uma cobrança. Com chave de API, é mais ou menos o que você paga. O `gaia status <issue>` mostra o mesmo por etapa, e também cada ferramenta, comando,
 ferramenta MCP, skill e busca na web: quantas vezes, por quanto tempo e quanto devolveu.
 
 O Claude Code não informa os tokens de cada ferramenta, então eles não aparecem. O que não dá pra saber aparece como

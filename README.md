@@ -26,6 +26,8 @@ gaia cancel 12
 - **Another agent reviews the change before it is sent.** A serious and proved problem goes back to be corrected
   once, and makes the task wait for you if it stays. The review counts in the time limit, with the writing and the checks. If the time ends there, the checked code is kept, and
   running the task again continues from the review.
+- **It uses your Claude subscription.** To pay for one run with an API key instead, ask for it: `GAIA_KEYCHAIN=<item> gaia run 12`.
+  The [runbook](docs/runbook.md#use-an-api-key-in-one-run) explains how.
 - The task stops at a limit, and waits when a decision is yours or when time or disk ends. Nothing is merged.
 
 ### When the result needs an adjustment
@@ -41,8 +43,8 @@ use more in total than one without.
 Without `--apply`, the correction is only recorded, for example after you changed it yourself.
 
 ### What it used
-Every `gaia run` ends with the total time, tokens and what they would cost on the API. With a subscription, that cost is an
-estimate, not a charge. `gaia status <issue>` shows the same for each stage, and each tool, command, MCP tool, skill and
+Every `gaia run` ends with the total time, tokens and their cost at API prices. With a subscription, that cost is an
+estimate, not a charge. With an API key, it is about what you pay. `gaia status <issue>` shows the same for each stage, and each tool, command, MCP tool, skill and
 web search: how many times, for how long, and how much it returned.
 
 Claude Code does not report tokens per tool, so there are none to show. What is not known appears as `unknown`.

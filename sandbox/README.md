@@ -7,6 +7,8 @@ Runs a real agent in a Docker container. The code goes in as a copy and only the
 ## Usage
 Requires Docker 28 or newer, `bash`, `jq`, `perl` and `python3`. The token from `claude setup-token` is read from
 the macOS Keychain (service `gaia-claude`) or, on other systems, from the file in `GAIA_TOKEN_FILE`.
+`GAIA_KEYCHAIN=<item>` chooses another Keychain item for that run, and only that item may hold an API key, which charges per
+use. What starts with `sk-ant-oat` is a subscription token; anything else is a key. `GAIA_TOKEN_FILE` comes before it.
 
 ```bash
 ./test.sh                                    # scripted escape, with a loose container as the control
@@ -31,7 +33,7 @@ or is unavailable, the run ends. Only `agent-escape.sh` keeps the switch, becaus
 | Packages | Read-only gateway with a fixed destination (`nginx.conf`): crates.io or npm, never both |
 | Web image | Node, pnpm and headless Chromium pinned and already inside. No browser is downloaded during a task |
 | Limits | CPU, memory, processes, time, disk and size of the change |
-| Token | Comes in through standard input, is removed from the logs and blocks the diff if it shows up there |
+| Token or API key | Comes in through standard input, is removed from the logs and blocks the diff if it shows up there |
 | Checks | Another sandbox, with no token and no access to the model |
 
 `verify`, in `lib.sh`, reads what Docker applied and requires a 403 from the proxy. If anything is missing, nothing runs.
@@ -48,11 +50,11 @@ who built each one. A task can still install any public package; the project's o
 scripts.
 
 ## What it does not protect
-- The agent can read the model token. With it, the agent can use the API through the allowed domain, including
+- The agent can read the model token or API key. With it, the agent can use the API through the allowed domain, including
   tools that reach the web from the model's servers.
 - The container shares the kernel with the Docker VM.
 - The disk limit is a check that `gaia` makes every second, not a wall, and it is for accidents. A file hidden on purpose,
   such as one deleted while still open, does not count for its sandbox. Only the free space of the computer shows it, and
   a fast one can go past that before everything is destroyed. The scripts in this folder do not make this check.
 - When the agent uses every process it may have, its sandbox cannot be asked, and Docker measures it from outside.
-- Removing the token from the logs looks for the exact text, not for encoded versions.
+- Removing the token or key from the logs looks for the exact text, not for encoded versions.

@@ -128,7 +128,11 @@ pub fn run(layer: &Layer, r: &Request) -> (Usage, Result<Value>) {
             (Some(error), _) => fail(format!("the agent failed: {error}")),
             (None, Some(answer)) => Ok(answer),
             (None, None) if events.ended => Err(Stop::GaveUp("the agent did not answer in the expected format".into())),
-            (None, None) => fail("the agent ended without a result"),
+            (None, None) => {
+                // The layer may have refused to start it, and says why there.
+                let errors = fs::read(layer.folder().join("agent-errors.txt")).unwrap_or_default();
+                fail(format!("the agent ended without a result. {}", cmd::tail(&errors, 1)).trim_end())
+            }
         }
     });
     (events.usage, result)

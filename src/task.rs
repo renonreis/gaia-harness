@@ -340,11 +340,11 @@ impl Harness {
                     self.record.save(t)?;
                     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
                     let Some(at) = resumes_at else {
-                        person::notify(&self.personal, &format!("Issue #{}: the subscription ran out", t.issue));
+                        person::notify(&self.personal, &format!("Issue #{}: the usage limit was reached", t.issue));
                         return Err(stop);
                     };
                     let wait = at.saturating_sub(now);
-                    say!("The subscription ran out. It comes back in {} min; waiting.", wait.div_ceil(60));
+                    say!("The usage limit was reached. It resets in {} min; waiting.", wait.div_ceil(60));
                     let _ = stop::wait(Duration::from_secs(wait));
                     continue;
                 }

@@ -308,7 +308,10 @@ fn a_killed_gaia_continues_from_the_stage_where_it_was() {
     let (_, status) = w.gaia(&["status", "7"]);
     assert!(status.contains("execute 1: interrupted"), "and the attempt does not count: {status}");
     for text in [text, status] {
-        assert!(text.contains("Total: ") && text.contains("API equivalent: US$ 1.00. Tokens: unknown in"), "{text}");
+        assert!(
+            text.contains("Total: ") && text.contains("Cost at API prices: US$ 1.00. Tokens: unknown in"),
+            "{text}"
+        );
         assert!(text.contains("Not included: 1 use(s) of the agent"), "{text}");
     }
 }
@@ -407,7 +410,7 @@ fn an_exhausted_subscription_pauses_and_continues_without_counting_as_a_failure(
     w.agent(&answer(CONTRACT), &write);
     let (code, text) = w.gaia(&["run", "7", "--attempts", "1"]);
     assert_eq!((code, w.log().as_str()), (Some(0), "plan execute execute"), "{text}");
-    assert!(text.contains("The subscription ran out"), "{text}");
+    assert!(text.contains("The usage limit was reached. It resets in"), "{text}");
 }
 
 #[test]

@@ -1,0 +1,124 @@
+//! The secret of the model: a subscription token, or an API key only when the person asks for it. This is the real layer,
+//! with Docker, the Keychain and Claude Code replaced. Every value is made up.
+mod common;
+mod world;
+
+use common::project;
+use std::fs;
+use std::process::Command;
+use world::World;
+
+const TOKEN: &str = "sk-ant-oat01-made-up";
+const KEYS: [&str; 2] = ["sk-ant-api03-made-up", "sk-ant-usr-made-up"];
+const AS_TOKEN: &str = "CLAUDE_CODE_OAUTH_TOKEN=[TOKEN] ANTHROPIC_API_KEY=unset";
+const AS_KEY: &str = "CLAUDE_CODE_OAUTH_TOKEN=unset ANTHROPIC_API_KEY=[TOKEN]";
+
+/// A Keychain with these items. Claude Code shows the secret it got and then reaches the usage limit.
+fn world(name: &str, items: &[(&str, &str)]) -> World {
+    let w = World::new(name);
+    let dir = w.folder.0.display();
+    for (item, secret) in items {
+        w.write(&format!("items/{item}"), &format!("{secret}\n"));
+    }
+    w.program("security", &format!("while [ \"$1\" != -s ]; do shift; done; cat '{dir}/items/'\"$2\""));
+    // It reads what Docker applied, and here there is nothing to complain about.
+    w.program("jq", "cat > /dev/null");
+    w.program(
+        "docker",
+        &format!(
+            "echo \"$*\" >> '{dir}/docker'\ncase \"$*\" in\n*http_connect*) printf 403 ;;\n'network inspect'*) echo true ;;\n\
+             *'exec claude'*) while [ \"$1\" != sh ]; do shift; done; exec \"$@\" ;;\n'exec -i'*) cat > /dev/null ;;\nesac"
+        ),
+    );
+    w.program(
+        "claude",
+        r#"echo "CLAUDE_CODE_OAUTH_TOKEN=${CLAUDE_CODE_OAUTH_TOKEN-unset} ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY-unset}"
+echo "said $CLAUDE_CODE_OAUTH_TOKEN$ANTHROPIC_API_KEY on the error output" >&2
+echo '{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"total_cost_usd":0.5,"result":"limit"}'"#,
+    );
+    w
+}
+
+/// `gaia run` with these variables: what it said, and what Claude Code printed, as it was kept.
+fn run(w: &World, variables: &[(&str, &str)]) -> (String, String) {
+    let _ = fs::remove_dir_all(w.path("state"));
+    let mut command = w.command(&["run", "7"]);
+    command.env_remove("GAIA_LAYER").env_remove("GAIA_FAKE_AGENT");
+    command.env("USER", "me").env("GAIA_DISK_FREE", "0").envs(variables.iter().copied());
+    let output = common::run(&mut command, "");
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    assert!(!output.status.success(), "{text}");
+    let folder = w.runs(false).pop().unwrap();
+    // Neither in what the person sees, nor in an argument, nor in any file of the run.
+    let mut all = text.clone() + &w.read("docker");
+    for file in fs::read_dir(&folder).unwrap() {
+        all += &String::from_utf8_lossy(&fs::read(file.unwrap().path()).unwrap());
+    }
+    assert!(!all.contains("made-up"), "{all}");
+    (text, fs::read_to_string(folder.join("events.jsonl")).unwrap())
+}
+
+#[test]
+fn each_kind_of_secret_goes_in_its_own_variable_and_stays_out_of_the_logs() {
+    let w = world("secret-kinds", &[("gaia-claude", TOKEN), ("a", KEYS[0]), ("b", KEYS[1]), ("other", TOKEN)]);
+    for (item, expected) in [("a", AS_KEY), ("b", AS_KEY), ("other", AS_TOKEN)] {
+        let (text, events) = run(&w, &[("GAIA_KEYCHAIN", item)]);
+        assert!(events.starts_with(&format!("{expected}\nsaid [TOKEN] on")), "{item}: {events}\n{text}");
+    }
+    let (text, events) = run(&w, &[]);
+    assert!(events.starts_with(AS_TOKEN), "without the variable: {events}\n{text}");
+}
+
+#[test]
+fn a_key_that_was_not_asked_for_is_never_used() {
+    for (i, key) in KEYS.iter().enumerate() {
+        let w = world(&format!("secret-unasked-{i}"), &[("gaia-claude", key), ("asked", key)]);
+        let file = w.path("items/asked").display().to_string();
+        for (variables, reason) in [
+            (vec![], "the Keychain item gaia-claude does not hold a subscription token"),
+            (vec![("GAIA_KEYCHAIN", "")], "the Keychain item gaia-claude does not hold a subscription token"),
+            (vec![("GAIA_TOKEN_FILE", &*file)], "GAIA_TOKEN_FILE does not hold a subscription token"),
+            (vec![("GAIA_TOKEN_FILE", &*file), ("GAIA_KEYCHAIN", "asked")], "GAIA_TOKEN_FILE does not hold"),
+            (vec![("GAIA_KEYCHAIN", "missing")], "no token: store it in the Keychain (service missing)"),
+        ] {
+            let (text, events) = run(&w, &variables);
+            assert!(text.contains(reason), "{variables:?}: {text}");
+            assert_eq!(events, "", "{variables:?}: Claude Code was called");
+        }
+    }
+}
+
+#[test]
+fn a_token_file_still_comes_before_the_keychain_item() {
+    let w = world("secret-file", &[("asked", KEYS[0]), ("file", TOKEN)]);
+    let file = w.path("items/file").display().to_string();
+    let (text, events) = run(&w, &[("GAIA_TOKEN_FILE", &file), ("GAIA_KEYCHAIN", "asked")]);
+    assert!(events.starts_with(AS_TOKEN), "{events}\n{text}");
+}
+
+#[test]
+fn a_change_with_the_secret_is_refused() {
+    let w = world("secret-change", &[("token", TOKEN), ("a", KEYS[0]), ("b", KEYS[1])]);
+    let path = format!("{}:{}", w.path("bin").display(), std::env::var("PATH").unwrap());
+    for (item, secret) in [("token", TOKEN), ("a", KEYS[0]), ("b", KEYS[1])] {
+        for (change, refused) in [(format!("+key = {secret}\n"), true), ("+key = other\n".into(), false)] {
+            w.write("change.diff", &change);
+            let mut command = Command::new("bash");
+            command.args(["-c", r#". "$0" && has_token "$1""#]).arg(project().join("sandbox/lib.sh"));
+            command.arg(w.path("change.diff")).env("PATH", &path).env("USER", "me").env("GAIA_KEYCHAIN", item);
+            command.env_remove("GAIA_TOKEN_FILE");
+            assert_eq!(command.status().unwrap().success(), refused, "{item}: {change}");
+        }
+    }
+}
+
+#[test]
+fn cost_and_pause_say_the_same_with_a_subscription_or_a_key() {
+    let w = world("secret-texts", &[("gaia-claude", TOKEN), ("key", KEYS[0])]);
+    for variables in [vec![], vec![("GAIA_KEYCHAIN", "key")]] {
+        let (text, _) = run(&w, &variables);
+        assert!(text.contains("the usage limit was reached"), "{text}");
+        assert!(text.contains("Cost at API prices: US$ 0.50."), "{text}");
+        assert!(!text.contains("subscription"), "{text}");
+    }
+}
