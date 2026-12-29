@@ -40,8 +40,12 @@ or is unavailable, the run ends. Only `agent-escape.sh` keeps the switch, becaus
 `Host` inside TLS, so allowing that domain would allow other sites on the same CDN.
 The same goes for npm and for other CDN domains.
 
-**What the npm gateway refuses:** publishing, login, account and search. It gives out packages and the public record of who built
-each one. A task can still install any public package; the project's own rules decide which ones may run scripts.
+**What the gateways accept:** reading, from a path that only has the characters of package names and versions: letters,
+digits, `@/._~!'()*+-`, and `/`, `@` and `+` when encoded. Nothing can come after the path. Anything else gets a 403.
+
+**What the npm gateway also refuses:** publishing, login, account and search. It gives out packages and the public record of
+who built each one. A task can still install any public package; the project's own rules decide which ones may run
+scripts.
 
 ## What it does not protect
 - The agent can read the model token. With it, the agent can use the API through the allowed domain, including
