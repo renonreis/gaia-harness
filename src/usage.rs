@@ -11,7 +11,7 @@ pub struct Tokens {
     pub output: Option<u64>,
     pub cache_written: Option<u64>,
     pub cache_read: Option<u64>,
-    /// What it would have cost on the API. With a subscription, it is an estimate and not a charge.
+    /// At API prices: what an API key is charged, about, and only an estimate with a subscription.
     pub api_equivalent_usd: Option<f64>,
 }
 
@@ -20,7 +20,7 @@ impl std::fmt::Display for Tokens {
         let usd = self.api_equivalent_usd.map_or("unknown".into(), |v| format!("US$ {v:.2}"));
         let [input, output, written, read] =
             [self.input, self.output, self.cache_written, self.cache_read].map(|v| v.map_or("unknown".into(), number));
-        write!(f, "API equivalent: {usd}. Tokens: {input} in, {output} out; cache: {written} written, {read} read")
+        write!(f, "Cost at API prices: {usd}. Tokens: {input} in, {output} out; cache: {written} written, {read} read")
     }
 }
 
@@ -209,7 +209,7 @@ mod tests {
     fn unknown_is_not_zero() {
         assert_eq!(
             Tokens::default().to_string(),
-            "API equivalent: unknown. Tokens: unknown in, unknown out; cache: unknown written, unknown read"
+            "Cost at API prices: unknown. Tokens: unknown in, unknown out; cache: unknown written, unknown read"
         );
         let known =
             Tokens { input: Some(0), output: Some(19_428), cache_written: Some(1_000_000), ..Tokens::default() };

@@ -222,11 +222,11 @@ fn a_doubt_is_shown_and_does_not_stop_the_task() {
     w.reviewer(&format!("if [ -z \"$GAIA_RESUME\" ]; then\n{}else\n{}fi", used("0.5"), used("0.75")));
     let (code, text) = w.gaia(&RUN);
     assert_eq!(code, Some(0), "{text}");
-    assert!(text.contains("API equivalent: US$ 1.75."), "with the 1.00 of the other stages: {text}");
+    assert!(text.contains("Cost at API prices: US$ 1.75."), "with the 1.00 of the other stages: {text}");
     let (_, status) = w.gaia(&["status", "7"]);
     let stage = status.split("\nreview 1: passed").nth(1).unwrap();
     assert!(
-        stage.contains("Agent: 2 min 2 s. Checks: 0 s\n  API equivalent: US$ 0.75. Tokens: 6 in, 1,400 out"),
+        stage.contains("Agent: 2 min 2 s. Checks: 0 s\n  Cost at API prices: US$ 0.75. Tokens: 6 in, 1,400 out"),
         "{stage}"
     );
     assert!(stage.contains("80 read"), "{stage}");
@@ -246,7 +246,7 @@ fn a_cost_that_only_one_answer_says_is_not_shown_as_the_whole() {
     w.reviewer(&format!("if [ -z \"$GAIA_RESUME\" ]; then\n{known}else\n{unknown}fi"));
     let (code, text) = w.gaia(&RUN);
     assert_eq!(code, Some(0), "{text}");
-    assert!(text.contains("API equivalent: US$ 1.00.") && text.contains("Not included: 1 use(s)"), "{text}");
+    assert!(text.contains("Cost at API prices: US$ 1.00.") && text.contains("Not included: 1 use(s)"), "{text}");
 }
 
 #[test]
@@ -358,7 +358,7 @@ fn a_pause_does_not_give_the_review_another_ten_minutes() {
     let output = child.wait_with_output().unwrap();
     let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
     assert_eq!(output.status.code(), Some(3), "{text}");
-    assert!(text.contains("The subscription ran out.") && text.contains("1 time(s) so far"), "{text}");
+    assert!(text.contains("The usage limit was reached.") && text.contains("1 time(s) so far"), "{text}");
     assert!(w.gaia(&["status", "7"]).1.contains("the limit of 40 minute(s)"), "{text}");
 }
 
@@ -455,7 +455,7 @@ fn the_author_corrects_what_stops_the_change_and_another_review_does_not_know() 
     let (_, status) = w.gaia(&["status", "7"]);
     let (cause, round) = status.split_once("\nrework 1: passed").unwrap();
     assert!(
-        cause.contains("finding 1 goes back to the author") && round.contains("API equivalent: US$ 0.50"),
+        cause.contains("finding 1 goes back to the author") && round.contains("Cost at API prices: US$ 0.50"),
         "{status}"
     );
 }

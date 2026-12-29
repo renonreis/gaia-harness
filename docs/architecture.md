@@ -83,7 +83,7 @@ flowchart TB
 | Contract checks | `src/stage.rs` | Compares what was promised with what was written |
 | Guards | `src/guard.rs` | Texts, secrets, protected paths and risk |
 | Record | `src/record.rs` | One SQLite file for every project: tasks, attempts, cost, questions and corrections |
-| Usage | `src/usage.rs` | Time, tokens, API equivalent and tools of each stage, from what Claude Code reports |
+| Usage | `src/usage.rs` | Time, tokens, cost at API prices and tools of each stage, from what Claude Code reports |
 | Retention | `src/keep.rs` | Copies of the project, worktrees, and the locks of what is at work |
 | GitHub login | `src/login.rs` | Gives the restricted token to `gh` and to the Git commands that reach GitHub, and to nothing else |
 | Sandbox driver | `src/layer.rs`, `src/agent.rs` | Calls the layer, limits the time and follows the agent |
@@ -145,7 +145,7 @@ files alone, so nothing the agent does to that repository leaves it. The tags co
 and do not touch yours.
 
 **Work that was cut.** While the agent writes, the difference is copied to this computer once a minute. If the
-subscription runs out, `gaia` dies or something such as Docker or the network fails, and also if time or disk ends, the next attempt starts from the last copy. It is
+usage limit is reached, `gaia` dies or something such as Docker or the network fails, and also if time or disk ends, the next attempt starts from the last copy. It is
 only a place to start from: the result goes through the contract, the checks and the review as always. A copy with the
 token of the model is not kept, and one that does not apply anymore is put aside. What the agent hands in is searched
 the same way before it gets to the folder of the run, whole. The reasons are in [ADR
@@ -174,7 +174,7 @@ the pull request shares with its base. The reasons are in [ADR
 | Correction after CI | 1 | The task waits for the person |
 | Correction after the review | 1, and none for security | The task waits for the person, with the checked code kept. Being cut by time, or by something around the agent such as a change of the model, does not use it. See [ADR 21](adr/0021-what-uses-up-the-round-of-the-author.md) |
 | What the person answers about a decision | 1 | The same, and what was there before is not sent |
-| Subscription | - | The task pauses and continues when it comes back, from what was already written |
+| Usage of the subscription or API key | - | The task pauses and continues when the limit resets, from what was already written |
 
 With a pull request already open, reaching a limit makes the task wait instead: what is on GitHub is for the person to
 continue. A worktree where the person changed something is never replaced or removed without `--force`. A file that Git
@@ -184,7 +184,7 @@ ignores counts too, but not a folder that is ignored as a whole, such as `target
 |---|---|
 | `running` or `interrupted` | In progress, or `gaia` died in the middle. `gaia run` continues |
 | `waiting` | A question, a permission or something only the person can solve, such as no time, no disk or a pull request closed without a merge |
-| `paused` | The subscription ran out |
+| `paused` | The usage limit of the subscription or API key was reached |
 | `failed` | Something around the agent failed, such as the network. `gaia run` tries the stage again |
 | `stopped` | A limit was reached. `gaia run` starts over |
 | `done` or `cancelled` | Pull request open with CI passing, already merged, or closed without a merge and followed by a new task; or given up |
@@ -202,13 +202,14 @@ The layers of protection, and what they do not cover, are in the [sandbox docume
 - **The pull request is not trusted.** The workflow that checks commits comes from `main`, not from the pull request.
 - **`main` is protected:** squashed pull requests only, up to date with `main`, with the required checks passing and
   no exceptions for administrators.
-- **Secrets** stay in the macOS Keychain or in a file outside the repository.
+- **Secrets** stay in the macOS Keychain or in a file outside the repository. An API key is used only
+  from the Keychain item that the person names in that run. See [ADR 27](adr/0027-api-key-only-when-asked.md).
 
 ## Accepted risks
 
 | Risk | Why it is accepted |
 |---|---|
-| The agent can read the model token | Claude Code needs it. It only enters during the task, and the network is restricted. If in doubt, revoke it |
+| The agent can read the model token or API key | Claude Code needs it. It only enters during the task, and the network is restricted. If in doubt, revoke it |
 | Containers share the kernel with the Docker host | A virtual machine per sandbox would isolate more. See [ADR 1](adr/0001-docker-behind-a-replaceable-layer.md) |
 | The proxy filters by name, and the model's domain is on shared servers | Low risk: in the tests, only another site of the same provider was reachable |
 | A refusal by the model ends the run | Claude Code would switch to another model by itself. That is turned off, so the model on record is the one that answered |
