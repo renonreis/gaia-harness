@@ -76,7 +76,10 @@ pub fn forget(state: &Path, t: &Task) -> Result<()> {
 /// What an attempt had written when it was cut, in the folder of its run. It is only a place to start from.
 pub const UNFINISHED: &str = "unfinished.diff";
 
-/// Where a copy is before it is searched for the token of the model.
+/// The change that an attempt handed in, in the folder of its run.
+pub const CHANGE: &str = "change.diff";
+
+/// Where a change is before it is searched for the token of the model.
 const SEARCHED: &str = "unfinished";
 
 /// Removes what was still being searched when `gaia` died, in any run: it may have the token.
@@ -120,8 +123,23 @@ pub fn copy(repo: &Repo, base: &str, layer: &Layer) {
 
 /// Puts this change in the place of the last copy, only if it is whole and does not have the token of the model.
 pub fn save_copy(repo: &Repo, base: &str, layer: &Layer, diff: &[u8]) -> Result<()> {
+    if save(repo, base, layer, diff, &[("diff", UNFINISHED)])? {
+        Ok(())
+    } else {
+        fail("the token of the model is in it")
+    }
+}
+
+/// Keeps what the attempt handed in, which is also the last copy: a crash in the checks, which take minutes, must not lose
+/// it. `false` if it has the token of the model, and then nothing of it stays.
+pub fn save_change(repo: &Repo, base: &str, layer: &Layer, diff: &[u8]) -> Result<bool> {
+    save(repo, base, layer, diff, &[("added", "added.txt"), ("diff", CHANGE), ("diff", UNFINISHED)])
+}
+
+/// Only what was searched gets to the folder of the run, whole and with these names.
+fn save(repo: &Repo, base: &str, layer: &Layer, diff: &[u8], names: &[(&str, &str)]) -> Result<bool> {
     if diff.is_empty() {
-        return Ok(());
+        return Ok(true);
     }
     let place = layer.folder().join(SEARCHED);
     let good = || -> Result<bool> {
@@ -133,11 +151,14 @@ pub fn save_copy(repo: &Repo, base: &str, layer: &Layer, diff: &[u8]) -> Result<
                 return Ok(false);
             }
         }
-        fs::rename(place.join("diff"), layer.folder().join(UNFINISHED))?;
+        for (from, name) in names {
+            fs::copy(place.join(from), place.join(name))?;
+            fs::rename(place.join(name), layer.folder().join(name))?;
+        }
         Ok(true)
     }();
     let _ = fs::remove_dir_all(&place);
-    if good? { Ok(()) } else { fail("the token of the model is in it") }
+    good
 }
 
 /// Why a task whose pull request was closed waits.

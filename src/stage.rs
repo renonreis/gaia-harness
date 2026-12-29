@@ -4,7 +4,7 @@ use crate::config::Effective;
 use crate::git::Changed;
 use crate::guard::{self, Risk};
 use crate::record::{Question, Task};
-use crate::{Result, cmd};
+use crate::{Result, cmd, keep};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -114,7 +114,7 @@ impl Task {
 
     pub fn change(&self, state: &Path) -> Result<Option<Vec<u8>>> {
         let Some(run) = &self.change_run else { return Ok(None) };
-        let file = state.join("runs").join(run).join("change.diff");
+        let file = state.join("runs").join(run).join(keep::CHANGE);
         // An attempt may have changed nothing, and there is nothing to apply then.
         Ok(if file.is_file() { Some(fs::read(file)?).filter(|d| !d.is_empty()) } else { None })
     }

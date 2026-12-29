@@ -46,13 +46,14 @@ impl Harness {
                     Ok(r) => r,
                     Err(e) => return Ok(vec![e]),
                 };
-                let file = layer.folder().join("change.diff");
                 let diff = layer.get_diff("agent")?;
-                fs::write(&file, &diff)?;
-                // The checks take minutes, and a crash in the middle of them must not lose it either.
-                let _ = keep::save_copy(&self.repo, &t.base_commit, layer, &diff);
                 layer.destroy("agent")?;
-                let (mut problems, others) = self.compare(t, layer, rules, &contract, &report, &diff)?;
+                if !keep::save_change(&self.repo, &t.base_commit, layer, &diff)? {
+                    keep::forget(&self.state, t)?;
+                    let why = "the model token showed up in the change. Revoke it and look at the logs";
+                    return Err(Stop::Refused(why.into()));
+                }
+                let (mut problems, others) = self.compare(t, rules, &contract, &report, &diff)?;
                 if problems.is_empty() {
                     problems = self.checks(layer, step, rules, &diff)?;
                 } else {
@@ -93,7 +94,6 @@ impl Harness {
     fn compare(
         &self,
         t: &Task,
-        layer: &Layer,
         rules: &Rules,
         c: &Contract,
         r: &Report,
@@ -105,17 +105,6 @@ impl Harness {
         let (worktree, files) = keep::prepare(&self.state, &self.record, t, diff)?;
         // In plain text: in the change itself, which has the file names, a file marked as binary would be encoded.
         let added = worktree.added(&t.base_commit)?;
-        let saved = ["added.txt", "change.diff"].map(|name| layer.folder().join(name));
-        fs::write(&saved[0], &added)?;
-        if layer.has_token(&saved[0])? || layer.has_token(&saved[1])? {
-            for file in saved {
-                fs::remove_file(file)?;
-            }
-            keep::forget(&self.state, t)?;
-            return Err(Stop::Refused(
-                "the model token showed up in the change. Revoke it and look at the logs".into(),
-            ));
-        }
         let lines = guard::lines(&files);
         if lines > rules.limits.lines {
             return Err(Stop::Limit(format!(
