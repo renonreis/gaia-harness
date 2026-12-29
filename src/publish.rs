@@ -2,7 +2,7 @@
 use crate::git::{Changed, Repo};
 use crate::record::{Question, Task};
 use crate::task::{Harness, Rules};
-use crate::{Result, Stop, cmd, config, fail, github, guard, keep, person, stage};
+use crate::{Result, Stop, cmd, config, fail, github, guard, keep, person, public, stage};
 use std::thread::sleep;
 
 /// What is about to be sent.
@@ -38,7 +38,7 @@ impl Harness {
 
     /// Commit, push and pull request. It can stop at any point and be done again.
     pub(crate) fn publish(&self, t: &mut Task, rules: &Rules) -> Result<()> {
-        let Draft { worktree, files, tree, risk, report, body } = self.draft(t, rules)?;
+        let Draft { worktree, files, tree, risk, report, mut body } = self.draft(t, rules)?;
         // Whatever brought the task here, nothing leaves without a review of exactly this content.
         let Some(review) = self.reviewed(t, &tree)? else {
             t.stage = "review".into();
@@ -51,6 +51,9 @@ impl Harness {
             return Ok(());
         }
         self.allow_protected(t, &guard::protected(&files, &rules.project.protected), &tree)?;
+        // Of the review of exactly this content. The reviewer had the rest of the text to compare.
+        let level = if rules.adjustment.is_some() { "###" } else { "##" };
+        body += &public::section(&review, &self.record.questions(t.id)?, level);
         t.risk = Some(risk.to_string());
         for (kind, text) in [("title", &report.title), ("text", &body), ("secrets", &body)] {
             guard::rule(kind, text).or_else(|e| fail(format!("the pull request was refused: {e}")))?;

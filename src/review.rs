@@ -109,18 +109,7 @@ impl std::fmt::Display for Review {
         write!(f, "Review: {} finding(s), {} of them serious and proved", self.findings.len(), blocking.len())?;
         let mark = |security: bool| if security { "SECURITY. " } else { "" };
         for (x, n) in self.findings.iter().zip(1..) {
-            let how = match x.proof {
-                Proof::Ran => "seen running",
-                Proof::Read => "read in the code",
-                Proof::Doubt => "a doubt",
-            };
-            let level = match (x.severity, x.proof) {
-                (Severity::Fix, _) => format!("minor, {how}"),
-                _ if blocking.contains(&n) => format!("SERIOUS, {how}"),
-                (_, Proof::Doubt) => format!("serious, but {how}"),
-                _ if self.withdrawn.iter().any(|w| w.finding == n) => format!("serious, {how}, but withdrawn"),
-                _ => format!("serious, {how}, but without proof"),
-            };
+            let level = self.level(n);
             let place = format!("{}:{}", cmd::name(&x.file), x.line);
             write!(f, "\n{n}. {level}. {}{place}: {}", mark(x.security), x.problem)?;
             write!(f, "\n   Case: {}\n   Evidence: {}", x.case, x.evidence)?;
@@ -141,7 +130,31 @@ impl std::fmt::Display for Review {
     }
 }
 
+impl Decision {
+    /// How the person is asked about it.
+    pub fn question(&self) -> String {
+        format!("The change decided this, and it was yours: {} ({}). Keep it?", self.decision, self.place)
+    }
+}
+
 impl Review {
+    /// How serious a finding is, and how it was proved.
+    pub fn level(&self, n: usize) -> String {
+        let x = &self.findings[n - 1];
+        let how = match x.proof {
+            Proof::Ran => "seen running",
+            Proof::Read => "read in the code",
+            Proof::Doubt => "a doubt",
+        };
+        match (x.severity, x.proof) {
+            (Severity::Fix, _) => format!("minor, {how}"),
+            _ if self.blocking().contains(&n) => format!("SERIOUS, {how}"),
+            (_, Proof::Doubt) => format!("serious, but {how}"),
+            _ if self.withdrawn.iter().any(|w| w.finding == n) => format!("serious, {how}, but withdrawn"),
+            _ => format!("serious, {how}, but without proof"),
+        }
+    }
+
     /// An error if the change may not be sent. The text may also go to the person as a notice, through any service, so
     /// it only points at what is about security.
     fn allows(&self, t: &Task, next: &str) -> Result<()> {
@@ -277,10 +290,8 @@ impl Harness {
             // They are asked only once, so none can be left out.
             self.record.together(|| {
                 for d in secret.into_iter().chain(open) {
-                    let question =
-                        format!("The change decided this, and it was yours: {} ({}). Keep it?", d.decision, d.place);
                     let kind = if d.security { "security" } else { "review" };
-                    self.record.ask(t.id, kind, &question, &d.recommendation)?;
+                    self.record.ask(t.id, kind, &d.question(), &d.recommendation)?;
                 }
                 Ok(())
             })?;

@@ -79,6 +79,7 @@ flowchart TB
 | Etapas | `src/plan.rs`, `src/write.rs`, `src/publish.rs` | Contrato; código e checks; pull request e CI |
 | Ajuste | `src/adjust.rs` | Começa uma tarefa a partir de um pull request já aberto e põe mais um commit nele |
 | Revisão | `src/review.rs` | O revisor às cegas: o sandbox, as duas respostas e o que pode parar uma mudança. O [`gaia review`](runbook.pt-BR.md#testar-só-o-revisor) roda só ele. Veja o [ADR 18](adr/0018-a-blind-reviewer-whose-proof-the-code-weighs.md) |
+| Revisão no pull request | `src/public.rs` | O que de uma revisão fica público, e como os textos dela deixam de ter efeito |
 | Instruções | `stages/` | O que o agente lê em cada etapa |
 | Conferência do contrato | `src/stage.rs` | Compara o que foi prometido com o que foi escrito |
 | Guardas | `src/guard.rs` | Textos, segredos, caminhos protegidos e risco |
@@ -119,6 +120,8 @@ flowchart TB
    [ADR 22](adr/0022-the-person-is-asked-once-about-what-was-theirs.md).
 6. **Publicar.** O código calcula o risco e recusa segredos e atribuição a IA. Se houver arquivos protegidos, espera a
    pessoa. Depois faz o commit, o push e abre o pull request, com os hooks desligados.
+   O texto termina com o que a revisão daquele conteúdo achou, menos o que é de segurança, que fica no terminal e no
+   registro. Veja o [ADR 23](adr/0023-the-pull-request-shows-the-review-as-data.md).
 7. **CI.** Uma falha pode voltar pro agente uma vez, e o que mudar passa pelos checks e pela revisão de novo. Se só um check visual falhar, vai pra pessoa: não cabe ao agente
    dizer se uma imagem deve mudar. A mensagem traz as imagens que mudaram e as novas. Depois, a
    pessoa revisa e faz o merge. O próximo `gaia run` dessa issue vê o merge, antes de olhar a issue, e termina a tarefa.
@@ -160,8 +163,7 @@ pra continuar. Uma worktree em que a pessoa mexeu nunca é trocada nem apagada s
 | `stopped` | Chegou a um limite. `gaia run` recomeça |
 | `done` ou `cancelled` | Pull request aberto com o CI passando, ou desistência |
 
-**Planejado:** a revisão no
-texto do pull request, a publicação depois do merge e uma fila. Também vai dar pra usar mais de um
+**Planejado:** a publicação depois do merge e uma fila. Também vai dar pra usar mais de um
 agente na mesma tarefa, mas só quando a pessoa pedir ou aceitar uma sugestão. O padrão continua sendo um.
 
 ## Segurança

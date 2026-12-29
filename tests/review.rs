@@ -231,7 +231,7 @@ fn a_doubt_is_shown_and_does_not_stop_the_task() {
     );
     assert!(stage.contains("80 read"), "{stage}");
     assert!(text.contains("0 of them serious and proved\n1. serious, but a doubt."), "{text}");
-    assert!(!w.read("gh/body").contains("leaks"));
+    assert!(w.read("gh/body").contains("Finding, serious, but a doubt:** ` It leaks"));
     let run = w.runs(true).pop().unwrap();
     let read = |name: &str| fs::read_to_string(run.join(name)).unwrap();
     assert!(read("request.md").contains("# Say hello") && !read("request.md").contains("It says hello now."));
