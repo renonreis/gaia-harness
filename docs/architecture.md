@@ -87,7 +87,7 @@ flowchart TB
 | Retention | `src/keep.rs` | Copies of the project, worktrees, and the locks of what is at work |
 | GitHub login | `src/login.rs` | Gives the restricted token to `gh` and to the Git commands that reach GitHub, and to nothing else |
 | Sandbox driver | `src/layer.rs`, `src/agent.rs` | Calls the layer, limits the time and follows the agent |
-| Progress | `src/progress.rs` | Shows each tool that the agent uses, and its target, while it works |
+| Progress | `src/progress.rs` | Shows each tool that the agent uses, and its target, while it works. For checks, preparations and waits, says every 30 seconds how long they have taken, from a thread that never holds them |
 | Sandbox layer | `sandbox/lib.sh` | Nine operations: `create`, `limits`, `copy_in`, `run_in`, `get_diff`, `disk`, `host_disk`, `fits`, `destroy`. The only file that knows Docker |
 | Escape tests | `sandbox/test.sh`, `sandbox/agent-escape.sh` | Prove the isolation, by script and with a real agent |
 | Versions | `scripts/version.sh` | Installs, saves and rolls back |

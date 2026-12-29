@@ -2,6 +2,7 @@
 //! It answers twice in one session. What its answer is worth is decided here, not by its text.
 use crate::git::{self, Repo};
 use crate::layer::Layer;
+use crate::progress::{PREPARING, Waiting};
 use crate::publish::Draft;
 use crate::record::{Question, Task, Usage};
 use crate::stage::{self, list, object};
@@ -623,7 +624,9 @@ fn review(f: &Files, change: &[u8], told: &str, report: &str, uses: &mut Vec<Usa
     let rules = h.rules(&t)?;
     let layer = Layer::new(&h.state, &format!("review-{}", h.record.new_run()?), rules.stack)?;
     layer.host_disk()?;
+    let preparing = Waiting::on(PREPARING);
     layer.build()?;
+    drop(preparing);
     let (original, limit) = (layer.folder().join("original.tar"), Duration::from_secs(rules.limits.minutes * 60));
     let work = || {
         fs::write(&original, h.repo.archive(&t.base_commit)?)?;

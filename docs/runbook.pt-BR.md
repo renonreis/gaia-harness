@@ -36,10 +36,24 @@ Enquanto o agente trabalha, o terminal mostra uma linha pra cada coisa que ele f
 1 min 30 s  Bash cargo test --locked
 ```
 
-- **O tempo** conta do começo da etapa, e recomeça na próxima.
+Tudo o mais que demora tem uma linha a cada 30 segundos, também num arquivo que recebe a saída:
+
+```
+30 s  Preparing the sandbox
+run  cargo test --locked
+30 s  Running cargo test --locked
+ok   cargo test --locked (48 s)
+1 min 0 s  Waiting for CI: 2 passed, 0 failed, 1 pending
+30 s  Waiting for the usage limit to reset, 11 min 30 s left
+```
+
+- **O tempo** do que o agente faz conta do começo da etapa, e recomeça na próxima. Nas outras linhas, conta do começo
+  daquele check, preparo ou espera.
 - **Nenhuma linha nova por alguns minutos:** o agente pode estar pensando ou esperando um comando demorado, que é a última
   linha. O limite de tempo encerra se ele não continuar. Pra encerrar antes disso, use `gaia stop`.
-- **Os checks e as esperas** não mostram progresso: um check tem a linha dele quando termina.
+- **A linha do CI** conta os checks que o `gaia` espera, como estavam na última vez que ele olhou o GitHub. Um cancelado
+  conta como falha, e os pulados aparecem à parte, se houver.
+- **Um check cujo tempo não para de crescer** pode ter travado. O limite de tempo encerra, e o `gaia stop` também.
 - **Uma linha que termina em `…` foi cortada** pra caber em 80 colunas. Uma janela menor quebra a linha em duas. O evento
   inteiro está no `events.jsonl`, nos [registros da tentativa](#uma-tarefa-parou).
 

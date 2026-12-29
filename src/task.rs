@@ -4,6 +4,7 @@ use crate::adjust::Adjustment;
 use crate::config::{self, Effective, Limits, Personal, Project};
 use crate::git::{Release, Repo, applied};
 use crate::layer::{self, Layer};
+use crate::progress::{PREPARING, Waiting};
 use crate::record::{Record, Task, Usage};
 use crate::stop::{Phase, Work};
 use crate::usage::PaidBy;
@@ -346,7 +347,9 @@ impl Harness {
                     };
                     let wait = at.saturating_sub(now);
                     say!("The usage limit was reached. It resets in {} min; waiting.", wait.div_ceil(60));
-                    let _ = stop::wait(Duration::from_secs(wait));
+                    let wait = Duration::from_secs(wait);
+                    let _waiting = Waiting::up_to(wait, "Waiting for the usage limit to reset");
+                    let _ = stop::wait(wait);
                     continue;
                 }
                 // Without a notice: the person is who asked.
@@ -521,7 +524,9 @@ impl Harness {
             Stop::Limit(why) => Stop::Waiting(format!("{why}. Free some space and run it again")),
             e => e,
         })?;
+        let preparing = Waiting::on(PREPARING);
         layer.build()?;
+        drop(preparing);
         let step = self.record.start_step(t, attempt, &run, self.model(), self.effort())?;
         let (saver, id) = (Record::open(&self.state)?, t.id);
         let save = move |s| drop(saver.save_seconds(id, s));
@@ -589,6 +594,7 @@ impl Harness {
         rules: &Rules,
         change: Option<&[u8]>,
     ) -> Result<Option<String>> {
+        let _preparing = Waiting::on(PREPARING);
         layer.create(name, Some(&rules.domains))?;
         self.repository(layer, name, REPO, &rules.releases)?;
         change.map_or(Ok(()), |change| self.apply(layer, name, change))?;
@@ -637,6 +643,7 @@ impl Harness {
         ask: Ask,
     ) -> Result<serde_json::Value> {
         const NAME: &str = "agent";
+        let preparing = Waiting::on(PREPARING);
         layer.create(NAME, Some(&rules.domains))?;
         self.repository(layer, NAME, REPO, &rules.releases)?;
         let copy = ask.writes.as_ref().and_then(|w| w.unfinished.as_ref());
@@ -648,6 +655,7 @@ impl Harness {
         if let Some(why) = self.install(layer, NAME, rules)?.filter(|_| change.is_none() && !going_on) {
             return fail(why);
         }
+        drop(preparing);
         let adjust = if rules.adjustment.is_some() { format!("{}\n", stage::ADJUST) } else { String::new() };
         let request = agent::Request {
             sandbox: NAME,

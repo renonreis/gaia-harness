@@ -1,12 +1,82 @@
-//! What the agent is doing, one line for each use of a tool, while it works. The events come from the sandbox, so
-//! nothing in them may command the terminal, and only the tool and its target are shown: never a content.
+//! What the agent is doing, one line for each use of a tool, while it works, and for how long anything else that takes
+//! time has been going on. The events come from the sandbox, so nothing in them may command the terminal, and only the
+//! tool and its target are shown: never a content.
+use crate::layer::fake_agent;
 use crate::task::REPO;
 use crate::usage;
 use serde_json::Value;
-use std::time::Duration;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
 
 /// Columns of a line, at most. The size of the window is not known.
 const COLUMNS: usize = 80;
+/// Between two lines about the same wait.
+const EVERY: Duration = Duration::from_secs(30);
+/// For a line that is being written when the wait ends. More than this, and the terminal is not taking any.
+const LAST_LINE: Duration = Duration::from_millis(100);
+pub(crate) const PREPARING: &str = "Preparing the sandbox";
+
+/// Says from time to time, until it is dropped, what is going on and for how long. The lines come from a thread of their
+/// own, which nothing waits for: a terminal that takes no text cannot hold what is going on.
+pub(crate) struct Waiting {
+    text: Arc<Mutex<String>>,
+    /// Nothing is sent: closing it ends the thread.
+    going_on: Option<Sender<()>>,
+    /// Closed by the thread when it ends.
+    ended: Receiver<()>,
+}
+
+impl Waiting {
+    pub fn on(text: &str) -> Self {
+        Self::start(text, None)
+    }
+
+    /// The same, when it is known how long it takes.
+    pub fn up_to(total: Duration, text: &str) -> Self {
+        Self::start(text, Some(total))
+    }
+
+    fn start(text: &str, total: Option<Duration>) -> Self {
+        let (start, every) = (Instant::now(), every());
+        let text = Arc::new(Mutex::new(text.to_string()));
+        let ((going_on, over), (alive, ended)) = (channel::<()>(), channel::<()>());
+        let latest = text.clone();
+        // Without the thread there are no lines, and nothing else changes.
+        let _ = thread::Builder::new().spawn(move || {
+            let _alive = alive;
+            while over.recv_timeout(every) == Err(RecvTimeoutError::Timeout) {
+                let Ok(text) = latest.lock().map(|text| text.clone()) else { return };
+                let (elapsed, time) = (start.elapsed(), |d: Duration| usage::time(d.as_secs()));
+                let left = total.map(|t| format!(", {} left", time(t.saturating_sub(elapsed)))).unwrap_or_default();
+                say!("{}", cut(&format!("{}  {}{left}", time(elapsed), clean(&text))));
+            }
+        });
+        Self { text, going_on: Some(going_on), ended }
+    }
+
+    /// What the next lines say.
+    pub fn now(&self, new: String) {
+        if let Ok(mut text) = self.text.lock() {
+            *text = new;
+        }
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.going_on.take();
+        // So that no line comes after the result.
+        let _ = self.ended.recv_timeout(LAST_LINE);
+    }
+}
+
+/// Only the tests, which have a fake agent, make it shorter.
+fn every() -> Duration {
+    let set = std::env::var("GAIA_PROGRESS_MS").ok().filter(|_| fake_agent().is_some());
+    set.and_then(|v| v.parse().ok()).map_or(EVERY, Duration::from_millis)
+}
 
 /// Shows what one event says that the agent does. `elapsed` is the time since the step began.
 pub(crate) fn show(event: &str, elapsed: Duration) {
@@ -59,4 +129,12 @@ fn cut(line: &str) -> String {
         used <= COLUMNS
     };
     line.chars().take_while(fits).chain(['…']).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_wait_has_a_line_every_30_seconds() {
+        assert_eq!(super::every().as_secs(), 30);
+    }
 }
