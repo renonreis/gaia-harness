@@ -36,10 +36,24 @@ While the agent works, the terminal shows a line for each thing it does, in `gai
 1 min 30 s  Bash cargo test --locked
 ```
 
-- **The time** counts from the beginning of the step, and starts again in the next one.
+Everything else that takes time has a line every 30 seconds, also in a file that gets the output:
+
+```
+30 s  Preparing the sandbox
+run  cargo test --locked
+30 s  Running cargo test --locked
+ok   cargo test --locked (48 s)
+1 min 0 s  Waiting for CI: 2 passed, 0 failed, 1 pending
+30 s  Waiting for the usage limit to reset, 11 min 30 s left
+```
+
+- **The time** of what the agent does counts from the beginning of the step, and starts again in the next one. In the other
+  lines, it counts from the beginning of that check, preparation or wait.
 - **No new line for some minutes:** the agent may be thinking or waiting for a long command, which is the last line. The
   limit of time ends it if it does not go on. To end it before that, use `gaia stop`.
-- **The checks and the waits** do not show progress: a check has its line when it ends.
+- **The line about CI** counts the checks that `gaia` waits for, as of its last look at GitHub. A cancelled one counts as
+  failed, and skipped ones appear apart, if there are any.
+- **A check whose time goes on for too long** may be stuck. The limit of time ends it, and so does `gaia stop`.
 - **A line that ends in `…` was cut** to fit 80 columns. A smaller window breaks it in two. The whole event is in
   `events.jsonl`, in the [logs of the attempt](#a-task-stopped).
 

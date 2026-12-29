@@ -22,6 +22,9 @@ gaia cancel 12
 
 Enquanto o agente trabalha, cada coisa que ele faz é uma linha, com o tempo desde o começo da etapa, como
 `1 min 12 s  Read src/main.rs`. O conteúdo dos arquivos, a saída dos comandos e o raciocínio do agente não aparecem.
+Um check tem uma linha antes de começar. Enquanto ele roda, um sandbox é preparado, ou o `gaia` espera o CI ou a volta do
+limite de uso, uma linha a cada 30 segundos diz há quanto tempo. A do CI também conta os checks que passaram, falharam e
+estão pendentes.
 
 - **Você aprova uma issue colocando o rótulo `ready` nela.** Se o texto mudar depois, ela precisa do rótulo de novo.
 - **Dê a ele um token do GitHub restrito ao seu projeto.** Sem um, ele usa o seu próprio login, e avisa. O

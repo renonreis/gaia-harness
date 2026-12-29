@@ -22,6 +22,8 @@ gaia cancel 12
 
 While the agent works, each thing it does is one line, with the time since the step began, such as
 `1 min 12 s  Read src/main.rs`. What is in the files, what commands print and what the agent thinks are not shown.
+A check has a line before it starts. While one runs, a sandbox is prepared, or `gaia` waits for CI or for the usage limit to
+reset, a line every 30 seconds says for how long. The one about CI also counts the checks that passed, failed and are pending.
 
 - **You approve an issue by adding the label `ready` to it.** If the text changes later, it needs the label again.
 - **Give it a GitHub token restricted to your project.** Without one, it uses your own login, and says so. The

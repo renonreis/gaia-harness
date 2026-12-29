@@ -1,6 +1,7 @@
 //! The last stages: commit, push, pull request and CI. The agent takes no part in them.
 use crate::git::{Changed, Repo};
 use crate::github::Check;
+use crate::progress::Waiting;
 use crate::record::{Question, Task};
 use crate::task::{Harness, Rules};
 use crate::{Result, Stop, cmd, config, fail, github, guard, keep, person, public, stage, stop};
@@ -211,6 +212,7 @@ impl Harness {
     pub(crate) fn ci(&self, t: &mut Task, visual: &[String]) -> Result<()> {
         let url = t.pr.clone().unwrap_or_default();
         say!("Waiting for CI");
+        let waiting = Waiting::on("Waiting for CI");
         let mut seen = 0;
         for round in 0..90 {
             stop::wait(config::poll())?;
@@ -223,6 +225,7 @@ impl Harness {
                 continue; // The checks may be of an older commit too.
             }
             let checks = github::checks(&self.repo, &url, &self.name, [&t.base, &self.default_branch], visual)?;
+            waiting.now(format!("Waiting for CI: {}", count(&checks)));
             let failed: Vec<_> = checks.iter().filter(|c| c.bucket == "fail" || c.bucket == "cancel").collect();
             let pending = checks.iter().any(|c| c.bucket == "pending");
             if !failed.is_empty() && !pending {
@@ -282,4 +285,14 @@ impl Harness {
         }
         Err(Stop::Waiting(format!("CI did not finish in time: {url}")))
     }
+}
+
+/// How many checks are in each state. One that was cancelled did not pass either.
+fn count(checks: &[Check]) -> String {
+    let of = |buckets: &[&str]| checks.iter().filter(|c| buckets.contains(&c.bucket.as_str())).count();
+    let skipped = match of(&["skipping"]) {
+        0 => String::new(),
+        n => format!(", {n} skipped"),
+    };
+    format!("{} passed, {} failed, {} pending{skipped}", of(&["pass"]), of(&["fail", "cancel"]), of(&["pending"]))
 }

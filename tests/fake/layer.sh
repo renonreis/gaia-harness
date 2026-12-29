@@ -2,8 +2,9 @@
 . "$GAIA_REAL_LAYER"
 D=$GAIA_STATE/fake/$N
 
-build_images() { :; }
-create() { echo "$1 $GAIA_STACK" >> "$GAIA_STATE/created"; mkdir -p "$D-$1/work"; }
+slow() { [ ! -e "$GAIA_STATE/slow-start" ] || sleep 1.3; }
+build_images() { slow; }
+create() { slow; echo "$1 $GAIA_STACK" >> "$GAIA_STATE/created"; mkdir -p "$D-$1/work"; }
 limits() { echo "5 7g"; }
 copy_in() { mkdir -p "$D-$1$2" && tar -xf - -C "$D-$1$2"; }
 # Each command gets its own process group, so that destroying the sandbox also ends its children.

@@ -1,5 +1,6 @@
 //! The second stage: the code, compared with the contract and checked in a clean sandbox.
 use crate::layer::Layer;
+use crate::progress::{PREPARING, Waiting};
 use crate::record::{Question, Task};
 use crate::stage::{self, Contract, Report};
 use crate::task::{Ask, Harness, REPO, Rules, Writes};
@@ -141,15 +142,19 @@ impl Harness {
     /// The project's checks, in a clean copy, without the token and without access to the model.
     fn checks(&self, layer: &Layer, step: i64, rules: &Rules, diff: &[u8]) -> Result<Vec<String>> {
         let mut problems = Vec::new();
+        let preparing = Waiting::on(PREPARING);
         layer.create("checks", Some(""))?;
         // A repository of its own: inside another one, `git apply` would silently skip files.
         self.repository(layer, "checks", REPO, &rules.releases)?;
         layer.must("checks", REPO, &["git", "apply", "--whitespace=nowarn", "-"], diff)?;
+        drop(preparing);
         let checks = rules.install.into_iter().chain(rules.project.checks.iter().map(String::as_str));
         for (i, check) in checks.enumerate() {
-            let start = Instant::now();
+            say!("run  {check}");
+            let (start, running) = (Instant::now(), Waiting::on(&format!("Running {check}")));
             let output = layer.shell("checks", REPO, check)?;
             let (passed, seconds) = (output.status.success(), start.elapsed().as_secs());
+            drop(running);
             say!("{} {check} ({seconds} s)", if passed { "ok  " } else { "FAIL" });
             self.record.add_check(step, check, passed, seconds)?;
             let log = output.stdout;
