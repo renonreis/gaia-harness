@@ -70,6 +70,66 @@ fn a_task_does_not_touch_the_one_next_to_it_and_cleans_up_after_it_dies() {
 }
 
 #[test]
+fn a_task_that_is_being_cleaned_up_is_not_shown_as_at_work_and_can_go_on() {
+    let w = World::new("cleaning");
+    let write = format!("mkdir \"$W/first\" 2>/dev/null && sleep 60\necho hello > hello.txt\n{}", answer(REPORT));
+    w.agent(&answer(CONTRACT), &write);
+    let first = w.start(&["run", "8"]);
+    writing(&w, 1);
+    kill(first);
+    // The next one takes 5 seconds to remove each sandbox of the dead one.
+    w.write("state/slow-destroy", "");
+    let mut other = w.start(&["run", "7"]);
+    let start = Instant::now();
+    while !w.path("writing").exists() {
+        assert!(start.elapsed().as_secs() < 30, "the cleanup did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(state(&w, "8"), "interrupted");
+    let (code, text) = w.gaia(&["cancel", "8"]);
+    assert!(code == Some(0) && text.contains("waiting for another gaia that is cleaning up"), "{text}");
+    fs::remove_file(w.path("state/slow-destroy")).unwrap();
+    assert!(other.wait().unwrap().success());
+}
+
+#[test]
+fn the_worktree_of_a_merged_pull_request_waits_for_who_is_working_on_its_issue() {
+    let w = World::new("merged-lock");
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(0));
+    w.write("gh/state", "MERGED");
+    let lock = File::open(w.path("state/locks/o-r-7")).unwrap();
+    lock.lock().unwrap();
+    w.gaia(&["run", "8"]);
+    assert!(w.path("state/worktrees/o-r-7").exists());
+    lock.unlock().unwrap();
+    w.gaia(&["run", "8"]);
+    assert!(!w.path("state/worktrees/o-r-7").exists());
+}
+
+#[test]
+fn a_review_of_files_next_to_a_task_needs_room_and_is_only_one() {
+    let w = World::new("review-room");
+    w.agent(&answer(CONTRACT), "sleep 60");
+    let task = w.start(&["run", "7"]);
+    writing(&w, 1);
+    let change = w.path("change.diff").display().to_string();
+    w.write("change.diff", "text");
+    let files = ["--base", "HEAD", "--diff", &change, "--request", &change, "--contract", &change, "--report", &change];
+    let review =
+        |out: &str| w.gaia(&[&["review", "--output", &w.path(out).display().to_string()], &files[..]].concat());
+    w.write("state/no-room", "");
+    let (code, text) = review("1.json");
+    assert!(code == Some(1) && text.contains("9 MB are missing"), "{text}");
+    fs::remove_file(w.path("state/no-room")).unwrap();
+    let lock = File::create(w.path("state/locks/review")).unwrap();
+    lock.lock().unwrap();
+    let (code, text) = review("2.json");
+    assert!(code == Some(1) && text.contains("another review of files is at work"), "{text}");
+    assert_eq!(w.reviews(), 0);
+    kill(task);
+}
+
+#[test]
 fn there_are_two_places_and_the_third_spends_nothing() {
     let w = World::new("three");
     w.agent(&answer(CONTRACT), "sleep 60");

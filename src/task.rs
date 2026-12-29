@@ -357,8 +357,12 @@ impl Harness {
                 }
                 Stop::Waiting(_) | Stop::Refused(_) | Stop::NoSpace(_) | Stop::Time(_) => t.state = "waiting".into(),
                 Stop::Limit(_) => {
+                    t.state = "stopped".into();
                     let reason = t.reason.clone();
-                    keep::discard(&self.state, &self.record, t, "stopped", &reason)?;
+                    // Why it stopped is still worth more than a worktree that could not be removed.
+                    if let Err(why) = keep::discard(&self.state, &self.record, t, "stopped", &reason) {
+                        eprintln!("gaia: the worktree stays: {why}");
+                    }
                 }
                 // The stage can be tried again: what failed was around the agent.
                 Stop::Failed(_) | Stop::GaveUp(_) => t.state = "failed".into(),

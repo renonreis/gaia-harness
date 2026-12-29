@@ -4,6 +4,7 @@ use crate::{Result, cmd, config, fail, login};
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -123,8 +124,13 @@ impl Repo {
                 Err(TryLockError::Error(e)) => return Err(e.into()),
                 Err(TryLockError::WouldBlock) => (),
             }
-            if start.elapsed() >= config::clone_patience() {
-                return fail(format!("another gaia did not stop using {folder}. Run it again when that one ends"));
+            // Once is enough: whoever holds it did not stop.
+            static GAVE_UP: AtomicBool = AtomicBool::new(false);
+            if start.elapsed() >= config::clone_patience() || GAVE_UP.load(Ordering::Relaxed) {
+                GAVE_UP.store(true, Ordering::Relaxed);
+                return fail(format!(
+                    "another gaia did not stop using {folder}. Run it again when that one ends, or end it"
+                ));
             }
             // It is almost always quick, and then there is nothing to say.
             if !said && start.elapsed() >= Duration::from_secs(1) {
@@ -270,6 +276,16 @@ impl Repo {
             .try_fold(String::new(), |_, args| cmd::text(self.git(args).env("GIT_INDEX_FILE", &index)));
         let _ = std::fs::remove_file(index);
         result
+    }
+
+    /// Files that Git ignores, one by one. A folder that is ignored as a whole, such as the one of a build, is left out,
+    /// and so is what the Finder writes.
+    pub fn ignored(&self) -> Result<Vec<String>> {
+        let args = ["status", "--porcelain", "-z", "--ignored=matching", "--untracked-files=all"];
+        let output = cmd::ok(&mut self.git(&args), b"")?;
+        let text = String::from_utf8_lossy(&output).into_owned();
+        let ignored = text.split('\0').filter_map(|line| line.strip_prefix("!! "));
+        Ok(ignored.filter(|p| !p.ends_with('/') && !p.ends_with(".DS_Store")).map(String::from).collect())
     }
 
     pub fn changed(&self, commit: &str) -> Result<Vec<Changed>> {

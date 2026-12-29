@@ -172,7 +172,8 @@ the pull request shares with its base. The reasons are in [ADR
 | Subscription | - | The task pauses and continues when it comes back, from what was already written |
 
 With a pull request already open, reaching a limit makes the task wait instead: what is on GitHub is for the person to
-continue. A worktree where the person changed something is never replaced or removed without `--force`.
+continue. A worktree where the person changed something is never replaced or removed without `--force`. A file that Git
+ignores counts too, but not a folder that is ignored as a whole, such as `target/`.
 
 | State | Meaning |
 |---|---|

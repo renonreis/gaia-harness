@@ -170,7 +170,8 @@ no [ADR 17](adr/0017-an-adjustment-is-a-new-task-on-the-same-branch.md).
 | Assinatura | - | A tarefa pausa e continua quando ela volta, do que já estava escrito |
 
 Com um pull request já aberto, chegar a um limite faz a tarefa esperar em vez de parar: o que está no GitHub é da pessoa
-pra continuar. Uma worktree em que a pessoa mexeu nunca é trocada nem apagada sem `--force`.
+pra continuar. Uma worktree em que a pessoa mexeu nunca é trocada nem apagada sem `--force`. Um arquivo que
+o Git ignora também conta, mas não uma pasta ignorada inteira, como `target/`.
 
 | Estado | Significado |
 |---|---|

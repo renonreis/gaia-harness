@@ -52,8 +52,8 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
   merge pra resolver um conflito ou o botão "Update branch" do GitHub. O agente não foi chamado, e esses commits ficam. Peça
   a correção por cima deles com `gaia correct <issue> "<o quê>" --why "<motivo>" --apply`. Se você mesmo corrigir e o CI
   passar, o `gaia run <issue>` termina a tarefa.
-- **"another gaia did not stop using":** o outro está com o clone há 5 minutos, talvez em um download travado. Rode de
-  novo quando ele terminar.
+- **"another gaia did not stop using":** o outro está com o clone há 5 minutos, talvez em um download travado. Encerre
+  o outro, se ele não terminar sozinho, e rode de novo: os dois continuam de onde estavam.
 - **"the disk could not be checked":** por 30 segundos, nem o sandbox nem o Docker disseram quanto disco ele usa. Veja se
   o Docker está funcionando e rode de novo: a tarefa continua da mesma etapa. O agente parte
   da última cópia do que tinha escrito.
@@ -91,8 +91,9 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
   exemplo, o conserto de uma falha no CI. Rodar de novo não chama o agente. Peça o que falta com `gaia correct ... --apply`,
   que tem o seu próprio limite de tempo. Se foi só um `--minutes` menor que acabou, a mensagem diz isso: o `gaia run
   <issue>` sem ele continua.
-- **"has changes that gaia did not make":** você mexeu na worktree, e o `gaia` não toca nela. Envie ou copie o que quiser
-  guardar. O `gaia cancel <issue> --force` apaga a worktree e a branch local dela.
+- **"has changes that gaia did not make" ou "has files that Git ignores":** você mexeu na worktree, e o `gaia` não toca
+  nela. Envie ou copie o que quiser guardar. O `gaia cancel <issue> --force` apaga a worktree e a branch local dela.
+  Pastas que o Git ignora inteiras, como `node_modules/`, não contam: não guarde nada seu nelas.
 - **"could not clean up":** abra o Docker e rode de novo.
 
 ## Testar só o revisor
