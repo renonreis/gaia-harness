@@ -677,6 +677,151 @@ fn a_closed_pull_request_takes_no_work_of_the_person_or_of_a_newer_task() {
     assert!(w.path("state/worktrees/o-r-7/hello.txt").exists());
 }
 
+/// The issue open again with another text, edited on the 3rd. The label is from the 2nd, or from the day given.
+fn edited(labeled: &str) -> String {
+    ISSUE
+        .replace("Say hello in hello.txt.", "Say it louder.")
+        .replace(r#""lastEditedAt":null"#, r#""lastEditedAt":"2026-01-03T00:00:00Z""#)
+        .replace("2026-01-02T", &format!("2026-01-{labeled}T"))
+}
+
+/// A task that is done, with its pull request already merged or closed.
+fn over(name: &str, state: &str) -> World {
+    let w = World::new(&format!("run-{name}-{}", state.to_lowercase()));
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(0));
+    w.write("gh/state", state);
+    w
+}
+
+/// State, stage, reason, branch, base commit and request of each task, from the oldest.
+fn recorded(w: &World) -> Vec<[String; 6]> {
+    let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+    let mut all =
+        record.prepare("SELECT state, stage, reason, branch, base_commit, request FROM tasks ORDER BY id").unwrap();
+    let row = |r: &rusqlite::Row| Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?]);
+    all.query_map([], row).unwrap().map(Result::unwrap).collect()
+}
+
+#[test]
+fn an_issue_changed_and_approved_after_the_pull_request_is_over_starts_a_new_task() {
+    let closed = "https://github.com/o/r/pull/9 was closed without a merge; the issue changed and was approved again";
+    for (state, reason) in [("MERGED", ""), ("CLOSED", closed)] {
+        let w = over("again", state);
+        w.write("repo/later.txt", "later");
+        w.commit("feat: later");
+        w.write("gh/issue.json", &edited("04"));
+        // From here on, the pull request that GitHub shows is the one of the new task.
+        let plan = format!("rm \"$W/gh/pr\" \"$W/gh/state\"\n{}", answer(CONTRACT));
+        w.agent(&plan, &format!("echo hello > hello.txt\n{}", answer(REPORT)));
+        let (code, text) = w.gaia(&["run", "7"]);
+        assert_eq!(code, Some(0), "{state}: {text}");
+        assert!(text.contains("the issue changed and was approved again; starting a new task"), "{state}: {text}");
+        assert_eq!(w.log(), "plan execute plan execute", "{state}");
+        let told = fs::read_to_string(w.runs(false).pop().unwrap().join("request.md")).unwrap();
+        assert!(told.contains("Say it louder.") && !told.contains("Say hello in hello.txt."), "{state}: {told}");
+
+        let tasks = recorded(&w);
+        assert_eq!(tasks.len(), 2, "{state}: {tasks:?}");
+        assert_eq!(tasks[0][..4], ["done", "done", reason, BRANCH], "{state}");
+        let (branch, main) = (format!("{BRANCH}-2"), w.git("origin.git", &["rev-parse", "main"]));
+        assert_eq!(tasks[1], ["done", "done", "", &branch, &main, "Say it louder."], "{state}");
+        assert_eq!(w.branches(), format!("{BRANCH}\n{branch}\nmain"), "{state}: what was sent stays");
+    }
+}
+
+#[test]
+fn an_issue_with_the_same_text_starts_nothing_after_the_pull_request_is_over() {
+    let unmarked = ISSUE.replace(r#""labels":{"nodes":[{"name":"ready"}]}"#, r#""labels":{"nodes":[]}"#);
+    let approved_again = ISSUE.replace("2026-01-02T", "2026-01-04T");
+    let still_closed = edited("04").replace("OPEN", "CLOSED");
+    for state in ["MERGED", "CLOSED"] {
+        let w = over("same", state);
+        // The last one is an issue that GitHub does not show anymore.
+        for issue in [ISSUE, &unmarked, &approved_again, &still_closed, ""] {
+            w.write("gh/issue.json", issue);
+            let (code, text) = w.gaia(&["run", "7"]);
+            let (expected, says) = match state {
+                "MERGED" => (0, "Issue #7: the pull request was merged, so the task is done. https:"),
+                _ => (3, "/pull/9 was closed without a merge. End the task with: gaia cancel 7\nOr start over with:"),
+            };
+            assert_eq!(code, Some(expected), "{state} {issue}: {text}");
+            assert!(text.contains(says), "{state} {issue}: {text}");
+            assert_eq!(text.contains("could not see if issue #7 changed"), issue.is_empty(), "{state} {issue}: {text}");
+            assert_eq!((w.log().as_str(), recorded(&w).len()), ("plan execute", 1), "{state} {issue}");
+        }
+    }
+}
+
+#[test]
+fn an_issue_changed_after_the_pull_request_is_over_waits_for_the_approval() {
+    let unmarked = edited("04").replace(r#""labels":{"nodes":[{"name":"ready"}]}"#, r#""labels":{"nodes":[]}"#);
+    let stranger = edited("04").replace(r#""actor":{"login":"me"}"#, r#""actor":{"login":"other"}"#);
+    for (state, kept) in [("MERGED", "done"), ("CLOSED", "waiting")] {
+        let w = over("unapproved", state);
+        for (issue, says) in [
+            (edited("02"), "issue #7 changed after being marked as ready"),
+            (unmarked.clone(), "issue #7 is not marked as ready"),
+            (stranger.clone(), "issue #7 was marked as ready by someone else"),
+        ] {
+            w.write("gh/issue.json", &issue);
+            let (code, text) = w.gaia(&["run", "7"]);
+            assert_eq!(code, Some(3), "{state}: {text}");
+            assert!(text.contains(says), "{state}: {text}");
+            let tasks = recorded(&w);
+            assert_eq!((w.log().as_str(), tasks.len(), tasks[0][0].as_str()), ("plan execute", 1, kept), "{state}");
+        }
+    }
+}
+
+#[test]
+fn a_new_task_after_the_pull_request_is_over_takes_no_work_of_the_person() {
+    for (state, kept) in [("MERGED", "done"), ("CLOSED", "waiting")] {
+        let w = over("again-work", state);
+        w.write("state/worktrees/o-r-7/mine.txt", "mine");
+        w.write("gh/issue.json", &edited("04"));
+        let (code, text) = w.gaia(&["run", "7"]);
+        assert_eq!(code, Some(3), "{state}: {text}");
+        assert!(text.contains("has changes that gaia did not make"), "{state}: {text}");
+        assert_eq!(w.read("state/worktrees/o-r-7/mine.txt"), "mine", "{state}");
+        let tasks = recorded(&w);
+        assert_eq!((w.log().as_str(), tasks.len(), tasks[0][0].as_str()), ("plan execute", 1, kept), "{state}");
+    }
+}
+
+#[test]
+fn a_new_task_takes_the_place_of_a_worktree_that_was_waiting_in_ci() {
+    let w = World::new("run-again-ci");
+    w.write("gh/checks", &PASS.replace("pass", "cancel"));
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(3));
+    w.write("gh/state", "CLOSED");
+    w.write("gh/checks", PASS);
+    w.write("gh/issue.json", &edited("04"));
+    assert!(w.path("state/worktrees/o-r-7/hello.txt").exists(), "the earlier task left it there");
+    let plan = format!("rm \"$W/gh/pr\" \"$W/gh/state\"\n{}", answer(CONTRACT));
+    w.agent(&plan, &format!("echo hello > hello.txt\n{}", answer(REPORT)));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute plan execute"), "{text}");
+    let branch = w.git("state/worktrees/o-r-7", &["branch", "--show-current"]);
+    assert_eq!(branch, format!("{BRANCH}-2"), "the worktree is of the new task");
+    let states: Vec<_> = recorded(&w).into_iter().map(|[state, stage, ..]| [state, stage]).collect();
+    assert_eq!(states, [["done", "done"], ["done", "done"]]);
+}
+
+#[test]
+fn an_issue_with_a_secret_starts_nothing_after_the_pull_request_is_over() {
+    // Made up, and put together only here, so that no file has something with the format of a key.
+    let secret = ["gh", "p_", &"a".repeat(36)].concat();
+    for (state, kept) in [("MERGED", "done"), ("CLOSED", "waiting")] {
+        let w = over("again-secret", state);
+        w.write("gh/issue.json", &edited("04").replace("louder.", &format!("louder with {secret}")));
+        let (code, text) = w.gaia(&["run", "7"]);
+        assert_eq!(code, Some(3), "{state}: {text}");
+        assert!(text.contains("the issue seems to have a secret") && !text.contains(&secret), "{state}: {text}");
+        let tasks = recorded(&w);
+        assert_eq!((w.log().as_str(), tasks.len(), tasks[0][0].as_str()), ("plan execute", 1, kept), "{state}");
+    }
+}
+
 #[test]
 fn a_cancelled_task_stays_cancelled_after_the_merge() {
     let w = World::new("run-merged-cancelled");
