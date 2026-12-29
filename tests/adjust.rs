@@ -3,7 +3,7 @@ mod common;
 mod world;
 
 use std::fs;
-use world::{CONTRACT, ISSUE, PASS, REPORT, World, answer};
+use world::{CONTRACT, ISSUE, PASS, REPORT, World, answer, review};
 
 const BRANCH: &str = "gaia/7-say-hello";
 const ADJUST: [&str; 6] = ["correct", "7", "Also say bye", "--why", "it is polite", "--apply"];
@@ -360,4 +360,133 @@ fn a_failure_after_the_push_does_not_send_the_adjustment_twice() {
     assert_eq!((code, w.log().as_str()), (Some(0), "plan execute plan execute"), "{text}");
     assert_eq!(commits(&w), "feat: say hello | feat: say bye");
     assert_eq!(w.read("gh/body").matches("## Adjustment").count(), 1);
+}
+
+/// The task waits because of a conflict, and someone else settles it in the branch.
+fn settled_by_someone_else(name: &str) -> World {
+    let w = World::new(name);
+    w.write("gh/mergeable", "CONFLICTING");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert!(code == Some(3) && text.contains("has conflicts with"), "{text}");
+    push_as_someone_else(&w, "chore: settle the conflict");
+    fs::remove_file(w.path("gh/mergeable")).unwrap();
+    w
+}
+
+#[test]
+fn a_failed_ci_with_commits_of_someone_else_waits_without_the_agent_and_correct_goes_on_top() {
+    let w = settled_by_someone_else("adjust-moved");
+    w.write("gh/checks", &PASS.replace("pass", "fail"));
+    for _ in 0..2 {
+        let (code, text) = w.gaia(&["run", "7"]);
+        assert_eq!((code, w.log().as_str(), w.reviews()), (Some(3), "plan execute", 1), "{text}");
+        for part in [
+            "CI did not pass (checks)",
+            &format!("{BRANCH} has commits that gaia did not make"),
+            r#"gaia correct 7 "<what>" --why "<reason>" --apply"#,
+        ] {
+            assert!(text.contains(part), "{part}\n{text}");
+        }
+        assert_eq!(commits(&w), "feat: say hello | chore: settle the conflict");
+    }
+
+    w.write("gh/checks", PASS);
+    w.agent(&answer(&contract()), &format!("echo bye > bye.txt\n{}", answer(&report())));
+    let (code, text) = w.gaia(&ADJUST);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(commits(&w), "feat: say hello | chore: settle the conflict | feat: say bye");
+}
+
+#[test]
+fn a_ci_that_passes_with_commits_of_someone_else_ends_the_task() {
+    let w = settled_by_someone_else("adjust-moved-pass");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute"), "{text}");
+    assert!(text.contains("CI passed") && !text.contains("did not make"), "{text}");
+    assert_eq!(commits(&w), "feat: say hello | chore: settle the conflict");
+}
+
+#[test]
+fn a_correction_that_was_cut_looks_at_ci_again_only_if_someone_else_sent_a_commit() {
+    for (name, theirs, bucket, code, log) in [
+        ("adjust-cut-fail", true, "fail", 3, "plan execute execute"),
+        ("adjust-cut-pass", true, "pass", 0, "plan execute execute"),
+        ("adjust-cut-ours", false, "pass", 0, "plan execute execute execute"),
+    ] {
+        let w = World::new(name);
+        w.write("gh/checks", &PASS.replace("pass", "fail"));
+        let cut = "if [ -e hello.txt ]; then touch \"$W/writing\"; sleep 60; fi; echo hello > hello.txt";
+        w.agent(&answer(CONTRACT), &format!("{cut}\n{}", answer(REPORT)));
+        w.kill_while_writing(&["run", "7"]);
+        if theirs {
+            push_as_someone_else(&w, "fix: theirs");
+        }
+        w.write("gh/checks", &PASS.replace("pass", bucket));
+        let fixed = REPORT.replace(r#""unplanned":[]"#, r#""unplanned":[{"path":"fix.txt","reason":"CI"}]"#);
+        w.agent("exit 1", &format!("echo fixed > fix.txt\n{}", answer(&fixed)));
+        let (got, text) = w.gaia(&["run", "7"]);
+        assert_eq!((got, w.log().as_str()), (Some(code), log), "{name}: {text}");
+        assert_eq!(text.contains("gaia correct 7 \"<what>\""), code == 3, "{name}: {text}");
+        assert_eq!(commits(&w), if theirs { "feat: say hello | fix: theirs" } else { "feat: say hello" }, "{name}");
+        let files = w.git("origin.git", &["ls-tree", "--name-only", BRANCH]);
+        assert_eq!(files.contains("fix.txt"), !theirs, "{name}: {files}");
+    }
+}
+
+const SERIOUS: &str = r#"[{"file":"fix.txt","line":1,"severity":"blocks","problem":"half","case":"Read it","proof":"ran","evidence":"cat fix.txt","security":false}]"#;
+
+/// CI fails, and the agent writes `fix.txt` to correct it. The reviewer runs these lines when it sees that file.
+fn corrected(name: &str, reviewer: &str) -> World {
+    let w = World::new(name);
+    w.write("gh/checks", &PASS.replace("pass", "fail"));
+    w.reviewer(&format!("if [ -e fix.txt ]; then\n{reviewer}\nfi\n{}", review("[]")));
+    let cut = "if [ -e fix.txt ]; then touch \"$W/writing\"; sleep 60; fi";
+    let write = "[ ! -e hello.txt ] || echo fixed > fix.txt; echo hello > hello.txt";
+    let both = CONTRACT.replace(r#"["hello.txt"]"#, r#"["hello.txt","fix.txt"]"#);
+    w.agent(&answer(&both), &format!("{cut}\n{write}\n{}", answer(REPORT)));
+    w
+}
+
+#[test]
+fn a_correction_cut_after_it_was_written_looks_at_ci_again_before_any_agent() {
+    let in_review = "touch \"$W/writing\"; sleep 60".to_string();
+    let in_rework = format!("{}exit", review(SERIOUS));
+    for (name, reviewer, log) in [
+        ("adjust-cut-review", in_review, "plan execute execute"),
+        ("adjust-cut-rework", in_rework, "plan execute execute execute"),
+    ] {
+        for theirs in [true, false] {
+            let w = corrected(&format!("{name}-{theirs}"), &reviewer);
+            w.kill_while_writing(&["run", "7"]);
+            assert_eq!((w.log().as_str(), w.reviews()), (log, 2), "{name}");
+            w.reviewer(&review("[]"));
+            w.agent("exit 1", &format!("echo again > fix.txt\n{}", answer(REPORT)));
+            if !theirs {
+                w.write("gh/checks", PASS);
+                let (code, text) = w.gaia(&["run", "7"]);
+                assert_eq!((code, w.reviews()), (Some(0), 3), "{name}: {text}");
+                assert!(w.git("origin.git", &["ls-tree", "--name-only", BRANCH]).contains("fix.txt"), "{name}");
+                continue;
+            }
+            push_as_someone_else(&w, "fix: theirs");
+            for (bucket, want) in [("fail", 3), ("fail", 3), ("pass", 0)] {
+                w.write("gh/checks", &PASS.replace("pass", bucket));
+                let (code, text) = w.gaia(&["run", "7"]);
+                assert_eq!((code, w.log().as_str(), w.reviews()), (Some(want), log, 2), "{name}: {text}");
+                assert_eq!(text.contains("gaia correct 7 \"<what>\""), want == 3, "{name}: {text}");
+                assert_eq!(commits(&w), "feat: say hello | fix: theirs", "{name}");
+            }
+        }
+    }
+}
+
+#[test]
+fn after_the_correction_was_sent_a_failed_ci_says_the_same_as_before() {
+    let w = corrected("adjust-moved-used", ":");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(3), "plan execute execute"), "{text}");
+    push_as_someone_else(&w, "fix: theirs");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(3), "plan execute execute"), "{text}");
+    assert!(text.contains("CI did not pass (checks): ") && !text.contains("did not make"), "{text}");
 }

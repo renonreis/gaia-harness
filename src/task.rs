@@ -6,6 +6,7 @@ use crate::git::{Release, Repo, applied};
 use crate::layer::{self, Layer};
 use crate::record::{Record, Task, Usage};
 use crate::{Result, Stop, agent, cmd, fail, github, guard, keep, login, person, stage};
+use std::cell::Cell;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::thread::sleep;
@@ -41,6 +42,8 @@ pub(crate) struct Harness {
     pub options: Options,
     /// Set when the person had the task continue, to give it time. See `more_time`.
     extra: Option<Extra>,
+    /// Until the first step of this run, or of what goes on after a pause: what comes next was left by an earlier one.
+    pub continuing: Cell<bool>,
     _lock: File,
 }
 
@@ -122,7 +125,8 @@ pub(crate) fn alone(state: &Path) -> Result<File> {
 pub(crate) fn open(options: Options, repo: Repo, state: PathBuf, lock: File) -> Result<Harness> {
     let (name, default_branch) = (String::new(), String::new());
     let (personal, record) = (Personal::load(config::personal_folder())?, Record::open(&state)?);
-    Ok(Harness { state, record, personal, repo, name, default_branch, options, extra: None, _lock: lock })
+    let continuing = Cell::new(true);
+    Ok(Harness { state, record, personal, repo, name, default_branch, options, extra: None, continuing, _lock: lock })
 }
 
 fn start(options: Options) -> Result<Harness> {
@@ -351,6 +355,7 @@ impl Harness {
 
     fn advance(&self, t: &mut Task) -> Result<()> {
         let rules = self.rules(t)?;
+        self.continuing.set(true);
         while t.stage != "done" {
             match (self.advance_one(t, &rules), &t.pr) {
                 (Err(Stop::Time(why)), pr) => {
@@ -449,6 +454,7 @@ impl Harness {
         rules: &Rules,
         work: impl FnOnce(&Layer, i64) -> Result<Vec<String>>,
     ) -> Result<Vec<String>> {
+        self.continuing.set(false);
         let run = self.record.new_run()?;
         // The time already spent comes from the record: a crash does not give it back.
         let before = self.record.latest(&t.repo, t.issue)?.map_or(0, |t| t.seconds);
