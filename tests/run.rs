@@ -33,6 +33,9 @@ fn an_issue_becomes_a_pull_request_without_personal_configuration() {
         let told = fs::read_to_string(run.unwrap().path().join("instructions.md")).unwrap();
         assert!(told.contains("It has 5 CPUs and 7g of memory"), "both stages know the limits of the layer: {told}");
         assert!(told.contains("at most two browser tests at a time"), "{told}");
+        for part in ["`/tmp` is small", "large temporary files", "in `/work/tmp`", "Delete each copy"] {
+            assert!(told.contains(part), "{part}\n{told}");
+        }
     }
     assert_eq!((w.sandboxes(), w.worktrees()), (0, 1), "the worktree waits for the merge");
     assert!(!w.path("gh/edits").exists(), "someone else's pull request was not touched");

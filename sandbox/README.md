@@ -32,6 +32,7 @@ or is unavailable, the run ends. Only `agent-escape.sh` keeps the switch, becaus
 | Network | Internal network with no gateway. The only way out is the proxy, which only opens `api.anthropic.com` |
 | Packages | Read-only gateway with a fixed destination (`nginx.conf`): crates.io or npm, never both |
 | Web image | Node, pnpm and headless Chromium pinned and already inside. No browser is downloaded during a task |
+| Temporary files | In `/work/tmp`, on disk, for commands (`TMPDIR`) and for Claude Code (`CLAUDE_CODE_TMPDIR`). They count toward the disk limit and never go into the change. `/tmp` has 256 MB, in memory |
 | Limits | CPU, memory, processes, time, disk and size of the change |
 | Token or API key | Comes in through standard input, is removed from the logs and blocks the diff if it shows up there |
 | Checks | Another sandbox, with no token and no access to the model |

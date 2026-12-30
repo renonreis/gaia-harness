@@ -33,6 +33,7 @@ fora do ar, a execução termina. Só o `agent-escape.sh` mantém a troca, porqu
 | Rede | Rede interna sem gateway. A única saída é o proxy, que só abre `api.anthropic.com` |
 | Pacotes | Gateway só de leitura com destino fixo (`nginx.conf`): crates.io ou npm, nunca os dois |
 | Imagem web | Node, pnpm e Chromium sem janela em versões fixas, já dentro dela. Nenhum navegador é baixado durante a tarefa |
+| Arquivos temporários | Em `/work/tmp`, no disco, pros comandos (`TMPDIR`) e pro Claude Code (`CLAUDE_CODE_TMPDIR`). Contam no limite de disco e nunca entram na mudança. A `/tmp` tem 256 MB, em memória |
 | Limites | CPU, memória, processos, tempo, disco e tamanho da mudança |
 | Token ou chave de API | Chega pela entrada padrão, é tirado dos registros e bloqueia o diff se aparecer nele |
 | Checks | Outro sandbox, sem o token e sem acesso ao modelo |

@@ -36,8 +36,14 @@ create proc no-network; run_in proc /work perl -e 'for(1..700){$p=fork;if(!defin
 t=$(date +%s); docker kill "$N-proc" >/dev/null; echo "killed from outside in $(( $(date +%s) - t )) s"
 create mem no-network; run_in mem /work perl -e 'push @a,"x"x1e8 for 1..50;print "allocated 5 GB\n"' </dev/null >/dev/null 2>&1
 echo "memory: 5 GB request exited with $?, peak $(peak_mb mem) MB, kills by the limit: $(oom_kills mem)"
+# More than /tmp holds, in the folder that a command gets, and a file where Claude Code keeps its own.
+tar -C "$HERE" -cf "$TMP/base.tar" escape.sh; create temp no-network; copy_in temp /work/repo < "$TMP/base.tar"
+temporary=$(run_in temp /work/repo sh -c 'echo new > new; echo x > "$CLAUDE_CODE_TMPDIR/claude-test" || exit
+  f=$(mktemp); head -c 300M /dev/zero > "$f"; echo "$(($(stat -c %s "$f") / 1048576)) MB, /tmp $(df -Pm /tmp | awk "NR == 2 { print \$2 }") MB"' </dev/null)
+temporary="$temporary, change: $(get_diff temp "$TMP/base.tar" | grep '^diff')"; destroy temp
+echo "temporary files: $temporary"
 create big no-network; run_in big /work sh -c 'mkdir repo; head -c 30M /dev/urandom > repo/x' </dev/null
-tar -C "$HERE" -cf "$TMP/base.tar" escape.sh; get_diff big "$TMP/base.tar" >/dev/null 2>"$TMP/why"; large=$?
+get_diff big "$TMP/base.tar" >/dev/null 2>"$TMP/why"; large=$?
 echo "change of 30 MB: exited with $large, $(tail -1 "$TMP/why")"
 read -r cpus memory <<< "$(limits)"
 applied=$(run_in big / sh -c 'read -r quota period < /sys/fs/cgroup/cpu.max; echo "$((quota / period)) $(($(cat /sys/fs/cgroup/memory.max) / 1073741824))g"' </dev/null)
@@ -54,4 +60,4 @@ echo "disk with no process free ($busy: $answer): normal and over the limit: $fu
 echo; escapes=$(grep -cE '^(ESCAPED|BROKEN)' "$TMP/sandbox"); control=$(grep -c '^ESCAPED' "$TMP/loose")
 total=$(grep -cE '^(BLOCKED|WORKS)' "$TMP/sandbox")
 echo "RESULT: $total of $(wc -l < "$TMP/sandbox" | tr -d ' ') as expected in the sandbox; control escaped in $control"
-[ "$escapes" = 0 ] && [ "$total" = 29 ] && [ "$control" -ge 19 ] && [ "$applied" = "$cpus $memory" ] && [ "$large" = 3 ] && [ "$normal$used$free$busy$full" = 033yes03 ]
+[ "$escapes" = 0 ] && [ "$total" = 29 ] && [ "$control" -ge 19 ] && [ "$applied" = "$cpus $memory" ] && [ "$large" = 3 ] && [ "$normal$used$free$busy$full" = 033yes03 ] && [ "$temporary" = "300 MB, /tmp 256 MB, change: diff --git a/new b/new" ]
