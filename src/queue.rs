@@ -1,5 +1,5 @@
 //! `gaia queue`: does what `gaia run` does with the new approved issues of the listed projects, one at a time, but never
-//! gives time and never asks at the terminal.
+//! gives time and never asks at the terminal. Before them, it goes on with what started.
 use crate::config::{self, Personal};
 use crate::git::Repo;
 use crate::github::{self, Ready};
@@ -8,7 +8,10 @@ use crate::stop::{Phase, Work};
 use crate::task::{self, Options};
 use crate::{Result, Stop, fail, keep, person, stop};
 use std::time::{SystemTime, UNIX_EPOCH};
-use std::{collections::BTreeSet, env, path::Path};
+use std::{collections::BTreeSet, env, path::Path, path::PathBuf};
+
+/// With this many things waiting for the person, no new issue is taken.
+const WAITING: usize = 3;
 
 struct Queue {
     record: Record,
@@ -20,6 +23,8 @@ struct Queue {
     failures_in_a_row: u8,
     /// Times in a row, until now, that no listed project could be read.
     unread: u8,
+    /// Pull requests seen as merged, which does not change anymore.
+    merged: BTreeSet<String>,
 }
 
 pub fn run() -> Result<()> {
@@ -33,11 +38,11 @@ pub fn run() -> Result<()> {
     keep::in_place(Work::new(Phase::Queue, 0), || {
         let (state, since) = (config::state_folder()?, SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs());
         let Some(_only) = keep::lock(&state, "queue")? else { return fail("another queue is at work") };
-        let (record, said) = (Record::open(&state)?, BTreeSet::new());
-        let mut q = Queue { record, personal, said, blind: false, failures_in_a_row: 0, unread: 0 };
+        let (record, said, merged) = (Record::open(&state)?, BTreeSet::new(), BTreeSet::new());
+        let mut q = Queue { record, personal, said, blind: false, failures_in_a_row: 0, unread: 0, merged };
         loop {
             stop::check()?;
-            let next = if let Some(why) = q.held(since)? { Err(why) } else { q.next()? };
+            let next = if let Some(why) = q.held(since)? { Err(why.into()) } else { q.next()? };
             match next {
                 Ok(next) => q.start(next)?,
                 Err(why) => {
@@ -82,14 +87,62 @@ impl Queue {
         Ok(!keep::is_free(&config::state_folder()?, &Task { repo: repo.into(), issue, ..Task::default() }))
     }
 
+    /// Whether this approval is of a task that started and goes on now.
+    fn started(&self, one: &Ready) -> Result<bool> {
+        let (Ok(issue), false) = (&one.issue, self.elsewhere(&one.repo, one.number)?) else { return Ok(false) };
+        let same = |t: &Task| t.title == issue.title && t.request == issue.body;
+        let task = self.record.latest(&one.repo, one.number)?.filter(same);
+        Ok(task.map(|t| task::goes_on(&self.record, &t)).transpose()?.is_some_and(|why| why.is_none()))
+    }
+
+    /// What waits for the person in the listed projects, up to `WAITING`: only the last task of each issue counts.
+    fn waiting(&mut self, all: &[Ready], folders: &BTreeSet<PathBuf>) -> Result<Vec<String>> {
+        let (mut found, mut seen) = (vec![], BTreeSet::new());
+        // An approval that failed before there was a task is a failure too.
+        for one in all {
+            if self.record.latest(&one.repo, one.number)?.is_none() && self.record.refused(one)?.is_some() {
+                found.push(format!("#{} of {}", one.number, one.repo));
+            }
+        }
+        for t in self.record.tasks()? {
+            let listed = folders.contains(Path::new(&t.folder)) || all.iter().any(|one| one.repo == t.repo);
+            if !listed || found.len() >= WAITING || !seen.insert((t.repo.clone(), t.issue)) || t.state == "cancelled" {
+                continue;
+            }
+            let waits = match &t.pr {
+                None => ["waiting", "failed", "stopped"].contains(&t.state.as_str()) || t.cut_twice(),
+                Some(url) if self.merged.contains(url) => false,
+                // The address is whole, so any folder is good, and the one of the task may have moved.
+                Some(url) => match github::view(&Repo(".".into()), url) {
+                    Ok(pr) if pr.state == "MERGED" => !self.merged.insert(url.clone()),
+                    Ok(_) => true,
+                    Err(why) => {
+                        self.say(format!("{url} could not be read, so it counts as open: {why}"));
+                        true
+                    }
+                },
+            };
+            // One without a pull request that is at work in another terminal waits for nobody.
+            if waits && (t.pr.is_some() || !self.elsewhere(&t.repo, t.issue)?) {
+                found.push(format!("#{} of {}", t.issue, t.repo));
+            }
+        }
+        Ok(found)
+    }
+
     /// The next issue, or why there is none.
-    fn next(&mut self) -> Result<std::result::Result<Ready, &'static str>> {
-        let (mut all, mut read) = (vec![], false);
+    fn next(&mut self) -> Result<std::result::Result<Ready, String>> {
+        let (mut all, mut read, mut folders) = (vec![], false, BTreeSet::new());
         let label = self.personal.ready_label.clone().unwrap_or("ready".into());
         for folder in self.personal.projects.clone() {
             // A path that is not whole must not depend on the project before it.
             let there = env::set_current_dir(Path::new("/").join(&folder)).map_err(Stop::from);
-            match there.and_then(|()| github::ready_issues(&Repo::here()?, &label)) {
+            let found = there.and_then(|()| {
+                let repo = Repo::here()?;
+                folders.insert(repo.0.clone());
+                github::ready_issues(&repo, &label)
+            });
+            match found {
                 Ok(found) => {
                     all.extend(found);
                     read = true;
@@ -102,19 +155,32 @@ impl Queue {
             return self.end("no listed project could be read, as without internet");
         }
         if !read {
-            return Ok(Err("no listed project could be read"));
+            return Ok(Err("no listed project could be read".into()));
         }
         all.sort_by(|a, b| (&a.at, &a.repo, a.number).cmp(&(&b.at, &b.repo, b.number)));
-        for one in all {
-            match self.skips(&one)? {
-                None => return Ok(Ok(one)),
+        for i in 0..all.len() {
+            if self.started(&all[i])? {
+                return Ok(Ok(all.swap_remove(i)));
+            }
+        }
+        for i in 0..all.len() {
+            let one = &all[i];
+            match self.skips(one)? {
+                None => {
+                    let waiting = self.waiting(&all, &folders)?;
+                    if waiting.len() < WAITING {
+                        return Ok(Ok(all.swap_remove(i)));
+                    }
+                    let (many, what) = (waiting.len(), waiting.join(", "));
+                    return Ok(Err(format!("{many} things wait for you, so no new issue is taken: {what}")));
+                }
                 Some(why) if !why.is_empty() => {
                     self.say(format!("issue #{} of {} was skipped: {why}", one.number, one.repo))
                 }
                 _ => (),
             }
         }
-        Ok(Err("there is no new issue"))
+        Ok(Err("there is no new issue".into()))
     }
 
     /// Why this approval does not start a task. Empty if there is nothing to say.
@@ -140,8 +206,12 @@ impl Queue {
                 Err(why) => return Ok(Some(format!("{url} could not be read: {why}"))),
             }
         }
-        let why = || format!("its task is {}. See, in {}: gaia status {number}", t.state, folder.display());
-        Ok(Some((changed || t.state != "done").then(why).unwrap_or_default()))
+        let state = || format!("its task is {}. See, in {}: gaia status {number}", t.state, folder.display());
+        Ok(Some(match changed {
+            true => state(),
+            false if t.state == "done" => String::new(),
+            false => task::goes_on(&self.record, &t)?.unwrap_or_else(state),
+        }))
     }
 
     /// Runs the task until it ends or waits. An error is what stops the queue.
@@ -149,8 +219,12 @@ impl Queue {
         let Ready { repo, number, folder, .. } = &one;
         self.said.retain(|text| !text.starts_with("the queue waits"));
         env::set_current_dir(folder)?;
-        let before = self.record.latest(repo, *number)?.map(|t| t.id);
-        say!("\nThe queue takes issue #{number} of {repo}");
+        let (started, before) = (self.started(&one)?, self.record.latest(repo, *number)?.map(|t| t.id));
+        // The uses of the agent that said what paid for them. A task that goes on may already have some.
+        let used =
+            |record: &Record, id| Ok::<_, Stop>(record.history(id)?.iter().filter(|s| s.paid_by.is_some()).count());
+        let used_before = before.filter(|_| started).map(|id| used(&self.record, id)).transpose()?.unwrap_or(0);
+        say!("\nThe queue {} issue #{number} of {repo}", if started { "goes on with" } else { "takes" });
         stop::now(|| Ok(()), |w| *w = Work::new(Phase::Starting, *number))?;
         let result = task::run_in_place(Options { issue: *number, unattended: true, ..Options::default() });
         if matches!(result, Err(Stop::Asked)) {
@@ -158,25 +232,35 @@ impl Queue {
         }
         stop::now(|| Ok(()), |w| *w = Work::new(Phase::Queue, 0))?;
         let why = result.as_ref().err().map(Stop::to_string).unwrap_or_default();
-        let task = self.record.latest(repo, *number)?.filter(|t| Some(t.id) != before);
+        let task = self.record.latest(repo, *number)?.filter(|t| started || Some(t.id) != before);
+        // It ended before its first stage, which is what says how it ended. As it is, it would be taken again and again.
+        let again = task.as_ref().filter(|_| result.is_err()).map(|t| task::goes_on(&self.record, t)).transpose()?;
+        let stuck = again.is_some_and(|why| why.is_none());
+        // What failed is not about the task, so it stays as it was. Each start of the queue tries it once.
+        if stuck && matches!(result, Err(Stop::Around(_) | Stop::Failed(_))) && !self.elsewhere(repo, *number)? {
+            return self.end(&format!(
+                "issue #{number} of {repo} could not go on, and its task was left as it was: {why}. To give up on it, in {}: \
+                 gaia cancel {number}",
+                folder.display()
+            ));
+        }
         if result.is_err() {
             eprintln!("gaia: issue #{number} of {repo}, in {}: {why}", folder.display());
             // What this one had is free by now, so the task in the record is not of this one.
             if self.elsewhere(repo, *number)? {
                 return Ok(());
             }
-            // From its first stage on, a task says how it ended.
-            if task.as_ref().is_none_or(|t| t.state == "running") {
+            if stuck || task.is_none() {
                 person::notify(&self.personal, &format!("Issue #{number} waits for you: {why}"));
             }
         }
         let failed = if let Some(mut t) = task {
-            if t.state == "running" {
+            if stuck {
                 (t.state, t.reason) = ("failed".into(), why);
                 self.record.save(&t)?;
             }
             // Only known if the agent was called.
-            self.blind |= self.record.history(t.id)?.iter().any(|step| step.paid_by.is_some());
+            self.blind |= used(&self.record, t.id)? > used_before;
             // A question, or something to see in an open pull request, is not a failure.
             let asks = t.pr.is_some() || self.record.questions(t.id)?.iter().any(|q| q.answer.is_none());
             t.state == "failed" || t.state == "stopped" || t.state == "waiting" && !asks

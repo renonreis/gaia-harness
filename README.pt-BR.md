@@ -13,7 +13,7 @@ pasta do projeto:
 
 ```bash
 gaia run 12                    # leva a issue 12 até um pull request; rode de novo pra continuar
-gaia queue                     # roda as issues novas aprovadas dos projetos que você listou, uma por vez
+gaia queue                     # continua as tarefas começadas e depois roda as issues novas aprovadas dos projetos que você listou
 gaia status                    # todas as tarefas; com um número, os detalhes de uma
 gaia answer 12 "keep the data" # responde a uma pergunta que parou a tarefa
 gaia correct 12 "rename the flag to --quiet" --why "clearer for beginners" --apply
@@ -36,7 +36,8 @@ estão pendentes.
   menos, ou se o tempo acabar nela, o código checado fica guardado, e rodar a tarefa de novo continua da revisão.
 - **Ele usa a sua assinatura do Claude.** Pra pagar uma execução com uma chave de API, peça: `GAIA_KEYCHAIN=<item> gaia run 12`.
   O [runbook](docs/runbook.pt-BR.md#usar-uma-chave-de-api-numa-execução) explica como.
-- **O `gaia queue` não espera as suas respostas:** ele segue pra próxima issue. Veja o [runbook](docs/runbook.pt-BR.md#a-fila).
+- **O `gaia queue` não espera as suas respostas:** ele segue pra próxima issue, e volta a uma tarefa depois que você responde. Com 3
+  coisas esperando você, como pull requests abertos, ele não pega issue nova. Veja o [runbook](docs/runbook.pt-BR.md#a-fila).
 - A tarefa para quando chega a um limite, e espera quando a decisão é sua ou quando acaba o tempo ou o disco. Nada recebe merge.
 
 ### Quando o resultado precisa de um ajuste
@@ -46,8 +47,8 @@ agora no GitHub, então os commits de outras pessoas ficam, e nada é substituí
 concluída, sem pergunta aberta. Se o pull request recebeu merge, foi fechado, tem conflito ou muda nesse meio-tempo, o
 `gaia` para e explica.
 
-Cada ajuste tem os mesmos limites de tempo, tentativas e linhas de uma tarefa, contados do zero. Uma issue com ajustes
-pode gastar mais no total do que uma sem.
+Cada ajuste tem os mesmos limites de tempo, tentativas e linhas da tarefa, também os que você diminuiu no último `gaia run`
+dela, contados do zero. Uma issue com ajustes pode gastar mais no total do que uma sem.
 
 Sem `--apply`, a correção é só registrada, por exemplo depois de você mesmo mudar.
 

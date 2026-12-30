@@ -1,6 +1,6 @@
 //! GitHub, through the `gh` command, with a restricted token or the person's login. The agent has no access to it.
 use crate::git::Repo;
-use crate::{Result, Stop, cmd, fail, login};
+use crate::{Result, Stop, around, cmd, fail, login};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::process::Command;
@@ -36,14 +36,14 @@ fn gh(repo: &Repo, args: &[&str]) -> Command {
 }
 
 fn json(command: &mut Command) -> Result<Value> {
-    Ok(serde_json::from_slice(&cmd::ok(command, b"")?)?)
+    Ok(serde_json::from_slice(&around(cmd::ok(command, b""))?)?)
 }
 
 /// `owner/name` and the default branch.
 pub fn repository(repo: &Repo) -> Result<(String, String)> {
     let v = json(&mut gh(repo, &["repo", "view", "--json", "nameWithOwner,defaultBranchRef"])).map_err(|e| {
         let hint = "The GitHub token may have expired, or may not reach this repository. See the runbook";
-        Stop::Failed(if login::token().is_some() { format!("{e}\n{hint}") } else { e.to_string() })
+        Stop::Around(if login::token().is_some() { format!("{e}\n{hint}") } else { e.to_string() })
     })?;
     match (v["nameWithOwner"].as_str(), v["defaultBranchRef"]["name"].as_str()) {
         (Some(name), Some(branch)) => Ok((name.into(), branch.into())),
@@ -58,7 +58,7 @@ pub fn login_warning(repo: &Repo, name: &str) -> Result<Option<String>> {
             "using your own GitHub login, which reaches everything you can. See the runbook to restrict it".into(),
         ));
     }
-    let answer = cmd::text(&mut gh(repo, &["api", "--include", &format!("repos/{name}")]))?;
+    let answer = around(cmd::text(&mut gh(repo, &["api", "--include", &format!("repos/{name}")])))?;
     Ok(login::warning(&answer, login::today()?))
 }
 
@@ -204,7 +204,7 @@ pub fn view(repo: &Repo, url: &str) -> Result<PullRequest> {
 
 pub fn open_pull_request(repo: &Repo, base: &str, branch: &str, title: &str, body: &str) -> Result<String> {
     let args = ["pr", "create", "--base", base, "--head", branch, "--title", title, "--body-file", "-"];
-    let output = cmd::ok(&mut gh(repo, &args), body.as_bytes())?;
+    let output = around(cmd::ok(&mut gh(repo, &args), body.as_bytes()))?;
     let text = String::from_utf8_lossy(&output).into_owned();
     match text.lines().rev().find(|l| l.starts_with("https://")) {
         Some(url) => Ok(url.trim().to_string()),
@@ -213,7 +213,8 @@ pub fn open_pull_request(repo: &Repo, base: &str, branch: &str, title: &str, bod
 }
 
 pub fn edit_pull_request(repo: &Repo, url: &str, title: &str, body: &str) -> Result<()> {
-    cmd::ok(&mut gh(repo, &["pr", "edit", url, "--title", title, "--body-file", "-"]), body.as_bytes()).map(|_| ())
+    let args = ["pr", "edit", url, "--title", title, "--body-file", "-"];
+    around(cmd::ok(&mut gh(repo, &args), body.as_bytes())).map(|_| ())
 }
 
 /// The checks that count: the ones the base branch requires. If it requires none, as when it is another pull request,

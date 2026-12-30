@@ -13,7 +13,7 @@ project folder:
 
 ```bash
 gaia run 12                    # takes issue 12 to a pull request; run it again to continue
-gaia queue                     # runs the new approved issues of the projects you listed, one at a time
+gaia queue                     # goes on with started tasks, then runs the new approved issues of the projects you listed
 gaia status                    # every task; with a number, the details of one
 gaia answer 12 "keep the data" # answers a question that stopped the task
 gaia correct 12 "rename the flag to --quiet" --why "clearer for beginners" --apply
@@ -34,7 +34,8 @@ reset, a line every 30 seconds says for how long. The one about CI also counts t
   are fewer, or the time ends there, the checked code is kept, and running the task again continues from the review.
 - **It uses your Claude subscription.** To pay for one run with an API key instead, ask for it: `GAIA_KEYCHAIN=<item> gaia run 12`.
   The [runbook](docs/runbook.md#use-an-api-key-in-one-run) explains how.
-- **`gaia queue` does not wait for your answers:** it goes on to the next issue. See the [runbook](docs/runbook.md#the-queue).
+- **`gaia queue` does not wait for your answers:** it goes on to the next issue, and comes back to a task after you answer it. With 3 things
+  waiting for you, such as open pull requests, it takes no new issue. See the [runbook](docs/runbook.md#the-queue).
 - The task stops at a limit, and waits when a decision is yours or when time or disk ends. Nothing is merged.
 
 ### When the result needs an adjustment
@@ -44,7 +45,8 @@ on GitHub now, so commits from other people stay, and nothing is ever replaced. 
 with no open question. If the pull request was merged or closed, has conflicts, or changes in the meantime, `gaia` stops
 and says why.
 
-Each adjustment has the same limits of time, attempts and lines as a task, counted from zero. An issue with adjustments can
+Each adjustment has the same limits of time, attempts and lines as the task, also the ones you lowered in its last `gaia run`,
+counted from zero. An issue with adjustments can
 use more in total than one without.
 
 Without `--apply`, the correction is only recorded, for example after you changed it yourself.

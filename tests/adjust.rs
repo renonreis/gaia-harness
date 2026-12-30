@@ -628,3 +628,32 @@ fn a_correction_sent_before_the_pull_request_step_failed_is_not_asked_for_again(
     assert!(text.contains(CORRECT) && !text.contains("not sent") && !text.contains("--restart"), "{text}");
     assert!(w.git("origin.git", &["ls-tree", "--name-only", BRANCH]).contains("fix.txt"));
 }
+
+#[test]
+fn an_adjustment_keeps_a_limit_that_the_person_lowered() {
+    let bye = format!("echo wrong > hello.txt\n{}", answer(&report()));
+    let good = format!("echo bye > bye.txt\n{}", answer(&report()));
+    for (limit, value, writes, uses, why) in [
+        ("--attempts", "1", &bye, "plan execute", "The pull request stays open"),
+        ("--minutes", "0", &good, "", "There is time without the lower --minutes"),
+        ("--lines", "0", &good, "plan execute", "the limit is 0"),
+    ] {
+        let w = open(&format!("adjust-limits{limit}"));
+        w.write("log", "");
+        w.agent(&answer(&contract()), writes);
+        // The task is done, so this only records the limit.
+        assert_eq!((w.gaia(&["run", "7", limit, value]).0, w.log().as_str()), (Some(0), ""), "{limit}");
+        let (code, text) = w.gaia(&ADJUST);
+        assert_eq!((code, w.log().as_str()), (Some(3), uses), "{limit}: {text}");
+        assert!(text.contains(why), "{limit}: {text}");
+    }
+}
+
+#[test]
+fn an_adjustment_of_a_task_with_unknown_limits_needs_a_run_first() {
+    let w = open("adjust-unknown");
+    rusqlite::Connection::open(w.path("state/gaia.db")).unwrap().execute("UPDATE tasks SET limits = NULL", []).unwrap();
+    let (code, text) = w.gaia(&ADJUST);
+    assert!(code == Some(3) && text.contains("did not record its lower limits"), "{text}");
+    assert_eq!((w.gaia(&["run", "7"]).0, w.gaia(&ADJUST).0), (Some(0), Some(0)));
+}

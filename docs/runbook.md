@@ -167,11 +167,16 @@ It uses the subscription, or the [API key you ask for](#use-an-api-key-in-one-ru
 record of the tasks. Its own files are in `~/.local/state/gaia/reviews`.
 
 ## The queue
-`gaia queue` runs the new issues with `ready`, from the one labeled first, in the `projects` of your [`config.toml`](configuration.md). It works until `gaia stop`, and does not start with the computer. Before a rollback, take `projects` out: the earlier version refuses it.
+`gaia queue` goes on with the started tasks and then runs the new issues with `ready`, from the one labeled first, in the `projects` of your [`config.toml`](configuration.md). It works until `gaia stop`, and does not start with the computer. Before a rollback, take `projects` out: the earlier version refuses it.
 
+- **It goes on** with a task that was interrupted, whose pause ended or whose questions you answered, if the issue still has `ready` and the same text. It keeps the `--minutes`, `--attempts` and `--lines` of your last `gaia run`, and never gives time.
+- **"3 things wait for you":** no new issue starts while 3 tasks have a pull request without a merge, a question or a failure, old ones too. One without a pull request that is at work in another terminal does not count. Merge, answer, or give up with `gaia cancel <issue>`, in its folder. An approval that failed before its task counts until you approve it again or remove the label.
+- **"was cut twice":** `gaia` died twice in that task, also by Ctrl+C or in `gaia run`. See why, then use `gaia run <issue>`. `gaia stop` does not count.
+- **"is from an earlier version":** its lower limits are not known. Use `gaia run <issue>` once, with them if you want.
 - **It waits** without issues, and while the last reading says that more than 70% of the 5 hour window or 85% of the weekly one is used. A reading counts for 5 hours or 7 days. Without one, a single task starts. With `GAIA_KEYCHAIN` or next to another queue, it does not start.
-- **It stops** after two failures in a row, as without Docker or internet (no listed project can be read), and when the usage limit has no known time to come back. A question, a secret in the issue or an open pull request that needs you does not count as a failure.
-- **"was skipped":** the message says why. Go on with a started task with `gaia run <issue>`, in its folder. If no task began, approve it again: remove and add the label.
+- **It stops** after two failures in a row, as without internet (no listed project can be read), and when the usage limit has no known time to come back. A question, a secret in the issue or an open pull request that needs you does not count as a failure.
+- **"its task was left as it was":** Docker, GitHub or the server of the project failed, and not the task, so the queue stopped. Solve what the message says and start the queue again: it goes on with that task. If it always stops there, give up on it with `gaia cancel <issue>`, in its folder.
+- **"was skipped":** the message says why. Go on with a task that failed, or whose pause has no known end, with `gaia run <issue>`, in its folder. If no task began, approve it again: remove and add the label.
 
 ## Two at the same time
 Run each one in its own terminal. `gaia run`, `gaia correct --apply`, `gaia review` and `gaia queue`, even while it only waits, take one of two places;

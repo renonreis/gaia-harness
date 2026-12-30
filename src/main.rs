@@ -19,7 +19,8 @@ enum Command {
         /// Branch to start from and to open the pull request against
         #[arg(long)]
         base: Option<String>,
-        /// Minutes of agent, checks and review. It can only lower the configured limit, like the next two
+        /// Minutes of agent, checks and review. It can only lower the configured limit, like the next two.
+        /// `gaia queue` and `gaia correct --apply` keep it, until the next `gaia run`
         #[arg(long)]
         minutes: Option<u64>,
         /// Attempts to make the checks pass
@@ -32,7 +33,7 @@ enum Command {
         #[arg(long)]
         restart: bool,
     },
-    /// Runs the new issues marked as ready, one at a time, in the projects listed in config.toml. `gaia stop` ends it
+    /// Goes on with started tasks, then runs new issues marked as ready, in the projects of config.toml. `gaia stop` ends it
     Queue,
     /// Shows every task, or the details of one
     Status { issue: Option<u64> },
@@ -87,7 +88,7 @@ fn main() -> ExitCode {
     let Err(stop) = result else { return ExitCode::SUCCESS };
     eprintln!("gaia: {stop}");
     ExitCode::from(match stop {
-        Stop::Failed(_) | Stop::GaveUp(_) => 1,
+        Stop::Failed(_) | Stop::Around(_) | Stop::GaveUp(_) => 1,
         // 2 is a wrong command line.
         Stop::Waiting(_) | Stop::Refused(_) | Stop::Paused(_) | Stop::Asked => 3,
         Stop::Limit(_) | Stop::NoSpace(_) | Stop::Time(_) => 4,

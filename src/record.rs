@@ -1,5 +1,6 @@
 //! The record of every task of every project, in one SQLite file. It is what allows a task to continue after a crash.
 //! Only this module knows the database, so replacing it means rewriting this file.
+use crate::config::Limits;
 use crate::github::Ready;
 use crate::usage::{PaidBy, Tokens};
 use crate::{Result, fail, person};
@@ -39,6 +40,11 @@ const FROM_1: &str = "ALTER TABLE tasks ADD COLUMN tree TEXT; PRAGMA user_versio
 /// column does not notice it, and still opens the record after a rollback.
 const PAID_BY: &str = "ALTER TABLE steps ADD COLUMN paid_by TEXT";
 
+/// What the queue needs to go on with a task. The number of the format stays too. An earlier version leaves no `limits`.
+const GOES_ON: &str = "ALTER TABLE tasks ADD COLUMN limits TEXT;
+  ALTER TABLE tasks ADD COLUMN cuts INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE tasks ADD COLUMN asks INTEGER NOT NULL DEFAULT 0";
+
 /// Approvals that failed in the queue before there was a task. The number of the format stays here too.
 const REFUSED: &str = "CREATE TABLE IF NOT EXISTS refused (
   repo TEXT NOT NULL, issue INTEGER NOT NULL, approved TEXT NOT NULL, reason TEXT NOT NULL)";
@@ -76,6 +82,29 @@ pub struct Task {
     pub head: Option<String>,
     pub pr: Option<String>,
     pub resumes_at: Option<u64>,
+    /// What the person lowered in the last `gaia run`. `None` if a version that did not record it started the task.
+    pub limits: Option<Limits>,
+    /// Times that `gaia` died while at work on it, until the last time it went on. `gaia stop` is not one.
+    pub cuts: u64,
+    /// It waits because of a question, and not of something else.
+    pub asks: bool,
+}
+
+impl Task {
+    /// Whether `gaia` died while it had this task, if nobody is working on it now. A pause with a known end is waited for.
+    pub fn died(&self) -> bool {
+        self.state == "running" || self.state == "paused" && self.resumes_at.is_some()
+    }
+
+    /// Cut so many times that only the person may have it go on.
+    pub fn cut_twice(&self) -> bool {
+        self.cuts + u64::from(self.died()) >= 2
+    }
+}
+
+/// How the limits are in the record.
+fn text(limits: Option<Limits>) -> Option<String> {
+    limits.map(|l| serde_json::json!({"minutes": l.minutes, "attempts": l.attempts, "lines": l.lines}).to_string())
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -206,6 +235,10 @@ fn task(r: &Row) -> rusqlite::Result<Task> {
         head: r.get("head")?,
         pr: r.get("pr")?,
         resumes_at: r.get("resumes_at")?,
+        // One that cannot be read is not known, which is not the same as none.
+        limits: r.get::<_, Option<String>>("limits")?.and_then(|text| serde_json::from_str(&text).ok()),
+        cuts: r.get("cuts")?,
+        asks: r.get("asks")?,
     })
 }
 
@@ -220,11 +253,11 @@ impl Record {
         // now, there is nothing left to do here.
         let _ = db.query_row("PRAGMA journal_mode = WAL", [], |r| r.get::<_, String>(0));
         let version = |db: &Connection| db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0));
-        let says_who_paid = |db: &Connection| {
-            let sql = "SELECT count(*) FROM pragma_table_info('steps') WHERE name = 'paid_by'";
-            db.query_row(sql, [], |r| r.get::<_, bool>(0))
+        let has = |db: &Connection, table: &str, column: &str| {
+            let sql = "SELECT count(*) FROM pragma_table_info(?1) WHERE name = ?2";
+            db.query_row(sql, [table, column], |r| r.get::<_, bool>(0))
         };
-        if version(&db)? != 2 || !says_who_paid(&db)? {
+        if version(&db)? != 2 || !has(&db, "steps", "paid_by")? || !has(&db, "tasks", "asks")? {
             // Asked again with the file locked: another gaia may have just done this.
             let change = Transaction::new_unchecked(&db, TransactionBehavior::Immediate)?;
             match version(&change)? {
@@ -233,8 +266,11 @@ impl Record {
                 2 => (),
                 v => return fail(format!("the record is in format {v}, from a newer gaia; update this one")),
             }
-            if !says_who_paid(&change)? {
+            if !has(&change, "steps", "paid_by")? {
                 change.execute_batch(PAID_BY)?;
+            }
+            if !has(&change, "tasks", "asks")? {
+                change.execute_batch(GOES_ON)?;
             }
             change.commit()?;
         }
@@ -254,14 +290,13 @@ impl Record {
             params![t.repo, t.issue, t.title, t.request, t.state, t.stage, t.folder, t.base, t.base_commit, t.branch],
         )?;
         t.id = self.db.last_insert_rowid();
-        Ok(())
+        self.save(t)
     }
 
     /// Puts an adjustment after the task whose pull request it changes. The text goes with it, as one step.
     pub fn adjust(&self, earlier: &Task, t: &mut Task, text: &str, reason: &str) -> Result<()> {
         let all = self.db.unchecked_transaction()?;
         self.add_task(t)?;
-        self.save(t)?;
         // What is in the worktree is still what the earlier one left there.
         earlier.tree.iter().try_for_each(|tree| self.save_tree(t.id, tree))?;
         self.correct(t.id, text, reason)?;
@@ -286,10 +321,10 @@ impl Record {
         self.db.execute(
             "UPDATE tasks SET state = ?2, stage = ?3, reason = ?4, contract = ?5, report = ?6, risk = ?7, feedback = ?8,
              change_run = ?9, approved_tree = ?10, head = ?11, pr = ?12, resumes_at = ?13,
-             updated = CURRENT_TIMESTAMP WHERE id = ?1",
+             limits = ?14, cuts = ?15, asks = ?16, updated = CURRENT_TIMESTAMP WHERE id = ?1",
             params![
                 t.id, t.state, t.stage, t.reason, t.contract, t.report, t.risk, t.feedback, t.change_run,
-                t.approved_tree, t.head, t.pr, t.resumes_at
+                t.approved_tree, t.head, t.pr, t.resumes_at, text(t.limits), t.cuts, t.asks
             ],
         )?;
         Ok(())
@@ -569,6 +604,7 @@ mod tests {
         drop(db);
         let record = Record::open(&folder).unwrap();
         let t = record.latest("o/r", 7).unwrap().unwrap();
+        assert!(t.limits.is_none() && t.cuts == 0 && !t.asks, "what the person lowered is not known");
         record.save_tree(t.id, "abc").unwrap();
         assert_eq!(Record::open(&folder).unwrap().latest("o/r", 7).unwrap().unwrap().tree.as_deref(), Some("abc"));
         fs::remove_dir_all(folder).unwrap();
@@ -603,10 +639,12 @@ mod tests {
 
         // What is saved is what another run of gaia reads.
         (t.state, t.pr, t.resumes_at) = ("paused".into(), Some("url".into()), Some(9));
+        t.limits = Some(Limits { minutes: Some(5), ..Limits::default() });
         record.save(&t).unwrap();
         record.save_seconds(t.id, 61).unwrap();
         let again = Record::open(&folder).unwrap().latest("o/r", 7).unwrap().unwrap();
         assert_eq!((again.state.as_str(), again.pr, again.resumes_at, again.seconds), ("paused", t.pr, Some(9), 61));
+        assert!(matches!(again.limits, Some(Limits { minutes: Some(5), attempts: None, lines: None })));
         drop(record);
         fs::remove_dir_all(folder).unwrap();
     }

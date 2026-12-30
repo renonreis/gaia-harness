@@ -77,7 +77,7 @@ flowchart TB
 | Parte | Onde | Papel |
 |---|---|---|
 | Tarefa | `src/task.rs` | Pega a issue, passa pelas etapas e registra como cada uma terminou |
-| Fila | `src/queue.rs` | Escolhe a próxima issue aprovada dos projetos listados e a roda como tarefa, sem dar mais tempo e sem perguntar. Veja o [ADR 29](adr/0029-a-queue-starts-approved-issues.md) |
+| Fila | `src/queue.rs` | Continua uma tarefa começada, ou escolhe a próxima issue aprovada dos projetos listados se menos de 3 coisas esperam a pessoa. Não dá mais tempo e não pergunta. Veja o [ADR 29](adr/0029-a-queue-starts-approved-issues.md) e o [ADR 30](adr/0030-the-queue-goes-on-with-started-tasks.md) |
 | Etapas | `src/plan.rs`, `src/write.rs`, `src/publish.rs` | Contrato; código e checks; pull request e CI |
 | Ajuste | `src/adjust.rs` | Começa uma tarefa a partir de um pull request já aberto e põe mais um commit nele |
 | Revisão | `src/review.rs` | O revisor às cegas: o sandbox, as duas respostas e o que pode parar uma mudança. O [`gaia review`](runbook.pt-BR.md#testar-só-o-revisor) roda só ele. Veja o [ADR 18](adr/0018-a-blind-reviewer-whose-proof-the-code-weighs.md) |
@@ -85,7 +85,7 @@ flowchart TB
 | Instruções | `stages/` | O que o agente lê em cada etapa |
 | Conferência do contrato | `src/stage.rs` | Compara o que foi prometido com o que foi escrito |
 | Guardas | `src/guard.rs` | Textos, segredos, caminhos protegidos e risco |
-| Registro | `src/record.rs` | Um arquivo SQLite pra todos os projetos: tarefas, tentativas, custo e o que pagou por ele, perguntas e correções |
+| Registro | `src/record.rs` | Um arquivo SQLite pra todos os projetos: tarefas, com os limites que a pessoa diminuiu e quantas vezes cada uma foi cortada, tentativas, custo e o que pagou por ele, perguntas e correções |
 | Uso | `src/usage.rs` | Tempo, tokens, custo e ferramentas de cada etapa, pelo que o Claude Code informa. Cobrança e estimativa nunca são somadas. Dos eventos já registrados, também quanto o contexto cresceu depois de cada turno, que é exato, e uma estimativa do que cada comando trouxe pra ele |
 | Retenção | `src/keep.rs` | Cópias do projeto, worktrees e as travas do que está em andamento |
 | Login no GitHub | `src/login.rs` | Entrega o token restrito ao `gh` e aos comandos do Git que falam com o GitHub, e a mais ninguém |
@@ -185,14 +185,14 @@ o Git ignora também conta, mas não uma pasta ignorada inteira, como `target/`.
 
 | Estado | Significado |
 |---|---|
-| `running` ou `interrupted` | Em andamento, ou parada pelo `gaia stop`, com uma última cópia feita na hora, ou o `gaia` morreu no meio, com uma cópia de até cerca de um minuto antes. `gaia run` continua |
+| `running` ou `interrupted` | Em andamento, ou parada pelo `gaia stop`, com uma última cópia feita na hora, ou o `gaia` morreu no meio, com uma cópia de até cerca de um minuto antes. `gaia run` continua, e a fila também, a não ser que o `gaia` tenha morrido duas vezes nela |
 | `waiting` | Uma pergunta, uma permissão ou algo que só a pessoa resolve, como falta de tempo, de disco ou um pull request fechado sem merge |
 | `paused` | O limite de uso da assinatura ou da chave de API foi atingido |
-| `failed` | Algo em volta do agente falhou, como a rede. `gaia run` tenta a etapa de novo |
+| `failed` | Algo em volta do agente falhou, como a rede. `gaia run` tenta a etapa de novo. Na fila, uma falha do Docker, do GitHub ou do servidor do projeto deixa a tarefa `interrupted` e para a fila |
 | `stopped` | Chegou a um limite. `gaia run` recomeça |
 | `done` ou `cancelled` | Pull request aberto com o CI passando, já mesclado, ou fechado sem merge e seguido de uma nova tarefa; ou desistência |
 
-**Planejado:** a publicação depois do merge e uma fila que continua tarefas começadas. Também vai dar pra usar mais de um
+**Planejado:** a publicação depois do merge. Também vai dar pra usar mais de um
 agente na mesma tarefa, mas só quando a pessoa pedir ou aceitar uma sugestão. O padrão continua sendo um.
 
 ## Segurança

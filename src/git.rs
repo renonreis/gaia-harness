@@ -1,6 +1,6 @@
 //! Git on the host. The worktree receives what the agent wrote, so nothing in it is executed: hooks are off, and its
 //! files are only read through Git.
-use crate::{Result, cmd, config, fail, login};
+use crate::{Result, Stop, around, cmd, config, fail, login};
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -148,7 +148,7 @@ impl Repo {
     fn receive(&self, name: &str, options: &[&str], refs: &str) -> Result<()> {
         let _alone = self.alone()?;
         let all = [&["--quiet", "--no-tags", "--no-recurse-submodules"], options].concat();
-        cmd::text(&mut self.server(name, "fetch", &all, refs)).map(|_| ())
+        around(cmd::text(&mut self.server(name, "fetch", &all, refs))).map(|_| ())
     }
 
     /// Latest commit of a branch on the server.
@@ -381,12 +381,19 @@ impl Repo {
         self.text(&["rev-parse", "HEAD"])
     }
 
+    /// A server that answered and refused says something about what was sent.
+    fn send(&self, name: &str, options: &[&str], refs: &str) -> Result<()> {
+        match cmd::text(&mut self.server(name, "push", options, refs)) {
+            Err(Stop::Failed(why)) if why.contains("rejected]") => fail(why),
+            result => around(result).map(|_| ()),
+        }
+    }
+
     pub fn push(&self, name: &str, branch: &str, expected: Option<&str>) -> Result<()> {
         // It only replaces what gaia itself sent before: if someone else pushed, it fails.
         let lease = format!("--force-with-lease=refs/heads/{branch}:{}", expected.unwrap_or_default());
         let refs = format!("HEAD:refs/heads/{branch}");
-        cmd::text(&mut self.server(name, "push", &["--quiet", "--no-verify", &lease], &refs))?;
-        Ok(())
+        self.send(name, &["--quiet", "--no-verify", &lease], &refs)
     }
 
     /// The content of the worktree as one more commit after this one.
@@ -398,13 +405,12 @@ impl Repo {
     /// Only adds to the branch. If someone else sent something in the meantime, the server refuses it.
     pub fn push_after(&self, name: &str, branch: &str) -> Result<()> {
         let refs = format!("HEAD:refs/heads/{branch}");
-        cmd::text(&mut self.server(name, "push", &["--quiet", "--no-verify", "--no-force"], &refs))?;
-        Ok(())
+        self.send(name, &["--quiet", "--no-verify", "--no-force"], &refs)
     }
 
     /// Commit of the branch on the server, if it is there.
     pub fn remote(&self, name: &str, branch: &str) -> Result<Option<String>> {
-        let line = cmd::text(&mut self.server(name, "ls-remote", &[], &format!("refs/heads/{branch}")))?;
+        let line = around(cmd::text(&mut self.server(name, "ls-remote", &[], &format!("refs/heads/{branch}"))))?;
         Ok(line.split_whitespace().next().map(String::from))
     }
 }

@@ -22,6 +22,9 @@ pub(crate) const REVIEW_EXTRA: u64 = 10;
 pub(crate) const REVIEW_NEEDS: u64 = 6;
 /// The same as `REVIEW_EXTRA` for a task that is still before its pull request, to write, check and review.
 const EXTRA: u64 = 15;
+/// Going on with such a task could undo what the person lowered.
+pub(crate) const UNKNOWN_LIMITS: &str =
+    "is from an earlier version of gaia, which did not record its lower limits. Go on with it once by yourself";
 /// Where the project is, in every sandbox.
 pub(crate) const REPO: &str = "/work/repo";
 
@@ -33,8 +36,10 @@ pub struct Options {
     pub restart: bool,
     /// Whether this run may give time to a task that has none left. Only what the person types sets it: whatever starts a
     /// task by itself leaves it `false`, and then the task keeps waiting.
+    /// Without it, the limits are the ones recorded with the task, too.
     pub extra_time: bool,
-    /// A question is left for later, even with a terminal: something else is waiting for its turn.
+    /// A question is left for later, even with a terminal: something else is waiting for its turn. A task that started is
+    /// only taken if `goes_on` allows it.
     pub unattended: bool,
 }
 
@@ -187,15 +192,37 @@ pub(crate) fn recover(state: &Path, record: &Record, mine: &str) -> Result<()> {
         eprintln!("gaia was interrupted during run {run}; cleaning up its sandboxes");
         // Without Docker, the step stays open in the record and the cleanup is tried again next time.
         let layer = Layer::new(state, &run, "rust")?;
-        layer.destroy_all().or_else(|e| fail(format!("could not clean up. Is Docker running? {e}")))?;
+        layer.destroy_all().map_err(|e| Stop::Around(format!("could not clean up. Is Docker running? {e}")))?;
         record.save_paid_by(step, PaidBy::one(layer.paid_by()))?;
         record.end_step(step, outcome, "")?;
     }
     Ok(())
 }
 
+/// Why nothing but the person may go on with this started task, if nobody is working on it. Each time it may, something new
+/// happened: `gaia` was stopped or died, or the person answered. After a failure that is not about the task, the queue also
+/// stops, so the person starts it again. So a task is never repeated without an end.
+pub(crate) fn goes_on(record: &Record, t: &Task) -> Result<Option<String>> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let may = match t.state.as_str() {
+        "running" | "interrupted" => true,
+        "paused" => t.resumes_at.is_some_and(|at| at <= now),
+        // A no about security waits for another answer.
+        "waiting" => t.asks && record.questions(t.id)?.iter().all(|q| q.answer.is_some() && !q.refused()),
+        _ => false,
+    };
+    let run = |why: &str| Some(format!("it {why}. In {}: gaia run {}", t.folder, t.issue));
+    Ok(match may {
+        false => Some(format!("its task is {}. See, in {}: gaia status {}", t.state, t.folder, t.issue)),
+        true if t.cut_twice() => run("was cut twice, so it waits for you"),
+        true if t.limits.is_none() => run(UNKNOWN_LIMITS),
+        true => None,
+    })
+}
+
 impl Harness {
     fn go(mut self, mut t: Task) -> Result<bool> {
+        self.options.limits = t.limits.unwrap_or_default();
         self.extra = Extra::of(&self.options, &t, self.record.writing_is_next(t.id)?);
         let done = self.repo.fetch_tags(&self.name).and_then(|()| self.finish(&mut t));
         self.end(&t, done)
@@ -255,7 +282,7 @@ impl Harness {
     fn changed(&self, t: &Task) -> Result<Option<github::Issue>> {
         let before = github::Issue { title: t.title.clone(), body: t.request.clone() };
         match github::changed_issue(&self.repo, &self.name, t.issue, self.ready_label(), &before) {
-            Err(Stop::Failed(why)) => {
+            Err(Stop::Failed(why) | Stop::Around(why)) => {
                 eprintln!("gaia: could not see if issue #{} changed: {why}", t.issue);
                 Ok(None)
             }
@@ -285,6 +312,12 @@ impl Harness {
         let latest = self.record.latest(&self.name, number)?;
         if let Some(mut t) = latest {
             let same = t.title == issue.title && t.request == issue.body;
+            // Asked again: until the lock, someone else could work on it.
+            if self.options.unattended
+                && let Some(why) = if same { goes_on(&self.record, &t)? } else { Some("the issue changed".into()) }
+            {
+                return Err(Stop::Waiting(format!("issue #{number} was left alone: {why}")));
+            }
             let why = match t.state.as_str() {
                 _ if self.options.restart => "starting over, as asked",
                 "stopped" => "it had stopped; starting over",
@@ -292,6 +325,15 @@ impl Harness {
                 _ if !same => "the issue changed and was approved again; starting over",
                 _ => {
                     say!("Continuing issue #{number} from the stage: {}", t.stage);
+                    t.cuts += u64::from(t.died());
+                    // Counted once, even if this one is cut before the first stage.
+                    if t.state == "running" || t.state == "paused" {
+                        t.state = "interrupted".into();
+                    }
+                    if self.options.extra_time {
+                        t.limits = Some(self.options.limits);
+                    }
+                    self.record.save(&t)?;
                     return Ok(t);
                 }
             };
@@ -324,9 +366,11 @@ impl Harness {
             branch: branch(number, &issue.title, earlier),
             title: issue.title,
             request: issue.body,
-            state: "running".into(),
+            // `running` is only from its first stage on, so that nothing before it looks like a crash.
+            state: "interrupted".into(),
             stage: "plan".into(),
             folder: self.repo.0.to_string_lossy().into_owned(),
+            limits: Some(self.options.limits),
             ..Task::default()
         })
     }
@@ -334,7 +378,7 @@ impl Harness {
     /// Goes through the stages and records how it ended.
     fn finish(&self, t: &mut Task) -> Result<bool> {
         loop {
-            (t.state, t.reason, t.resumes_at) = ("running".into(), String::new(), None);
+            (t.state, t.reason, t.resumes_at, t.asks) = ("running".into(), String::new(), None, false);
             stop::now(|| self.record.save(t), |w| w.phase = Phase::Working)?;
             // What is already on GitHub is for the person to continue, not something to start over.
             let result = self.advance(t).map_err(|stop| match (stop, &t.pr) {
@@ -377,7 +421,17 @@ impl Harness {
                     self.record.save(t)?;
                     return Err(stop);
                 }
-                Stop::Waiting(_) | Stop::Refused(_) | Stop::NoSpace(_) | Stop::Time(_) => t.state = "waiting".into(),
+                // Nothing about the task failed, so whoever left it alone can go on with it. The queue says why it stops.
+                Stop::Around(_) if self.options.unattended => {
+                    t.state = "interrupted".into();
+                    self.record.save(t)?;
+                    return Err(stop);
+                }
+                Stop::Waiting(_) | Stop::Refused(_) | Stop::NoSpace(_) | Stop::Time(_) => {
+                    let questions = self.record.questions(t.id)?;
+                    t.asks = questions.iter().any(|q| q.answer.is_none() || q.refused());
+                    t.state = "waiting".into();
+                }
                 Stop::Limit(_) => {
                     t.state = "stopped".into();
                     let reason = t.reason.clone();
@@ -387,12 +441,12 @@ impl Harness {
                     }
                 }
                 // The stage can be tried again: what failed was around the agent.
-                Stop::Failed(_) | Stop::GaveUp(_) => t.state = "failed".into(),
+                Stop::Failed(_) | Stop::Around(_) | Stop::GaveUp(_) => t.state = "failed".into(),
             }
             self.record.save(t)?;
             // The details are in the terminal and in the record.
             let why = match &stop {
-                Stop::Failed(_) | Stop::GaveUp(_) if t.stage == "review" => {
+                Stop::Failed(_) | Stop::Around(_) | Stop::GaveUp(_) if t.stage == "review" => {
                     format!("the review failed. See: gaia status {}", t.issue)
                 }
                 _ if self.record.questions(t.id)?.iter().any(|q| q.kind == "security" && q.answer.is_none()) => {
@@ -580,7 +634,7 @@ impl Harness {
             Err(e @ Stop::Asked) => ("interrupted", e.to_string()),
             Err(Stop::Waiting(e)) => ("waiting", e.clone()),
             Err(Stop::GaveUp(e)) => ("gave up", e.clone()),
-            Err(Stop::Failed(e)) => ("error", e.clone()),
+            Err(Stop::Failed(e) | Stop::Around(e)) => ("error", e.clone()),
         };
         self.record.end_step(step, outcome, &cmd::tail(detail.as_bytes(), 30))?;
         result

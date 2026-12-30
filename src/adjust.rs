@@ -3,7 +3,7 @@
 use crate::git::Repo;
 use crate::record::{Question, Record, Task};
 use crate::task::Harness;
-use crate::{Result, Stop, config, fail, github, guard, keep, stage, stop};
+use crate::{Result, Stop, config, fail, github, guard, keep, stage, stop, task};
 use std::time::Duration;
 
 /// What the person asked for, and what the tasks before it left decided.
@@ -72,6 +72,9 @@ impl Harness {
         if earlier.state != "waiting" && earlier.state != "done" {
             return wait(format!("issue #{issue} is still {}. Continue it first: gaia run {issue}", earlier.state));
         }
+        if earlier.limits.is_none() {
+            return wait(format!("issue #{issue} {}: gaia run {issue}", task::UNKNOWN_LIMITS));
+        }
         // The same approval as always, because `gaia run` is what continues it after a question or a crash.
         let approved = github::ready_issue(&self.repo, &self.name, issue, self.ready_label())?;
         if (&approved.title, &approved.body) != (&earlier.title, &earlier.request) {
@@ -83,7 +86,7 @@ impl Harness {
         }
         let mut t = Task {
             id: 0,
-            state: "running".into(),
+            state: "interrupted".into(),
             stage: "plan".into(),
             reason: String::new(),
             folder: self.repo.0.to_string_lossy().into_owned(),
@@ -96,6 +99,8 @@ impl Harness {
             approved_tree: None,
             seconds: 0,
             resumes_at: None,
+            cuts: 0,
+            asks: false,
             ..earlier.clone()
         };
         // What the person sent from the worktree is in the pull request, so it is not lost.
