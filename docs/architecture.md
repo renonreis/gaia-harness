@@ -78,7 +78,7 @@ flowchart TB
 | Queue | `src/queue.rs` | Goes on with a started task, or picks the next approved issue of the listed projects if fewer than 3 things wait for the person. It gives no time and does not ask. See [ADR 29](adr/0029-a-queue-starts-approved-issues.md) and [ADR 30](adr/0030-the-queue-goes-on-with-started-tasks.md). It starts nothing before a usage limit comes back, also after a stop: [ADR 31](adr/0031-the-queue-remembers-the-usage-limit.md) |
 | Stages | `src/plan.rs`, `src/write.rs`, `src/publish.rs` | Contract; code and checks; pull request and CI |
 | Adjustment | `src/adjust.rs` | Starts a task from a pull request that is already open, and adds a commit to it |
-| Review | `src/review.rs` | The blind reviewer: its sandbox, its two answers and what may stop a change. [`gaia review`](runbook.md#try-the-reviewer-alone) runs it alone. See [ADR 18](adr/0018-a-blind-reviewer-whose-proof-the-code-weighs.md) |
+| Review | `src/review.rs` | The blind reviewer: its sandbox, its two answers and what may stop a change. [`gaia review`](runbook.md#try-the-reviewer-alone) runs it alone. See [ADR 18](adr/0018-a-blind-reviewer-whose-proof-the-code-weighs.md) and [ADR 32](adr/0032-the-review-only-reads.md) |
 | Review in the pull request | `src/public.rs` | What of a review becomes public, and how its texts are made harmless |
 | Instructions | `stages/` | What the agent reads in each stage |
 | Contract checks | `src/stage.rs` | Compares what was promised with what was written |
@@ -111,8 +111,9 @@ flowchart TB
    again and runs all of the project's checks. Only this run counts; what the agent says about its tests goes to the
    pull request marked as not verified. A secret in the change, or in the title or text of the pull request, is also
    wrong. What is wrong goes back to the agent, up to the limit of attempts.
-5. **Review.** Another agent, in a new sandbox, looks for what the checks do not see. It sees the change before it sees
-   what the author says, and whatever it changes is thrown away. A serious finding with proof goes back to the author once
+5. **Review.** Another agent, in a new sandbox, looks for what the checks do not see. It only reads and
+   searches: it has no terminal, and the packages are not installed. See [ADR 32](adr/0032-the-review-only-reads.md). It
+   sees the change before it sees what the author says. A serious finding with proof goes back to the author once
    for each task, and what changes is compared, checked and reviewed again, by a reviewer that does not know about it. If
    one is still there, the task waits for the person, before anything is sent. One about security waits at once: the
    author writes the texts that become public. If the correction does not pass or has no time, the checked code is kept. The

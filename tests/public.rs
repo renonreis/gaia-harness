@@ -7,11 +7,11 @@ use world::{CONTRACT, PASS, REPORT, World, answer, review};
 
 const RUN: [&str; 2] = ["run", "7"];
 const NOTHING: &str = "\n## Review\nNothing from the review to show here.\n";
-const SECRET: &str = r#""file":"door.txt","line":1,"severity":"fix","problem":"A door","case":"C","proof":"ran","evidence":"E","security":true"#;
+const SECRET: &str = r#""file":"door.txt","line":1,"severity":"fix","problem":"A door","case":"C","proof":"read","evidence":"E","security":true"#;
 
 fn finding(problem: &str) -> String {
     format!(
-        r#"{{"file":"hello.txt","line":1,"severity":"fix","problem":"{problem}","case":"Read it","proof":"ran","evidence":"cat hello.txt","security":false}}"#
+        r#"{{"file":"hello.txt","line":1,"severity":"fix","problem":"{problem}","case":"Read it","proof":"read","evidence":"cat hello.txt","security":false}}"#
     )
 }
 
@@ -32,7 +32,7 @@ fn the_pull_request_shows_what_the_review_found() {
     let decisions =
         [decision("It is a file", false), decision("It says hello", true), decision("It has one line", false)];
     let claims = r#"[{"claim":"It is tested","evidence":"No test","security":false}]"#;
-    let doubt = finding("It may be slow").replace("fix", "blocks").replace("\"ran\"", "\"doubt\"");
+    let doubt = finding("It may be slow").replace("fix", "blocks").replace("\"read\"", "\"doubt\"");
     let out = review(&format!("[{},{doubt}]", finding("It has no end of line")))
         .replace(r#""decisions":[]"#, &format!(r#""decisions":[{}]"#, decisions.join(",")))
         .replace(r#""undeclared":[]"#, r#""undeclared":[1]"#)
@@ -50,7 +50,7 @@ fn the_pull_request_shows_what_the_review_found() {
         "\n## Review\nWhat a review of this change found, and did not stop it.\n\n\
          - **Asked to the person:** ` {asked} `\n  - Answer: ` yes `\n\
          - **Decision that is not in the text above:** ` It is a file `{place}\n\
-         - **Finding, minor, seen running:** ` It has no end of line `{found}  - Withdrawn: ` It has one `\n\
+         - **Finding, minor, read in the code:** ` It has no end of line `{found}  - Withdrawn: ` It has one `\n\
          - **Finding, serious, but a doubt:** ` It may be slow `{found}\
          - **Not true, in the text above:** ` It is tested `\n  - Evidence: ` No test `\n"
     );

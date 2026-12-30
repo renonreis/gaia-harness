@@ -29,14 +29,18 @@ fn an_issue_becomes_a_pull_request_without_personal_configuration() {
     let proof = "The checks did not verify this part.\n\n| Test | How it was broken | What failed |\n|---|---|---|\n\
                  | check.sh | wrote bye | expected hello \\| got bye |\n\n- no test for the README: only text\n";
     assert!(body.contains(proof), "{body}");
-    for run in fs::read_dir(w.path("state/runs")).unwrap() {
-        let told = fs::read_to_string(run.unwrap().path().join("instructions.md")).unwrap();
+    let runs = w.runs(false);
+    assert_eq!(runs.len(), 2);
+    for run in runs {
+        let told = fs::read_to_string(run.join("instructions.md")).unwrap();
         assert!(told.contains("It has 5 CPUs and 7g of memory"), "both stages know the limits of the layer: {told}");
         assert!(told.contains("at most two browser tests at a time"), "{told}");
         for part in ["`/tmp` is small", "large temporary files", "in `/work/tmp`", "Delete each copy"] {
             assert!(told.contains(part), "{part}\n{told}");
         }
     }
+    let told = fs::read_to_string(w.runs(true).pop().unwrap().join("instructions.md")).unwrap();
+    assert!(!told.contains("# This sandbox"), "the reviewer has no commands to be advised about: {told}");
     assert_eq!((w.sandboxes(), w.worktrees()), (0, 1), "the worktree waits for the merge");
     assert!(!w.path("gh/edits").exists(), "someone else's pull request was not touched");
 
@@ -1214,8 +1218,8 @@ fn a_web_project_gets_its_own_sandbox_with_the_packages_installed() {
     let install = "pnpm install --frozen-lockfile";
     assert_eq!(
         w.log(),
-        format!("{install} plan {install} execute {install} {install}"),
-        "for the checks and for the reviewer too"
+        format!("{install} plan {install} execute {install}"),
+        "for the checks too, and not for the reviewer, which only reads"
     );
     assert_eq!(w.read("state/created"), "agent web\nagent web\nchecks web\nreview web\n");
     assert_eq!(w.git("origin.git", &["diff", "--name-only", "main", BRANCH]), "hello.txt");

@@ -80,7 +80,7 @@ flowchart TB
 | Fila | `src/queue.rs` | Continua uma tarefa começada, ou escolhe a próxima issue aprovada dos projetos listados se menos de 3 coisas esperam a pessoa. Não dá mais tempo e não pergunta. Veja o [ADR 29](adr/0029-a-queue-starts-approved-issues.md) e o [ADR 30](adr/0030-the-queue-goes-on-with-started-tasks.md). Não começa nada antes da volta de um limite de uso, mesmo depois de parada: [ADR 31](adr/0031-the-queue-remembers-the-usage-limit.md) |
 | Etapas | `src/plan.rs`, `src/write.rs`, `src/publish.rs` | Contrato; código e checks; pull request e CI |
 | Ajuste | `src/adjust.rs` | Começa uma tarefa a partir de um pull request já aberto e põe mais um commit nele |
-| Revisão | `src/review.rs` | O revisor às cegas: o sandbox, as duas respostas e o que pode parar uma mudança. O [`gaia review`](runbook.pt-BR.md#testar-só-o-revisor) roda só ele. Veja o [ADR 18](adr/0018-a-blind-reviewer-whose-proof-the-code-weighs.md) |
+| Revisão | `src/review.rs` | O revisor às cegas: o sandbox, as duas respostas e o que pode parar uma mudança. O [`gaia review`](runbook.pt-BR.md#testar-só-o-revisor) roda só ele. Veja o [ADR 18](adr/0018-a-blind-reviewer-whose-proof-the-code-weighs.md) e o [ADR 32](adr/0032-the-review-only-reads.md) |
 | Revisão no pull request | `src/public.rs` | O que de uma revisão fica público, e como os textos dela deixam de ter efeito |
 | Instruções | `stages/` | O que o agente lê em cada etapa |
 | Conferência do contrato | `src/stage.rs` | Compara o que foi prometido com o que foi escrito |
@@ -114,8 +114,9 @@ flowchart TB
    projeto. Só essa rodada vale; o que o agente diz sobre os testes dele vai pro pull request marcado como não
    conferido. Um segredo na mudança, ou no título ou texto do pull request, também é um erro. O que está
    errado volta pro agente, até o limite de tentativas.
-5. **Revisar.** Outro agente, em um sandbox novo, procura o que os checks não veem. Ele vê a mudança antes de ver o que o
-   autor diz, e o que ele altera é jogado fora. Um achado grave e provado volta pro autor uma vez por tarefa,
+5. **Revisar.** Outro agente, em um sandbox novo, procura o que os checks não veem. Ele só lê e busca:
+   não tem terminal, e os pacotes não são instalados. Veja o [ADR 32](adr/0032-the-review-only-reads.md). Ele vê a
+   mudança antes de ver o que o autor diz. Um achado grave e provado volta pro autor uma vez por tarefa,
    e o que mudar é comparado, checado e revisado de novo, por um revisor que não sabe disso. Se ainda houver um, a tarefa
    espera a pessoa, antes de qualquer envio. Um de segurança espera na hora: o autor escreve os textos que ficam públicos.
    Se a correção não passar ou não tiver tempo, o código checado fica guardado. A revisão de uma tarefa
