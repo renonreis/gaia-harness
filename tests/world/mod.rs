@@ -115,7 +115,9 @@ impl World {
     /// Where each use of the agent that wrote, or of the one that reviewed, left its logs, in order.
     pub fn runs(&self, reviewer: bool) -> Vec<PathBuf> {
         let mut all: Vec<_> = fs::read_dir(self.path("state/runs")).unwrap().map(|e| e.unwrap().path()).collect();
-        all.retain(|run| fs::read_to_string(run.join("instructions.md")).unwrap().contains("\n# Review\n") == reviewer);
+        all.retain(|run| {
+            fs::read_to_string(run.join("instructions.md")).unwrap().starts_with("# Review\n") == reviewer
+        });
         all.sort();
         all
     }

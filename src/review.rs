@@ -36,6 +36,7 @@ pub enum Severity {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Proof {
+    /// Only in reviews from when the reviewer had a terminal. They still count, but no new one is offered this.
     Ran,
     Read,
     Doubt,
@@ -225,7 +226,7 @@ fn schema() -> String {
         ("severity", choice(&["blocks", "fix"])),
         ("problem", text.clone()),
         ("case", text.clone()),
-        ("proof", choice(&["ran", "read", "doubt"])),
+        ("proof", choice(&["read", "doubt"])),
         ("evidence", text.clone()),
         ("security", yes.clone()),
     ]);
@@ -509,30 +510,37 @@ impl Harness {
         uses: &mut Vec<Usage>,
     ) -> Result<Review> {
         const NAME: &str = "review";
-        // Without the packages, the reviewer could not prove anything by running it.
-        if let Some(why) = self.prepare(layer, NAME, rules, Some(change))? {
-            return fail(why);
-        }
+        self.prepare(layer, NAME, rules, change)?;
         // The change in plain text, made there: without binary contents, and with no file hidden by an attribute.
-        let mut diff = vec!["git", git::NO_ATTRIBUTES, "diff", "--no-ext-diff", "--no-textconv", "--", "."];
-        let locks = guard::LOCKS.map(|name| format!(":(exclude,glob)**/{name}"));
-        diff.extend(locks.iter().map(String::as_str));
+        // Compared with the commit: the `add` below already takes the deleted files out of the index.
+        const DIFF: [&str; 6] = ["git", git::NO_ATTRIBUTES, "diff", "HEAD", "--no-ext-diff", "--no-textconv"];
+        let locks = guard::LOCKS.map(|name| format!("**/{name}"));
+        let others = locks.each_ref().map(|lock| format!(":(exclude,glob){lock}"));
+        let locks = locks.map(|lock| format!(":(glob){lock}"));
         layer.must(NAME, REPO, &["git", "add", "--intent-to-add", "."], b"")?;
-        let shown = layer.run_in(NAME, REPO, &diff, b"")?;
-        if !shown.status.success() {
-            return fail(format!("could not show the change: {}", cmd::tail(&shown.stderr, 5)));
-        }
-        let shown = String::from_utf8_lossy(&shown.stdout);
+        let show = |options: &[&str], paths: &[String]| {
+            let paths = paths.iter().map(String::as_str);
+            let command: Vec<_> = DIFF.into_iter().chain(options.iter().copied()).chain(paths).collect();
+            let shown = layer.run_in(NAME, REPO, &command, b"")?;
+            if !shown.status.success() {
+                return fail(format!("could not show the change: {}", cmd::tail(&shown.stderr, 5)));
+            }
+            Ok(String::from_utf8_lossy(&shown.stdout).into_owned())
+        };
+        let shown = show(&["--", "."], &others)?;
+        // The reviewer cannot ask Git, so it is told which ones changed. Git quotes the odd names.
+        let locks = show(&["--no-renames", "--name-status", "--"], &locks)?;
+        let locks = if locks.is_empty() { "none\n".into() } else { locks };
         let first = format!(
-            "{told}\n<difference>\n{shown}\n</difference>\n\nLock files and the content of binary files are not in the \
-             difference. In the project, `git diff` shows everything.\n"
+            "{told}\n<difference>\n{shown}\n</difference>\n\nThe content of lock files and of binary files is not in the \
+             difference. The lock files that were added (A), modified (M) or deleted (D):\n\n<lock_files>\n{locks}</lock_files>\n"
         );
         let second = format!("{COMPARE}\n<author>\n{report}\n</author>\n");
         // Only now: preparing the sandbox took a part of it.
         let (start, all) = self.time.get();
         let minutes = all.saturating_sub(start.elapsed()).as_secs() / 60;
-        let review = REVIEW.replace("@MINUTES@", &minutes.to_string());
-        let (instructions, schema) = (format!("{}\n{review}", stage::sandbox(&layer.limits()?)), schema());
+        // Without the advice about the sandbox: it is about commands, and the reviewer has none.
+        let (instructions, schema) = (REVIEW.replace("@MINUTES@", &minutes.to_string()), schema());
         let mut ask = |text: &str, session: Option<&str>| {
             let request = agent::Request {
                 sandbox: NAME,
@@ -541,7 +549,7 @@ impl Harness {
                 schema: &schema,
                 model: self.model(),
                 effort: self.effort(),
-                tools: stage::PLAN_TOOLS,
+                tools: stage::REVIEW_TOOLS,
                 resume: session,
             };
             let (mut usage, answer) = agent::run(layer, &request);
@@ -709,6 +717,13 @@ mod tests {
         ] {
             assert!(text.contains(line), "{line}\n{text}");
         }
+    }
+
+    #[test]
+    fn a_new_finding_is_read_in_the_code_or_is_a_doubt() {
+        let schema: serde_json::Value = serde_json::from_str(&schema()).unwrap();
+        let proof = &schema["properties"]["findings"]["items"]["properties"]["proof"];
+        assert_eq!(proof["enum"], json!(["read", "doubt"]));
     }
 
     #[test]

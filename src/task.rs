@@ -673,20 +673,12 @@ impl Harness {
         layer.must(name, folder, &command, &pack)
     }
 
-    /// A sandbox with the project, the change on top of it and the packages. Returns why the packages were not
-    /// installed, if they were not.
-    pub(crate) fn prepare(
-        &self,
-        layer: &Layer,
-        name: &str,
-        rules: &Rules,
-        change: Option<&[u8]>,
-    ) -> Result<Option<String>> {
+    /// A sandbox with the project and the change on top of it, only to be read: the packages are not installed.
+    pub(crate) fn prepare(&self, layer: &Layer, name: &str, rules: &Rules, change: &[u8]) -> Result<()> {
         let _preparing = Waiting::on(PREPARING);
         layer.create(name, Some(&rules.domains))?;
         self.repository(layer, name, REPO, &rules.releases)?;
-        change.map_or(Ok(()), |change| self.apply(layer, name, change))?;
-        self.install(layer, name, rules)
+        self.apply(layer, name, change)
     }
 
     fn apply(&self, layer: &Layer, name: &str, change: &[u8]) -> Result<()> {

@@ -19,6 +19,8 @@ pub const ADJUST: &str = include_str!("../stages/adjust.md");
 
 /// Planning reads and runs commands; whatever it changes is thrown away.
 pub const PLAN_TOOLS: &str = "Bash,Read";
+/// Reviewing only reads and searches. The last two have to be named: some builds of Claude Code leave them out by default.
+pub const REVIEW_TOOLS: &str = "Read,Grep,Glob";
 pub const EXECUTE_TOOLS: &str = "Bash,Read,Edit,Write";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

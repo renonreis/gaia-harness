@@ -446,7 +446,7 @@ fn a_correction_that_was_cut_looks_at_ci_again_only_if_someone_else_sent_a_commi
     }
 }
 
-const SERIOUS: &str = r#"[{"file":"fix.txt","line":1,"severity":"blocks","problem":"half","case":"Read it","proof":"ran","evidence":"cat fix.txt","security":false}]"#;
+const SERIOUS: &str = r#"[{"file":"fix.txt","line":1,"severity":"blocks","problem":"half","case":"Read it","proof":"read","evidence":"cat fix.txt","security":false}]"#;
 
 /// CI fails, and the agent writes `fix.txt` to correct it. The reviewer runs these lines when it sees that file.
 fn corrected(name: &str, reviewer: &str) -> World {

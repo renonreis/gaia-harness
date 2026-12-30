@@ -6,7 +6,7 @@ use std::fs;
 use world::{CONTRACT, PASS, REPORT, World, answer, review};
 
 const RUN: [&str; 2] = ["run", "7"];
-const SERIOUS: &str = r#"[{"file":"hello.txt","line":1,"severity":"blocks","problem":"It leaks a name","case":"Read it","proof":"ran","evidence":"cat hello.txt","security":false}]"#;
+const SERIOUS: &str = r#"[{"file":"hello.txt","line":1,"severity":"blocks","problem":"It leaks a name","case":"Read it","proof":"read","evidence":"cat hello.txt","security":false}]"#;
 
 /// What the reviewer hands in when it lets the change pass and finds these, each one with `true` if it is a secret.
 fn deciding(all: &[(&str, bool)]) -> String {
