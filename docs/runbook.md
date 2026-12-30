@@ -295,6 +295,14 @@ gh run list --branch <branch>
   ```
 - **The pull request has conflicts:** CI does not start, and `gaia` says which files conflict. Merge the base into the branch,
   solve them and push. Then do what the message says: run `gaia run <issue>` again, or ask for the adjustment again.
+- **"no CI check showed up":** GitHub listed no check for about 30 minutes, and none is required. If the project has CI, see
+  why it did not start, for example with `gh run list`, and run `gaia run <issue>` again. If it has none, set
+  `allow_no_ci_checks = true` in `gaia.toml`, on the base branch. It is only for new tasks: to end this one, review and
+  merge the pull request, then run `gaia run <issue>`.
+- **"gh pr checks failed", "the answer of gh pr checks could not be read" or "gave a result that gaia does not know":** nothing
+  is known about CI, so the task fails instead of passing. Run the first command above to see the error, solve it and run
+  `gaia run <issue>`: it looks at CI again, without calling the agent. If only the answer is not understood, update `gh` or
+  `gaia`.
 - **The branch is out of date:** `gh pr update-branch <number>`. The checks run again.
 
 ## A required check never starts

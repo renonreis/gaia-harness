@@ -519,7 +519,7 @@ impl Harness {
             "review" => self.review(t, rules),
             "rework" | "revise" => self.rework(t, rules),
             "publish" => self.publish(t, rules),
-            "ci" => self.ci(t, &rules.project.visual_checks),
+            "ci" => self.ci(t, &rules.project),
             other => fail(format!("the stage `{other}` is not from this version of gaia")),
         }
     }
