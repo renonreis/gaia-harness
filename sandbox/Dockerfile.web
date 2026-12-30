@@ -36,8 +36,9 @@ RUN userdel -r node && useradd --uid 1000 --no-create-home --home-dir /work/home
  && ln -s /opt/browsers /work/home/.cache/ms-playwright && chown -R task /work
 COPY --chown=task npmrc /work/home/.npmrc
 USER task
-# /tmp is small, is kept in memory and cannot run programs.
-ENV HOME=/work/home TMPDIR=/work/tmp
+ENV HOME=/work/home
+# /tmp is small, is kept in memory and cannot run programs. CLAUDE_CODE_TMPDIR is for the files of Claude Code itself.
+ENV TMPDIR=/work/tmp CLAUDE_CODE_TMPDIR=/work/tmp
 # Turns off updates, telemetry and extras: fewer domains to allow.
 ENV TURBO_TELEMETRY_DISABLED=1 STORYBOOK_DISABLE_TELEMETRY=1 NEXT_TELEMETRY_DISABLED=1 \
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_UPDATES=1 ENABLE_CLAUDEAI_MCP_SERVERS=false \

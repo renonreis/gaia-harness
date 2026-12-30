@@ -19,6 +19,27 @@ fn both_images_have_the_same_agent() {
     assert_eq!(agent(include_str!("../sandbox/Dockerfile.task")), web);
 }
 
+#[test]
+fn temporary_files_go_to_the_disk_in_both_images() {
+    for image in [include_str!("../sandbox/Dockerfile.task"), include_str!("../sandbox/Dockerfile.web")] {
+        let line = |start: &str, part: &str| image.lines().any(|l| l.starts_with(start) && l.contains(part));
+        assert!(line("ENV ", " TMPDIR=/work/tmp"), "the commands\n{image}");
+        assert!(line("ENV ", " CLAUDE_CODE_TMPDIR=/work/tmp"), "Claude Code\n{image}");
+        let folders = between(image, "useradd ", "chown -R task /work");
+        assert!(folders.contains(" /work/tmp "), "the folder exists and belongs to the agent\n{image}");
+    }
+}
+
+#[test]
+fn the_instructions_have_the_sizes_of_the_sandbox() {
+    let layer = include_str!("../sandbox/lib.sh");
+    let told = include_str!("../stages/sandbox.md");
+    let tmp = between(layer, "--read-only \\\n    --tmpfs /tmp:size=", "m ");
+    assert!(told.contains(&format!("`/tmp` is small:** {tmp} MB")), "{told}");
+    let disk: u32 = between(layer, "GAIA_DISK:-", "}").parse().unwrap();
+    assert!(told.contains(&format!("the {} GB of disk", disk / 1024)), "{told}");
+}
+
 /// Stands in for Docker and keeps what `create` asked of it.
 #[test]
 fn the_agent_is_told_the_limits_its_container_gets() {

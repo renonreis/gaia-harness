@@ -64,6 +64,8 @@ pub struct Personal {
     pub allow_domains: Vec<String>,
     /// Command that receives the warning as its last argument.
     pub notify: Vec<String>,
+    /// Folders of the projects whose issues `gaia queue` takes. Without any, it does not start.
+    pub projects: Vec<String>,
     pub limits: Limits,
     #[serde(skip)]
     pub folder: Option<PathBuf>,

@@ -13,6 +13,7 @@ pasta do projeto:
 
 ```bash
 gaia run 12                    # leva a issue 12 até um pull request; rode de novo pra continuar
+gaia queue                     # roda as issues novas aprovadas dos projetos que você listou, uma por vez
 gaia status                    # todas as tarefas; com um número, os detalhes de uma
 gaia answer 12 "keep the data" # responde a uma pergunta que parou a tarefa
 gaia correct 12 "rename the flag to --quiet" --why "clearer for beginners" --apply
@@ -35,6 +36,7 @@ estão pendentes.
   tarefa de novo continua da revisão.
 - **Ele usa a sua assinatura do Claude.** Pra pagar uma execução com uma chave de API, peça: `GAIA_KEYCHAIN=<item> gaia run 12`.
   O [runbook](docs/runbook.pt-BR.md#usar-uma-chave-de-api-numa-execução) explica como.
+- **O `gaia queue` não espera as suas respostas:** ele segue pra próxima issue. Veja o [runbook](docs/runbook.pt-BR.md#a-fila).
 - A tarefa para quando chega a um limite, e espera quando a decisão é sua ou quando acaba o tempo ou o disco. Nada recebe merge.
 
 ### Quando o resultado precisa de um ajuste

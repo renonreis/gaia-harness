@@ -1,0 +1,248 @@
+//! `gaia queue`, always at a real terminal that nobody answers.
+mod common;
+mod world;
+
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+use std::{fs, fs::File};
+use world::{CONTRACT, ISSUE, REPORT, World, answer};
+
+const READING: &str = r#"echo '{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.1},"seven_day":{"utilization":0.1}}}}'"#;
+const NOTHING: &str = "there is no new issue";
+
+/// The text of the issue says what the agent does.
+fn world(name: &str, reading: &str) -> World {
+    let w = World::new(name);
+    w.program("tell", "echo \"$1\" >> \"$GAIA_STATE/../told\"");
+    let projects = format!("projects = [\"/gone\", \"{0}other\", \"{0}repo\"]", w.path("").display());
+    w.write("config/config.toml", &format!("notify = [\"tell\"]\n{projects}"));
+    let asks = CONTRACT.replace("\"questions\":[]", r#""questions":[{"question":"Blue?","recommendation":"Yes"}]"#);
+    let (asks, plan) = (answer(&asks.replace("Questions\\nNone.", "Questions\\nBlue?")), answer(CONTRACT));
+    let limit = r#"echo '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected"}}'"#;
+    let does = format!("*fails*) exit 1 ;; *limits*) {limit}; exit ;; *asks*) {asks}exit ;; esac\n{plan}");
+    let write = format!("echo hello > hello.txt; echo x >> \"$W/writing\"\n{}", answer(REPORT));
+    w.agent(&format!("{reading}\ncase $(grep '^it ' $W/state/runs/$GAIA_RUN/request.md) in {does}"), &write);
+    w
+}
+
+/// The approved issues of a project, such as `7 02 it asks`: the number, the day of the approval and the text.
+fn ready(w: &World, project: &str, issues: &str) {
+    let mut all = vec![];
+    for issue in issues.split(", ").filter(|i| !i.is_empty()) {
+        let [n, day, text] = issue.splitn(3, ' ').collect::<Vec<_>>()[..] else { panic!("{issue}") };
+        let issue = ISSUE.replace("01-02", &format!("01-{day}")).replace("Say hello in hello.txt.", text);
+        w.write(&format!("gh/issue-{n}.json"), &issue);
+        let node = issue.split_once("\"issue\":{").unwrap().1.strip_suffix("}}}").unwrap();
+        let actor = format!("\"actor\":{{\"login\":\"{}\"", if text == "stranger" { "you" } else { "me" });
+        all.push(format!("{{\"number\":{n},{}", node.replace("\"actor\":{\"login\":\"me\"", &actor)));
+    }
+    let start = "[{\"data\":{\"viewer\":{\"login\":\"me\"},\"repository\":{\"issues\":{\"nodes\":[";
+    w.write(&format!("gh/issue-{project}.json"), &format!("{start}{}]}}}}}}}}]", all.join(",")));
+}
+
+fn start(w: &World) -> Child {
+    let (c, gaia) = (w.command(&[]), env!("CARGO_BIN_EXE_gaia"));
+    let line = format!("exec '{gaia}' queue");
+    let mac = cfg!(target_os = "macos");
+    let args = if mac { ["-q", "/dev/null", "sh", "-c", &line] } else { ["-q", "-e", "-c", &line, "/dev/null"] };
+    let mut s = Command::new("script");
+    s.args(args).env_clear().envs(c.get_envs().filter_map(|(k, v)| Some((k, v?)))).env("GAIA_POLL_MS", "50");
+    s.stdin(Stdio::piped()).stdout(File::create(w.path("said")).unwrap()).stderr(Stdio::null());
+    s.env("GAIA_STOP_MS", "20000").current_dir(w.path("")).spawn().unwrap()
+}
+
+fn until(w: &World, file: &str, text: &str) {
+    let start = Instant::now();
+    while !fs::read_to_string(w.path(file)).unwrap_or_default().contains(text) {
+        let late = start.elapsed().as_secs() > 12 && w.gaia(&["stop"]).0.is_some(); // The queue must not outlive the test.
+        assert!(!late, "no {text:?} in: {}", w.read(file));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The issues that it took, in order, until it said this, and all that it said. Then it ends.
+fn takes(w: &World, mut queue: Child, text: &str) -> (String, String) {
+    until(w, "said", text);
+    assert_eq!(w.gaia(&["stop"]).0, Some(0));
+    assert!(!queue.wait().unwrap().success());
+    let said = w.read("said");
+    let taken = said.lines().filter_map(|l| l.trim().strip_prefix("The queue takes issue #"));
+    (taken.map(|l| l.replace(" of o/r", "")).collect::<Vec<_>>().join(" "), said)
+}
+
+#[test]
+fn listed_projects_go_from_the_first_approval_and_one_that_cannot_be_read_is_named() {
+    let w = world("queue-order", READING);
+    w.git("", &["clone", "-q", "origin.git", "other"]);
+    w.write("gh/name-other", "o/other");
+    ready(&w, "repo", "7 05 a, 8 03 a, 9 02 stranger");
+    ready(&w, "other", "5 04 a");
+    let (taken, said) = takes(&w, start(&w), NOTHING);
+    assert_eq!(taken, "8 5 of o/other 7", "{said}");
+    assert!(said.contains("/gone could not be read") && said.contains("#9 of o/r was skipped: it was marked"));
+}
+
+#[test]
+fn a_question_does_not_block_two_failures_stop_it_and_only_a_new_approval_may_bring_an_issue_back() {
+    let w = world("queue-failures", READING);
+    // A failure before the record, and then the same with another approval of one of them.
+    let good = ("checks = [\"sh check.sh\"]", "11 01 a, 12 09 a, 13 03 a", NOTHING, "13 12");
+    for (toml, issues, text, expected) in [("wrong", "11 01 a, 12 02 a, 13 03 a", "two tasks failed", "11 12"), good] {
+        w.write("repo/gaia.toml", toml);
+        w.commit("test: another configuration");
+        ready(&w, "repo", issues);
+        assert_eq!(takes(&w, start(&w), text).0, expected);
+    }
+
+    let issues = "1 01 it asks, 2 02 it fails, 3 03 a, 4 04 it fails, 5 05 SECRET, 6 06 it fails, 7 07 a";
+    ready(&w, "repo", &issues.replace("SECRET", &["gh", "p_", &"a".repeat(36)].concat()));
+    assert_eq!(takes(&w, start(&w), "two tasks failed in a row").0, "1 2 3 4 5 6");
+    let (told, all) = (w.read("told"), ["#1 waiting: Blue?", "#2 failed", "#5 waits for you", "The queue stopped"]);
+    assert!(all.iter().all(|text| told.contains(text)), "{told}");
+    let (taken, said) = takes(&w, start(&w), NOTHING);
+    assert!(taken == "7" && said.contains("#5 of o/r was skipped: no task began") && !said.contains("#3"), "{said}");
+
+    let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+    let states = "CASE issue WHEN 4 THEN 'stopped' WHEN 6 THEN 'cancelled' ELSE state END";
+    let pr = "CASE issue WHEN 7 THEN 'unreadable' WHEN 2 THEN NULL ELSE 'url' END";
+    record.execute(&format!("UPDATE tasks SET state = {states}, pr = {pr}"), []).unwrap();
+    w.write("gh/state", "MERGED");
+    ready(&w, "repo", "2 02 it fails, 3 08 new, 4 08 new, 6 08 new, 7 08 new");
+    let (taken, said) = takes(&w, start(&w), NOTHING);
+    assert!(taken == "3" && said.contains("starting a new task"), "{said}");
+    let skipped = |n, why| said.contains(&format!("#{n} of o/r was skipped: {why}"));
+    assert!(skipped(2, "its task is failed") && skipped(4, "its task is stopped"), "{said}");
+    assert!(skipped(6, "its task is cancelled") && skipped(7, "unreadable could not be read"), "{said}");
+}
+
+#[test]
+fn the_subscription_decides_when_a_task_starts() {
+    let w = world("queue-usage", &World::paid_by("subscription"));
+    ready(&w, "repo", "1 01 a, 2 02 a");
+    let queue = start(&w);
+    until(&w, "said", "without a recent reading");
+    let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+    for (sql, why) in [
+        ("steps SET five_hour = 0.71, seven_day = 0.5", "more than 70%"),
+        ("steps SET five_hour = 0.7, seven_day = 0.86", "more than 85%"),
+        ("tasks SET resumes_at = unixepoch() + 900", "until it comes back"),
+        ("steps SET seven_day = 0.85", ""),
+        ("tasks SET resumes_at = NULL", NOTHING),
+    ] {
+        assert!(!w.read("said").contains("takes issue #2"));
+        record.execute(&format!("UPDATE {sql}"), []).unwrap();
+        until(&w, "said", why);
+    }
+    record.execute("UPDATE steps SET five_hour = 0.9, ended = datetime('now', '-6 hours')", []).unwrap();
+    ready(&w, "repo", "3 03 it limits, 4 04 a");
+    assert_eq!(takes(&w, queue, "when it comes back is not known").0, "1 2 3");
+}
+
+#[test]
+fn it_holds_a_place_even_waiting_and_stops_with_its_task_keeping_the_work() {
+    let w = world("queue-place", READING);
+    let key = common::run(w.command(&["queue"]).env("GAIA_KEYCHAIN", "key"), "");
+    assert!(String::from_utf8(key.stderr).unwrap().contains("only uses the subscription"));
+    w.agent(&answer(CONTRACT), "echo hello > hello.txt; echo x >> \"$W/writing\"; sleep 60");
+    ready(&w, "repo", "");
+    let queue = start(&w);
+    until(&w, "said", NOTHING);
+    assert!(w.gaia(&["queue"]).1.contains("another queue is at work"));
+    let mut other = w.start(&["run", "8"]);
+    until(&w, "writing", "x\n");
+    assert!(w.gaia(&["run", "9"]).1.contains("2 are already at work"));
+    ready(&w, "repo", "7 01 a");
+    until(&w, "writing", "x\nx\n");
+    let text = w.gaia(&["stop"]).1;
+    assert!(text.contains("#7 of o/r stopped at the stage: execute") && text.contains("The queue stopped"), "{text}");
+    assert_eq!((other.wait().unwrap().code(), w.sandboxes()), (Some(3), 0));
+    let kept = w.runs(false).into_iter().filter_map(|run| fs::read_to_string(run.join("unfinished.diff")).ok());
+    assert_eq!(kept.filter(|copy| copy.contains("+hello")).count(), 2);
+    assert_eq!(takes(&w, queue, "takes issue #7").0, "7");
+    assert_eq!(takes(&w, start(&w), "its task is interrupted").0, "");
+}
+
+#[test]
+fn what_an_api_key_reached_in_another_run_does_not_hold_the_queue() {
+    let (key, own) = (World::paid_by("api_key"), World::paid_by("subscription"));
+    let limits = "grep -q '^it limits' \"$W/state/runs/$GAIA_RUN/request.md\"";
+    let w = world("queue-key", &format!("{READING}\nif {limits}; then {key}else {own}fi"));
+    ready(&w, "repo", "8 01 it limits");
+    ready(&w, "repo", "");
+    let queue = start(&w);
+    until(&w, "said", NOTHING);
+    let other = common::run(w.command(&["run", "8"]).env("GAIA_KEYCHAIN", "key"), "");
+    assert!(String::from_utf8([other.stdout, other.stderr].concat()).unwrap().contains("the usage limit was reached"));
+    ready(&w, "repo", "6 02 a");
+    until(&w, "said", "takes issue #6");
+    let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+    record.execute("UPDATE tasks SET resumes_at = unixepoch() + 900 WHERE issue = 8", []).unwrap();
+    ready(&w, "repo", "7 03 a");
+    assert_eq!(takes(&w, queue, "takes issue #7").0, "6 7");
+}
+
+#[test]
+fn an_issue_that_another_gaia_is_starting_is_left_alone() {
+    let w = world("queue-elsewhere", READING);
+    // Not forever: a test that fails must not leave it behind.
+    let wait = "echo hello > hello.txt; echo x >> \"$W/writing\"; n=0
+while [ ! -e \"$W/go\" ] && [ $n -lt 600 ]; do n=$((n + 1)); sleep 0.05; done";
+    w.agent(&answer(CONTRACT), &format!("{wait}\n{}", answer(REPORT)));
+    fs::rename(w.path("bin/gh"), w.path("bin/fake-gh")).unwrap();
+    // The queue lists the issue, and only gets to its lock when the other run is at work. Then a run that has the lock and
+    // still reads its issue.
+    w.program(
+        "gh",
+        r#"T="$FAKE_GH/.."
+case "$*" in
+  *--paginate*) echo x > "$T/listed" ;;
+  'repo view'*) if [ -e "$T/listed" ] && [ ! -e "$T/held" ]; then
+      echo x > "$T/held"; for _ in {1..600}; do [ ! -e "$T/writing" ] || break; sleep 0.05; done; fi ;;
+  'api graphql'*) for _ in {1..600}; do [ -e "$T/slow" ] || break; echo x > "$T/reading"; sleep 0.05; done ;;
+esac
+exec fake-gh "$@""#,
+    );
+    ready(&w, "repo", "7 01 a");
+    let queue = start(&w);
+    until(&w, "held", "x");
+    let mut other = w.start(&["run", "7"]);
+    until(&w, "said", "#7 of o/r was skipped: another gaia is at work on it");
+    let status = w.gaia(&["status"]).1;
+    assert!(status.lines().any(|l| l.starts_with("#7") && l.contains(" running ")), "{status}");
+    w.write("go", "");
+    assert_eq!(other.wait().unwrap().code(), Some(0));
+
+    w.write("slow", "");
+    let mut other = w.start(&["run", "8"]);
+    until(&w, "reading", "x");
+    ready(&w, "repo", "8 02 a");
+    until(&w, "said", "#8 of o/r was skipped: another gaia is at work on it");
+    fs::remove_file(w.path("slow")).unwrap();
+    assert_eq!(other.wait().unwrap().code(), Some(0));
+    let (taken, said) = takes(&w, queue, NOTHING);
+    assert!(taken == "7" && !w.read("told").contains("waits for you"), "{said}");
+}
+
+#[test]
+fn without_internet_it_stops_and_says_why() {
+    let w = world("queue-offline", READING);
+    w.write("gh/offline", "");
+    let (taken, said) = takes(&w, start(&w), "the queue stopped: no listed project could be read");
+    assert!(taken.is_empty() && said.contains("error connecting") && !said.contains(NOTHING), "{said}");
+    assert!(w.read("told").contains("The queue stopped: no listed project could be read"));
+    // Reading it again ends the row: here, every other time fails.
+    fs::remove_file(w.path("gh/offline")).unwrap();
+    ready(&w, "repo", "");
+    fs::rename(w.path("bin/gh"), w.path("bin/fake-gh")).unwrap();
+    let odd = "[ $(($(wc -l < \"$FAKE_GH/../views\") % 2)) = 0 ] || exit 1";
+    w.program(
+        "gh",
+        &format!(
+            "if [ \"$1 $2\" = 'repo view' ]; then echo x >> \"$FAKE_GH/../views\"; {odd}; fi\nexec fake-gh \"$@\""
+        ),
+    );
+    let queue = start(&w);
+    until(&w, "views", &"x\n".repeat(6));
+    let (_, said) = takes(&w, queue, NOTHING);
+    assert!(!said.contains("the queue stopped"), "{said}");
+}

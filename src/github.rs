@@ -64,7 +64,8 @@ pub fn login_warning(repo: &Repo, name: &str) -> Result<Option<String>> {
 
 /// The issue, only if the person marked it as ready and nothing changed after that.
 pub fn ready_issue(repo: &Repo, name: &str, number: u64, label: &str) -> Result<Issue> {
-    approved(&read(repo, name, number)?, label).map_err(|why| Stop::Waiting(format!("issue #{number} {why}")))
+    let issue = approved(&read(repo, name, number)?, label).map(|a| a.1);
+    issue.map_err(|why| Stop::Waiting(format!("issue #{number} {why}")))
 }
 
 /// The issue, only if it is open and its text is not the one from `before`. The new text needs the same approval.
@@ -74,7 +75,7 @@ pub fn changed_issue(repo: &Repo, name: &str, number: u64, label: &str, before: 
     if issue["state"] != "OPEN" || text(issue) == *before {
         return Ok(None);
     }
-    approved(&data, label).map(Some).map_err(|why| Stop::Waiting(format!("issue #{number} {why}")))
+    approved(&data, label).map(|a| Some(a.1)).map_err(|why| Stop::Waiting(format!("issue #{number} {why}")))
 }
 
 fn read(repo: &Repo, name: &str, number: u64) -> Result<Value> {
@@ -102,7 +103,40 @@ fn text(issue: &Value) -> Issue {
     Issue { title: text("title"), body: text("body") }
 }
 
-fn approved(data: &Value, label: &str) -> std::result::Result<Issue, String> {
+/// An open issue with the label, when it got it and what `ready_issue` says of it. The date is empty if that is no.
+pub struct Ready {
+    pub at: String,
+    pub repo: String,
+    pub number: u64,
+    pub folder: std::path::PathBuf,
+    pub issue: std::result::Result<Issue, String>,
+}
+
+pub fn ready_issues(repo: &Repo, label: &str) -> Result<Vec<Ready>> {
+    const ALL: &str = "issues(first: 100, after: $endCursor, labels: [$label], states: OPEN) {
+        pageInfo { hasNextPage endCursor } nodes { number";
+    // The same query, so that both see the same of an issue.
+    let query = ISSUE.replace("$n: Int!", "$label: String!, $endCursor: String") + " }";
+    let query = query.replace("issue(number: $n) {", ALL);
+    let name = repository(repo)?.0;
+    let (owner, short) = name.split_once('/').unwrap_or_default();
+    let fields = [("owner", owner), ("name", short), ("label", label), ("query", &query)];
+    let fields = fields.map(|(field, value)| format!("-f{field}={value}"));
+    let pages = json(gh(repo, &["api", "graphql", "--paginate", "--slurp"]).args(fields))?;
+    let mut all = vec![];
+    for page in pages.as_array().into_iter().flatten() {
+        for issue in page["data"]["repository"]["issues"]["nodes"].as_array().into_iter().flatten() {
+            let data = serde_json::json!({"viewer": page["data"]["viewer"], "repository": {"issue": issue}});
+            let (number, approval) = (issue["number"].as_u64().unwrap_or_default(), approved(&data, label));
+            let at = approval.as_ref().map_or(String::new(), |a| a.0.clone());
+            all.push(Ready { at, repo: name.clone(), number, folder: repo.0.clone(), issue: approval.map(|a| a.1) });
+        }
+    }
+    Ok(all)
+}
+
+/// The text and when it was approved, or why it is not.
+fn approved(data: &Value, label: &str) -> std::result::Result<(String, Issue), String> {
     let issue = &data["repository"]["issue"];
     let me = data["viewer"]["login"].as_str().unwrap_or_default();
     if issue["state"] != "OPEN" {
@@ -124,7 +158,7 @@ fn approved(data: &Value, label: &str) -> std::result::Result<Issue, String> {
     if renamed.chain([&issue["lastEditedAt"]]).filter_map(Value::as_str).any(|t| t >= at) {
         return Err(format!("changed after being marked as ready. Read it, then remove and add the label `{label}`"));
     }
-    Ok(text(issue))
+    Ok((at.into(), text(issue)))
 }
 
 /// Address of the latest pull request of a branch, and its state. The branch name is public, so someone else may use it
