@@ -202,6 +202,27 @@ mod tests {
     }
 
     #[test]
+    fn the_files_with_the_gates_of_this_project_wait_for_the_person() {
+        let project: crate::config::Project = toml::from_str(include_str!("../gaia.toml")).unwrap();
+        for path in [
+            "sandbox/lib.sh",
+            "scripts/rules.sh",
+            "stages/execute.md",
+            "deny.toml",
+            "src/config.rs",
+            "src/guard.rs",
+            "src/layer.rs",
+            "src/review.rs",
+            "src/write.rs",
+            "src/publish.rs",
+            "src/task.rs",
+            "src/agent.rs",
+        ] {
+            assert_eq!(protected(&[file("README.md"), file(path)], &project.protected), [path]);
+        }
+    }
+
+    #[test]
     fn generated_files_do_not_count_as_lines() {
         assert_eq!(lines(&[file("Cargo.lock"), file("src/a.rs")]), 3);
     }

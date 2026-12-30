@@ -97,6 +97,7 @@ flowchart TB
 
 ## Flow of a task
 1. **Issue.** It has to be marked as ready by the person and not edited afterwards. The approved text goes to the record.
+   With a secret in its title or text, the task does not start or go on, and the message does not repeat it.
 2. **Plan.** The agent reads a copy of the project and writes the contract. Whatever it changes is thrown away. A
    decision becomes a question, and the task waits for the answer, when it goes against the issue, changes how
    something else looks or behaves, or is expensive to undo. The others are written in the contract. The documents that
@@ -108,7 +109,8 @@ flowchart TB
 4. **Check.** The change is compared with the contract. If it does not match, it goes back to the agent at once, and
    the attempt counts. If it does, a third sandbox, without the token and without the model, installs the packages
    again and runs all of the project's checks. Only this run counts; what the agent says about its tests goes to the
-   pull request marked as not verified. What is wrong goes back to the agent, up to the limit of attempts.
+   pull request marked as not verified. A secret in the change, or in the title or text of the pull request, is also
+   wrong. What is wrong goes back to the agent, up to the limit of attempts.
 5. **Review.** Another agent, in a new sandbox, looks for what the checks do not see. It sees the change before it sees
    what the author says, and whatever it changes is thrown away. A serious finding with proof goes back to the author once
    for each task, and what changes is compared, checked and reviewed again, by a reviewer that does not know about it. If
@@ -121,8 +123,9 @@ flowchart TB
    stopped a content keeps stopping it for the whole task, even if the author hands it in again with another text.
    If the change passes and decides something that belonged to the person, the task asks before anything is sent. See
    [ADR 22](adr/0022-the-person-is-asked-once-about-what-was-theirs.md).
-6. **Publish.** Code computes the risk and refuses secrets and AI attribution. If there are protected files, it waits
-   for the person. Then it commits, pushes and opens the pull request, with hooks turned off.
+6. **Publish.** Code computes the risk and refuses secrets and AI attribution, in the title, which is also
+   the commit message, and in the text. If there are protected files, it waits for the person. Then it commits,
+   pushes and opens the pull request, with hooks turned off.
    The text ends with what the review of that content found. If a part is about security, it shows none of it, and the
    terminal says so. See [ADR 23](adr/0023-the-pull-request-shows-the-review-as-data.md).
 7. **CI.** If the pull request has conflicts with its base, CI does not start: instead of waiting for it, the task waits

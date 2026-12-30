@@ -116,6 +116,11 @@ impl Harness {
             )));
         }
         let mut others = stage::report_problems(r);
+        if let Err(e) = guard::rule("secrets", &r.title) {
+            // The other rule about the title quotes what it refuses, and the secret could be in it.
+            others.retain(|problem| !problem.starts_with("`title`"));
+            others.push(format!("`title`: {e}"));
+        }
         let text = stage::pull_request(t.issue, c, r, guard::Risk::High, &[]);
         for (what, kind, text) in [
             ("the pull request", "text", &text),

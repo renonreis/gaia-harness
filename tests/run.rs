@@ -934,6 +934,80 @@ fn an_issue_with_a_secret_starts_nothing_after_the_pull_request_is_over() {
 }
 
 #[test]
+fn an_issue_with_a_secret_in_its_title_does_not_start_or_go_on() {
+    let secret = ["gh", "p_", &"a".repeat(36)].concat();
+    let title = format!("Say hello with {secret}");
+    let issue = ISSUE.replace(r#""title":"Say hello""#, &format!(r#""title":"{title}""#));
+    let refused = |w: &World| {
+        w.write("gh/issue.json", &issue);
+        let (code, text) = w.gaia(&["run", "7"]);
+        assert_eq!(code, Some(3), "{text}");
+        assert!(text.contains("the issue seems to have a secret: FORBIDDEN (secret): GitHub token"), "{text}");
+        assert!(!text.contains(&secret), "{text}");
+        assert_eq!(w.branches(), "main");
+    };
+    let w = World::new("run-secret-title");
+    refused(&w);
+    assert!(recorded(&w).is_empty() && !w.path("log").exists(), "nothing started");
+
+    // As if an earlier version had started it.
+    let w = World::new("run-secret-title-started");
+    w.agent("exit 1", "exit 1");
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(1));
+    let started = w.log();
+    let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+    record.execute("UPDATE tasks SET title = ?1", [&title]).unwrap();
+    refused(&w);
+    assert_eq!((w.log(), recorded(&w).len()), (started, 1), "the agent was not called again");
+}
+
+/// Titles with a made-up secret, and the secret. The rule about AI attribution would quote the second one.
+fn secret_titles() -> [(String, String); 2] {
+    let (token, password) = (["gh", "p_", &"a".repeat(36)].concat(), "hunter22".to_string());
+    let link = ["https://me:", &password, "@claude.ai"].concat();
+    [(format!("feat: say {token}"), token), (format!("feat: hello made with {link}"), password)]
+}
+
+#[test]
+fn a_report_title_with_a_secret_goes_back_to_the_agent() {
+    for (title, secret) in secret_titles() {
+        let w = World::new("run-secret-report");
+        let wrong = answer(&REPORT.replace("feat: say hello", &title));
+        let execute = format!("if [ -e hello.txt ]; then\n{}else\necho hello > hello.txt\n{wrong}fi", answer(REPORT));
+        w.agent(&answer(CONTRACT), &execute);
+        let (code, text) = w.gaia(&["run", "7"]);
+        assert_eq!((code, w.log().as_str()), (Some(0), "plan execute execute"), "{text}");
+        assert!(text.contains("`title`: FORBIDDEN (secret): ") && !text.contains(&secret), "{text}");
+        let told = fs::read_to_string(w.runs(false).pop().unwrap().join("request.md")).unwrap();
+        assert!(told.contains("`title`: FORBIDDEN (secret): ") && !told.contains(&secret), "{told}");
+        assert_eq!(w.git("origin.git", &["log", "-1", "--format=%B", BRANCH]), "feat: say hello");
+        assert!(!w.read("gh/pr").contains(&secret), "{}", w.read("gh/pr"));
+    }
+}
+
+#[test]
+fn a_report_title_with_a_secret_is_refused_right_before_publishing() {
+    for (title, secret) in secret_titles() {
+        let w = World::new("run-secret-publish");
+        let contract = CONTRACT.replace("hello.txt", "hello.txt\",\"AGENTS.md");
+        w.agent(&answer(&contract), &format!("echo hello > hello.txt; echo obey > AGENTS.md\n{}", answer(REPORT)));
+        assert_eq!(w.gaia(&["run", "7"]).0, Some(3), "it waits with everything ready to be sent");
+        // As if an earlier version had accepted the title.
+        let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+        let changed =
+            "UPDATE tasks SET report = replace(report, 'feat: say hello', ?1) WHERE report LIKE '%feat: say%'";
+        assert_eq!(record.execute(changed, [&title]).unwrap(), 1);
+        w.gaia(&["answer", "7", "yes"]);
+        let (code, text) = w.gaia(&["run", "7"]);
+        assert_eq!(code, Some(1), "{text}");
+        assert!(text.contains("the pull request was refused: FORBIDDEN (secret): "), "{text}");
+        assert!(!text.contains(&secret), "{text}");
+        assert_eq!((w.branches().as_str(), w.path("gh/pr").exists()), ("main", false), "nothing was sent");
+        assert!(!w.git("repo", &["log", "--all", "--format=%B"]).contains(&secret), "nothing was committed");
+    }
+}
+
+#[test]
 fn a_cancelled_task_stays_cancelled_after_the_merge() {
     let w = World::new("run-merged-cancelled");
     w.gaia(&["run", "7"]);
