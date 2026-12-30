@@ -217,6 +217,7 @@ pub fn status(issue: Option<u64>) -> Result<()> {
                 Some(tools) => tools.iter().for_each(|t| say!("  - {t}")),
                 None => say!("  - tools: unknown"),
             }
+            usage::context(&logs.join("events.jsonl")).to_string().lines().for_each(|line| say!("  {line}"));
             if let Some(review) = review::of_run(&logs) {
                 review.to_string().lines().for_each(|line| say!("  {line}"));
             }
