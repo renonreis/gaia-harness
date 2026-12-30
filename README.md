@@ -57,7 +57,17 @@ together. A stage from before `gaia` recorded this is `Unknown`: it does not gue
 `gaia status <issue>` shows the same for each stage, and each tool, command, MCP tool, skill and web search: how many times,
 for how long, and how much it returned.
 
-Claude Code does not report tokens per tool, so there are none to show. What is not known appears as `unknown`.
+It also shows where the tokens of each stage went, for tasks already recorded too, and without calling the agent:
+
+- **How much the context grew after each turn.** This is exact, from what Claude Code reports for each message. A turn is one
+  answer of the model. If the context was made smaller, the drop appears.
+- **The five commands that brought the most into it,** file reads included. This is an estimate, because Claude Code does not
+  report tokens per tool: the growth after a turn is divided by the size of each answer, and includes what the agent wrote.
+  Identical commands are added up, and only the first line of each is shown. Reads of different parts of a file are different
+  commands, so the same file may appear more than once.
+
+An agent started by the agent is left out: it has a context of its own. What is not known, such as what came after the last turn
+of an interrupted stage, appears as `unknown`.
 
 ## Documentation
 

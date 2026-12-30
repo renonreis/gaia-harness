@@ -84,7 +84,7 @@ flowchart TB
 | Contract checks | `src/stage.rs` | Compares what was promised with what was written |
 | Guards | `src/guard.rs` | Texts, secrets, protected paths and risk |
 | Record | `src/record.rs` | One SQLite file for every project: tasks, attempts, cost and what paid for it, questions and corrections |
-| Usage | `src/usage.rs` | Time, tokens, cost and tools of each stage, from what Claude Code reports. A charge and an estimate are never added together |
+| Usage | `src/usage.rs` | Time, tokens, cost and tools of each stage, from what Claude Code reports. A charge and an estimate are never added together. From the events already recorded, also how much the context grew after each turn, which is exact, and an estimate of what each command brought into it |
 | Retention | `src/keep.rs` | Copies of the project, worktrees, and the locks of what is at work |
 | GitHub login | `src/login.rs` | Gives the restricted token to `gh` and to the Git commands that reach GitHub, and to nothing else |
 | Sandbox driver | `src/layer.rs`, `src/agent.rs` | Calls the layer, limits the time and follows the agent |

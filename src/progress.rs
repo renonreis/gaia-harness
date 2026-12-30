@@ -91,8 +91,8 @@ pub(crate) fn show(event: &str, elapsed: Duration) {
     }
 }
 
-/// The tool and its target. Of a tool that is not known, only the name: the rest may be a content.
-fn action(part: &Value) -> String {
+/// The tool and its target, safe for the terminal. Of a tool that is not known, only the name: the rest may be a content.
+pub(crate) fn action(part: &Value) -> String {
     let tool = part["name"].as_str().unwrap_or("unknown tool");
     let field = match tool {
         "Read" | "Edit" | "Write" => "file_path",
@@ -117,7 +117,7 @@ fn clean(text: &str) -> String {
     text.replace('\t', " ").chars().filter(|c| !c.is_control() && !invisible(*c)).collect()
 }
 
-fn cut(line: &str) -> String {
+pub(crate) fn cut(line: &str) -> String {
     // No letter before U+1100 takes two columns. After it some take one, and counting two only cuts earlier.
     let width = |c: char| if c < '\u{1100}' { 1 } else { 2 };
     if line.chars().map(width).sum::<usize>() <= COLUMNS {

@@ -1,6 +1,7 @@
 //! What a task consumed, in words. The numbers are the ones Claude Code reports. It gives no tokens per tool, so a tool
-//! shows how many times it was used, how long it took and how much it returned. What is not known is shown as unknown.
-use crate::cmd;
+//! shows how many times it was used, how long it took and how much it returned, and what each command brought into the
+//! context is an estimate that says so. What is not known is shown as unknown.
+use crate::{cmd, progress};
 use serde_json::Value;
 use std::path::Path;
 
@@ -125,6 +126,181 @@ pub fn tools(events: &Path) -> Option<Vec<Tool>> {
     }
     all.sort_by(|a, b| b.uses.cmp(&a.uses).then_with(|| a.name.cmp(&b.name)));
     Some(all)
+}
+
+/// Commands shown for each use of the agent, at most.
+const BIGGEST: usize = 5;
+/// Turns on each line.
+const TURNS: usize = 8;
+
+/// How much the agent had in its context, from one call of the model to the next.
+#[derive(Debug, Default)]
+pub struct Context {
+    turns: Vec<Turn>,
+    commands: Vec<Command>,
+    /// Whether it got to its end. If not, what came after the last turn was never measured.
+    ended: bool,
+}
+
+#[derive(Debug)]
+struct Turn {
+    message: Option<String>,
+    tokens: Option<u64>,
+    /// A new request came after it, so its commands are not all that made the context grow.
+    asked_again: bool,
+}
+
+/// Every use of the same command.
+#[derive(Debug)]
+struct Command {
+    shown: String,
+    uses: u64,
+    /// Estimated. Without the uses that are in `unknown`.
+    tokens: f64,
+    unknown: u64,
+}
+
+impl Context {
+    /// After each turn but the last, and also after that one if the agent was interrupted.
+    fn growth(&self) -> Vec<Option<i128>> {
+        let grew = |two: &[Turn]| Some(i128::from(two[1].tokens?) - i128::from(two[0].tokens?));
+        let mut all: Vec<_> = self.turns.windows(2).map(grew).collect();
+        if !self.ended {
+            all.push(None);
+        }
+        all
+    }
+}
+
+impl std::fmt::Display for Context {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let [Some(first), Some(last)] = [self.turns.first(), self.turns.last()] else {
+            return writeln!(f, "Context: unknown");
+        };
+        let [first, last] = [first, last].map(|t| t.tokens.map_or("unknown".into(), number));
+        let end = if self.ended { "in the last" } else { "in the last one measured, unknown at the end" };
+        writeln!(f, "Context: {first} tokens in the first turn, {last} {end}")?;
+        let growth = self.growth();
+        if !growth.is_empty() {
+            writeln!(f, "Growth of the context after each turn, in tokens:")?;
+        }
+        for (i, some) in growth.chunks(TURNS).enumerate() {
+            let signed = |n: i128| format!("{}{}", if n < 0 { '-' } else { '+' }, number(n.unsigned_abs() as u64));
+            let some: Vec<_> = some.iter().map(|g| g.map_or("unknown".into(), signed)).collect();
+            writeln!(f, "  from turn {}: {}", i * TURNS + 1, some.join(", "))?;
+        }
+        if self.commands.is_empty() {
+            return Ok(());
+        }
+        writeln!(f, "Commands that brought the most into the context. This is an estimate: the growth after a turn,")?;
+        writeln!(f, "which includes what the agent wrote, divided by the size of each answer.")?;
+        for c in self.commands.iter().take(BIGGEST) {
+            let tokens = match c.unknown {
+                0 => format!("about {} tokens, {}x", number(c.tokens.round() as u64), c.uses),
+                n if n == c.uses => format!("unknown tokens, {n}x"),
+                n => format!("about {} tokens, {}x and {n} unknown", number(c.tokens.round() as u64), c.uses - n),
+            };
+            writeln!(f, "{}", progress::cut(&format!("  - {tokens}: {}", c.shown)))?;
+        }
+        match self.commands.iter().map(|c| c.unknown).sum::<u64>() {
+            0 => Ok(()),
+            n => writeln!(f, "  Not estimated: {n} use(s) in all, such as those of the last turn."),
+        }
+    }
+}
+
+/// Only of the agent itself: another one that it starts has a context of its own.
+pub fn context(events: &Path) -> Context {
+    struct Use {
+        id: Option<String>,
+        turn: usize,
+        command: usize,
+        size: Option<u64>,
+    }
+    let text = std::fs::read(events).unwrap_or_default();
+    let mut all = Context::default();
+    let mut uses: Vec<Use> = Vec::new();
+    let mut same: Vec<(Value, Value)> = Vec::new(); // tool and whole input of each command
+    for line in String::from_utf8_lossy(&text).lines() {
+        let Ok(event) = serde_json::from_str::<Value>(line) else { continue };
+        let message = &event["message"];
+        // What Claude Code writes in the place of the model, such as an error, has a usage of zero.
+        if event["parent_tool_use_id"].is_string() || message["model"] == "<synthetic>" {
+            continue;
+        }
+        match event["type"].as_str() {
+            Some("result") => {
+                all.ended = event["is_error"] != true;
+                all.turns.iter_mut().last().into_iter().for_each(|t| t.asked_again = true);
+            }
+            Some("system") if event["subtype"] == "init" => all.ended = false,
+            _ => {}
+        }
+        let mut turn = all.turns.len().saturating_sub(1);
+        if event["type"] == "assistant" {
+            // A message comes in several events, each with the usage of the whole.
+            let id = message["id"].as_str().map(String::from);
+            let known = all.turns.iter().rposition(|t| id.is_some() && t.message == id);
+            turn = known.unwrap_or(all.turns.len());
+            if known.is_none() {
+                // Without a name it may be a repetition, so nothing can be measured from it.
+                let tokens = id.as_ref().and_then(|_| in_context(&message["usage"]));
+                all.turns.push(Turn { message: id, tokens, asked_again: false });
+                all.ended = false;
+            }
+        }
+        for part in message["content"].as_array().into_iter().flatten() {
+            let kind = part["type"].as_str().unwrap_or_default();
+            let id = |field: &str| part[field].as_str().map(String::from);
+            if event["type"] == "assistant" && kind.ends_with("tool_use") {
+                let id = id("id");
+                if id.is_some() && uses.iter().any(|u| u.id == id) {
+                    continue;
+                }
+                // Bash also has a description, which may change while the command is the same.
+                let input = if part["name"] == "Bash" { &part["input"]["command"] } else { &part["input"] };
+                let key = (part["name"].clone(), input.clone());
+                let command = same.iter().position(|k| *k == key).unwrap_or_else(|| {
+                    same.push(key);
+                    all.commands.push(Command { shown: progress::action(part), uses: 0, tokens: 0.0, unknown: 0 });
+                    same.len() - 1
+                });
+                uses.push(Use { id, turn, command, size: None });
+            } else if kind.ends_with("tool_result")
+                && let Some(id) = id("tool_use_id")
+                && let Some(u) = uses.iter_mut().find(|u| u.id.as_ref() == Some(&id) && u.size.is_none())
+            {
+                u.size = Some(size(&part["content"]));
+            }
+        }
+    }
+    let growth = all.growth();
+    // The size of all the answers of each turn. If one is missing, the others cannot be told apart from it.
+    let mut sizes = vec![Some(0); all.turns.len()];
+    for u in &uses {
+        sizes[u.turn] = sizes[u.turn].zip(u.size).map(|(a, b): (u64, u64)| a + b);
+    }
+    for u in &uses {
+        let command = &mut all.commands[u.command];
+        command.uses += 1;
+        // A context that shrank, or did not grow, says nothing about the commands.
+        let grew = growth.get(u.turn).copied().flatten().filter(|g| *g > 0 && !all.turns[u.turn].asked_again);
+        match grew.zip(u.size).zip(sizes[u.turn].filter(|all| *all > 0)) {
+            Some(((grew, size), all)) => command.tokens += grew as f64 * size as f64 / all as f64,
+            None => command.unknown += 1,
+        }
+    }
+    // Those without any estimate come last.
+    all.commands
+        .sort_by(|a, b| (a.unknown == a.uses).cmp(&(b.unknown == b.uses)).then_with(|| b.tokens.total_cmp(&a.tokens)));
+    all
+}
+
+/// Everything that the model read in one call, or nothing if a part of it is missing.
+fn in_context(usage: &Value) -> Option<u64> {
+    ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]
+        .iter()
+        .try_fold(0u64, |sum, field| sum.checked_add(usage[*field].as_u64()?))
 }
 
 /// Commands are grouped by their first program, although one line may run several. Skills go by their name.

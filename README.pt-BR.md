@@ -59,8 +59,17 @@ menos (`Charged to an API key`), ou se é uma estimativa, com assinatura (`Estim
 O `gaia status <issue>` mostra o mesmo por etapa, e também cada ferramenta, comando, ferramenta MCP, skill e busca na web:
 quantas vezes, por quanto tempo e quanto devolveu.
 
-O Claude Code não informa os tokens de cada ferramenta, então eles não aparecem. O que não dá pra saber aparece como
-`unknown`.
+Ele também mostra para onde foram os tokens de cada etapa, inclusive em tarefas já registradas, e sem chamar o agente:
+
+- **Quanto o contexto cresceu depois de cada turno.** É exato, pelo que o Claude Code informa em cada mensagem. Um turno é uma
+  resposta do modelo. Se o contexto encolheu, a queda aparece.
+- **Os cinco comandos que mais trouxeram tokens pra ele,** incluindo leituras de arquivo. É uma estimativa, porque o Claude Code
+  não informa os tokens de cada ferramenta: o crescimento depois de um turno é dividido pelo tamanho de cada resposta, e inclui
+  o que o agente escreveu. Comandos idênticos são somados, e só a primeira linha de cada um aparece. Leituras de partes
+  diferentes de um arquivo são comandos diferentes, então o mesmo arquivo pode aparecer mais de uma vez.
+
+Um agente iniciado pelo agente fica de fora: ele tem um contexto próprio. O que não dá pra saber, como o que veio depois do
+último turno de uma etapa interrompida, aparece como `unknown`.
 
 ## Documentação
 
