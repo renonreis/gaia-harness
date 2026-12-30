@@ -1,6 +1,6 @@
 //! One use of the agent: sends the request, follows the events and returns the structured answer.
 use crate::layer::Layer;
-use crate::record::Usage;
+use crate::record::{Reached, Usage};
 use crate::usage::Tokens;
 use crate::{Result, Stop, cmd, fail, progress};
 use serde_json::Value;
@@ -66,7 +66,9 @@ impl Events {
                 self.usage.five_hour = window("five_hour").or(self.usage.five_hour);
                 self.usage.seven_day = window("seven_day").or(self.usage.seven_day);
                 if info["status"] == "rejected" {
-                    self.exhausted = Some(info["resetsAt"].as_u64());
+                    let (resets_at, window) = (info["resetsAt"].as_u64(), info["rateLimitType"].as_str());
+                    self.exhausted = Some(resets_at);
+                    self.usage.reached = resets_at.map(|at| Reached { resets_at: at, window: window.map(Into::into) });
                 }
             }
             "result" => self.result(&e, subtype),
@@ -98,7 +100,7 @@ impl Events {
             }
         } else {
             // It got to the end, so an earlier warning about the subscription did not stop it.
-            self.exhausted = None;
+            (self.exhausted, self.usage.reached) = (None, None);
         }
     }
 }
@@ -224,6 +226,12 @@ mod tests {
         assert_eq!(read(&[rejected, failed]).0.exhausted, Some(Some(99)));
         assert_eq!(read(&[failed]).0.exhausted, Some(None));
         assert_eq!(read(&[rejected, finished]).0.exhausted, None);
+        // What the record keeps says the same.
+        let weekly = rejected.replace("99", r#"99,"rateLimitType":"seven_day""#);
+        let reached = |lines: &[&str]| read(lines).0.usage.reached.map(|r| (r.resets_at, r.window));
+        assert_eq!(reached(&[rejected, failed]), Some((99, None)));
+        assert_eq!(reached(&[&weekly, failed]), Some((99, Some("seven_day".into()))));
+        assert_eq!((reached(&[failed]), reached(&[&weekly, finished])), (None, None));
     }
 
     #[test]

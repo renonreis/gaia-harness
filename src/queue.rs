@@ -3,7 +3,7 @@
 use crate::config::{self, Personal};
 use crate::git::Repo;
 use crate::github::{self, Ready};
-use crate::record::{Record, Task};
+use crate::record::{Record, Subscription, Task};
 use crate::stop::{Phase, Work};
 use crate::task::{self, Options};
 use crate::{Result, Stop, fail, keep, person, stop};
@@ -68,11 +68,13 @@ impl Queue {
 
     /// Why nothing new may start now, because of the subscription.
     fn held(&mut self, since: u64) -> Result<Option<&'static str>> {
-        let (five_hour, seven_day, reached, unknown) = self.record.subscription(since)?;
+        let Subscription { five_hour, seven_day, reached, came_back, unknown } = self.record.subscription(since)?;
         if unknown {
             return self.end("the usage limit was reached, and when it comes back is not known");
         }
-        self.blind &= five_hour.is_none() || seven_day.is_none();
+        // An agent that said when a limit comes back says it again, so going on without a reading does not waste more than
+        // one use. Without this, the queue would wait forever for a reading that nobody gives.
+        self.blind &= !came_back && (five_hour.is_none() || seven_day.is_none());
         let reasons = [
             (reached, "the usage limit was reached, until it comes back"),
             (five_hour > Some(0.70), "more than 70% of the 5 hour window is used"),
