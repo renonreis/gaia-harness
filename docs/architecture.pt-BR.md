@@ -117,7 +117,9 @@ flowchart TB
    autor diz, e o que ele altera é jogado fora. Um achado grave e provado volta pro autor uma vez por tarefa,
    e o que mudar é comparado, checado e revisado de novo, por um revisor que não sabe disso. Se ainda houver um, a tarefa
    espera a pessoa, antes de qualquer envio. Um de segurança espera na hora: o autor escreve os textos que ficam públicos.
-   Se a correção não passar ou não tiver tempo, o código checado fica guardado. O resto aparece no terminal e no `gaia status`, e não para a tarefa. A revisão só vale pro conteúdo
+   Se a correção não passar ou não tiver tempo, o código checado fica guardado. A revisão de uma tarefa
+   não começa com menos de 6 minutos, contados antes de preparar o sandbox dela: a tarefa espera, como quando o tempo acaba
+   durante a revisão. O revisor recebe quantos minutos tem quando o sandbox fica pronto. O resto aparece no terminal e no `gaia status`, e não para a tarefa. A revisão só vale pro conteúdo
    exato que ela viu: qualquer outro é revisado de novo antes do push. O
    que parou um conteúdo continua parando na tarefa toda, mesmo que o autor devolva o mesmo com outro texto.
    Se a mudança passa e decide algo que era da pessoa, a tarefa pergunta antes de qualquer envio. Veja o
@@ -165,7 +167,7 @@ no [ADR 17](adr/0017-an-adjustment-is-a-new-task-on-the-same-branch.md).
 
 | Limite | Padrão | O que acontece ao chegar nele |
 |---|---|---|
-| Tempo do agente, dos checks e da revisão | 30 minutos | Os sandboxes são destruídos e a tarefa espera, com a última cópia do trabalho. Antes do pull request, cada `gaia run` da pessoa dá até 15 minutos a mais, ou até 10 só pra revisão se é ela que faltou. Nada dá tempo sozinho. Veja o [ADR 19](adr/0019-a-review-may-go-over-the-limit-of-time.md) e o [ADR 25](adr/0025-without-time-or-disk-the-task-waits.md) |
+| Tempo do agente, dos checks e da revisão | 30 minutos | Os sandboxes são destruídos e a tarefa espera, com a última cópia do trabalho. Antes do pull request, cada `gaia run` da pessoa dá até 15 minutos a mais, ou até 10 só pra revisão se é ela que faltou. Uma revisão precisa de 6 minutos pra começar, também no tempo extra. Nada dá tempo sozinho. Veja o [ADR 19](adr/0019-a-review-may-go-over-the-limit-of-time.md) e o [ADR 25](adr/0025-without-time-or-disk-the-task-waits.md) |
 | Tentativas | 3 | A tarefa para e mostra o que continuava errado |
 | Linhas alteradas | 400, sem os arquivos de lock | A tarefa para |
 | Disco | 5 GB por sandbox, e 10 GB livres neste computador, ou 20 para começar uma segunda tarefa | Um sandbox acima do limite para a tarefa, menos o de uma cópia, em que só a cópia se perde. Com menos que isso livre neste computador, a tarefa espera, com a última cópia do trabalho, e não chama o agente antes de haver espaço. Sem resposta sobre um sandbox por 30 segundos, ela para, e rodar de novo continua da mesma etapa |

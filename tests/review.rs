@@ -97,6 +97,7 @@ fn the_reviewer_answers_before_it_sees_what_the_author_says() {
     {
         assert!(first.contains(part), "{part}\n{first}");
     }
+    assert!(read("instructions.md").contains("You have 29 minutes for the whole review"), "it is told here too");
     assert!(!first.contains("The author says") && !first.contains("generated"), "{first}");
     assert!(read("request-2.md").contains("The author says it says hello."));
     assert_eq!(read("events.jsonl").matches("\"result\"").count(), 2, "the log has both");
@@ -302,6 +303,7 @@ fn without_time_to_review_the_code_waits_and_only_the_review_gets_more() {
     assert!(w.gaia(&["status", "7"]).1.contains("review 1: out of time"));
 
     // The review ends, but what it got is not for writing the fix of a failure in CI, however often it is asked for.
+    w.used(1800);
     w.reviewer(&review("[]"));
     w.write("gh/checks", &PASS.replace("pass", "fail"));
     for more in [true, false] {
@@ -310,8 +312,74 @@ fn without_time_to_review_the_code_waits_and_only_the_review_gets_more() {
         assert_eq!(text.contains("Up to 10 minute(s) for this review"), more, "{text}");
         let way = "To go on, ask for the fix of what failed in CI, from what the pull request has now: gaia correct 7";
         assert!(text.contains("the limit of 30 minute(s) for this task was reached\n") && text.contains(way), "{text}");
-        assert!(text.contains("Not included: 2 use(s)"), "only the two that were cut short: {text}");
+        assert!(text.contains("Not included: 1 use(s)"), "only the one that was cut short: {text}");
     }
+}
+
+#[test]
+fn a_review_starts_only_with_six_minutes_left() {
+    let w = World::new("stage-six");
+    almost_out_of_time(&w, &RUN);
+    w.reviewer(&review("[]"));
+    w.used(1441);
+    let created = w.read("state/created");
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.branches().as_str(), w.reviews()), (Some(3), "main", 1), "{text}");
+    assert!(
+        text.contains("the review did not start: it needs 6 minutes, and 5 were left of the limit of 30"),
+        "{text}"
+    );
+    assert!(text.contains("1 time(s) so far. The checked code is kept.\nReview it with up to 10 more"), "{text}");
+    assert!(!text.contains("ran out during") && !text.contains("With --minutes below"), "{text}");
+    assert_eq!(w.read("state/created"), created, "no sandbox is prepared");
+    assert_eq!(w.read("state/worktrees/o-r-7/hello.txt"), "hello\n");
+    // Not even in the extra time.
+    let (code, text) = w.gaia(&["run", "7", "--minutes", "5"]);
+    assert_eq!((code, w.branches().as_str(), w.reviews()), (Some(3), "main", 1), "{text}");
+    assert!(text.contains("2 time(s) so far") && text.contains("\nWith --minutes below 6, no review starts"), "{text}");
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.log().as_str(), w.reviews()), (Some(0), "plan execute", 2), "{text}");
+    assert!(text.contains("Up to 10 minute(s) for this review"), "{text}");
+
+    let w = World::new("stage-six-left");
+    almost_out_of_time(&w, &RUN);
+    w.reviewer(&review("[]"));
+    w.used(1440);
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.log().as_str(), w.reviews()), (Some(0), "plan execute", 2), "{text}");
+    assert!(!text.contains("Up to"), "in the time of the task: {text}");
+}
+
+#[test]
+fn a_limit_below_six_minutes_reviews_only_in_the_extra_time() {
+    let w = World::new("stage-small-limit");
+    w.write("config/config.toml", "limits.minutes = 5\n");
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.branches().as_str(), w.log().as_str()), (Some(3), "main", "plan execute"), "{text}");
+    assert!(text.contains("the review did not start") && !w.path("reviews").exists(), "{text}");
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.log().as_str(), w.reviews()), (Some(0), "plan execute", 1), "{text}");
+}
+
+#[test]
+fn the_reviewer_is_told_the_minutes_left_after_the_sandbox_is_ready() {
+    let w = World::new("stage-minutes");
+    almost_out_of_time(&w, &RUN);
+    w.reviewer(&review("[]"));
+    // One second more than 7 minutes, and preparing the sandbox takes longer than that.
+    w.used(1379);
+    w.write("state/slow-start", "");
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!(code, Some(0), "{text}");
+    let told = fs::read_to_string(w.runs(true).pop().unwrap().join("instructions.md")).unwrap();
+    assert!(told.contains("You have 6 minutes for the whole review"), "{told}");
+    assert!(told.contains("**Answer before that, with what you have proved so\nfar,**"), "{told}");
+}
+
+#[test]
+fn the_instructions_ask_for_security_in_every_finding_and_decision() {
+    let told = include_str!("../stages/review.md");
+    assert!(told.contains("`security`: every finding and every decision has it, true or false."), "{told}");
 }
 
 #[test]
@@ -335,10 +403,10 @@ fn a_review_that_stopped_at_a_lower_limit_does_not_get_all_of_the_higher_one() {
 fn a_task_that_only_stopped_at_a_lower_limit_is_run_again() {
     let w = World::new("stage-lowered");
     almost_out_of_time(&w, &RUN);
-    w.used(300);
+    w.used(360);
     w.reviewer(&review("[]"));
     w.write("gh/checks", &PASS.replace("pass", "fail"));
-    let (code, text) = w.gaia(&["run", "7", "--minutes", "5"]);
+    let (code, text) = w.gaia(&["run", "7", "--minutes", "6"]);
     assert_eq!((code, w.log().as_str()), (Some(3), "plan execute"), "{text}");
     assert!(text.contains("without the lower --minutes. To go on: gaia run 7\n"), "{text}");
     assert!(!text.contains("gaia correct"), "{text}");
@@ -561,10 +629,10 @@ fn the_time_of_the_review_is_not_for_the_correction() {
     let w = World::new("rework-time");
     writes_and_fixes(&w, "hello");
     almost_out_of_time(&w, &RUN);
-    w.used(300);
+    w.used(360);
     until_fixed(&w);
     for (args, way) in [
-        (&["run", "7", "--minutes", "5"][..], "There is time without the lower --minutes. To go on: gaia run 7"),
+        (&["run", "7", "--minutes", "6"][..], "There is time without the lower --minutes. To go on: gaia run 7"),
         (&RUN, ""),
     ] {
         let (code, text) = w.gaia(args);

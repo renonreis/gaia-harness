@@ -32,8 +32,8 @@ estão pendentes.
   [runbook](docs/runbook.pt-BR.md#o-token-do-github) explica como.
 - **Outro agente revisa a mudança antes do envio.** Um problema grave e provado volta pra correção uma vez, e faz
   a tarefa esperar você se continuar. A revisão conta
-  no limite de tempo, junto com a escrita e os checks. Se o tempo acabar nela, o código checado fica guardado, e rodar a
-  tarefa de novo continua da revisão.
+  no limite de tempo, junto com a escrita e os checks. Ela só começa com 6 minutos ou mais restantes. Se houver
+  menos, ou se o tempo acabar nela, o código checado fica guardado, e rodar a tarefa de novo continua da revisão.
 - **Ele usa a sua assinatura do Claude.** Pra pagar uma execução com uma chave de API, peça: `GAIA_KEYCHAIN=<item> gaia run 12`.
   O [runbook](docs/runbook.pt-BR.md#usar-uma-chave-de-api-numa-execução) explica como.
 - **O `gaia queue` não espera as suas respostas:** ele segue pra próxima issue. Veja o [runbook](docs/runbook.pt-BR.md#a-fila).
