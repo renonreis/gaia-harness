@@ -65,7 +65,8 @@ impl Harness {
     /// Questions of one kind, all answered. If the person is at the terminal, asks now; otherwise, waits.
     pub(crate) fn ask(&self, t: &Task, kind: &str) -> Result<Vec<Question>> {
         for q in self.record.questions(t.id)?.iter().filter(|q| q.kind == kind && q.answer.is_none()) {
-            let Some(answer) = person::ask(q, t.issue)? else {
+            let asks = !self.options.unattended;
+            let Some(answer) = asks.then(|| person::ask(q, t.issue)).transpose()?.flatten() else {
                 return Err(Stop::Waiting(format!(
                     "{}\n  Recommendation: {}\n{}",
                     q.question,

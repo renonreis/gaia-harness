@@ -13,6 +13,7 @@ pasta do projeto:
 
 ```bash
 gaia run 12                    # leva a issue 12 até um pull request; rode de novo pra continuar
+gaia queue                     # roda as issues novas aprovadas dos projetos que você listou, uma por vez
 gaia status                    # todas as tarefas; com um número, os detalhes de uma
 gaia answer 12 "keep the data" # responde a uma pergunta que parou a tarefa
 gaia correct 12 "rename the flag to --quiet" --why "clearer for beginners" --apply
@@ -35,6 +36,7 @@ estão pendentes.
   menos, ou se o tempo acabar nela, o código checado fica guardado, e rodar a tarefa de novo continua da revisão.
 - **Ele usa a sua assinatura do Claude.** Pra pagar uma execução com uma chave de API, peça: `GAIA_KEYCHAIN=<item> gaia run 12`.
   O [runbook](docs/runbook.pt-BR.md#usar-uma-chave-de-api-numa-execução) explica como.
+- **O `gaia queue` não espera as suas respostas:** ele segue pra próxima issue. Veja o [runbook](docs/runbook.pt-BR.md#a-fila).
 - A tarefa para quando chega a um limite, e espera quando a decisão é sua ou quando acaba o tempo ou o disco. Nada recebe merge.
 
 ### Quando o resultado precisa de um ajuste
@@ -57,8 +59,17 @@ menos (`Charged to an API key`), ou se é uma estimativa, com assinatura (`Estim
 O `gaia status <issue>` mostra o mesmo por etapa, e também cada ferramenta, comando, ferramenta MCP, skill e busca na web:
 quantas vezes, por quanto tempo e quanto devolveu.
 
-O Claude Code não informa os tokens de cada ferramenta, então eles não aparecem. O que não dá pra saber aparece como
-`unknown`.
+Ele também mostra para onde foram os tokens de cada etapa, inclusive em tarefas já registradas, e sem chamar o agente:
+
+- **Quanto o contexto cresceu depois de cada turno.** É exato, pelo que o Claude Code informa em cada mensagem. Um turno é uma
+  resposta do modelo. Se o contexto encolheu, a queda aparece.
+- **Os cinco comandos que mais trouxeram tokens pra ele,** incluindo leituras de arquivo. É uma estimativa, porque o Claude Code
+  não informa os tokens de cada ferramenta: o crescimento depois de um turno é dividido pelo tamanho de cada resposta, e inclui
+  o que o agente escreveu. Comandos idênticos são somados, e só a primeira linha de cada um aparece. Leituras de partes
+  diferentes de um arquivo são comandos diferentes, então o mesmo arquivo pode aparecer mais de uma vez.
+
+Um agente iniciado pelo agente fica de fora: ele tem um contexto próprio. O que não dá pra saber, como o que veio depois do
+último turno de uma etapa interrompida, aparece como `unknown`.
 
 ## Documentação
 

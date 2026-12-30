@@ -13,6 +13,7 @@ project folder:
 
 ```bash
 gaia run 12                    # takes issue 12 to a pull request; run it again to continue
+gaia queue                     # runs the new approved issues of the projects you listed, one at a time
 gaia status                    # every task; with a number, the details of one
 gaia answer 12 "keep the data" # answers a question that stopped the task
 gaia correct 12 "rename the flag to --quiet" --why "clearer for beginners" --apply
@@ -33,6 +34,7 @@ reset, a line every 30 seconds says for how long. The one about CI also counts t
   are fewer, or the time ends there, the checked code is kept, and running the task again continues from the review.
 - **It uses your Claude subscription.** To pay for one run with an API key instead, ask for it: `GAIA_KEYCHAIN=<item> gaia run 12`.
   The [runbook](docs/runbook.md#use-an-api-key-in-one-run) explains how.
+- **`gaia queue` does not wait for your answers:** it goes on to the next issue. See the [runbook](docs/runbook.md#the-queue).
 - The task stops at a limit, and waits when a decision is yours or when time or disk ends. Nothing is merged.
 
 ### When the result needs an adjustment
@@ -55,7 +57,17 @@ together. A stage from before `gaia` recorded this is `Unknown`: it does not gue
 `gaia status <issue>` shows the same for each stage, and each tool, command, MCP tool, skill and web search: how many times,
 for how long, and how much it returned.
 
-Claude Code does not report tokens per tool, so there are none to show. What is not known appears as `unknown`.
+It also shows where the tokens of each stage went, for tasks already recorded too, and without calling the agent:
+
+- **How much the context grew after each turn.** This is exact, from what Claude Code reports for each message. A turn is one
+  answer of the model. If the context was made smaller, the drop appears.
+- **The five commands that brought the most into it,** file reads included. This is an estimate, because Claude Code does not
+  report tokens per tool: the growth after a turn is divided by the size of each answer, and includes what the agent wrote.
+  Identical commands are added up, and only the first line of each is shown. Reads of different parts of a file are different
+  commands, so the same file may appear more than once.
+
+An agent started by the agent is left out: it has a context of its own. What is not known, such as what came after the last turn
+of an interrupted stage, appears as `unknown`.
 
 ## Documentation
 

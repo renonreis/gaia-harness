@@ -21,7 +21,7 @@ checks and the publishing.
 - The sandbox needs Docker 28 or newer. It runs Linux containers; the tools around it run on macOS and Linux.
 - The agent is Claude Code, in a pinned version. Tasks are Rust or web projects: there is one image for
   each, and the project's files choose it. See [ADR 16](adr/0016-one-sandbox-image-per-kind-of-project.md).
-- Up to two tasks at a time, each started by hand in its own terminal ([record 26](adr/0026-two-tasks-at-a-time-with-a-lock-each.md)).
+- Up to two tasks at a time, each in its own terminal ([record 26](adr/0026-two-tasks-at-a-time-with-a-lock-each.md)). One may be the [queue](adr/0029-a-queue-starts-approved-issues.md).
   Issues and pull requests are on GitHub, through the `gh` command.
 
 ## Context
@@ -75,6 +75,7 @@ flowchart TB
 | Part | Where | Role |
 |---|---|---|
 | Task | `src/task.rs` | Picks up the issue, goes through the stages and records how each one ended |
+| Queue | `src/queue.rs` | Picks the next approved issue of the listed projects and runs it as a task, without more time and without asking. See [ADR 29](adr/0029-a-queue-starts-approved-issues.md) |
 | Stages | `src/plan.rs`, `src/write.rs`, `src/publish.rs` | Contract; code and checks; pull request and CI |
 | Adjustment | `src/adjust.rs` | Starts a task from a pull request that is already open, and adds a commit to it |
 | Review | `src/review.rs` | The blind reviewer: its sandbox, its two answers and what may stop a change. [`gaia review`](runbook.md#try-the-reviewer-alone) runs it alone. See [ADR 18](adr/0018-a-blind-reviewer-whose-proof-the-code-weighs.md) |
@@ -83,7 +84,7 @@ flowchart TB
 | Contract checks | `src/stage.rs` | Compares what was promised with what was written |
 | Guards | `src/guard.rs` | Texts, secrets, protected paths and risk |
 | Record | `src/record.rs` | One SQLite file for every project: tasks, attempts, cost and what paid for it, questions and corrections |
-| Usage | `src/usage.rs` | Time, tokens, cost and tools of each stage, from what Claude Code reports. A charge and an estimate are never added together |
+| Usage | `src/usage.rs` | Time, tokens, cost and tools of each stage, from what Claude Code reports. A charge and an estimate are never added together. From the events already recorded, also how much the context grew after each turn, which is exact, and an estimate of what each command brought into it |
 | Retention | `src/keep.rs` | Copies of the project, worktrees, and the locks of what is at work |
 | GitHub login | `src/login.rs` | Gives the restricted token to `gh` and to the Git commands that reach GitHub, and to nothing else |
 | Sandbox driver | `src/layer.rs`, `src/agent.rs` | Calls the layer, limits the time and follows the agent |
@@ -193,7 +194,7 @@ ignores counts too, but not a folder that is ignored as a whole, such as `target
 | `stopped` | A limit was reached. `gaia run` starts over |
 | `done` or `cancelled` | Pull request open with CI passing, already merged, or closed without a merge and followed by a new task; or given up |
 
-**Planned:** publishing after the merge, and a queue. More than one agent on the same task
+**Planned:** publishing after the merge, and a queue that goes on with started tasks. More than one agent on the same task
 will also be possible, but only when the person asks for it or accepts a suggestion. The default stays at one.
 
 ## Security

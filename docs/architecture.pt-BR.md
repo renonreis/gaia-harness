@@ -23,7 +23,7 @@ checks e a publicação.
 - O agente é o Claude Code, em versão fixa. As tarefas são de projetos Rust ou web: há uma imagem pra cada
   tipo, e os arquivos do projeto escolhem qual. Veja o
   [ADR 16](adr/0016-one-sandbox-image-per-kind-of-project.md) (em inglês).
-- Até duas tarefas por vez, cada uma iniciada à mão em seu terminal ([registro 26](adr/0026-two-tasks-at-a-time-with-a-lock-each.md)).
+- Até duas tarefas por vez, cada uma em seu terminal ([registro 26](adr/0026-two-tasks-at-a-time-with-a-lock-each.md)). Uma delas pode ser a [fila](adr/0029-a-queue-starts-approved-issues.md).
   As issues e os pull requests ficam no GitHub, pelo comando `gh`.
 
 ## Contexto
@@ -77,6 +77,7 @@ flowchart TB
 | Parte | Onde | Papel |
 |---|---|---|
 | Tarefa | `src/task.rs` | Pega a issue, passa pelas etapas e registra como cada uma terminou |
+| Fila | `src/queue.rs` | Escolhe a próxima issue aprovada dos projetos listados e a roda como tarefa, sem dar mais tempo e sem perguntar. Veja o [ADR 29](adr/0029-a-queue-starts-approved-issues.md) |
 | Etapas | `src/plan.rs`, `src/write.rs`, `src/publish.rs` | Contrato; código e checks; pull request e CI |
 | Ajuste | `src/adjust.rs` | Começa uma tarefa a partir de um pull request já aberto e põe mais um commit nele |
 | Revisão | `src/review.rs` | O revisor às cegas: o sandbox, as duas respostas e o que pode parar uma mudança. O [`gaia review`](runbook.pt-BR.md#testar-só-o-revisor) roda só ele. Veja o [ADR 18](adr/0018-a-blind-reviewer-whose-proof-the-code-weighs.md) |
@@ -85,7 +86,7 @@ flowchart TB
 | Conferência do contrato | `src/stage.rs` | Compara o que foi prometido com o que foi escrito |
 | Guardas | `src/guard.rs` | Textos, segredos, caminhos protegidos e risco |
 | Registro | `src/record.rs` | Um arquivo SQLite pra todos os projetos: tarefas, tentativas, custo e o que pagou por ele, perguntas e correções |
-| Uso | `src/usage.rs` | Tempo, tokens, custo e ferramentas de cada etapa, pelo que o Claude Code informa. Cobrança e estimativa nunca são somadas |
+| Uso | `src/usage.rs` | Tempo, tokens, custo e ferramentas de cada etapa, pelo que o Claude Code informa. Cobrança e estimativa nunca são somadas. Dos eventos já registrados, também quanto o contexto cresceu depois de cada turno, que é exato, e uma estimativa do que cada comando trouxe pra ele |
 | Retenção | `src/keep.rs` | Cópias do projeto, worktrees e as travas do que está em andamento |
 | Login no GitHub | `src/login.rs` | Entrega o token restrito ao `gh` e aos comandos do Git que falam com o GitHub, e a mais ninguém |
 | Motor do sandbox | `src/layer.rs`, `src/agent.rs` | Chama a camada, limita o tempo e acompanha o agente |
@@ -191,7 +192,7 @@ o Git ignora também conta, mas não uma pasta ignorada inteira, como `target/`.
 | `stopped` | Chegou a um limite. `gaia run` recomeça |
 | `done` ou `cancelled` | Pull request aberto com o CI passando, já mesclado, ou fechado sem merge e seguido de uma nova tarefa; ou desistência |
 
-**Planejado:** a publicação depois do merge e uma fila. Também vai dar pra usar mais de um
+**Planejado:** a publicação depois do merge e uma fila que continua tarefas começadas. Também vai dar pra usar mais de um
 agente na mesma tarefa, mas só quando a pessoa pedir ou aceitar uma sugestão. O padrão continua sendo um.
 
 ## Segurança
