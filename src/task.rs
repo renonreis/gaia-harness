@@ -32,6 +32,8 @@ pub struct Options {
     /// Whether this run may give time to a task that has none left. Only what the person types sets it: whatever starts a
     /// task by itself leaves it `false`, and then the task keeps waiting.
     pub extra_time: bool,
+    /// A question is left for later, even with a terminal: something else is waiting for its turn.
+    pub unattended: bool,
 }
 
 pub(crate) struct Harness {
@@ -104,7 +106,8 @@ pub fn run(options: Options) -> Result<bool> {
     keep::in_place(Work::new(Phase::Starting, options.issue), || run_in_place(options))
 }
 
-fn run_in_place(options: Options) -> Result<bool> {
+/// The same, for who already has a place.
+pub(crate) fn run_in_place(options: Options) -> Result<bool> {
     let h = start(options)?;
     let next = h.after_pull_request();
     keep::finished_worktrees(&h.record, &h.lock_name())?;

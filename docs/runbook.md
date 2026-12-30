@@ -162,8 +162,15 @@ gaia review --base <commit or folder> --diff change.diff --request request.md --
 It uses the subscription, or the [API key you ask for](#use-an-api-key-in-one-run), the limits and the place of a task: it runs next to one, but not next to two or to another review. It does not reach GitHub or open the
 record of the tasks. Its own files are in `~/.local/state/gaia/reviews`.
 
+## The queue
+`gaia queue` runs the new issues with `ready`, from the one labeled first, in the `projects` of your [`config.toml`](configuration.md). It works until `gaia stop`, and does not start with the computer. Before a rollback, take `projects` out: the earlier version refuses it.
+
+- **It waits** without issues, and while the last reading says that more than 70% of the 5 hour window or 85% of the weekly one is used. A reading counts for 5 hours or 7 days. Without one, a single task starts. With `GAIA_KEYCHAIN` or next to another queue, it does not start.
+- **It stops** after two failures in a row, as without Docker or internet (no listed project can be read), and when the usage limit has no known time to come back. A question, a secret in the issue or an open pull request that needs you does not count as a failure.
+- **"was skipped":** the message says why. Go on with a started task with `gaia run <issue>`, in its folder. If no task began, approve it again: remove and add the label.
+
 ## Two at the same time
-Run each one in its own terminal. `gaia run`, `gaia correct --apply` and `gaia review` take one of two places;
+Run each one in its own terminal. `gaia run`, `gaia correct --apply`, `gaia review` and `gaia queue`, even while it only waits, take one of two places;
 `gaia cancel` takes none, and is refused only while its own issue, or an earlier version of `gaia`, is at work. When one does not start, nothing was spent:
 
 - **"2 are already at work":** wait for one to end. `gaia status` shows the tasks, but not a `gaia review`.

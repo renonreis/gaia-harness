@@ -26,11 +26,15 @@ pub enum Phase {
     /// The same, for an adjustment, which only the person can bring back.
     Adjusting,
     Review,
+    /// `gaia queue`, while it has no task at work.
+    Queue,
     /// The record says the rest.
     Working,
     /// By itself: nobody stopped it.
     Ended,
 }
+
+const ALONE: [(&str, Phase); 2] = [("review", Phase::Review), ("queue", Phase::Queue)];
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Work {
@@ -45,7 +49,7 @@ pub struct Work {
 
 impl Work {
     pub fn new(phase: Phase, issue: u64) -> Self {
-        let name = if phase == Phase::Review { "review".into() } else { String::new() };
+        let name = ALONE.iter().find(|a| a.1 == phase).map_or("", |a| a.0).into();
         Self { phase, issue, name, folder: std::env::current_dir().unwrap_or_default(), after: 0 }
     }
 
@@ -64,9 +68,11 @@ impl Work {
                 "The review of files stopped and nothing of it is kept, so it starts over. Run the same command again, in \
                  {folder}, with a new --output"
             ),
+            Phase::Queue => "The queue stopped. To start it again: gaia queue".into(),
             Phase::Working => {
                 format!("The last copy of the work is kept, if there was one. To go on, in {folder}: gaia run {issue}")
             }
+            Phase::Ended if self.name == "queue" => "The queue ended by itself, and its terminal says why".into(),
             Phase::Ended if issue == 0 => "The review of files ended by itself".into(),
             Phase::Ended => format!("Issue #{issue} ended by itself, and its terminal says how"),
         }
@@ -196,9 +202,9 @@ pub fn all() -> Result<()> {
             still.push(task(&name).map_or(name, |t| format!("issue #{} of {}", t.issue, t.repo)));
         } else if known.contains(&name) {
             continue;
-        } else if name == "review" {
+        } else if let Some(phase) = ALONE.iter().find(|a| a.0 == name) {
             said = true;
-            say!("{}", Work::new(Phase::Review, 0).cut());
+            say!("{}", Work::new(phase.1, 0).cut());
         } else if let Some(t) = task(&name) {
             said = true;
             told(&record, t.clone())?;

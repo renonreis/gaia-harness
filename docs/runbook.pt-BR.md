@@ -162,8 +162,15 @@ gaia review --base <commit ou pasta> --diff mudanca.diff --request pedido.md --c
 Ele usa a assinatura, ou a [chave de API que você pedir](#usar-uma-chave-de-api-numa-execução), os limites e a vaga de uma tarefa: roda junto com uma, mas não com duas nem com outra revisão. Não acessa o GitHub nem abre o registro das
 tarefas. Os arquivos dele ficam em `~/.local/state/gaia/reviews`.
 
+## A fila
+O `gaia queue` roda as issues novas com `ready`, da marcada há mais tempo pra mais nova, nos `projects` do seu [`config.toml`](configuration.pt-BR.md). Ele trabalha até o `gaia stop` e não começa junto com o computador. Antes de voltar de versão, tire o `projects`: a versão anterior o recusa.
+
+- **Ela espera** sem issues, e enquanto a última leitura diz que mais de 70% da janela de 5 horas ou 85% da semanal foi usada. Uma leitura vale por 5 horas ou 7 dias. Sem nenhuma, só uma tarefa começa. Com `GAIA_KEYCHAIN` ou junto com outra fila, ela não começa.
+- **Ela para** depois de duas falhas seguidas, como sem Docker ou internet (nenhum projeto listado pode ser lido), e quando não se sabe a hora da volta do limite de uso. Uma pergunta, um segredo na issue ou um pull request aberto que precisa de você não conta como falha.
+- **"was skipped":** a mensagem diz por quê. Continue uma tarefa começada com `gaia run <issue>`, na pasta dela. Se nenhuma tarefa começou, aprove de novo: tire e ponha o rótulo.
+
 ## Duas ao mesmo tempo
-Rode cada uma em seu terminal. `gaia run`, `gaia correct --apply` e `gaia review` ocupam uma de duas vagas; o
+Rode cada uma em seu terminal. `gaia run`, `gaia correct --apply`, `gaia review` e `gaia queue`, mesmo enquanto só espera, ocupam uma de duas vagas; o
 `gaia cancel` não ocupa nenhuma, e só é recusado enquanto a própria issue, ou uma versão anterior do `gaia`, trabalha. Quando uma não começa, nada foi gasto:
 
 - **"2 are already at work":** espere uma terminar. O `gaia status` mostra as tarefas, mas não um `gaia review`.

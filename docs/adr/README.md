@@ -33,6 +33,7 @@ changes, a new record replaces the old one and says so.
 | [26](0026-two-tasks-at-a-time-with-a-lock-each.md) | Two tasks at a time, with a lock each |
 | [27](0027-api-key-only-when-asked.md) | An API key only when asked, in that run |
 | [28](0028-each-step-says-what-paid-for-it.md) | Each step says what paid for it |
+| [29](0029-a-queue-starts-approved-issues.md) | A queue starts approved issues, one at a time |
 
 **Format:** context, decision, alternatives and consequences, in up to one page. Only list alternatives that were
 really considered.
