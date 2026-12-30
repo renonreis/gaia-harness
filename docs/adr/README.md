@@ -37,6 +37,7 @@ changes, a new record replaces the old one and says so.
 | [30](0030-the-queue-goes-on-with-started-tasks.md) | The queue goes on with started tasks |
 | [31](0031-the-queue-remembers-the-usage-limit.md) | The queue remembers the usage limit |
 | [32](0032-the-review-only-reads.md) | The review only reads |
+| [33](0033-no-proof-that-a-new-test-fails.md) | No proof that a new test fails |
 
 **Format:** context, decision, alternatives and consequences, in up to one page. Only list alternatives that were
 really considered.

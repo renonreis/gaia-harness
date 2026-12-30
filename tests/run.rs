@@ -11,7 +11,8 @@ const BRANCH: &str = "gaia/7-say-hello";
 #[test]
 fn an_issue_becomes_a_pull_request_without_personal_configuration() {
     let w = World::new("run-pr");
-    let found = REPORT.replace(r#""findings":[]"#, r#""findings":["src/x: leaks"]"#);
+    let found =
+        REPORT.replace(r#""findings":[]"#, r#""findings":["src/x: leaks"]"#).replace("check.sh", "check.sh | hello");
     w.agent(&answer(CONTRACT), &format!("echo hello > hello.txt\n{}", answer(&found)));
     let (code, text) = w.gaia(&["run", "7"]);
     assert_eq!(code, Some(0), "{text}");
@@ -22,13 +23,11 @@ fn an_issue_becomes_a_pull_request_without_personal_configuration() {
     assert_eq!(commit, "Me <me@users.noreply.github.com> feat: say hello");
     assert!(w.read("gh/pr").contains("--base main"), "{}", w.read("gh/pr"));
     let body = w.read("gh/body");
-    for part in ["Closes #7", "**medium** (expected: low)", "| It says hello | check.sh |"] {
+    for part in ["Closes #7", "**medium** (expected: low)", "| It says hello | check.sh \\| hello |"] {
         assert!(body.contains(part), "{part}\n{body}");
     }
     assert!(!body.contains("nothing to explain") && !body.contains("leaks"), "these stay on this computer");
-    let proof = "The checks did not verify this part.\n\n| Test | How it was broken | What failed |\n|---|---|---|\n\
-                 | check.sh | wrote bye | expected hello \\| got bye |\n\n- no test for the README: only text\n";
-    assert!(body.contains(proof), "{body}");
+    assert!(!body.contains("Proof of the new tests"), "{body}");
     let runs = w.runs(false);
     assert_eq!(runs.len(), 2);
     for run in runs {
