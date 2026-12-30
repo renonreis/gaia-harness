@@ -296,6 +296,14 @@ gh run list --branch <branch>
   ```
 - **O pull request tem conflitos:** o CI não começa, e o `gaia` diz quais arquivos conflitam. Faça o merge da base na branch,
   resolva e envie. Depois faça o que a mensagem diz: rode `gaia run <issue>` de novo, ou peça o ajuste outra vez.
+- **"no CI check showed up":** o GitHub não listou nenhum check por cerca de 30 minutos, e nenhum é obrigatório. Se o projeto
+  tem CI, veja por que ele não começou, por exemplo com `gh run list`, e rode `gaia run <issue>` de novo. Se não tem, ponha
+  `allow_no_ci_checks = true` no `gaia.toml`, na branch base. Só vale pra tarefas novas: pra terminar esta, revise e faça o
+  merge do pull request, depois rode `gaia run <issue>`.
+- **"gh pr checks failed", "the answer of gh pr checks could not be read" ou "gave a result that gaia does not know":** nada
+  se sabe do CI, então a tarefa falha em vez de passar. Rode o primeiro comando acima pra ver o erro, resolva e rode
+  `gaia run <issue>`: ele consulta o CI de novo, sem chamar o agente. Se só a resposta não é entendida, atualize o `gh` ou o
+  `gaia`.
 - **A branch está desatualizada:** `gh pr update-branch <number>`. Os checks rodam de novo.
 
 ## Um check obrigatório nunca começa

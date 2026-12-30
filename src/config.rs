@@ -43,6 +43,9 @@ pub struct Project {
     pub checks: Vec<String>,
     /// CI checks that compare images. When only these fail, the person looks at them, not the agent.
     pub visual_checks: Vec<String>,
+    /// Whether a pull request may end without any CI check, in a project that has none. It never excuses a check that is
+    /// required, visual or on the list.
+    pub allow_no_ci_checks: bool,
     /// Domains the project needs, besides the model and the packages.
     pub domains: Vec<String>,
     /// Paths that make any change high risk.

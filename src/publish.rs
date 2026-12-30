@@ -1,10 +1,14 @@
 //! The last stages: commit, push, pull request and CI. The agent takes no part in them.
+use crate::config::Project;
 use crate::git::{Changed, Repo};
 use crate::github::Check;
 use crate::progress::Waiting;
 use crate::record::{Question, Task};
 use crate::task::{Harness, Rules};
 use crate::{Result, Stop, cmd, config, fail, github, guard, keep, person, public, stage, stop};
+
+/// Looks in a row without any check before a project that allows it goes on: right after a push, they may be late.
+const LOOKS_WITHOUT_CHECKS: u32 = 7;
 
 /// What is about to be sent.
 pub(crate) struct Draft {
@@ -209,12 +213,13 @@ impl Harness {
     }
 
     /// Waits for CI. It does not count as time of the task: nothing of ours is running.
-    pub(crate) fn ci(&self, t: &mut Task, visual: &[String]) -> Result<()> {
+    pub(crate) fn ci(&self, t: &mut Task, project: &Project) -> Result<()> {
+        let visual = &project.visual_checks;
         let url = t.pr.clone().unwrap_or_default();
         say!("Waiting for CI");
         let waiting = Waiting::on("Waiting for CI");
-        let mut seen = 0;
-        for round in 0..90 {
+        let (mut seen, mut without) = (0, 0);
+        for _ in 0..90 {
             stop::wait(config::poll())?;
             // CI does not start with a conflict.
             let pr = github::view(&self.repo, &url)?;
@@ -222,10 +227,22 @@ impl Harness {
                 return Err(Stop::Waiting(format!("{why}\nThen run: gaia run {}", t.issue)));
             }
             if seen > 0 {
+                without = 0;
                 continue; // The checks may be of an older commit too.
             }
             let checks = github::checks(&self.repo, &url, &self.name, [&t.base, &self.default_branch], visual)?;
             waiting.now(format!("Waiting for CI: {}", count(&checks)));
+            // No check is required, visual or on the list. Waiting longer never turns that into a pass.
+            if checks.is_empty() {
+                without += 1;
+                if project.allow_no_ci_checks && without >= LOOKS_WITHOUT_CHECKS {
+                    say!("No CI check to wait for, and `allow_no_ci_checks` in gaia.toml allows it");
+                    t.stage = "done".into();
+                    return Ok(());
+                }
+                continue;
+            }
+            without = 0;
             let failed: Vec<_> = checks.iter().filter(|c| c.bucket == "fail" || c.bucket == "cancel").collect();
             let pending = checks.iter().any(|c| c.bucket == "pending");
             if !failed.is_empty() && !pending {
@@ -276,12 +293,20 @@ impl Harness {
                     check.name
                 )));
             }
-            // Right after the push, the checks may not be on the list yet.
-            if !pending && failed.is_empty() && (!checks.is_empty() || round > 5) {
+            if !pending && failed.is_empty() {
                 say!("CI passed: {} check(s)", checks.len());
                 t.stage = "done".into();
                 return Ok(());
             }
+        }
+        if without > 0 {
+            return Err(Stop::Waiting(format!(
+                "no CI check showed up, so nothing says that this pull request is good: {url}\nIf there should be one, see why \
+                 it did not start and then run: gaia run {0}\nIf the project has no CI, set `allow_no_ci_checks = true` in \
+                 gaia.toml, on the base branch. It is only for new tasks: this one keeps the rules it started with. To end \
+                 it, review and merge the pull request, then run: gaia run {0}",
+                t.issue
+            )));
         }
         Err(Stop::Waiting(format!("CI did not finish in time: {url}")))
     }

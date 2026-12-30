@@ -1,9 +1,10 @@
 //! GitHub, through the `gh` command, with a restricted token or the person's login. The agent has no access to it.
 use crate::git::Repo;
 use crate::{Result, Stop, around, cmd, fail, login};
+use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeSet;
-use std::process::Command;
+use std::process::{Command, Output};
 
 #[derive(PartialEq)]
 pub struct Issue {
@@ -11,13 +12,15 @@ pub struct Issue {
     pub body: String,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Deserialize)]
 pub struct Check {
     pub name: String,
-    /// `pass`, `fail`, `pending`, `skipping` or `cancel`.
+    /// One of `BUCKETS`.
     pub bucket: String,
     pub link: String,
 }
+
+const BUCKETS: [&str; 5] = ["pass", "fail", "pending", "skipping", "cancel"];
 
 const ISSUE: &str = "query($owner: String!, $name: String!, $n: Int!) { viewer { login }
   repository(owner: $owner, name: $name) { issue(number: $n) { title body state lastEditedAt
@@ -217,16 +220,35 @@ pub fn edit_pull_request(repo: &Repo, url: &str, title: &str, body: &str) -> Res
     around(cmd::ok(&mut gh(repo, &args), body.as_bytes())).map(|_| ())
 }
 
+/// The checks in the answer of `gh pr checks`. No list means that there are none only when `gh` says exactly that: anything
+/// else that is not a list is an error, and never looks like a pull request without checks.
+fn reported(output: &Output) -> Result<Vec<Check>> {
+    let said = String::from_utf8_lossy(&output.stderr);
+    let none = said.trim().strip_prefix("no checks reported on the '").and_then(|s| s.strip_suffix("' branch"));
+    if output.status.code() == Some(1) && output.stdout.is_empty() && none.is_some_and(|b| !b.contains('\n')) {
+        return Ok(vec![]);
+    }
+    let failed = || format!("gh pr checks failed ({}): {}", output.status, cmd::tail(&output.stderr, 20));
+    let all = match serde_json::from_slice::<Vec<Check>>(&output.stdout) {
+        Ok(all) => all,
+        Err(_) if !output.status.success() => return fail(failed()),
+        Err(why) => return fail(format!("the answer of gh pr checks could not be read: {why}")),
+    };
+    if let Some(c) = all.iter().find(|c| !BUCKETS.contains(&c.bucket.as_str())) {
+        return fail(format!("gh pr checks gave a result that gaia does not know: {:?}", c.bucket));
+    }
+    // The exit code may also say that a check failed or is pending. If none did, it is about the command.
+    if !output.status.success() && all.iter().all(|c| c.bucket == "pass" || c.bucket == "skipping") {
+        return fail(failed());
+    }
+    Ok(all)
+}
+
 /// The checks that count: the ones the base branch requires. If it requires none, as when it is another pull request,
 /// the ones the default branch requires. If nothing is required anywhere, all of them. The ones in `also` always count.
 pub fn checks(repo: &Repo, url: &str, name: &str, branches: [&str; 2], also: &[String]) -> Result<Vec<Check>> {
-    // The exit code also says that something failed or is pending; what matters is the list.
-    let output = cmd::run(&mut gh(repo, &["pr", "checks", url, "--json", "name,bucket,link"]), b"")?;
-    let list = serde_json::from_slice::<Value>(&output.stdout).unwrap_or_default();
-    let text = |c: &Value, k: &str| c[k].as_str().unwrap_or_default().to_string();
-    let all = list.as_array().into_iter().flatten();
-    let all: Vec<_> =
-        all.map(|c| Check { name: text(c, "name"), bucket: text(c, "bucket"), link: text(c, "link") }).collect();
+    let output = cmd::run(&mut gh(repo, &["pr", "checks", url, "--json", "name,bucket,link"]), b"");
+    let all = around(output.and_then(|o| reported(&o)))?;
 
     let mut names = vec![];
     for branch in branches {
@@ -318,6 +340,40 @@ mod tests {
         events.extend(renamed.map(|t| json!({"__typename": "RenamedTitleEvent", "createdAt": t})));
         json!({"viewer": {"login": "me"}, "repository": {"issue": {"title": "T", "body": "B", "state": "OPEN",
             "lastEditedAt": edited, "labels": {"nodes": [{"name": "ready"}]}, "timelineItems": {"nodes": events}}}})
+    }
+
+    #[test]
+    fn only_a_clear_answer_says_that_there_are_no_checks() {
+        use std::os::unix::process::ExitStatusExt;
+        let read = |code: i32, stdout: &str, stderr: &str| {
+            let status = std::process::ExitStatus::from_raw(code << 8);
+            reported(&Output { status, stdout: stdout.into(), stderr: stderr.into() }).map(|all| all.len())
+        };
+        let one = |bucket: &str| format!(r#"[{{"name":"a","bucket":"{bucket}","link":""}}]"#);
+        const NONE: &str = "no checks reported on the 'gaia/7' branch\n";
+        assert_eq!(read(1, "", NONE).unwrap(), 0);
+        assert_eq!(read(0, "[]", "").unwrap(), 0);
+        for (code, bucket) in [(0, "pass"), (0, "skipping"), (0, "fail"), (1, "fail"), (1, "cancel"), (8, "pending")] {
+            assert_eq!(read(code, &one(bucket), "").unwrap(), 1, "{code} {bucket}");
+        }
+        for (code, stdout, stderr) in [
+            (1, "", "HTTP 502"),
+            (1, "", ""),
+            (1, "", "HTTP 502\nno checks reported on the 'gaia/7' branch"),
+            (1, "", "no checks reported on the 'gaia/7' branch\nerror on the 'x' branch"),
+            (4, "", NONE),
+            (1, "{", NONE),
+            (1, "[]", "HTTP 502"),
+            (1, &one("pass"), "HTTP 502"),
+            (0, "", ""),
+            (0, "null", ""),
+            (0, "{}", ""),
+            (0, "<html>", ""),
+            (0, r#"[{"name":"a"}]"#, ""),
+            (0, &one("new"), ""),
+        ] {
+            assert!(matches!(read(code, stdout, stderr), Err(Stop::Failed(_))), "{code} {stdout:?} {stderr:?}");
+        }
     }
 
     #[test]

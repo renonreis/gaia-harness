@@ -17,8 +17,16 @@ case "$1 $2" in
     echo "[$other]" ;;
   'pr create') [ ! -e refuse ] || { echo "no connection" >&2; exit 1; }; echo "$*" > pr; cat > body; echo https://github.com/o/r/pull/9 ;;
   'pr edit') [ ! -e no-edit ] || { echo "no connection" >&2; exit 1; }; echo "$*" >> edits; cat > body ;;
-  # Each answer is used once; the last one stays.
-  'pr checks') cat checks; [ ! -e checks-next ] || mv checks-next checks ;;
+  # One answer in each line. Each one is used once; the last one stays, unless there is another file.
+  'pr checks')
+    echo >> checks-looks
+    [ ! -e checks-error ] || { cat checks-error >&2; exit 1; }
+    answer=$(head -1 checks)
+    if [ "$(wc -l < checks)" -ge 2 ]; then tail -n +2 checks > checks-rest; mv checks-rest checks
+    elif [ -e checks-next ]; then mv checks-next checks; fi
+    # Without checks, the real one prints no list.
+    [ "$answer" != '[]' ] || { echo "no checks reported on the 'gaia/7' branch" >&2; exit 1; }
+    echo "$answer" ;;
   'pr view')
     [ "$3" != unreadable ] || exit 1
     branch=$(sed 's/.*--head \([^ ]*\) .*/\1/' pr)

@@ -133,7 +133,9 @@ flowchart TB
    and goes on, in the writing or in its review, `gaia` checks that the latest commit of the branch on GitHub is the one it
    sent. If it is not, the correction could not be sent: CI is looked at again, and if it did not pass, the task waits and
    the message says how to ask for the correction on top of those commits, with an adjustment. If CI passes with them,
-   nothing changes. Then the
+   nothing changes. A pull request without any check does not pass by waiting: the task waits for the person, unless
+   `allow_no_ci_checks` in `gaia.toml` says that the project has no CI. If `gh pr checks` fails, or its answer cannot be read,
+   the task fails, and the next `gaia run` looks again. Then the
    person reviews and merges. The next `gaia run` of that issue sees the merge, before it looks at the issue, and ends
    the task.
 8. **More work on the same issue.** With the pull request merged or closed, `gaia run` compares the title and the text of
@@ -192,7 +194,7 @@ ignores counts too, but not a folder that is ignored as a whole, such as `target
 | `paused` | The usage limit of the subscription or API key was reached |
 | `failed` | Something around the agent failed, such as the network. `gaia run` tries the stage again. In the queue, a failure of Docker, GitHub or the server of the project leaves the task `interrupted` and stops the queue |
 | `stopped` | A limit was reached. `gaia run` starts over |
-| `done` or `cancelled` | Pull request open with CI passing, already merged, or closed without a merge and followed by a new task; or given up |
+| `done` or `cancelled` | Pull request open with CI passing, or without checks in a project that allows it, already merged, or closed without a merge and followed by a new task; or given up |
 
 **Planned:** publishing after the merge. More than one agent on the same task
 will also be possible, but only when the person asks for it or accepts a suggestion. The default stays at one.

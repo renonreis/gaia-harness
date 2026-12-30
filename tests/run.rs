@@ -1000,6 +1000,107 @@ fn a_required_check_that_never_started_is_not_a_pass() {
     assert_eq!(w.gaia(&["run", "7"]).0, Some(0), "only the required ones hold the task");
 }
 
+/// A world whose project says that it has no CI, or does not.
+fn without_ci(name: &str, allowed: bool, more: &str) -> World {
+    let w = World::new(name);
+    // Without the option, the file stays as it was: nothing is set.
+    if allowed {
+        let project = format!("checks = [\"sh check.sh\"]\nallow_no_ci_checks = true\n{more}");
+        w.write("repo/gaia.toml", &project);
+        w.commit("chore: say that there is no CI");
+    }
+    w.write("gh/checks", "[]");
+    w
+}
+
+fn looks(w: &World) -> usize {
+    w.read("gh/checks-looks").lines().count()
+}
+
+#[test]
+fn an_error_about_the_checks_is_never_a_pass() {
+    for allowed in [false, true] {
+        let w = without_ci(&format!("run-ci-error-{allowed}"), allowed, "");
+        w.write("gh/checks-error", "HTTP 502: Bad Gateway\n");
+        let (code, text) = w.gaia(&["run", "7"]);
+        assert_eq!((code, looks(&w)), (Some(1), 1), "{text}");
+        assert!(text.contains("gh pr checks failed (exit status: 1): HTTP 502: Bad Gateway"), "{text}");
+        assert!(w.gaia(&["status", "7"]).1.contains("failed"));
+
+        fs::remove_file(w.path("gh/checks-error")).unwrap();
+        for unreadable in ["<html>", "{}", r#"[{"name":"checks"}]"#, r#"[{"name":"a","bucket":"new","link":""}]"#] {
+            w.write("gh/checks", unreadable);
+            let (code, text) = w.gaia(&["run", "7"]);
+            assert_eq!(code, Some(1), "{unreadable}: {text}");
+            assert!(text.contains("gh pr checks") && !text.contains("CI passed"), "{unreadable}: {text}");
+        }
+
+        // The same task goes on once GitHub answers.
+        w.write("gh/checks", PASS);
+        let (code, text) = w.gaia(&["run", "7"]);
+        assert_eq!((code, w.log().as_str()), (Some(0), "plan execute"), "{text}");
+    }
+}
+
+#[test]
+fn without_checks_the_task_waits_and_says_what_to_set() {
+    let w = without_ci("run-ci-none", false, "");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, looks(&w)), (Some(3), 90), "{text}");
+    assert!(text.contains("set `allow_no_ci_checks = true` in gaia.toml") && !text.contains("CI passed"), "{text}");
+    assert!(text.contains("only for new tasks"), "{text}");
+    assert!(w.gaia(&["status", "7"]).1.contains("waiting"));
+
+    // As the message says, the rules of a task do not change after it starts.
+    w.write("repo/gaia.toml", "checks = [\"sh check.sh\"]\nallow_no_ci_checks = true\n");
+    w.commit("chore: say that there is no CI");
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(3));
+}
+
+#[test]
+fn a_project_that_says_it_has_no_ci_ends_without_checks() {
+    let w = without_ci("run-ci-allowed", true, "");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, looks(&w)), (Some(0), 7), "{text}");
+    assert!(text.contains("No CI check to wait for") && !text.contains("0 check(s)"), "{text}");
+    assert!(w.gaia(&["status", "7"]).1.contains("done"));
+}
+
+#[test]
+fn checks_that_show_up_late_are_waited_for() {
+    for allowed in [false, true] {
+        let w = without_ci(&format!("run-ci-late-{allowed}"), allowed, "");
+        // Being gone for a moment does not add to the looks from before.
+        let none = "[]\n".repeat(6);
+        let pending = PASS.replace("pass", "pending");
+        w.write("gh/checks", &format!("{none}{pending}\n{none}{pending}\n{PASS}\n"));
+        let (code, text) = w.gaia(&["run", "7"]);
+        assert_eq!((code, looks(&w)), (Some(0), 15), "{text}");
+        assert!(text.contains("CI passed: 1 check(s)"), "{text}");
+
+        // Showing up late does not make a failure pass either.
+        w.write("gh/checks", &format!("{none}{}\n", PASS.replace("pass", "cancel")));
+        fs::remove_file(w.path("gh/pr")).unwrap();
+        let (code, text) = w.gaia(&["run", "7", "--restart"]);
+        assert!(code == Some(3) && text.contains("CI did not pass (checks)"), "{text}");
+    }
+}
+
+#[test]
+fn allowing_no_checks_does_not_excuse_a_required_or_a_visual_one() {
+    let required = without_ci("run-ci-allowed-required", true, "");
+    required.write(
+        "gh/rules",
+        r#"[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"tests"}]}}]"#,
+    );
+    let visual = without_ci("run-ci-allowed-visual", true, "visual_checks = [\"Images\"]\n");
+    for w in [required, visual] {
+        let (code, text) = w.gaia(&["run", "7"]);
+        assert_eq!((code, looks(&w)), (Some(3), 90), "{text}");
+        assert!(text.contains("CI did not finish in time"), "{text}");
+    }
+}
+
 #[test]
 fn a_file_name_cannot_hide_the_question_or_reuse_a_permission() {
     let w = World::new("run-name");

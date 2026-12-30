@@ -135,7 +135,10 @@ flowchart TB
    visual pulado também espera a pessoa. Antes de chamar o agente por uma falha, também quando a correção foi interrompida
    e continua, na escrita ou na revisão dela, o `gaia` confere se o último commit da branch no GitHub é o que ele enviou.
    Se não é, a correção não poderia ser enviada: o CI é olhado de novo e, se não passou, a tarefa espera e a mensagem diz
-   como pedir a correção por cima desses commits, com um ajuste. Se o CI passa com eles, nada muda. Depois, a pessoa revisa e faz o merge. O próximo `gaia run` dessa issue vê o merge, antes de olhar a issue, e termina a tarefa.
+   como pedir a correção por cima desses commits, com um ajuste. Se o CI passa com eles, nada muda.
+   Um pull request sem nenhum check não passa por esperar: a tarefa espera a pessoa, a não ser que `allow_no_ci_checks` no
+   `gaia.toml` diga que o projeto não tem CI. Se o `gh pr checks` falha, ou a resposta dele não pode ser lida, a tarefa
+   falha, e o próximo `gaia run` consulta de novo. Depois, a pessoa revisa e faz o merge. O próximo `gaia run` dessa issue vê o merge, antes de olhar a issue, e termina a tarefa.
 8. **Mais trabalho na mesma issue.** Com o pull request mesclado ou fechado, o `gaia run` compara o título e o texto da
    issue, se ela está aberta, com os do registro. Se mudaram e a pessoa aprovou de novo, uma tarefa nova começa da base
    atual, em outro branch, e a anterior fica no registro como concluída. Sem a aprovação, ele pede. Com o mesmo texto,
@@ -190,7 +193,7 @@ o Git ignora também conta, mas não uma pasta ignorada inteira, como `target/`.
 | `paused` | O limite de uso da assinatura ou da chave de API foi atingido |
 | `failed` | Algo em volta do agente falhou, como a rede. `gaia run` tenta a etapa de novo. Na fila, uma falha do Docker, do GitHub ou do servidor do projeto deixa a tarefa `interrupted` e para a fila |
 | `stopped` | Chegou a um limite. `gaia run` recomeça |
-| `done` ou `cancelled` | Pull request aberto com o CI passando, já mesclado, ou fechado sem merge e seguido de uma nova tarefa; ou desistência |
+| `done` ou `cancelled` | Pull request aberto com o CI passando, ou sem checks em um projeto que permite isso, já mesclado, ou fechado sem merge e seguido de uma nova tarefa; ou desistência |
 
 **Planejado:** a publicação depois do merge. Também vai dar pra usar mais de um
 agente na mesma tarefa, mas só quando a pessoa pedir ou aceitar uma sugestão. O padrão continua sendo um.
