@@ -94,7 +94,8 @@ cargo deny --locked check
   nomes de branch, registros de decisão e `AGENTS.md` ficam só em inglês. Os outros documentos também têm uma versão em
   português, em `*.pt-BR.md`: mude os dois no mesmo PR. O CI avisa quando um fica pra trás, mas não confere o idioma.
 - **Coautoria e atribuição a IA não são aceitas** em commits, títulos ou descrições de PR. O hook avisa primeiro; o CI
-  confere de novo. As regras estão em `scripts/rules.sh`.
+  confere de novo. As regras estão em `scripts/rules.sh`. O nome de uma ferramenta dentro de um caminho, como
+  `.claude/settings.json` ou `CLAUDE.md`, não é atribuição; em um link ou domínio, continua sendo.
 - **Antes do merge, rode `scripts/rules.sh merge <number>`.** No squash, o GitHub pode incluir coautores e gravar o e-mail
   da sua conta, e o CI só veria isso depois. Pra evitar, ligue "Keep my email addresses private" no GitHub e use o
   endereço `noreply` nos seus commits.

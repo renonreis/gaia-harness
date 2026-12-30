@@ -11,24 +11,52 @@ set -euo pipefail
 text() {
   perl -0777 -e '
     my $text = <STDIN> // "";
-    $text =~ s/\xe2\x80[\x8b-\x8f]|\xef\xbb\xbf|\xc2\xad//g;    # invisible characters
+    $text =~ s/\xe2\x80[\x8b-\x8f]|\xef\xbb\xbf|\xc2\xad|[\x01\x02]//g;    # invisible characters, and the marks below
     my $ai = qr/\b(?:claude|anthropic|chatgpt|openai|gpt|copilot|gemini|codex|devin|aider|llm|ai|ia)\b/i;
     my $made = qr/\b(?:generated|written|created|made|built|authored|assisted|(?:gerad|escrit|criad|feit)[oa]s?)/i;
     my $by = qr/(?:with|by|using|via|com|por|pel[oa])\b/i;
+
+    # A name inside a path is not attribution. A path has a part that starts with a dot, ends in a slash or has an
+    # extension from this list, which leaves out domains such as claude.ai. A link is not a path.
+    my $ext = qr/(?:md|mdc|mdx|txt|rst|adoc|jsonl?|jsonc|json5|ya?ml|toml|ini|cfg|conf|env|lock|log|csv|tsv|sql|sqlite|db
+      |rs|py|ipynb|[cm]?jsx?|[cm]?tsx?|vue|svelte|go|java|kt|swift|c|h|cc|cpp|hpp|cs|rb|php|lua|pl|ex|exs|nix|tf|proto
+      |sh|bash|zsh|fish|ps1|bat|css|scss|html?|xml|svg|png|jpe?g|gif|webp|ico|pdf|diff|patch|tmpl|bak)/x;
+    # $next is the text right after it, up to a space. If a word goes on there, the slash or the extension is not the end.
+    my $is_path = sub {
+      my ($p, $next) = @_;
+      $p =~ s/\.+$//;
+      return 0 if $p =~ m{//|[^/]\.\.|\.\.[^/]};             # link without a scheme, or an ellipsis
+      return 0 if $p =~ m{^[^./][^/]*\.[a-z]{2,}\.?/}i;      # starts with a domain
+      return 1 if $p =~ m{(?:^|/)\.[\w./]};
+      return $next !~ /^\xc3/ if $p =~ /[\w-]\.$ext$/;       # \xc3 starts an accented letter
+      return $p =~ m{/$} && $next =~ /^[\x60\x22\x27)\]}>*,;:.!?]*$/;    # only closing punctuation
+    };
+    # \x01 goes before each path with a name, and \x02 before each name in it. The path stays in the text and counts as
+    # one character of the distance, so that it does not hide a real name that comes after it.
+    my $mark = sub {
+      my ($p, $link, $next) = @_;
+      $p = "\x01$p" if !defined $link && $is_path->($p, $next) && $p =~ s/(?=$ai|\bcursor\b)/\x02/gi;
+      return $p . ($link // "");
+    };
+    (my $marked = $text) =~ s{([\w./-]+)(://\S*)?(?=(\S*))}{$mark->($1, $2, $3)}ge;
+    my $rest = qr/[\w.\/\x02-]*+/;
+    my $near = qr/(?:\x01$rest|[^\n\x01]){0,30}?/;
+
     my @rules = (
       ["co-authorship",    qr/(?<![a-z])co[^a-z\n]{0,6}(?:authored|written|developed)[^a-z\n]{0,6}by/i],
       ["co-authorship",    qr/^[^a-z\n]*co-?autor(?:ia|es|as?)?\b[^a-z\n]*:/im],
       ["attribution line", qr/^[^a-z\n]*(?:generated|gerad[oa]s?)\s+$by/im],
-      ["AI attribution",   qr/$made\s+$by[^\n]{0,30}?$ai/i],
-      ["AI attribution",   qr/^[^a-z\n]*[a-z]+(?:-[a-z]+)*-(?:by|with)\s*:[^\n]*(?:$ai|\bcursor\b)/im],
+      ["AI attribution",   qr/$made\s+(?:$by|\x01$by$rest)$near(?<!\x02)$ai/i, $marked],
+      ["AI attribution",   qr/^[^a-z\n]*[a-z]+(?:-[a-z]+)*-(?:by|with)\s*:[^\n]*(?<!\x02)(?:$ai|\bcursor\b)/im, $marked],
       ["AI session",       qr/^[^a-z\n]*(?:claude|codex|cursor|copilot)-[a-z-]+\s*:/im],
       ["AI address",       qr/\@(?:[a-z0-9-]+\.)*anthropic\.com|cursoragent\@|\+copilot\@|claude\.ai\/code|claude\.com\/claude-code/i],
       ["robot",            qr/\xf0\x9f\xa4\x96/],
     );
     my %found;
-    for my $r (@rules) { $found{$r->[0]} = $1 if $text =~ /($r->[1])/ }
+    for my $r (@rules) { $found{$r->[0]} = $1 if ($r->[2] // $text) =~ /($r->[1])/ }
     for my $name (sort keys %found) {
-      (my $excerpt = $found{$name}) =~ s/\s+/ /g;
+      (my $excerpt = $found{$name}) =~ s/[\x01\x02]//g;
+      $excerpt =~ s/\s+/ /g;
       print STDERR "FORBIDDEN ($name): $excerpt\n";
     }
     exit(%found ? 1 : 0);

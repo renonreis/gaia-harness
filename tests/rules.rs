@@ -33,6 +33,49 @@ const FORBIDDEN: &[&str] = &[
     "feat: x\n\nClaude-Session: abc",
     "veja https://claude.ai/code/session_1",
     "Fulano <noreply@anthropic.com>",
+    // The name of the tool, however it is written.
+    "made by Claude",
+    "made by Claude.",
+    "made by Claude...",
+    "made by ...Claude",
+    "made by `Claude`",
+    "made by `Claude`.",
+    "made by **Claude**/Codex",
+    "made by Claude/Codex",
+    "made by Claude.Thanks",
+    // The slash separates two names: it does not end a path.
+    "made by Claude/@maria",
+    "made by Claude/.@maria",
+    "made by Claude/**Maria**",
+    "made by Claude/`Maria`",
+    "made by `Claude/`Maria",
+    "made by Claude/[Opus](https://example.com)",
+    "made by [Claude/](https://example.com)",
+    "feito por Claude/Érica",
+    "feito por Claude.há mais",
+    "feat: x\n\nCreated-by: Claude/@maria",
+    "made by gpt-4.1",
+    "feito por `Claude`.",
+    // Domains and links are not paths.
+    "made with claude.ai",
+    "made with claude.ai/",
+    "made with claude.ai/index.html",
+    "made with https://claude.ai/docs/index.html",
+    "made with //claude.ai/index.html",
+    "made with https://example.com:80/.claude/settings.json",
+    "made by [Claude](docs/claude.md)",
+    "made by [the tool](https://claude.ai/a.md)",
+    // A path nearby does not hide the real name.
+    "made by `task.sh`, a `.claude` and Claude",
+    "made by Claude in `.claude/settings.json`",
+    "made by `.claude/skills/a-very-long-name-for-a-skill/SKILL.md` and Claude",
+    "see .claude/made by Claude",
+    "made by/.claude/a-very-long-name-for-a-folder/x and Claude",
+    "made by Claude...settings.json",
+    "made by \u{1}\u{2}Claude",
+    "feat: x\n\nCreated-by: .claude/settings.json and Claude",
+    "feat: x\n\nCreated-by: `Claude`",
+    "feat: x\n\n.claude-created-by: Codex",
 ];
 
 const ALLOWED: &[&str] = &[
@@ -45,7 +88,26 @@ const ALLOWED: &[&str] = &[
     "feat: x\n\nSigned-off-by: Fulana de Tal <fulana@exemplo.com>\nRefs: #12",
     "chore: copilot sai da lista de extensões",
     "Fulano <123+fulano@users.noreply.github.com>\nGitHub <noreply@github.com>",
+    // A path that contains the name of a tool.
+    "made by `task.sh`, and a `.claude`",
+    "made by hand in .claude/settings.json.",
+    "written by the hook to ~/.claude/",
+    "written by hand in CLAUDE.md, not in `src/claude.rs`",
+    "built with src/claude.rs:12 and ./claude",
+    "criado por script em `docs/claude/`",
+    "made by hand (in docs/claude/), not in **src/claude/**.",
+    "criado por script em .claude/ações/nova.md",
+    "made by [the hook](.claude/hooks/ai.sh)",
+    "feat: x\n\nCreated-by: .claude/hooks/new.sh",
+    "feat: x\n\nCreated-by: .cursor/rules/new.mdc",
 ];
+
+#[test]
+fn shows_the_text_that_was_refused() {
+    let mut c = Command::new(project().join("scripts/rules.sh"));
+    let s = run(c.arg("text"), "made by .claude/x.sh and Claude");
+    assert_eq!(String::from_utf8(s.stderr).unwrap(), "FORBIDDEN (AI attribution): made by .claude/x.sh and Claude\n");
+}
 
 fn rule(mode: &str, text: &str) -> bool {
     let mut c = Command::new(project().join("scripts/rules.sh"));
