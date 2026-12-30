@@ -93,7 +93,8 @@ cargo deny --locked check
   names, decision records and `AGENTS.md` are only in English. The other documents also have a Portuguese version, in
   `*.pt-BR.md`: change both in the same PR. CI warns when one is left behind, but does not check the language.
 - **Co-authorship and AI attribution are not accepted** in commits, PR titles or PR descriptions. The hook warns
-  first; CI checks again. The rules are in `scripts/rules.sh`.
+  first; CI checks again. The rules are in `scripts/rules.sh`. The name of a tool inside a path, such as
+  `.claude/settings.json` or `CLAUDE.md`, is not attribution; in a link or a domain, it still is.
 - **Before merging, run `scripts/rules.sh merge <number>`.** On squash, GitHub may add co-authors and record your
   account e-mail, and CI would only see that afterwards. To avoid it, turn on "Keep my email addresses private" on
   GitHub and use the `noreply` address in your commits.
