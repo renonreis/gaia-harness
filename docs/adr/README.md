@@ -35,6 +35,7 @@ changes, a new record replaces the old one and says so.
 | [28](0028-each-step-says-what-paid-for-it.md) | Each step says what paid for it |
 | [29](0029-a-queue-starts-approved-issues.md) | A queue starts approved issues, one at a time |
 | [30](0030-the-queue-goes-on-with-started-tasks.md) | The queue goes on with started tasks |
+| [31](0031-the-queue-remembers-the-usage-limit.md) | The queue remembers the usage limit |
 
 **Format:** context, decision, alternatives and consequences, in up to one page. Only list alternatives that were
 really considered.

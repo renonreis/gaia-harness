@@ -49,6 +49,10 @@ const GOES_ON: &str = "ALTER TABLE tasks ADD COLUMN limits TEXT;
 const REFUSED: &str = "CREATE TABLE IF NOT EXISTS refused (
   repo TEXT NOT NULL, issue INTEGER NOT NULL, approved TEXT NOT NULL, reason TEXT NOT NULL)";
 
+/// A usage limit that a step reached, as `Reached` in JSON. It stays after the task goes on or is stopped. The number of the
+/// format stays here too: an earlier version neither reads nor changes it.
+const REACHED: &str = "ALTER TABLE steps ADD COLUMN reached TEXT";
+
 #[derive(Debug, Clone, Default)]
 pub struct Task {
     pub id: i64,
@@ -156,6 +160,15 @@ pub struct Step {
     pub paid_by: Option<PaidBy>,
 }
 
+/// A usage limit that stopped the agent, when it is known to come back.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Reached {
+    /// In seconds since 1970.
+    pub resets_at: u64,
+    /// As Claude Code names it, such as `five_hour` or `seven_day`, if it does.
+    pub window: Option<String>,
+}
+
 /// What one use of the agent cost and how it went.
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct Usage {
@@ -169,6 +182,9 @@ pub struct Usage {
     /// How much of each subscription window was in use, from 0 to 1.
     pub five_hour: Option<f64>,
     pub seven_day: Option<f64>,
+    /// Only for the queue, so it is not in what `gaia review` writes.
+    #[serde(skip)]
+    pub reached: Option<Reached>,
 }
 
 impl Usage {
@@ -203,6 +219,19 @@ pub struct Total {
     pub costs: Vec<(Option<PaidBy>, Option<f64>)>,
     /// Uses of the agent that did not say what they cost.
     pub unknown: u64,
+}
+
+/// What the queue asks about the subscription.
+pub struct Subscription {
+    /// How much of each window was used, from 0 to 1, if a reading still says it.
+    pub five_hour: Option<f64>,
+    pub seven_day: Option<f64>,
+    /// The usage limit did not come back yet.
+    pub reached: bool,
+    /// A usage limit was reached before, and came back at the time it said.
+    pub came_back: bool,
+    /// A task paused without a known time.
+    pub unknown: bool,
 }
 
 pub struct Record {
@@ -257,7 +286,12 @@ impl Record {
             let sql = "SELECT count(*) FROM pragma_table_info(?1) WHERE name = ?2";
             db.query_row(sql, [table, column], |r| r.get::<_, bool>(0))
         };
-        if version(&db)? != 2 || !has(&db, "steps", "paid_by")? || !has(&db, "tasks", "asks")? {
+        let whole = |db: &Connection| {
+            Ok::<_, rusqlite::Error>(
+                has(db, "steps", "paid_by")? && has(db, "tasks", "asks")? && has(db, "steps", "reached")?,
+            )
+        };
+        if version(&db)? != 2 || !whole(&db)? {
             // Asked again with the file locked: another gaia may have just done this.
             let change = Transaction::new_unchecked(&db, TransactionBehavior::Immediate)?;
             match version(&change)? {
@@ -271,6 +305,9 @@ impl Record {
             }
             if !has(&change, "tasks", "asks")? {
                 change.execute_batch(GOES_ON)?;
+            }
+            if !has(&change, "steps", "reached")? {
+                change.execute_batch(REACHED)?;
             }
             change.commit()?;
         }
@@ -359,10 +396,11 @@ impl Record {
     }
 
     pub fn save_usage(&self, step: i64, u: &Usage) -> Result<()> {
+        let reached = u.reached.as_ref().map(serde_json::to_string).transpose()?;
         self.db.execute(
             "UPDATE steps SET claude = ?2, seconds = ?3, turns = ?4, tokens_in = ?5, tokens_cache_written = ?6,
              tokens_cache_read = ?7, tokens_out = ?8, api_equivalent_usd = ?9, five_hour = ?10, seven_day = ?11,
-             paid_by = ?12
+             paid_by = ?12, reached = ?13
              WHERE id = ?1",
             params![
                 step,
@@ -376,7 +414,8 @@ impl Record {
                 u.tokens.api_equivalent_usd,
                 u.five_hour,
                 u.seven_day,
-                u.paid_by.map(PaidBy::name)
+                u.paid_by.map(PaidBy::name),
+                reached
             ],
         )?;
         Ok(())
@@ -471,22 +510,39 @@ impl Record {
         Ok(())
     }
 
-    /// How much of the 5 hour and of the weekly window was used, from 0 to 1, if the subscription said it within that time.
-    /// Then, if a task waits for the usage limit to come back, and if one paused after `since` without a known time. What an
-    /// API key paid for does not count.
-    pub fn subscription(&self, since: u64) -> Result<(Option<f64>, Option<f64>, bool, bool)> {
-        let last = |window: &str, age: &str| {
+    /// What the steps and the tasks say about the subscription. `since` is for a pause without a known time. What an API key
+    /// paid for does not count.
+    pub fn subscription(&self, since: u64) -> Result<Subscription> {
+        // Of a window that came back after the reading, what was used is not known anymore. The step that reached the limit
+        // may only have ended after that.
+        let last = |window: &str, age: &str, came_back: &str| {
             format!(
-                "(SELECT {window} FROM steps WHERE {window} IS NOT NULL AND paid_by IS NOT 'api_key'
-                  AND coalesce(ended, started) > datetime('now', '-{age}') ORDER BY id DESC LIMIT 1)"
+                "(SELECT {window} FROM steps s WHERE {window} IS NOT NULL AND paid_by IS NOT 'api_key'
+                  AND coalesce(ended, started) > datetime('now', '-{age}')
+                  AND NOT EXISTS (SELECT 1 FROM limits WHERE at <= unixepoch() AND {came_back}
+                                  AND (limits.step = s.id OR unixepoch(coalesce(s.ended, s.started)) < at))
+                  ORDER BY id DESC LIMIT 1)"
             )
         };
-        let windows = [last("five_hour", "5 hours"), last("seven_day", "7 days")].join(", ");
-        let sql = "coalesce(max(resumes_at > unixepoch()), 0), coalesce(max(state = 'paused'
+        // Without a name, it counts as the 5 hour one, so that the weekly reading still holds. A weekly limit of one model
+        // says nothing about either.
+        let windows = [
+            last("five_hour", "5 hours", "coalesce(name, '') NOT LIKE 'seven_day%'"),
+            last("seven_day", "7 days", "name = 'seven_day'"),
+        ]
+        .join(", ");
+        let limits = "WITH limits AS (SELECT id AS step, json_extract(reached, '$.resets_at') AS at,
+                                             json_extract(reached, '$.window') AS name
+                                      FROM steps WHERE reached IS NOT NULL AND paid_by IS NOT 'api_key')";
+        let sql = "coalesce(max(resumes_at > unixepoch()), 0) OR EXISTS (SELECT 1 FROM limits WHERE at > unixepoch()),
+                   EXISTS (SELECT 1 FROM limits WHERE at <= unixepoch()), coalesce(max(state = 'paused'
                    AND resumes_at IS NULL AND unixepoch(updated) >= ?1), 0) FROM tasks WHERE
                    (SELECT paid_by FROM steps WHERE task = tasks.id ORDER BY id DESC LIMIT 1) IS NOT 'api_key'";
-        let row = |r: &Row| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?));
-        Ok(self.db.query_row(&format!("SELECT {windows}, {sql}"), [since], row)?)
+        let row = |r: &Row| {
+            let (five_hour, seven_day) = (r.get(0)?, r.get(1)?);
+            Ok(Subscription { five_hour, seven_day, reached: r.get(2)?, came_back: r.get(3)?, unknown: r.get(4)? })
+        };
+        Ok(self.db.query_row(&format!("{limits} SELECT {windows}, {sql}"), [since], row)?)
     }
 
     pub fn refuse(&self, r: &Ready, reason: &str) -> Result<()> {
@@ -607,6 +663,78 @@ mod tests {
         assert!(t.limits.is_none() && t.cuts == 0 && !t.asks, "what the person lowered is not known");
         record.save_tree(t.id, "abc").unwrap();
         assert_eq!(Record::open(&folder).unwrap().latest("o/r", 7).unwrap().unwrap().tree.as_deref(), Some("abc"));
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_limit_that_came_back_discards_only_the_reading_of_its_window() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/record-limit-{}", std::process::id()));
+        let record = Record::open(&folder).unwrap();
+        let mut t = Task { repo: "o/r".into(), issue: 7, stage: "plan".into(), ..Task::default() };
+        record.add_task(&mut t).unwrap();
+        let step = |run: &str, used: Option<f64>, reached: Option<(i64, Option<&str>)>| {
+            let now: i64 = record.db.query_row("SELECT unixepoch()", [], |r| r.get(0)).unwrap();
+            let reached = reached.map(|(from_now, window)| Reached {
+                resets_at: (now + from_now) as u64,
+                window: window.map(String::from),
+            });
+            let id = record.start_step(&t, 1, run, "m", "e").unwrap();
+            let usage = Usage { five_hour: used, seven_day: used, reached, ..Usage::default() };
+            record.save_usage(id, &usage).unwrap();
+            record.end_step(id, "paused", "").unwrap();
+            id
+        };
+        let says = || {
+            let s = record.subscription(0).unwrap();
+            (s.five_hour, s.seven_day, s.reached, s.came_back)
+        };
+        step("before", Some(0.8), None);
+        record.db.execute("UPDATE steps SET ended = datetime('now', '-60 seconds')", []).unwrap();
+        assert_eq!(says(), (Some(0.8), Some(0.8), false, false));
+        for (window, five_hour, seven_day) in [
+            (None, None, Some(0.8)),
+            (Some("five_hour"), None, Some(0.8)),
+            (Some("seven_day"), Some(0.8), None),
+            (Some("seven_day_opus"), Some(0.8), Some(0.8)),
+        ] {
+            // The earlier reading and the one of the step that reached the limit, which ends when it is already back.
+            for used in [None, Some(0.8)] {
+                let limited = step("limited", used, Some((900, window)));
+                assert_eq!(says(), (Some(0.8), Some(0.8), true, false), "{window:?}");
+                record.db.execute("DELETE FROM steps WHERE id = ?1", [limited]).unwrap();
+                let limited = step("limited", used, Some((-5, window)));
+                assert_eq!(says(), (five_hour, seven_day, false, true), "{window:?}");
+                record.save_paid_by(limited, Some(PaidBy::ApiKey)).unwrap();
+                assert_eq!(says(), (Some(0.8), Some(0.8), false, false), "an API key says nothing: {window:?}");
+                record.db.execute("DELETE FROM steps WHERE id = ?1", [limited]).unwrap();
+            }
+        }
+        step("limited", None, Some((-5, None)));
+        step("after", Some(0.9), None);
+        assert_eq!(says(), (Some(0.9), Some(0.9), false, true), "a reading from after it came back counts");
+        drop(record);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_record_without_the_limit_gets_it_and_keeps_the_rest_and_the_format() {
+        let folder =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/record-reached-{}", std::process::id()));
+        let record = Record::open(&folder).unwrap();
+        let mut t =
+            Task { repo: "o/r".into(), issue: 7, title: "kept".into(), stage: "plan".into(), ..Task::default() };
+        record.add_task(&mut t).unwrap();
+        let step = record.start_step(&t, 1, "r1", "m", "e").unwrap();
+        record.save_usage(step, &Usage { turns: Some(4), ..Usage::default() }).unwrap();
+        // The only difference from the version before.
+        record.db.execute_batch("ALTER TABLE steps DROP COLUMN reached").unwrap();
+        drop(record);
+        let record = Record::open(&folder).unwrap();
+        let row = "SELECT title, turns, reached IS NULL, (SELECT user_version FROM pragma_user_version)
+                   FROM steps JOIN tasks ON tasks.id = task";
+        let row = record.db.query_row(row, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap();
+        assert_eq!(row, ("kept".to_string(), 4, true, 2), "an earlier version refuses any other number");
+        drop(record);
         fs::remove_dir_all(folder).unwrap();
     }
 

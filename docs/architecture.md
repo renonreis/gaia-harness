@@ -75,7 +75,7 @@ flowchart TB
 | Part | Where | Role |
 |---|---|---|
 | Task | `src/task.rs` | Picks up the issue, goes through the stages and records how each one ended |
-| Queue | `src/queue.rs` | Goes on with a started task, or picks the next approved issue of the listed projects if fewer than 3 things wait for the person. It gives no time and does not ask. See [ADR 29](adr/0029-a-queue-starts-approved-issues.md) and [ADR 30](adr/0030-the-queue-goes-on-with-started-tasks.md) |
+| Queue | `src/queue.rs` | Goes on with a started task, or picks the next approved issue of the listed projects if fewer than 3 things wait for the person. It gives no time and does not ask. See [ADR 29](adr/0029-a-queue-starts-approved-issues.md) and [ADR 30](adr/0030-the-queue-goes-on-with-started-tasks.md). It starts nothing before a usage limit comes back, also after a stop: [ADR 31](adr/0031-the-queue-remembers-the-usage-limit.md) |
 | Stages | `src/plan.rs`, `src/write.rs`, `src/publish.rs` | Contract; code and checks; pull request and CI |
 | Adjustment | `src/adjust.rs` | Starts a task from a pull request that is already open, and adds a commit to it |
 | Review | `src/review.rs` | The blind reviewer: its sandbox, its two answers and what may stop a change. [`gaia review`](runbook.md#try-the-reviewer-alone) runs it alone. See [ADR 18](adr/0018-a-blind-reviewer-whose-proof-the-code-weighs.md) |
@@ -83,7 +83,7 @@ flowchart TB
 | Instructions | `stages/` | What the agent reads in each stage |
 | Contract checks | `src/stage.rs` | Compares what was promised with what was written |
 | Guards | `src/guard.rs` | Texts, secrets, protected paths and risk |
-| Record | `src/record.rs` | One SQLite file for every project: tasks, with the limits that the person lowered and how many times each was cut, attempts, cost and what paid for it, questions and corrections |
+| Record | `src/record.rs` | One SQLite file for every project: tasks, with the limits that the person lowered and how many times each was cut, attempts, cost and what paid for it, the usage limit that each attempt reached and when it comes back, questions and corrections |
 | Usage | `src/usage.rs` | Time, tokens, cost and tools of each stage, from what Claude Code reports. A charge and an estimate are never added together. From the events already recorded, also how much the context grew after each turn, which is exact, and an estimate of what each command brought into it |
 | Retention | `src/keep.rs` | Copies of the project, worktrees, and the locks of what is at work |
 | GitHub login | `src/login.rs` | Gives the restricted token to `gh` and to the Git commands that reach GitHub, and to nothing else |
@@ -179,7 +179,7 @@ the pull request shares with its base. The reasons are in [ADR
 | Correction after CI | 1 | The task waits for the person |
 | Correction after the review | 1, and none for security | The task waits for the person, with the checked code kept. Being cut by time, or by something around the agent such as a change of the model, does not use it. See [ADR 21](adr/0021-what-uses-up-the-round-of-the-author.md) |
 | What the person answers about a decision | 1 | The same, and what was there before is not sent |
-| Usage of the subscription or API key | - | The task pauses and continues when the limit resets, from what was already written |
+| Usage of the subscription or API key | - | The task pauses and continues when the limit resets, from what was already written. After `gaia stop`, the queue still waits for the limit of the subscription |
 
 With a pull request already open, reaching a limit makes the task wait instead: what is on GitHub is for the person to
 continue. A worktree where the person changed something is never replaced or removed without `--force`. A file that Git

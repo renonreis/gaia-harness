@@ -266,6 +266,7 @@ fn sum(uses: &[Usage]) -> Usage {
         all.tokens.api_equivalent_usd = a.zip(b).map(|(a, b)| a + b);
         (all.claude, all.session) = (u.claude.or(all.claude), u.session.or(all.session));
         (all.five_hour, all.seven_day) = (u.five_hour.or(all.five_hour), u.seven_day.or(all.seven_day));
+        all.reached = u.reached.or(all.reached);
     }
     Usage { paid_by, ..all }
 }
@@ -653,6 +654,15 @@ fn review(f: &Files, change: &[u8], told: &str, report: &str, uses: &mut Vec<Usa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_usage_limit_in_either_use_of_the_reviewer_is_kept() {
+        let reached = |at| Some(crate::record::Reached { resets_at: at, window: None });
+        let (free, limited) = (Usage::default(), Usage { reached: reached(9), ..Usage::default() });
+        for uses in [[free.clone(), limited.clone()], [limited, free]] {
+            assert_eq!(sum(&uses).reached.map(|r| r.resets_at), Some(9));
+        }
+    }
 
     fn review(findings: serde_json::Value, withdrawn: serde_json::Value) -> Review {
         serde_json::from_value(json!({"findings": findings, "decisions": [], "undeclared": [], "false_claims": [],

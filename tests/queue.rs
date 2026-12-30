@@ -428,3 +428,87 @@ fn with_three_things_waiting_only_what_started_goes_on_until_a_merge() {
     let (taken, said) = takes(&w, queue, NOTHING);
     assert_eq!(taken, "1 2 3 +2 4", "{said}");
 }
+
+/// An agent that gives no reading and finds the usage limit reached the first time, for this many seconds. What it begins
+/// after that is in `began`, and when the limit comes back in `resets`. `kind` paid for that first
+/// time, and the subscription for the rest. `more` is in the event.
+fn exhausted(w: &World, seconds: u64, kind: &str, more: &str) {
+    let info = format!(r#"{{\"status\":\"rejected\",\"resetsAt\":$at{}}}"#, more.replace('"', "\\\""));
+    let event = format!(r#"echo "{{\"type\":\"rate_limit_event\",\"rate_limit_info\":{info}}}""#);
+    let (first, own) = (World::paid_by(kind), World::paid_by("subscription"));
+    let limit = format!("at=$(($(date +%s) + {seconds})); echo $at > \"$W/resets\"; {first}{event}; exit");
+    let plan = format!("[ -e \"$W/resets\" ] || {{ {limit}; }}\n{own}date +%s >> \"$W/began\"\n{}", answer(CONTRACT));
+    w.agent(&plan, &format!("{own}echo hello > hello.txt\n{}", answer(REPORT)));
+}
+
+/// Stops the queue while its task waits for the usage limit, and starts it again.
+fn stopped_in_the_wait(w: &World) -> Child {
+    let queue = start(w);
+    assert_eq!(takes(w, queue, "The usage limit was reached. It resets in").0, "1");
+    assert!(w.gaia(&["status", "1"]).1.contains("Reason: stopped by"), "what `gaia stop` says is the same");
+    start(w)
+}
+
+fn began_after_the_reset(w: &World, times: usize) {
+    let reset: u64 = w.read("resets").trim().parse().unwrap();
+    let began: Vec<u64> = w.read("began").lines().map(|l| l.parse().unwrap()).collect();
+    assert!(began.len() == times && began.iter().all(|at| *at >= reset), "{began:?} and {reset}");
+}
+
+#[test]
+fn a_queue_stopped_while_it_waits_for_the_usage_limit_still_waits_when_it_starts_again() {
+    let w = world("queue-remembers", "");
+    exhausted(&w, 8, "subscription", "");
+    ready(&w, "repo", "1 01 a, 2 02 a");
+    let queue = stopped_in_the_wait(&w);
+    until(&w, "said", "the queue waits: the usage limit was reached, until it comes back");
+    assert!(!w.path("began").exists() && !w.read("said").contains("The queue goes on"), "{}", w.read("said"));
+    until(&w, "said", "The queue goes on with issue #1");
+    let (taken, said) = takes(&w, queue, NOTHING);
+    assert_eq!(taken, "+1 2", "{said}");
+    began_after_the_reset(&w, 2);
+}
+
+#[test]
+fn after_the_usage_limit_comes_back_the_queue_goes_on_without_any_reading() {
+    let w = world("queue-no-reading", "");
+    exhausted(&w, 2, "subscription", "");
+    ready(&w, "repo", "1 01 a, 2 02 a, 3 03 a");
+    let queue = start(&w);
+    until(&w, "said", "takes issue #2");
+    let (taken, said) = takes(&w, queue, NOTHING);
+    assert_eq!(taken, "1 2 3", "{said}");
+    began_after_the_reset(&w, 3);
+}
+
+#[test]
+fn a_5_hour_limit_that_comes_back_leaves_a_high_weekly_reading_in_force() {
+    let w = world("queue-weekly", "");
+    let windows = r#","rateLimitType":"five_hour","unifiedWindows":{"five_hour":{"utilization":1.0},"seven_day":{"utilization":0.9}}"#;
+    exhausted(&w, 6, "subscription", windows);
+    ready(&w, "repo", "1 01 a");
+    let queue = stopped_in_the_wait(&w);
+    until(&w, "said", "the queue waits: more than 85% of the weekly window is used");
+    let said = w.read("said");
+    assert!(!said.contains("more than 70%") && !said.contains("The queue goes on"), "{said}");
+    // With the weekly one low, the old reading of the 5 hour window does not hold anything.
+    sql(&w, "UPDATE steps SET seven_day = 0.5");
+    assert_eq!(takes(&w, queue, NOTHING).0, "+1");
+    began_after_the_reset(&w, 1);
+}
+
+#[test]
+fn a_limit_that_an_api_key_reached_does_not_hold_the_queue_after_a_stop() {
+    let w = world("queue-key-stopped", "");
+    exhausted(&w, 9999, "api_key", "");
+    ready(&w, "repo", "8 01 a");
+    let mut other = w.command(&["run", "8"]).env("GAIA_KEYCHAIN", "key").spawn().unwrap();
+    until(&w, "resets", "\n");
+    let begun = Instant::now();
+    while !w.gaia(&["status", "8"]).1.contains("State: paused") {
+        assert!(begun.elapsed().as_secs() < 12, "it did not pause");
+    }
+    assert_eq!((w.gaia(&["stop"]).0, other.wait().unwrap().code()), (Some(0), Some(3)));
+    let (taken, said) = takes(&w, start(&w), "The queue goes on with issue #8");
+    assert!(taken == "+8" && !said.contains("the usage limit was reached"), "{said}");
+}
