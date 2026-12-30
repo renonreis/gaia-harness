@@ -127,6 +127,9 @@ what it wrote, `check-*.log` the checks, and `review.json` what the reviewer fou
   the review, with up to 10 more minutes only for it: nothing is written or checked again. If they also end, the task waits
   again, and nothing adds time by itself. Each time uses more tokens, so from the second one on the message
   also says how to start over, or to ask again if a pull request is open, and how to give up.
+- **"the review did not start":** less than 6 minutes were left, too little for a review to end, so the agent was not called.
+  The rest is as above: the checked code is kept, and `gaia run <issue>` gives the review up to 10 minutes. With `--minutes`
+  below 6 it does not start then either, and the message says so: run it without that, or with 6 or more.
 - **"the limit of ... minute(s) for this task was reached", before the pull request:** the task waits, with the last copy of
   what was written. Each `gaia run <issue>` gives it up to 15 more minutes and goes on from there. Nothing gives time by
   itself. The message also says how to start over or give up.
@@ -155,6 +158,7 @@ gaia review --base <commit or folder> --diff change.diff --request request.md --
 - **`--diff`:** what `git diff --binary` writes. The end counts: a patch cut short is refused.
 - **`--answers`:** what the person answered. Leave it out if there were no questions.
 - **`--report`:** what the author says. The reviewer gets it only after its first answer.
+- **Its time** is the limit of a task, and the reviewer is told how much is left. Here it starts even with less than 6 minutes.
 - **`--output`:** a new file. `review` has both answers, `blocking` the numbers of the findings that would stop the
   change, `uses` what each answer cost and how long it took, and `seconds` the whole time. If it fails, `error` says why.
   In `uses`, `paid_by` is `api_key` if the cost was charged, `subscription` if it is an estimate, or `null` if it is not known.

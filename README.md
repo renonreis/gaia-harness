@@ -29,8 +29,8 @@ reset, a line every 30 seconds says for how long. The one about CI also counts t
 - **Give it a GitHub token restricted to your project.** Without one, it uses your own login, and says so. The
   [runbook](docs/runbook.md#the-github-token) explains how.
 - **Another agent reviews the change before it is sent.** A serious and proved problem goes back to be corrected
-  once, and makes the task wait for you if it stays. The review counts in the time limit, with the writing and the checks. If the time ends there, the checked code is kept, and
-  running the task again continues from the review.
+  once, and makes the task wait for you if it stays. The review counts in the time limit, with the writing and the checks. It only starts with 6 minutes or more left. If there
+  are fewer, or the time ends there, the checked code is kept, and running the task again continues from the review.
 - **It uses your Claude subscription.** To pay for one run with an API key instead, ask for it: `GAIA_KEYCHAIN=<item> gaia run 12`.
   The [runbook](docs/runbook.md#use-an-api-key-in-one-run) explains how.
 - The task stops at a limit, and waits when a decision is yours or when time or disk ends. Nothing is merged.

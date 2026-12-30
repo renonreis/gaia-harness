@@ -112,7 +112,9 @@ flowchart TB
    what the author says, and whatever it changes is thrown away. A serious finding with proof goes back to the author once
    for each task, and what changes is compared, checked and reviewed again, by a reviewer that does not know about it. If
    one is still there, the task waits for the person, before anything is sent. One about security waits at once: the
-   author writes the texts that become public. If the correction does not pass or has no time, the checked code is kept. See
+   author writes the texts that become public. If the correction does not pass or has no time, the checked code is kept. The
+   review of a task does not start with less than 6 minutes left, counted before its sandbox is prepared: the task waits, as when the
+   time ends during it. The reviewer is told how many minutes it has once the sandbox is ready. See
    [ADR 20](adr/0020-a-serious-finding-goes-back-to-the-author-once.md). The rest is shown in the terminal and in `gaia
    status`, and does not stop the task. The review is only good for the exact content that it saw: anything else is reviewed again before the push. What
    stopped a content keeps stopping it for the whole task, even if the author hands it in again with another text.
@@ -166,7 +168,7 @@ the pull request shares with its base. The reasons are in [ADR
 
 | Limit | Default | When it is reached |
 |---|---|---|
-| Time of agent, checks and review | 30 minutes | The sandboxes are destroyed and the task waits, with the last copy of the work. Before the pull request, each `gaia run` of the person gives up to 15 more minutes, or up to 10 only for the review if that is what was missing. Nothing gives time by itself. See [ADR 19](adr/0019-a-review-may-go-over-the-limit-of-time.md) and [ADR 25](adr/0025-without-time-or-disk-the-task-waits.md) |
+| Time of agent, checks and review | 30 minutes | The sandboxes are destroyed and the task waits, with the last copy of the work. Before the pull request, each `gaia run` of the person gives up to 15 more minutes, or up to 10 only for the review if that is what was missing. A review needs 6 minutes to start, also in the extra time. Nothing gives time by itself. See [ADR 19](adr/0019-a-review-may-go-over-the-limit-of-time.md) and [ADR 25](adr/0025-without-time-or-disk-the-task-waits.md) |
 | Attempts | 3 | The task stops, with what was still wrong |
 | Changed lines | 400, without lock files | The task stops |
 | Disk | 5 GB for each sandbox, and 10 GB free on this computer, or 20 to start a second task | A sandbox over the limit stops the task, except the one of a copy, which only loses the copy. With less than that free on this computer, the task waits, with the last copy of the work, and does not call the agent before there is space. With no answer about a sandbox for 30 seconds, it stops, and running it again continues from the same stage |

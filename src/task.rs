@@ -12,13 +12,15 @@ use crate::{Result, Stop, agent, cmd, fail, github, guard, keep, login, person, 
 use std::cell::Cell;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const MODEL: &str = "claude-opus-5-6";
 const EFFORT: &str = "medium";
 /// Minutes that the person gives to a review whose task has no time left, each time they run it again.
 pub(crate) const REVIEW_EXTRA: u64 = 10;
-/// The same for a task that is still before its pull request, to write, check and review.
+/// Minutes that a review of a task needs to start: the longest one that ended took this long.
+pub(crate) const REVIEW_NEEDS: u64 = 6;
+/// The same as `REVIEW_EXTRA` for a task that is still before its pull request, to write, check and review.
 const EXTRA: u64 = 15;
 /// Where the project is, in every sandbox.
 pub(crate) const REPO: &str = "/work/repo";
@@ -46,6 +48,8 @@ pub(crate) struct Harness {
     extra: Option<Extra>,
     /// Until the first step of this run, or of what goes on after a pause: what comes next was left by an earlier one.
     pub continuing: Cell<bool>,
+    /// When the time of this step began to count, and how much there was.
+    pub time: Cell<(Instant, Duration)>,
     /// Of this task. Nothing else works on it.
     _lock: Option<File>,
 }
@@ -129,8 +133,20 @@ pub fn adjust(options: Options, text: &str, reason: &str) -> Result<bool> {
 pub(crate) fn open(options: Options, repo: Repo, state: PathBuf) -> Result<Harness> {
     let (name, default_branch) = (String::new(), String::new());
     let (personal, record) = (Personal::load(config::personal_folder())?, Record::open(&state)?);
-    let continuing = Cell::new(true);
-    Ok(Harness { state, record, personal, repo, name, default_branch, options, extra: None, continuing, _lock: None })
+    let (continuing, time) = (Cell::new(true), Cell::new((Instant::now(), Duration::ZERO)));
+    Ok(Harness {
+        state,
+        record,
+        personal,
+        repo,
+        name,
+        default_branch,
+        options,
+        extra: None,
+        continuing,
+        time,
+        _lock: None,
+    })
 }
 
 fn start(options: Options) -> Result<Harness> {
@@ -424,10 +440,14 @@ impl Harness {
 
     /// What to do when the time of the task did not end, and only a lower `--minutes` of this run did.
     pub(crate) fn lowered(&self, t: &Task, rules: &Rules) -> Result<Option<String>> {
-        let all = self.all_minutes(rules);
-        let used = self.record.latest(&t.repo, t.issue)?.map_or(0, |t| t.seconds);
         let next = format!("There is time without the lower --minutes. To go on: gaia run {}", t.issue);
-        Ok((used < all * 60).then_some(next))
+        Ok((self.seconds_left(t, rules)? > 0).then_some(next))
+    }
+
+    /// Of the limit of time, without what this run lowered or gave.
+    pub(crate) fn seconds_left(&self, t: &Task, rules: &Rules) -> Result<u64> {
+        let used = self.record.latest(&t.repo, t.issue)?.map_or(0, |t| t.seconds);
+        Ok((self.all_minutes(rules) * 60).saturating_sub(used))
     }
 
     /// The limit of time without what this run lowered.
@@ -508,11 +528,21 @@ impl Harness {
                 say!("Up to {} minute(s) for {what}", limit.saturating_sub(before).div_ceil(60));
             }
         }
-        let limit = Duration::from_secs(limit);
+        let (limit, left) = (Duration::from_secs(limit), limit.saturating_sub(before));
+        let short = t.stage == "review" && left < REVIEW_NEEDS * 60;
         // Nothing is created, and the agent is not even called.
-        if before >= limit.as_secs() {
+        if left == 0 || short {
             let step = self.record.start_step(t, attempt, &run, self.model(), self.effort())?;
-            let stop = layer::no_time(limit);
+            let stop = if short {
+                Stop::Time(format!(
+                    "the review did not start: it needs {REVIEW_NEEDS} minutes, and {} were left of the limit of {} \
+                     minute(s) for this task",
+                    left / 60,
+                    limit.as_secs() / 60
+                ))
+            } else {
+                layer::no_time(limit)
+            };
             self.record.save_usage(step, &Usage::nothing())?;
             self.record.end_step(step, "out of time", &stop.to_string())?;
             return Err(stop);
@@ -531,6 +561,7 @@ impl Harness {
         let (saver, id) = (Record::open(&self.state)?, t.id);
         let save = move |s| drop(saver.save_seconds(id, s));
         let result = layer.watch(Duration::from_secs(before), limit, save, || {
+            self.time.set((Instant::now(), Duration::from_secs(left)));
             fs::write(layer.folder().join("original.tar"), self.repo.archive(&t.base_commit)?)?;
             work(&layer, step)
         });

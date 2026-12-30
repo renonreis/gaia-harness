@@ -7,7 +7,7 @@ use crate::publish::Draft;
 use crate::record::{Question, Task, Usage};
 use crate::stage::{self, list, object};
 use crate::stop::{Phase, Work};
-use crate::task::{self, Harness, REPO, REVIEW_EXTRA, Rules};
+use crate::task::{self, Harness, REPO, REVIEW_EXTRA, REVIEW_NEEDS, Rules};
 use crate::usage::PaidBy;
 use crate::{Result, Stop, agent, cmd, config, fail, guard, keep};
 use serde::{Deserialize, Serialize};
@@ -414,18 +414,21 @@ impl Harness {
         })
     }
 
-    /// The code is written and checked, so it waits for the person instead of being thrown away.
-    fn out_of_time(&self, t: &Task, rules: &Rules) -> Result<Stop> {
+    /// The code is written and checked, so it waits for the person instead of being thrown away. `why` is what happened.
+    fn out_of_time(&self, t: &Task, rules: &Rules, why: &str) -> Result<Stop> {
         let (issue, times) = (t.issue, self.record.out_of_time(t.id, "review")?);
-        let mut all = format!("the time ran out during the review, {times} time(s) so far. The checked code is kept.");
+        let mut all = format!("{why}, {times} time(s) so far. The checked code is kept.");
         if let Some(pr) = &t.pr {
             all += &format!(" The pull request stays open, without it: {pr}");
         }
         all += &format!("\nReview it with up to {REVIEW_EXTRA} more minutes, only for that: gaia run {issue}");
+        if self.options.limits.minutes.is_some_and(|m| m < REVIEW_NEEDS) {
+            all += &format!("\nWith --minutes below {REVIEW_NEEDS}, no review starts");
+        }
         if times > 1 {
             let after = if t.pr.is_some() { ". After that, gaia does not adjust the pull request" } else { "" };
-            // With time left without a lower --minutes, there is no need for another adjustment.
-            if t.pr.is_none() || self.lowered(t, rules)?.is_none() {
+            // With time left for a review without a lower --minutes, there is no need for another adjustment.
+            if t.pr.is_none() || self.seconds_left(t, rules)? < REVIEW_NEEDS * 60 {
                 all += &format!("\nOr {}", self.way_out(t)?);
             }
             all += &format!("\nOr give up with: gaia cancel {issue}{after}");
@@ -465,8 +468,9 @@ impl Harness {
         }
         let report = format!("{}\n\n{}", draft.report.title, draft.body);
         let change = t.change(&self.state)?.unwrap_or_default();
-        let mut done = None;
+        let (mut done, mut started) = (None, false);
         let ended = self.step(t, self.record.attempts(t.id, "review")? + 1, rules, |layer, step| {
+            started = true;
             let mut uses = Vec::new();
             let result = self.blind_review(layer, rules, &change, &told, &report, &mut uses);
             self.record.save_usage(step, &sum(&uses))?;
@@ -479,7 +483,10 @@ impl Harness {
             Ok(problems)
         });
         match ended {
-            Err(Stop::Time(_)) => return Err(self.out_of_time(t, rules)?),
+            Err(Stop::Time(why)) => {
+                let why = if started { "the time ran out during the review".into() } else { why + ". Without time" };
+                return Err(self.out_of_time(t, rules, &why)?);
+            }
             Err(Stop::NoSpace(why)) => {
                 let text = format!("{why}. The checked code is kept. Free some space and run it again");
                 return Err(Stop::Waiting(text));
@@ -520,7 +527,11 @@ impl Harness {
              difference. In the project, `git diff` shows everything.\n"
         );
         let second = format!("{COMPARE}\n<author>\n{report}\n</author>\n");
-        let (instructions, schema) = (format!("{}\n{REVIEW}", stage::sandbox(&layer.limits()?)), schema());
+        // Only now: preparing the sandbox took a part of it.
+        let (start, all) = self.time.get();
+        let minutes = all.saturating_sub(start.elapsed()).as_secs() / 60;
+        let review = REVIEW.replace("@MINUTES@", &minutes.to_string());
+        let (instructions, schema) = (format!("{}\n{review}", stage::sandbox(&layer.limits()?)), schema());
         let mut ask = |text: &str, session: Option<&str>| {
             let request = agent::Request {
                 sandbox: NAME,
@@ -629,6 +640,7 @@ fn review(f: &Files, change: &[u8], told: &str, report: &str, uses: &mut Vec<Usa
     drop(preparing);
     let (original, limit) = (layer.folder().join("original.tar"), Duration::from_secs(rules.limits.minutes * 60));
     let work = || {
+        h.time.set((Instant::now(), limit));
         fs::write(&original, h.repo.archive(&t.base_commit)?)?;
         h.blind_review(&layer, &rules, change, told, report, uses)
     };

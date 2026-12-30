@@ -127,6 +127,9 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
   revisão, com até 10 minutos a mais só pra ela: nada é escrito nem checado de novo. Se eles também acabarem, a tarefa volta
   a esperar, e nada soma tempo sozinho. Cada vez gasta mais tokens, então a partir da segunda a mensagem também diz
   como recomeçar, ou pedir de novo se há um pull request aberto, e como desistir.
+- **"the review did not start":** faltavam menos de 6 minutos, pouco pra uma revisão terminar, então o agente não foi
+  chamado. O resto é como acima: o código checado fica guardado, e o `gaia run <issue>` dá até 10 minutos pra revisão. Com
+  `--minutes` abaixo de 6 ela também não começa, e a mensagem diz isso: rode sem ele, ou com 6 ou mais.
 - **"the limit of ... minute(s) for this task was reached", antes do pull request:** a tarefa espera, com a última cópia do
   que foi escrito. Cada `gaia run <issue>` dá até 15 minutos a mais e continua dali. Nada dá tempo sozinho. A mensagem
   também diz como recomeçar ou desistir.
@@ -155,6 +158,7 @@ gaia review --base <commit ou pasta> --diff mudanca.diff --request pedido.md --c
 - **`--diff`:** o que o `git diff --binary` escreve. O fim conta: um patch cortado é recusado.
 - **`--answers`:** o que a pessoa respondeu. Deixe de fora se não houve pergunta.
 - **`--report`:** o que o autor diz. O revisor só recebe depois da primeira resposta.
+- **O tempo dele** é o limite de uma tarefa, e o revisor recebe quanto falta. Aqui ele começa mesmo com menos de 6 minutos.
 - **`--output`:** um arquivo novo. `review` tem as duas respostas, `blocking` os números dos achados que parariam a
   mudança, `uses` o que cada resposta custou e quanto demorou, e `seconds` o tempo todo. Se falhar, `error` diz por quê.
   Em `uses`, `paid_by` é `api_key` se o custo foi cobrado, `subscription` se é uma estimativa, ou `null` se não dá pra saber.
