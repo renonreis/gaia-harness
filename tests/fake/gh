@@ -1,11 +1,12 @@
 #!/bin/bash
 # GitHub made of files, in the folder $FAKE_GH.
 set -eu
-cd "$FAKE_GH"
+P=${PWD##*/}; cd "$FAKE_GH"
 echo "${GH_TOKEN:-none}" >> tokens
+[ ! -e offline ] || { echo 'error connecting to api.github.com' >&2; exit 1; }
 case "$1 $2" in
-  'repo view') echo "{\"nameWithOwner\":\"$(cat name 2>/dev/null || echo o/r)\",\"defaultBranchRef\":{\"name\":\"main\"}}" ;;
-  'api graphql') cat issue.json ;;
+  'repo view') echo "{\"nameWithOwner\":\"$(cat "name-$P" name 2>/dev/null | grep . -m 1 || echo o/r)\",\"defaultBranchRef\":{\"name\":\"main\"}}" ;;
+  'api graphql') a="$* " n=${a#* n=}; [[ $* != *--paginate* ]] || n=$P; cat "issue-${n%% *}.json" 2>/dev/null || cat issue.json ;;
   'api repos/'*'/rules/branches/main') cat rules 2>/dev/null || echo '[]' ;;
   'api repos/'*'/branches/main') cat branch 2>/dev/null || echo '{}' ;;
   'api --include') printf 'HTTP/2.0 200 OK\r\nGithub-Authentication-Token-Expiration: %s\r\n\r\n{}' "$(cat expires 2>/dev/null || echo '2999-01-01 00:00:00 UTC')" ;;
@@ -19,6 +20,7 @@ case "$1 $2" in
   # Each answer is used once; the last one stays.
   'pr checks') cat checks; [ ! -e checks-next ] || mv checks-next checks ;;
   'pr view')
+    [ "$3" != unreadable ] || exit 1
     branch=$(sed 's/.*--head \([^ ]*\) .*/\1/' pr)
     # One answer in each line. Each one is used once; the last one stays.
     mergeable=$(head -1 mergeable 2>/dev/null || echo MERGEABLE)

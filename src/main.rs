@@ -1,6 +1,6 @@
 use clap::{Parser, Subcommand};
 use gaia::config::Limits;
-use gaia::{Stop, person, review, stop, task};
+use gaia::{Stop, person, queue, review, stop, task};
 use std::process::ExitCode;
 
 /// Takes a task to a pull request with a coding agent inside a sandbox.
@@ -32,6 +32,8 @@ enum Command {
         #[arg(long)]
         restart: bool,
     },
+    /// Runs the new issues marked as ready, one at a time, in the projects listed in config.toml. `gaia stop` ends it
+    Queue,
     /// Shows every task, or the details of one
     Status { issue: Option<u64> },
     /// Answers the first open question of a task
@@ -69,8 +71,9 @@ fn main() -> ExitCode {
     let result = match Cli::parse().command {
         Command::Run { issue, base, minutes, attempts, lines, restart } => {
             let limits = Limits { minutes, attempts, lines };
-            task::run(task::Options { issue, base, limits, restart, extra_time: true }).map(|_| ())
+            task::run(task::Options { issue, base, limits, restart, extra_time: true, unattended: false }).map(|_| ())
         }
+        Command::Queue => queue::run(),
         Command::Status { issue } => person::status(issue),
         Command::Answer { issue, answer, instead } => person::answer(issue, &answer, instead.as_deref()),
         Command::Correct { issue, correction, why, apply: true } => {

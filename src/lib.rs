@@ -23,6 +23,7 @@ mod plan;
 mod progress;
 pub mod public;
 mod publish;
+pub mod queue;
 pub mod record;
 pub mod review;
 pub mod stage;

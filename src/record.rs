@@ -1,5 +1,6 @@
 //! The record of every task of every project, in one SQLite file. It is what allows a task to continue after a crash.
 //! Only this module knows the database, so replacing it means rewriting this file.
+use crate::github::Ready;
 use crate::usage::{PaidBy, Tokens};
 use crate::{Result, fail, person};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
@@ -37,6 +38,10 @@ const FROM_1: &str = "ALTER TABLE tasks ADD COLUMN tree TEXT; PRAGMA user_versio
 /// `subscription` or `api_key`; without a value, it is not known. The number of the format stays: the version before this
 /// column does not notice it, and still opens the record after a rollback.
 const PAID_BY: &str = "ALTER TABLE steps ADD COLUMN paid_by TEXT";
+
+/// Approvals that failed in the queue before there was a task. The number of the format stays here too.
+const REFUSED: &str = "CREATE TABLE IF NOT EXISTS refused (
+  repo TEXT NOT NULL, issue INTEGER NOT NULL, approved TEXT NOT NULL, reason TEXT NOT NULL)";
 
 #[derive(Debug, Clone, Default)]
 pub struct Task {
@@ -429,6 +434,36 @@ impl Record {
             params![task, kind, question, recommendation],
         )?;
         Ok(())
+    }
+
+    /// How much of the 5 hour and of the weekly window was used, from 0 to 1, if the subscription said it within that time.
+    /// Then, if a task waits for the usage limit to come back, and if one paused after `since` without a known time. What an
+    /// API key paid for does not count.
+    pub fn subscription(&self, since: u64) -> Result<(Option<f64>, Option<f64>, bool, bool)> {
+        let last = |window: &str, age: &str| {
+            format!(
+                "(SELECT {window} FROM steps WHERE {window} IS NOT NULL AND paid_by IS NOT 'api_key'
+                  AND coalesce(ended, started) > datetime('now', '-{age}') ORDER BY id DESC LIMIT 1)"
+            )
+        };
+        let windows = [last("five_hour", "5 hours"), last("seven_day", "7 days")].join(", ");
+        let sql = "coalesce(max(resumes_at > unixepoch()), 0), coalesce(max(state = 'paused'
+                   AND resumes_at IS NULL AND unixepoch(updated) >= ?1), 0) FROM tasks WHERE
+                   (SELECT paid_by FROM steps WHERE task = tasks.id ORDER BY id DESC LIMIT 1) IS NOT 'api_key'";
+        let row = |r: &Row| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?));
+        Ok(self.db.query_row(&format!("SELECT {windows}, {sql}"), [since], row)?)
+    }
+
+    pub fn refuse(&self, r: &Ready, reason: &str) -> Result<()> {
+        let sql = "INSERT INTO refused VALUES (?1, ?2, ?3, ?4)";
+        Ok(self.db.execute(sql, params![r.repo, r.number, r.at, reason]).map(|_| ())?)
+    }
+
+    /// Why this approval failed before there was a task, if it did. The queue asks this before anything else.
+    pub fn refused(&self, r: &Ready) -> Result<Option<String>> {
+        self.db.execute_batch(REFUSED)?;
+        let sql = "SELECT reason FROM refused WHERE repo = ?1 AND issue = ?2 AND approved = ?3";
+        Ok(self.db.query_row(sql, params![r.repo, r.number, r.at], |r| r.get(0)).optional()?)
     }
 
     /// All that `work` writes, or nothing: a crash in the middle leaves none of it.
