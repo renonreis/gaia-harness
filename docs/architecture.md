@@ -104,12 +104,13 @@ flowchart TB
    have to change are shown by name. The agent knows the limit of changed lines. When it estimates that the task
    does not fit, the contract says so and suggests how to split it; this is only a warning, and the task goes on.
 3. **Write.** In a new sandbox, with the packages of a pnpm project already installed, the agent writes the code, the
-   tests and the documents. It runs only the checks related to the change, one heavy command at a time, and says how it
-   saw each new test fail. The changed files go to a second sandbox, with no network, which returns the change as text.
+   tests and the documents. It runs only the checks related to the change, one heavy command at a time, and is not asked
+   to show that a new test can fail. See [ADR 33](adr/0033-no-proof-that-a-new-test-fails.md). The changed files go to a
+   second sandbox, with no network, which returns the change as text.
 4. **Check.** The change is compared with the contract. If it does not match, it goes back to the agent at once, and
    the attempt counts. If it does, a third sandbox, without the token and without the model, installs the packages
-   again and runs all of the project's checks. Only this run counts; what the agent says about its tests goes to the
-   pull request marked as not verified. A secret in the change, or in the title or text of the pull request, is also
+   again and runs all of the project's checks. Only this run counts; the pull request only names the test of each
+   criterion, as the agent reported it. A secret in the change, or in the title or text of the pull request, is also
    wrong. What is wrong goes back to the agent, up to the limit of attempts.
 5. **Review.** Another agent, in a new sandbox, looks for what the checks do not see. It only reads and
    searches: it has no terminal, and the packages are not installed. See [ADR 32](adr/0032-the-review-only-reads.md). It

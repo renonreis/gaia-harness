@@ -61,16 +61,12 @@ pub struct Asked {
     pub recommendation: String,
 }
 
+/// The record may have reports from earlier versions, with `proofs` and `proof_notes`: what is not here is ignored.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Report {
     pub title: String,
     pub summary: String,
     pub criteria: Vec<Proof>,
-    /// How each new test was seen to fail. Only what the agent says: the checks do not repeat it.
-    #[serde(default)]
-    pub proofs: Vec<Broken>,
-    #[serde(default)]
-    pub proof_notes: Vec<String>,
     pub decisions: Vec<String>,
     pub unplanned: Vec<Unplanned>,
     /// For the person, not for the pull request: one of them may be a security problem.
@@ -81,13 +77,6 @@ pub struct Report {
 pub struct Proof {
     pub criterion: String,
     pub test: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Broken {
-    pub test: String,
-    pub broken: String,
-    pub failed: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -154,8 +143,6 @@ pub fn report_schema() -> String {
         ("title", text.clone()),
         ("summary", text.clone()),
         ("criteria", list(object(&[("criterion", text.clone()), ("test", text.clone())]))),
-        ("proofs", list(object(&[("test", text.clone()), ("broken", text.clone()), ("failed", text.clone())]))),
-        ("proof_notes", list(text.clone())),
         ("decisions", list(text.clone())),
         ("unplanned", list(object(&[("path", text.clone()), ("reason", text.clone())]))),
         ("findings", list(text)),
@@ -297,15 +284,6 @@ pub fn change_problems(c: &Contract, r: &Report, files: &[Changed], instead: boo
 /// What is wrong only in what the agent said about its work.
 pub fn report_problems(r: &Report) -> Vec<String> {
     let mut all = Vec::new();
-    let blank = |texts: &[&String]| texts.iter().any(|t| t.trim().is_empty());
-    if (r.proofs.is_empty() && r.proof_notes.is_empty())
-        || r.proofs.iter().any(|p| blank(&[&p.test, &p.broken, &p.failed]))
-        || r.proof_notes.iter().any(|n| blank(&[n]))
-    {
-        all.push(
-            "say in `proofs` how each new test was seen to fail, or in `proof_notes` why there is no such proof".into(),
-        );
-    }
     if let Err(e) = guard::rule("title", &r.title) {
         all.push(format!("`title`: {e}"));
     }
@@ -320,16 +298,6 @@ pub fn pull_request(issue: u64, c: &Contract, r: &Report, risk: Risk, reasons: &
     all += &reasons.iter().map(|x| format!("- {x}\n")).collect::<String>();
     all += "\n## Criteria\n| Criterion | Test |\n|---|---|\n";
     all += &r.criteria.iter().map(|p| format!("| {} | {} |\n", cell(&p.criterion), cell(&p.test))).collect::<String>();
-    if !r.proofs.is_empty() || !r.proof_notes.is_empty() {
-        all += "\n## Proof of the new tests\nReported along with the change. The checks did not verify this part.\n";
-        if !r.proofs.is_empty() {
-            all += "\n| Test | How it was broken | What failed |\n|---|---|---|\n";
-        }
-        let row = |p: &Broken| format!("| {} | {} | {} |\n", cell(&p.test), cell(&p.broken), cell(&p.failed));
-        all += &r.proofs.iter().map(row).collect::<String>();
-        all += if r.proof_notes.is_empty() { "" } else { "\n" };
-        all += &r.proof_notes.iter().map(|n| format!("- {}\n", cell(n))).collect::<String>();
-    }
     let mut section = |title: &str, items: Vec<String>| {
         if !items.is_empty() {
             all +=
@@ -372,7 +340,7 @@ mod tests {
     fn report() -> Report {
         serde_json::from_value(
             json!({"title": "feat: a", "summary": "S", "criteria": [{"criterion": "a", "test": "t"}],
-            "proofs": [{"test": "t", "broken": "b", "failed": "f"}], "proof_notes": [], "decisions": [], "unplanned": [], "findings": []}),
+            "decisions": [], "unplanned": [], "findings": []}),
         )
         .unwrap()
     }
@@ -431,11 +399,34 @@ mod tests {
     }
 
     #[test]
-    fn a_report_from_before_the_proofs_is_still_read() {
-        let old = json!({"title": "feat: a", "summary": "S", "criteria": [], "decisions": [], "unplanned": [], "findings": []});
-        let old = Report { criteria: report().criteria, ..serde_json::from_value(old).unwrap() };
-        let body = pull_request(1, &contract(), &old, Risk::Low, &[]);
-        assert!(!body.contains("Proof"), "{body}");
+    fn a_report_of_an_earlier_version_is_still_read() {
+        let without = serde_json::to_value(report()).unwrap();
+        let mut with = without.clone();
+        with["proofs"] = json!([{"test": "t", "broken": "wrote bye", "failed": "f"}]);
+        with["proof_notes"] = json!(["only text"]);
+        for old in [without, with] {
+            // As the record keeps it: text.
+            let old: Report = serde_json::from_str(&old.to_string()).unwrap();
+            assert_eq!(report_problems(&old), Vec::<String>::new());
+            let body = pull_request(1, &contract(), &old, Risk::Low, &[]);
+            assert!(body.contains("| a | t |") && !body.contains("Proof"), "{body}");
+            assert!(!body.contains("wrote bye") && !body.contains("only text"), "{body}");
+        }
+    }
+
+    #[test]
+    fn writing_asks_for_targeted_tests_and_not_for_broken_code() {
+        let limits = Effective { minutes: 1, attempts: 1, lines: 1 };
+        let told = execute_instructions("English", limits, &[], "").split_whitespace().collect::<Vec<_>>().join(" ");
+        for part in ["at least one test for each criterion", "`cargo test <filter>`", "Never run `cargo clean`."] {
+            assert!(told.contains(part), "{part}\n{told}");
+        }
+        assert_eq!(told.matches("cargo clean").count(), 1, "only to forbid it: {told}");
+        let told = told.to_lowercase();
+        for part in ["broke", "break", "on purpose", "without your change", "cache", "see it fail", "`proof"] {
+            assert!(!told.contains(part), "{part}\n{told}");
+        }
+        assert!(!report_schema().contains("proof"), "{}", report_schema());
     }
 
     #[test]
@@ -474,14 +465,15 @@ mod tests {
         let reason = Unplanned { path: "src/b.rs".into(), reason: "needed".into() };
         let explained = Report { unplanned: vec![reason], ..report() };
         assert!(change_problems(&contract(), &explained, &extra, false).is_empty());
-        let unproven = Report { proofs: vec![], ..report() };
-        assert_eq!(report_problems(&unproven).len(), 1, "no proof and no reason");
-        let documents = Report { proof_notes: vec!["only documents".into()], ..unproven };
-        assert!(report_problems(&documents).is_empty());
-        let vague = Broken { test: "t".into(), broken: " ".into(), failed: "f".into() };
-        let vague = Report { proofs: vec![vague], ..report() };
-        assert_eq!(report_problems(&vague).len(), 1, "it does not say how it was broken");
-        let without_test = Report { criteria: vec![], ..report() };
-        assert_eq!(change_problems(&contract(), &without_test, &ok, false).len(), 1);
+    }
+
+    #[test]
+    fn each_criterion_needs_a_test() {
+        let ok = [file("README.md")];
+        let missing = Report { criteria: vec![], ..report() };
+        assert_eq!(change_problems(&contract(), &missing, &ok, false).len(), 1);
+        let unnamed = Proof { criterion: "a".into(), test: " ".into() };
+        let unnamed = Report { criteria: vec![unnamed], ..report() };
+        assert_eq!(change_problems(&contract(), &unnamed, &ok, false).len(), 1);
     }
 }

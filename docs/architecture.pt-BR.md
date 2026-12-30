@@ -106,13 +106,13 @@ flowchart TB
    nome. O agente conhece o limite de linhas alteradas. Quando estima que a tarefa não cabe, o contrato avisa e sugere
    como dividir; é só um aviso, e a tarefa continua.
 3. **Escrever.** Num sandbox novo, já com os pacotes instalados se o projeto usa pnpm, o agente escreve
-   o código, os testes e os documentos. Ele roda só os checks ligados à mudança, um comando pesado por vez, e diz como
-   viu cada teste novo falhar. Os arquivos alterados vão pra um segundo sandbox, sem rede, que devolve a mudança como
-   texto.
+   o código, os testes e os documentos. Ele roda só os checks ligados à mudança, um comando pesado por vez, e não
+   precisa mostrar que um teste novo pode falhar. Veja o [ADR 33](adr/0033-no-proof-that-a-new-test-fails.md). Os
+   arquivos alterados vão pra um segundo sandbox, sem rede, que devolve a mudança como texto.
 4. **Conferir.** A mudança é comparada com o contrato. Se não bate, volta pro agente na hora, e a tentativa conta. Se
    bate, um terceiro sandbox, sem o token e sem o modelo, instala os pacotes de novo e roda todos os checks do
-   projeto. Só essa rodada vale; o que o agente diz sobre os testes dele vai pro pull request marcado como não
-   conferido. Um segredo na mudança, ou no título ou texto do pull request, também é um erro. O que está
+   projeto. Só essa rodada vale; o pull request só traz o nome do teste de cada critério, como o agente
+   informou. Um segredo na mudança, ou no título ou texto do pull request, também é um erro. O que está
    errado volta pro agente, até o limite de tentativas.
 5. **Revisar.** Outro agente, em um sandbox novo, procura o que os checks não veem. Ele só lê e busca:
    não tem terminal, e os pacotes não são instalados. Veja o [ADR 32](adr/0032-the-review-only-reads.md). Ele vê a
