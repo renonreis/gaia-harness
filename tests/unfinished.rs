@@ -231,7 +231,7 @@ fn what_was_written_may_be_why_the_packages_do_not_install() {
 fn a_copy_that_could_not_start_does_not_get_in_the_way_of_the_next_one() {
     let folder = common::Folder::new("unfinished-leftover");
     let script = r#". "$0"; cd "$1"; copy_in() { :; }; run_in() { :; }
-        docker() { case $1 in run) [ ! -e box ] && touch box ;; rm) rm -f box ;; esac; }
+        docker() { case $1 in info) echo 4 8589934592 ;; run) [ ! -e box ] && touch box ;; rm) rm -f box ;; esac; }
         verify() { [ -e once ] || { touch once; die "inspect failed"; }; }
         (get_diff agent /dev/null) && exit 1; [ -e box ] || exit 2; (get_diff agent /dev/null) && [ ! -e box ]"#;
     let layer = common::project().join("sandbox/lib.sh");

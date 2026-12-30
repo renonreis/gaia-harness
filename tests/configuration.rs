@@ -1,4 +1,11 @@
-//! The option names come from the program, which lists them when it refuses an unknown one.
+//! What each file of configuration accepts, and that the pages have it.
+mod common;
+mod world;
+
+use std::fs;
+use world::{CONTRACT, REPORT, World, answer};
+
+/// The option names come from the program, which lists them when it refuses an unknown one.
 fn check<T: serde::de::DeserializeOwned>(file: &str, section: &str) {
     let load = |text: &str| toml::from_str::<T>(text).err().map(|e| e.to_string());
     assert_eq!(load(&section.split('`').filter(|c| c.contains(" = ")).collect::<Vec<_>>().join("\n")), None, "{file}");
@@ -24,4 +31,74 @@ fn every_option_is_in_its_section_with_an_example_that_loads() {
         check::<gaia::config::Personal>("config.toml", personal);
         assert!(readme.contains(link), "the README has to link to the page: {link}");
     }
+}
+
+const CHANGE: &str = "echo hello > hello.txt";
+
+/// Every sandbox that was created, with its size.
+fn sizes(w: &World, state: &str) -> Vec<String> {
+    let all: Vec<_> = w.read(&format!("{state}/sizes")).lines().map(String::from).collect();
+    fs::remove_file(w.path(&format!("{state}/sizes"))).unwrap();
+    all
+}
+
+#[test]
+fn a_task_and_its_review_get_the_cpus_and_memory_of_the_person() {
+    let w = World::new("size-task");
+    w.write("config/config.toml", "cpus = 3\nmemory = \"5g\"\n");
+    // Saved while the task is at work, so it is only for the next one.
+    let change = "echo 'cpus = 9' > \"$W/config/config.toml\"";
+    w.agent(&answer(CONTRACT), &format!("{change}\n{CHANGE}\n{}", answer(REPORT)));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(0), "{text}");
+    let all = sizes(&w, "state");
+    for name in ["agent", "checks", "review"] {
+        assert!(all.iter().any(|one| one.starts_with(name)), "{name}: {all:?}");
+    }
+    assert!(all.iter().all(|one| one.ends_with(" 3 5g")), "{all:?}");
+    let runs = w.runs(false);
+    assert_eq!(runs.len(), 2);
+    for run in runs {
+        let told = fs::read_to_string(run.join("instructions.md")).unwrap();
+        assert!(told.contains("It has 3 CPUs and 5g of memory"), "{told}");
+    }
+}
+
+#[test]
+fn a_review_of_files_gets_the_same_and_the_variables_come_first() {
+    let w = World::new("size-review");
+    w.write("config/config.toml", "cpus = 3\nmemory = \"5g\"\n");
+    w.write("repo/hello.txt", "hello\n");
+    w.git("repo", &["add", "-A"]);
+    w.write("change", &format!("{}\n", w.git("repo", &["diff", "--cached", "--binary"])));
+    w.git("repo", &["reset", "-q", "--hard"]);
+    let change = w.path("change").display().to_string();
+    for (cpus, memory, expected) in [("", "", "review 3 5g"), ("2", "", "review 2 5g"), ("", "8g", "review 3 8g")] {
+        let out = w.path(&format!("out-{cpus}-{memory}.json")).display().to_string();
+        let files = ["--diff", &change, "--request", &change, "--contract", &change, "--report", &change];
+        let mut c = w.command(&[&["review", "--base", "HEAD", "--output", &out], &files[..]].concat());
+        let o = common::run(c.env("GAIA_CPUS", cpus).env("GAIA_MEMORY", memory), "");
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        assert_eq!(sizes(&w, "state/reviews"), [expected]);
+    }
+}
+
+#[test]
+fn a_size_that_is_zero_or_invalid_starts_nothing() {
+    let w = World::new("size-wrong");
+    for (text, why) in [
+        ("cpus = 0", "`cpus` has to be 1 or more"),
+        ("cpus = -1", "config.toml"),
+        ("cpus = 1.5", "config.toml"),
+        ("cpus = \"4\"", "config.toml"),
+        ("memory = \"0g\"", "`memory` has to be a whole number above zero"),
+        ("memory = \"\"", "`memory` has to be a whole number above zero"),
+        ("memory = \"6\"", "`memory` has to be a whole number above zero"),
+        ("memory = 6", "config.toml"),
+    ] {
+        w.write("config/config.toml", text);
+        let (code, said) = w.gaia(&["run", "7"]);
+        assert!(code == Some(1) && said.contains(why), "{text}: {said}");
+    }
+    assert!(!w.path("state/created").exists() && !w.path("log").exists());
 }

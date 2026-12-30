@@ -2,6 +2,7 @@
 //!
 //! The work is done by `sandbox/lib.sh`, the layer that the escape tests prove. It goes inside the binary, so the
 //! installed command does not depend on this repository.
+use crate::config::Size;
 use crate::usage::PaidBy;
 use crate::{Result, Stop, agent, around, cmd, config, fail, keep, stop};
 use std::os::unix::process::CommandExt;
@@ -69,6 +70,8 @@ impl Layer {
             c.args(["-c", r#". "$0" && "$@""#]).arg(&self.script).args(args);
         }
         c.env("GAIA_RUN", &self.run).env("GAIA_STATE", &self.state).env("GAIA_STACK", self.stack);
+        // The ones that this process started with, which another one counts on.
+        sized(&mut c, &stop::work().size);
         c
     }
 
@@ -280,9 +283,20 @@ fn script(state: &Path) -> Result<PathBuf> {
     }
 }
 
-/// An error if this computer cannot take one more task at the same time, even in the worst case.
-pub fn fits(state: &Path) -> Result<()> {
-    let output = cmd::run(cmd::new("bash").args(["-c", r#". "$0" && fits"#]).arg(script(state)?), b"")?;
+fn sized(c: &mut Command, size: &Size) {
+    for (name, value) in [("GAIA_CPUS", &size.cpus), ("GAIA_MEMORY", &size.memory)] {
+        if let Some(value) = value {
+            c.env(name, value);
+        }
+    }
+}
+
+/// An error if this computer cannot take one more task of this size at the same time as the `other`, even in the worst case.
+pub fn fits(state: &Path, size: &Size, other: &Size) -> Result<()> {
+    let mut c = cmd::new("bash");
+    c.args(["-c", r#". "$0" && fits "$1""#]).arg(script(state)?).arg(other.memory.as_deref().unwrap_or_default());
+    sized(&mut c, size);
+    let output = cmd::run(&mut c, b"")?;
     if output.status.success() {
         return Ok(());
     }

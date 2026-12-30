@@ -166,6 +166,7 @@ the same way before it gets to the folder of the run, whole. The reasons are in 
 agent is writing, destroys its sandboxes and ends as `interrupted`; the attempt does not count, but its time does. What is being
 sent is finished first. One that does not end in 1 minute is forced to, and keeps the copy it had. Nothing new starts meanwhile, and after 2 minutes `gaia stop` fails and says what is still at work.
 The file of each place says how far its `gaia` got, for what the record does not know: a start, an adjustment not recorded yet or a review.
+It also has the CPUs and memory that this `gaia` started with: they stay the same until it ends, and a second one counts on them.
 
 **Adjustment.** With `gaia correct --apply`, what the person asks for becomes a new task on the same branch, from the
 latest commit of the pull request, and goes through the stages 2 to 7. The contract and the difference are about the
@@ -180,6 +181,7 @@ the pull request shares with its base. The reasons are in [ADR
 | Attempts | 3 | The task stops, with what was still wrong |
 | Changed lines | 400, without lock files | The task stops |
 | Disk | 5 GB for each sandbox, and 10 GB free on this computer, or 20 to start a second task | A sandbox over the limit stops the task, except the one of a copy, which only loses the copy. With less than that free on this computer, the task waits, with the last copy of the work, and does not call the agent before there is space. With no answer about a sandbox for 30 seconds, it stops, and running it again continues from the same stage |
+| CPUs and memory | 4 CPUs and 6 GB for each sandbox, in Rust and web projects, or what `config.toml` says | A command over the memory is killed. Zero, an invalid value or more CPUs or memory than Docker has is refused before the sandbox is created. A second task only starts if it fits next to the first, counted with the memory that the first started with |
 | Memory for the difference | 256 MB, next to the sandbox of the agent | The task fails with the reason, and the next `gaia run` goes on from the last copy. If it was a copy, only the copy is lost |
 | Size of the change | 20 MB | The task stops, before the change reaches this computer |
 | What the agent prints | 100 MB | The task stops |
@@ -235,5 +237,5 @@ The layers of protection, and what they do not cover, are in the [sandbox docume
 | A file of the person inside a folder that Git ignores as a whole, such as `target/`, is lost with the worktree | Builds fill these folders, and asking about each one would stop every task. A loose ignored file makes the task wait |
 | A macOS-only bug can reach `main` | CI does not test on macOS for now; installing a version there does. Before, it was a warning: see [ADR 8](adr/0008-macos-check-does-not-block.md) |
 
-**Not proven:** large Rust projects within the default 3 GB of memory, or whose difference needs more than the 256 MB of
+**Not proven:** large Rust projects within the default 6 GB of memory, or whose difference needs more than the 256 MB of
 its sandbox, and the images on Intel or AMD.

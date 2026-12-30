@@ -26,7 +26,7 @@ fn world(name: &str, items: &[(&str, &str)]) -> World {
     w.program(
         "docker",
         &format!(
-            "echo \"$*\" >> '{dir}/docker'\ncase \"$*\" in\n*http_connect*) printf 403 ;;\n'network inspect'*) echo true ;;\n\
+            "echo \"$*\" >> '{dir}/docker'\ncase \"$*\" in\n*http_connect*) printf 403 ;;\n'network inspect'*) echo true ;;\n'info'*) echo 4 8589934592 ;;\n\
              *'exec claude'*) while [ \"$1\" != sh ]; do shift; done; exec \"$@\" ;;\n'exec -i'*) cat > /dev/null ;;\nesac"
         ),
     );

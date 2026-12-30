@@ -112,6 +112,20 @@ fn listed_projects_go_from_the_first_approval_and_one_that_cannot_be_read_is_nam
 }
 
 #[test]
+fn every_task_of_the_queue_has_the_memory_that_the_queue_started_with() {
+    let w = world("queue-memory", READING);
+    let config = w.read("config/config.toml");
+    w.write("config/config.toml", &format!("{config}\nmemory = \"5g\"\n"));
+    let write = format!("sed -i.old s/5g/9g/ \"$W/config/config.toml\"\necho hello > hello.txt\n{}", answer(REPORT));
+    w.agent(&format!("{READING}\ncat \"$W/state/locks/place-0\" >> \"$W/places\"\n{}", answer(CONTRACT)), &write);
+    ready(&w, "repo", "7 01 a, 8 02 a");
+    assert_eq!(takes(&w, start(&w), NOTHING).0, "7 8");
+    assert!(w.read("config/config.toml").contains("9g"), "it changed between the two");
+    assert!(w.read("state/sizes").lines().all(|one| one.ends_with(" 5g")), "{}", w.read("state/sizes"));
+    assert_eq!(w.read("places").matches(r#""memory":"5g""#).count(), 2, "what another gaia counts on");
+}
+
+#[test]
 fn a_question_does_not_block_two_failures_stop_it_and_only_a_new_approval_may_bring_an_issue_back() {
     let w = world("queue-failures", READING);
     // A failure before the record, and then the same with another approval of one of them.

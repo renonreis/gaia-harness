@@ -164,6 +164,7 @@ chegar inteiro na pasta da execução. Os motivos estão no [ADR
 cópia se o agente estiver escrevendo, destrói os seus sandboxes e termina como `interrupted`; a tentativa não conta, mas o tempo sim. O que
 está sendo enviado termina antes. Um que não termina em 1 minuto é forçado, e fica com a cópia que tinha. Nada novo começa enquanto isso, e depois de 2 minutos o `gaia stop` falha e diz o que continua em andamento.
 O arquivo de cada vaga diz até onde o seu `gaia` chegou, pro que o registro não sabe: um começo, um ajuste ainda não registrado ou uma revisão.
+Ele também tem as CPUs e a memória com que esse `gaia` começou: elas não mudam até ele terminar, e um segundo conta com elas.
 
 **Ajuste.** Com `gaia correct --apply`, o que a pessoa pede vira uma tarefa nova na mesma branch, a partir do último
 commit do pull request, e passa pelas etapas 2 a 7. O contrato e a diferença são só do ajuste, e os limites abaixo
@@ -177,6 +178,7 @@ no [ADR 17](adr/0017-an-adjustment-is-a-new-task-on-the-same-branch.md).
 | Tentativas | 3 | A tarefa para e mostra o que continuava errado |
 | Linhas alteradas | 400, sem os arquivos de lock | A tarefa para |
 | Disco | 5 GB por sandbox, e 10 GB livres neste computador, ou 20 para começar uma segunda tarefa | Um sandbox acima do limite para a tarefa, menos o de uma cópia, em que só a cópia se perde. Com menos que isso livre neste computador, a tarefa espera, com a última cópia do trabalho, e não chama o agente antes de haver espaço. Sem resposta sobre um sandbox por 30 segundos, ela para, e rodar de novo continua da mesma etapa |
+| CPUs e memória | 4 CPUs e 6 GB por sandbox, em projetos Rust e web, ou o que o `config.toml` diz | Um comando acima da memória é encerrado. Zero, um valor inválido ou mais CPUs ou memória do que o Docker tem é recusado antes de criar o sandbox. Uma segunda tarefa só começa se couber junto com a primeira, contada com a memória com que a primeira começou |
 | Memória da diferença | 256 MB, ao lado do sandbox do agente | A tarefa falha com o motivo, e o próximo `gaia run` parte da última cópia. Se era uma cópia, só ela se perde |
 | Tamanho da mudança | 20 MB | A tarefa para, antes de a mudança chegar neste computador |
 | O que o agente imprime | 100 MB | A tarefa para |
@@ -232,5 +234,5 @@ As camadas de proteção, e o que elas não cobrem, estão na [documentação do
 | Um arquivo da pessoa dentro de uma pasta que o Git ignora inteira, como `target/`, se perde com a worktree | Compilações enchem essas pastas, e perguntar por cada uma pararia toda tarefa. Um arquivo ignorado solto faz a tarefa esperar |
 | Um defeito que só existe no macOS pode chegar à `main` | Por enquanto, o CI não testa no macOS; instalar uma versão nele testa. Antes, era um aviso: veja o [ADR 8](adr/0008-macos-check-does-not-block.md) |
 
-**Sem prova:** projetos Rust grandes nos 3 GB de memória padrão, ou com uma diferença que precise de mais que os 256 MB do
+**Sem prova:** projetos Rust grandes nos 6 GB de memória padrão, ou com uma diferença que precise de mais que os 256 MB do
 sandbox dela, e as imagens em Intel ou AMD.

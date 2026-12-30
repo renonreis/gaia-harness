@@ -183,3 +183,18 @@ fn there_are_two_places_and_the_third_spends_nothing() {
     let (code, text) = w.gaia(&["run", "9"]);
     assert!(code == Some(1) && text.contains("another version of gaia is at work, gaia 9.9.9"), "{text}");
 }
+
+#[test]
+fn a_second_task_is_told_the_memory_that_the_first_one_started_with() {
+    let w = World::new("room-first");
+    w.agent(&answer(CONTRACT), "sleep 60");
+    w.write("config/config.toml", "memory = \"10g\"\n");
+    let first = w.start(&["run", "7"]);
+    writing(&w, 1);
+    w.write("config/config.toml", "memory = \"2g\"\n");
+    w.write("state/no-room", "");
+    let (code, text) = w.gaia(&["run", "8"]);
+    assert!(code == Some(1) && text.contains("does not fit now"), "{text}");
+    assert_eq!(w.read("state/sizes").lines().last(), Some("fits 2g next to 10g"));
+    kill(first);
+}

@@ -27,6 +27,8 @@ goes back one more version.
 Before going back, finish or cancel every task that `gaia status` does not show as `done` or `cancelled`. An older version
 does not know all the stages and answers of a newer one, and could send what you did not accept.
 
+Take `cpus` and `memory` out of your [`config.toml`](configuration.md) too: a version from before them refuses the file.
+
 ## Is it working or stuck?
 While the agent works, the terminal shows a line for each thing it does, in `gaia run`, `gaia correct --apply` and
 `gaia review`:
@@ -105,6 +107,14 @@ what it wrote, `check-*.log` the checks, and `review.json` what the reviewer fou
 - **"the sandbox that makes the difference used all of its 256 MB of memory":** what the agent wrote did not come out.
   `gaia run <issue>` goes on from the last copy. If it happens again, stop: each time uses the agent. Look for a very large
   file in the project.
+- **"Docker has ... CPUs, and a sandbox is set to take ...":** nothing was created, and `gaia` does not lower it by itself. Put the
+  number that the message shows in `cpus`, in your [`config.toml`](configuration.md), or give Docker more CPUs. If
+  `GAIA_CPUS` is set, it comes before the file. Then run it again.
+- **"Docker has ... MB of memory, and a sandbox is set to take ...":** the same, with `memory` and `GAIA_MEMORY`. Docker says a
+  little less than what you gave it, so one set to 6 GB does not take a sandbox of `6g`. The number in the message is all
+  the memory of Docker: a lower one leaves some for Docker itself and other containers.
+- **"invalid CPUs" or "invalid memory for a sandbox":** nothing was created. `GAIA_CPUS` or `GAIA_MEMORY` is zero, too small or not
+  a size. Correct it, or unset it to use your `config.toml`.
 - **A worktree was left behind:** it stays until the pull request is merged or closed, and the next `gaia run` removes
   it. To remove it now, `gaia cancel <issue>`.
 - **"the review found ... serious problem(s)":** this content was not sent. `gaia status <issue>` has each finding, with its
@@ -185,7 +195,9 @@ Run each one in its own terminal. `gaia run`, `gaia correct --apply`, `gaia revi
 
 - **"2 are already at work":** wait for one to end. `gaia status` shows the tasks, but not a `gaia review`.
 - **"a second task does not fit now":** the message says how much memory of Docker or free disk is missing. Close other
-  containers, give Docker more memory, or wait for the first one to end.
+  containers, give Docker more memory, or wait for the first one to end. With the default of 6 GB for each sandbox, two
+  tasks need about 14 GB of Docker memory, besides the other containers. A lower `memory` in your
+  [`config.toml`](configuration.md) needs less, but the first task counts with what it started with.
 - **"an earlier version" or "another version of gaia is at work":** wait for that one to end.
 
 ## Stop everything

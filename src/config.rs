@@ -3,7 +3,7 @@
 //! Preferences: the project wins. Safety: the most restrictive wins. A project may ask for a domain, but only the
 //! person allows it, and it may lower a limit but not raise it.
 use crate::{Result, Stop, fail};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{env, fs, io};
@@ -70,8 +70,18 @@ pub struct Personal {
     /// Folders of the projects whose issues `gaia queue` takes. Without any, it does not start.
     pub projects: Vec<String>,
     pub limits: Limits,
+    /// Of each sandbox. Only here: the computer is of the person, not of the project.
+    pub cpus: Option<u32>,
+    pub memory: Option<String>,
     #[serde(skip)]
     pub folder: Option<PathBuf>,
+}
+
+/// CPUs and memory of each sandbox. What is not set is the default of the layer.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Size {
+    pub cpus: Option<String>,
+    pub memory: Option<String>,
 }
 
 fn parse<T: for<'a> Deserialize<'a>>(text: &str, origin: &str) -> Result<T> {
@@ -106,8 +116,25 @@ impl Personal {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Self::default(),
             Err(e) => return fail(format!("config.toml: {e}")),
         };
+        if p.cpus == Some(0) {
+            return fail("config.toml: `cpus` has to be 1 or more: zero would be no limit");
+        }
+        if let Some(memory) = p.memory.as_ref().filter(|m| !is_memory(m)) {
+            return fail(format!(
+                "config.toml: `memory` has to be a whole number above zero with g or m, such as \"6g\", and not {memory:?}"
+            ));
+        }
         p.folder = Some(folder);
         Ok(p)
+    }
+
+    /// `GAIA_CPUS` and `GAIA_MEMORY` come first. The layer checks them, because it can also be used without `gaia`.
+    pub fn size(&self) -> Size {
+        let set = |name: &str| env::var(name).ok().filter(|v| !v.is_empty());
+        Size {
+            cpus: set("GAIA_CPUS").or(self.cpus.map(|n| n.to_string())),
+            memory: set("GAIA_MEMORY").or(self.memory.clone()),
+        }
     }
 
     /// What the owner already decided, whatever the project. It goes to the agent that plans.
@@ -128,6 +155,11 @@ impl Personal {
         }
         Ok(all)
     }
+}
+
+fn is_memory(text: &str) -> bool {
+    let number = text.strip_suffix(['g', 'm']).unwrap_or_default();
+    (1..=9).contains(&number.len()) && number.bytes().all(|b| b.is_ascii_digit()) && !number.starts_with('0')
 }
 
 /// What is left after putting together the defaults, the person, the project and the command line.
@@ -238,6 +270,19 @@ mod tests {
         for wrong in ["*", ".com", "a.com b.com", "com"] {
             let asks = project(&format!("domains = [\"{wrong}\"]"));
             assert!(matches!(domains(&allows, &asks), Err(Stop::Failed(_))), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_size_that_would_be_no_limit_is_refused() {
+        for good in ["6g", "512m", "10g"] {
+            assert!(is_memory(good), "{good}");
+        }
+        for wrong in ["", "g", "0g", "00m", "06g", "-1g", "1.5g", "6", "6 g", "6gb", "6t", "9999999999g", "٣g"] {
+            assert!(!is_memory(wrong), "{wrong}");
+        }
+        for option in ["cpus = 4", "memory = \"6g\""] {
+            assert!(Project::parse(Some(option), true).is_err(), "a project does not choose it: {option}");
         }
     }
 
