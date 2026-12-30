@@ -114,14 +114,14 @@ fn the_sandbox_of_a_copy_over_the_limit_ends_alone_and_the_free_space_still_coun
 fn the_sandbox_of_the_difference_has_less_memory_and_says_when_it_was_not_enough() {
     let script = r#". "$0"; verify() { :; }; copy_in() { command cat >/dev/null; }; destroy() { :; }
         run_in() { [[ "$*" != *"diff --cached"* ]]; }
-        docker() { case $1 in run) echo "$*" | grep -o -- '--memory [^ ]* --memory-swap [^ ]*' >&2 ;;
+        docker() { case $1 in info) echo 4 8589934592 ;; run) echo "$*" | grep -o -- '--memory [^ ]* --memory-swap [^ ]*' >&2 ;;
             exec) [[ "$*" != *memory.events* ]] || echo "$KILLS" ;; esac; }
         create checks no-network; get_diff agent /dev/null"#;
     for (kills, code, says) in [("1", 4, "used all of its 256 MB of memory. Running it again"), ("0", 1, "")] {
         let mut c = Command::new("bash");
         let o = run(c.args(["-c", script]).arg(project().join("sandbox/lib.sh")).env("KILLS", kills), "");
         let text = String::from_utf8(o.stderr).unwrap();
-        let memory = "--memory 3g --memory-swap 3g\n--memory 256m --memory-swap 256m\n";
+        let memory = "--memory 6g --memory-swap 6g\n--memory 256m --memory-swap 256m\n";
         assert!(o.status.code() == Some(code) && text.starts_with(memory) && text.contains(says), "{text}");
         assert_eq!(text.lines().count(), if kills == "1" { 3 } else { 2 }, "{text}");
     }
@@ -140,6 +140,11 @@ fn a_size_that_is_not_understood_is_not_taken_as_nothing() {
 /// What `fits` answers when Docker has this much memory, in MB, and besides a sandbox of gaia there are two containers:
 /// `a`, with a limit of 1 GB, and `b`, without one, that uses `now`.
 fn fits(name: &str, total: u64, now: &str, free: &str) -> (Option<i32>, String) {
+    fits_next_to(name, total, now, free, ["", ""])
+}
+
+/// The same, with the memory of the sandbox of this task and of the one at work. Empty is the default.
+fn fits_next_to(name: &str, total: u64, now: &str, free: &str, [mine, first]: [&str; 2]) -> (Option<i32>, String) {
     let folder = Folder::new(name);
     let docker = format!(
         "#!/bin/bash\ncase \"$1\" in\n info) [ {total} != 0 ] && echo {};;\n ps) printf '%s\\n' 'a ' 'b ' 'c run-1';;\n \
@@ -150,7 +155,7 @@ fn fits(name: &str, total: u64, now: &str, free: &str) -> (Option<i32>, String) 
     fs::write(folder.0.join("docker"), docker).unwrap();
     fs::set_permissions(folder.0.join("docker"), fs::Permissions::from_mode(0o755)).unwrap();
     let mut c = Command::new("bash");
-    c.args(["-c", r#". "$0" && fits"#]).arg(project().join("sandbox/lib.sh"));
+    c.args(["-c", r#". "$0" && fits "$1""#]).arg(project().join("sandbox/lib.sh")).arg(first).env("GAIA_MEMORY", mine);
     c.env("PATH", format!("{}:{}", folder.0.display(), std::env::var("PATH").unwrap())).env("GAIA_DISK_FREE", free);
     let o = run(&mut c, "");
     (o.status.code(), String::from_utf8(o.stderr).unwrap().trim().to_string())
@@ -158,8 +163,8 @@ fn fits(name: &str, total: u64, now: &str, free: &str) -> (Option<i32>, String) 
 
 #[test]
 fn two_tasks_need_the_memory_of_the_worst_case_and_twice_the_free_disk() {
-    // Each task: 3 GB for the agent, 256 MB for the sandbox of the difference and 128 MB for the proxy.
-    let need = 2 * (3072 + 256 + 128) + 1024 + 512 + 512;
+    // Each task: 6 GB for the agent, 256 MB for the sandbox of the difference and 128 MB for the proxy.
+    let need = 2 * (6144 + 256 + 128) + 1024 + 512 + 512;
     assert_eq!(fits("fits", need, "512MiB", "1"), (Some(0), String::new()));
     let (code, text) = fits("fits-memory", need - 7, "0.5GiB", "1");
     assert_eq!(code, Some(3));
@@ -174,6 +179,22 @@ fn two_tasks_need_the_memory_of_the_worst_case_and_twice_the_free_disk() {
         let (code, text) = fits(&format!("fits-silent-{i}"), need * 2, now, "1");
         assert!(code == Some(1) && text.contains("did not say how much memory the other"), "{text}");
     }
+}
+
+#[test]
+fn a_second_task_counts_the_memory_that_the_first_one_started_with() {
+    let others = 2 * (256 + 128) + 1024 + 512 + 512;
+    for (i, (mine, first, both)) in
+        [("2g", "10g", 12), ("10g", "2g", 12), ("2g", "", 8), ("", "2g", 8), ("010g", "2048m", 12)].iter().enumerate()
+    {
+        let need = both * 1024 + others;
+        let ask = |total| fits_next_to(&format!("fits-first-{i}"), total, "512MiB", "1", [mine, first]);
+        assert_eq!(ask(need), (Some(0), String::new()), "{mine} next to {first}");
+        let (code, text) = ask(need - 1);
+        assert!(code == Some(3) && text.contains(" 1 MB are missing"), "{mine} next to {first}: {text}");
+    }
+    let (code, text) = fits_next_to("fits-first-odd", 99999, "512MiB", "1", ["2g", "99999999999999999999g"]);
+    assert!(code == Some(1) && text.contains("has to be a whole number with g or m"), "{text}");
 }
 
 #[test]

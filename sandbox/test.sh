@@ -34,8 +34,11 @@ echo; echo "== PROXY"; access_summary s
 echo; echo "== LIMITS"
 create proc no-network; run_in proc /work perl -e 'for(1..700){$p=fork;if(!defined $p){$n++}elsif(!$p){sleep 30;exit}else{$o++}}printf "processes: %d created, %d refused, out of 700 requested\n",$o,$n' </dev/null
 t=$(date +%s); docker kill "$N-proc" >/dev/null; echo "killed from outside in $(( $(date +%s) - t )) s"
-create mem no-network; run_in mem /work perl -e 'push @a,"x"x1e8 for 1..50;print "allocated 5 GB\n"' </dev/null >/dev/null 2>&1
-echo "memory: 5 GB request exited with $?, peak $(peak_mb mem) MB, kills by the limit: $(oom_kills mem)"
+# More than the limit, whatever it is. Each piece is made apart, so that Perl does not share one.
+ask=$(megabytes "$MEMORY") || die "this test needs GAIA_MEMORY in g or m"
+ask=$((ask + 1024))
+create mem no-network; run_in mem /work perl -e 'push @a,chr(65+$_%26)x1048576 for 1..shift' "$ask" </dev/null >/dev/null 2>&1
+echo "memory: $ask MB request exited with $?, peak $(peak_mb mem) MB, kills by the limit: $(oom_kills mem)"
 # More than /tmp holds, in the folder that a command gets, and a file where Claude Code keeps its own.
 tar -C "$HERE" -cf "$TMP/base.tar" escape.sh; create temp no-network; copy_in temp /work/repo < "$TMP/base.tar"
 temporary=$(run_in temp /work/repo sh -c 'echo new > new; echo x > "$CLAUDE_CODE_TMPDIR/claude-test" || exit

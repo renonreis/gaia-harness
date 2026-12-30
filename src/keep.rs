@@ -1,4 +1,5 @@
 //! What stays on this computer and for how long. The record and the logs stay; copies of the project and worktrees go.
+use crate::config::Personal;
 use crate::git::{Changed, Repo};
 use crate::layer::{self, Done, Layer};
 use crate::record::{Record, Task};
@@ -19,8 +20,8 @@ const PLACES: usize = 2;
 /// The locks of a `gaia` at work. The system releases them when it ends, even in a crash.
 pub struct Place {
     _held: Vec<File>,
-    /// Another one was already at work.
-    pub second: bool,
+    /// What another one that was already at work is doing.
+    pub other: Option<Work>,
 }
 
 pub(crate) fn open(path: &Path) -> Result<File> {
@@ -51,10 +52,13 @@ pub fn with_others(state: &Path) -> Result<File> {
 }
 
 /// Does this work in one of the places, and leaves written there whether it ended by itself.
-pub fn in_place<T>(work: Work, does: impl FnOnce() -> Result<T>) -> Result<T> {
+pub fn in_place<T>(mut work: Work, does: impl FnOnce() -> Result<T>) -> Result<T> {
     let state = config::state_folder()?;
+    work.size = Personal::load(config::personal_folder())?.size();
+    let size = work.size.clone();
     let place = place(&state, work)?;
-    let result = if place.second { layer::fits(&state) } else { Ok(()) }.and_then(|()| does());
+    let room = place.other.as_ref().map_or(Ok(()), |other| layer::fits(&state, &size, &other.size));
+    let result = room.and_then(|()| does());
     if !matches!(result, Err(Stop::Asked)) {
         // What it did is worth more than a note about it.
         let _ = stop::now(|| Ok(()), |w| w.phase = Phase::Ended);
@@ -79,8 +83,7 @@ fn place(state: &Path, work: Work) -> Result<Place> {
         let path = state.join(format!("locks/place-{n}"));
         match take(&path, File::try_lock)? {
             Some(file) => mine = mine.or(Some((path, file))),
-            // What it is doing comes after its version.
-            None => taken.push(fs::read_to_string(path)?.lines().next().unwrap_or_default().to_string()),
+            None => taken.push(fs::read_to_string(path)?),
         }
     }
     // Only now: `gaia stop` looks at the places after its request is there, so one of the two sees the other.
@@ -91,12 +94,18 @@ fn place(state: &Path, work: Work) -> Result<Place> {
         return fail(format!("{PLACES} are already at work; see `gaia status`. Run it again when one of them ends"));
     };
     // The images, the files of the sandbox and the record are the same for both.
-    if let Some(other) = taken.iter().find(|v| **v != crate::version()) {
-        return fail(format!("another version of gaia is at work, {other}. Run it again when that one ends"));
+    let mut other = None;
+    for text in taken {
+        // What it is doing comes after its version.
+        let (version, work) = text.split_once('\n').unwrap_or((&text, ""));
+        if version != crate::version() {
+            return fail(format!("another version of gaia is at work, {version}. Run it again when that one ends"));
+        }
+        other = Some(serde_json::from_str(work)?);
     }
     stop::begin(path, work)?;
     stop::look(state);
-    Ok(Place { _held: vec![others, file], second: !taken.is_empty() })
+    Ok(Place { _held: vec![others, file], other })
 }
 
 /// What the lock of a task says while it is held only to clean up what a dead `gaia` left.

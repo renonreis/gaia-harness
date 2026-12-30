@@ -4,8 +4,8 @@ D=$GAIA_STATE/fake/$N
 
 slow() { [ ! -e "$GAIA_STATE/slow-start" ] || sleep 1.3; }
 build_images() { [ ! -e "$GAIA_STATE/docker-down" ] || { echo 'no Docker' >&2; return 1; }; slow; }
-create() { slow; echo "$1 $GAIA_STACK" >> "$GAIA_STATE/created"; mkdir -p "$D-$1/work"; }
-limits() { echo "5 7g"; }
+create() { slow; echo "$1 $CPUS $MEMORY" >> "$GAIA_STATE/sizes"; echo "$1 $GAIA_STACK" >> "$GAIA_STATE/created"; mkdir -p "$D-$1/work"; }
+limits() { echo "${GAIA_CPUS:-5} ${GAIA_MEMORY:-7g}"; }
 copy_in() { mkdir -p "$D-$1$2" && tar -xf - -C "$D-$1$2"; }
 # Each command gets its own process group, so that destroying the sandbox also ends its children.
 run_in() {
@@ -20,7 +20,7 @@ disk() {
   [ ! -e "$GAIA_STATE/used" ] || { echo "the sandbox used more than 1 MB of disk" >&2; return 3; }
   [ ! -e "$GAIA_STATE/disk" ] || { echo "no disk left is free on this computer" >&2; return "$(cat "$GAIA_STATE/disk")"; }
 }
-fits() { [ ! -e "$GAIA_STATE/no-room" ] || { echo "9 MB are missing" >&2; return 3; }; }
+fits() { echo "fits $MEMORY next to ${1:-the default}" >> "$GAIA_STATE/sizes"; [ ! -e "$GAIA_STATE/no-room" ] || { echo "9 MB are missing" >&2; return 3; }; }
 has_token() { [ ! -e "$GAIA_STATE/slow-search" ] || { touch "$GAIA_STATE/../writing"; sleep 5; }; grep -q MODEL-TOKEN "$1"; }
 get_diff() {
   echo "$3" >> "$GAIA_STATE/diffs"

@@ -1,6 +1,7 @@
 //! `gaia stop`: the request, how a `gaia` at work sees it, and what is left to do after they end. The request is a lock,
 //! so nothing of it stays if `gaia stop` dies. What each `gaia` is doing is in the file of its place, because the record
 //! does not know what was not recorded yet.
+use crate::config::Size;
 use crate::layer::Layer;
 use crate::record::{Record, Task};
 use crate::{Result, Stop, config, fail, keep, task};
@@ -45,12 +46,16 @@ pub struct Work {
     folder: PathBuf,
     /// The last task before the adjustment. A later one is the adjustment, already recorded.
     pub after: i64,
+    /// Of its sandboxes, from the beginning to the end of this process, even if the configuration changes.
+    #[serde(default)]
+    pub size: Size,
 }
 
 impl Work {
     pub fn new(phase: Phase, issue: u64) -> Self {
         let name = ALONE.iter().find(|a| a.1 == phase).map_or("", |a| a.0).into();
-        Self { phase, issue, name, folder: std::env::current_dir().unwrap_or_default(), after: 0 }
+        let folder = std::env::current_dir().unwrap_or_default();
+        Self { phase, issue, name, folder, after: 0, size: Size::default() }
     }
 
     /// What it means to be cut here, and what the person does next.
@@ -103,7 +108,10 @@ pub fn now(save: impl FnOnce() -> Result<()>, change: impl FnOnce(&mut Work)) ->
     let mut now = NOW.lock()?;
     save()?;
     let Some((place, work)) = now.as_mut() else { return Ok(()) };
+    let size = work.size.clone();
     change(work);
+    // The queue changes everything else from one task to the next.
+    work.size = size;
     let _door = keep::door(place.parent().unwrap_or(place))?;
     write(place, work)
 }

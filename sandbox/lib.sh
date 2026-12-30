@@ -12,7 +12,8 @@ case ${GAIA_STACK:-rust} in
 esac
 PROXY_IMAGE=${GAIA_PROXY_IMAGE:-gaia-proxy}
 DOMAINS=${GAIA_DOMAINS:-api.anthropic.com}   # what the agent can reach, besides the package gateway
-CPUS=${GAIA_CPUS:-2} MEMORY=${GAIA_MEMORY:-3g} PIDS=${GAIA_PIDS:-512}
+DEFAULT_MEMORY=6g
+CPUS=${GAIA_CPUS:-4} MEMORY=${GAIA_MEMORY:-$DEFAULT_MEMORY} PIDS=${GAIA_PIDS:-512}
 DIFF_MEMORY=${GAIA_DIFF_MEMORY:-256m}      # for the sandbox that makes the difference, next to the one of the agent
 DISK=${GAIA_DISK:-5120} DISK_FREE=${GAIA_DISK_FREE:-10240}   # MB: what one sandbox may use, and what must stay free
 DIFF=${GAIA_DIFF:-20}                      # MB: the largest change that leaves the sandbox
@@ -31,6 +32,7 @@ build_images() {
 # create <name> <"domains" | "" | no-network>: with "", only the package gateway
 create() {
   local s=$N-$1 net=none env=()
+  sizes
   if [ "$2" != no-network ]; then
     net=$s-internal
     # "isolated" removes the gateway address: without it, the internal network cannot reach published ports.
@@ -49,6 +51,26 @@ create() {
     --cpus "$CPUS" --memory "$MEMORY" --memory-swap "$MEMORY" --pids-limit "$PIDS" \
     ${env[@]+"${env[@]}"} "$TASK_IMAGE" sleep infinity >/dev/null || die "sandbox did not start"
   verify "$1" "$net"
+}
+
+# Stops before anything is created if the sandbox would have no limit, which is what zero means to Docker, or more CPUs
+# or memory than Docker has: a limit that is never reached is not one. Docker takes less than 0.01 of a CPU or 6 MB as
+# an error.
+sizes() {
+  local all total bytes
+  awk -v c="$CPUS" 'BEGIN { exit !(c ~ /^([0-9]+\.?[0-9]*|\.[0-9]+)$/ && c + 0 >= 0.01) }' ||
+    die "invalid CPUs for a sandbox: '$CPUS'. It has to be a number above zero, such as 4"
+  bytes=$(awk -v m="$MEMORY" 'BEGIN { m = tolower(m); if (m !~ /^[0-9]+(\.[0-9]+)? ?[kmgtp]?i?b?$/) exit 1
+      unit = m; gsub(/[^kmgtp]/, "", unit); n = m; gsub(/[^0-9.]/, "", n); n *= 1024 ^ (unit == "" ? 0 : index("kmgtp", unit))
+      printf "%.0f", n; exit !(n >= 6 * 1024 ^ 2 && n < 1024 ^ 6) }') ||
+    die "invalid memory for a sandbox: '$MEMORY'. It has to be a size of at least 6m, such as 6g"
+  read -r all total <<< "$(docker info --format '{{.NCPU}} {{.MemTotal}}')"
+  number "$all" && [ "$all" -gt 0 ] || die "Docker did not say how many CPUs it has"
+  number "$total" && [ "$total" -gt 0 ] || die "Docker did not say how much memory it has"
+  awk -v c="$CPUS" -v all="$all" 'BEGIN { exit !(c + 0 <= all) }' ||
+    die "Docker has $all CPUs, and a sandbox is set to take $CPUS. Put \`cpus = $all\` in your config.toml, or lower GAIA_CPUS if it is set, or give Docker more CPUs"
+  [ "$bytes" -le "$total" ] ||
+    die "Docker has $((total / 1048576)) MB of memory, and a sandbox is set to take $MEMORY. Put \`memory = \"$((total / 1048576))m\"\` or less in your config.toml, or lower GAIA_MEMORY if it is set, or give Docker more memory"
 }
 
 # CPUs and memory of a sandbox, from the same values that `create` uses. Inside it, tools show the whole machine.
@@ -147,10 +169,11 @@ enough() {
 }
 
 RESERVE=512   # MB of memory that two tasks and the other containers leave for Docker itself
-# fits: exits with 3 and what is missing if two tasks do not fit in this computer in the worst case. It only reads the
-# other containers. One of them without a limit of memory has no worst case: what it uses now is what counts.
+# fits [memory]: exits with 3 and what is missing if this task and the one at work, which started with that memory for its
+# sandbox, do not fit in this computer in the worst case. Without it, that one has the default. It only reads the other
+# containers. One of them without a limit of memory has no worst case: what it uses now is what counts.
 fits() {
-  local total others agent diff task need free all
+  local total others agent first diff task need free all
   total=$(docker info --format '{{.MemTotal}}') && number "$total" && total=$((total / 1048576)) && [ "$total" -gt 0 ] &&
     all=$(docker ps --format "{{.ID}} {{.Label \"$PREFIX\"}}") || { echo "Docker did not say how much memory it has" >&2; return 1; }
   all=$(awk 'NF == 1' <<< "$all")
@@ -162,15 +185,16 @@ fits() {
       END { for (i in m) { if (!known[i]) exit 1; t += m[i] }; printf "%d", t / 1048576 }') ||
     { echo "Docker did not say how much memory the other containers use" >&2; return 1; }
   # The agent with its proxy, and beside it the sandbox that makes the difference.
-  agent=$(megabytes "$MEMORY") && diff=$(megabytes "$DIFF_MEMORY") || { echo "the memory of a sandbox has to be a whole number with g or m" >&2; return 1; }
-  task=$((agent + diff + 128)) need=$((2 * task + ${others:-0} + RESERVE))
-  [ "$need" -le "$total" ] || { echo "Docker has $total MB of memory, and it takes $need MB: $task for each task, ${others:-0} for the other containers and $RESERVE for Docker itself. $((need - total)) MB are missing" >&2; return 3; }
+  agent=$(megabytes "$MEMORY") && first=$(megabytes "${1:-$DEFAULT_MEMORY}") && diff=$(megabytes "$DIFF_MEMORY") || { echo "the memory of a sandbox has to be a whole number with g or m" >&2; return 1; }
+  task=$((agent + diff + 128)) first=$((first + diff + 128)) need=$((task + first + ${others:-0} + RESERVE))
+  [ "$need" -le "$total" ] || { echo "Docker has $total MB of memory, and it takes $need MB: $task for this task, $first for the one at work, ${others:-0} for the other containers and $RESERVE for Docker itself. $((need - total)) MB are missing" >&2; return 3; }
   free=$(df -Pm "$HERE" | awk 'NR == 2 { print $4 }')
   [ "${free:-0}" -ge $((2 * DISK_FREE)) ] || { echo "${free:-0} MB of disk is free, and it takes $((2 * DISK_FREE)) MB. $((2 * DISK_FREE - ${free:-0})) MB are missing" >&2; return 3; }
 }
 megabytes() {
-  [[ $1 =~ ^([0-9]+)([gGmM])[bB]?$ ]] || return
-  case ${BASH_REMATCH[2]} in [gG]) echo $((BASH_REMATCH[1] * 1024)) ;; *) echo "${BASH_REMATCH[1]}" ;; esac
+  [[ $1 =~ ^([0-9]{1,9})([gGmM])[bB]?$ ]] || return
+  local n=$((10#${BASH_REMATCH[1]}))   # Docker does not read a zero in front as octal
+  case ${BASH_REMATCH[2]} in [gG]) echo $((n * 1024)) ;; *) echo $n ;; esac
 }
 
 destroy() {
