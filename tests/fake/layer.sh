@@ -3,7 +3,7 @@
 D=$GAIA_STATE/fake/$N
 
 slow() { [ ! -e "$GAIA_STATE/slow-start" ] || sleep 1.3; }
-build_images() { slow; }
+build_images() { [ ! -e "$GAIA_STATE/docker-down" ] || { echo 'no Docker' >&2; return 1; }; slow; }
 create() { slow; echo "$1 $GAIA_STACK" >> "$GAIA_STATE/created"; mkdir -p "$D-$1/work"; }
 limits() { echo "5 7g"; }
 copy_in() { mkdir -p "$D-$1$2" && tar -xf - -C "$D-$1$2"; }

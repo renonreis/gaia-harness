@@ -167,11 +167,16 @@ Ele usa a assinatura, ou a [chave de API que você pedir](#usar-uma-chave-de-api
 tarefas. Os arquivos dele ficam em `~/.local/state/gaia/reviews`.
 
 ## A fila
-O `gaia queue` roda as issues novas com `ready`, da marcada há mais tempo pra mais nova, nos `projects` do seu [`config.toml`](configuration.pt-BR.md). Ele trabalha até o `gaia stop` e não começa junto com o computador. Antes de voltar de versão, tire o `projects`: a versão anterior o recusa.
+O `gaia queue` continua as tarefas começadas e depois roda as issues novas com `ready`, da marcada há mais tempo pra mais nova, nos `projects` do seu [`config.toml`](configuration.pt-BR.md). Ele trabalha até o `gaia stop` e não começa junto com o computador. Antes de voltar de versão, tire o `projects`: a versão anterior o recusa.
 
+- **Ela continua** uma tarefa que foi interrompida, cuja pausa acabou ou cujas perguntas você respondeu, se a issue ainda tem `ready` e o mesmo texto. Ela mantém o `--minutes`, o `--attempts` e o `--lines` do seu último `gaia run`, e nunca dá mais tempo.
+- **"3 things wait for you":** nenhuma issue nova começa enquanto 3 tarefas têm um pull request sem merge, uma pergunta ou uma falha, contando as antigas. Uma sem pull request que está rodando em outro terminal não conta. Faça o merge, responda, ou desista com `gaia cancel <issue>`, na pasta dela. Uma aprovação que falhou antes da tarefa conta até você aprovar de novo ou tirar o rótulo.
+- **"was cut twice":** o `gaia` morreu duas vezes nessa tarefa, também por Ctrl+C ou no `gaia run`. Veja o motivo e use `gaia run <issue>`. O `gaia stop` não conta.
+- **"is from an earlier version":** não se sabe quais limites dela foram diminuídos. Use `gaia run <issue>` uma vez, com eles se quiser.
 - **Ela espera** sem issues, e enquanto a última leitura diz que mais de 70% da janela de 5 horas ou 85% da semanal foi usada. Uma leitura vale por 5 horas ou 7 dias. Sem nenhuma, só uma tarefa começa. Com `GAIA_KEYCHAIN` ou junto com outra fila, ela não começa.
-- **Ela para** depois de duas falhas seguidas, como sem Docker ou internet (nenhum projeto listado pode ser lido), e quando não se sabe a hora da volta do limite de uso. Uma pergunta, um segredo na issue ou um pull request aberto que precisa de você não conta como falha.
-- **"was skipped":** a mensagem diz por quê. Continue uma tarefa começada com `gaia run <issue>`, na pasta dela. Se nenhuma tarefa começou, aprove de novo: tire e ponha o rótulo.
+- **Ela para** depois de duas falhas seguidas, como sem internet (nenhum projeto listado pode ser lido), e quando não se sabe a hora da volta do limite de uso. Uma pergunta, um segredo na issue ou um pull request aberto que precisa de você não conta como falha.
+- **"its task was left as it was":** o que falhou foi o Docker, o GitHub ou o servidor do projeto, e não a tarefa, então a fila parou. Resolva o que a mensagem diz e comece a fila de novo: ela continua essa tarefa. Se ela sempre parar ali, desista da tarefa com `gaia cancel <issue>`, na pasta dela.
+- **"was skipped":** a mensagem diz por quê. Continue uma tarefa que falhou, ou cuja pausa não tem fim conhecido, com `gaia run <issue>`, na pasta dela. Se nenhuma tarefa começou, aprove de novo: tire e ponha o rótulo.
 
 ## Duas ao mesmo tempo
 Rode cada uma em seu terminal. `gaia run`, `gaia correct --apply`, `gaia review` e `gaia queue`, mesmo enquanto só espera, ocupam uma de duas vagas; o

@@ -57,12 +57,22 @@ pub enum Stop {
     /// The agent worked until the end and has nothing to hand in. What fails around it is `Failed`.
     GaveUp(String),
     Failed(String),
+    /// The same, when it says nothing about the task: Docker, GitHub or the server of the project did not do what was asked.
+    Around(String),
 }
 
 pub type Result<T> = std::result::Result<T, Stop>;
 
 pub fn fail<T>(text: impl Into<String>) -> Result<T> {
     Err(Stop::Failed(text.into()))
+}
+
+/// For what only depends on Docker, on GitHub or on the server of the project.
+pub(crate) fn around<T>(result: Result<T>) -> Result<T> {
+    result.map_err(|stop| match stop {
+        Stop::Failed(why) => Stop::Around(why),
+        stop => stop,
+    })
 }
 
 impl std::fmt::Display for Stop {
@@ -74,7 +84,8 @@ impl std::fmt::Display for Stop {
             | Self::Limit(text)
             | Self::Time(text)
             | Self::GaveUp(text)
-            | Self::Failed(text) => f.write_str(text),
+            | Self::Failed(text)
+            | Self::Around(text) => f.write_str(text),
             Self::Asked => write!(f, "stopped by `gaia stop`. {}", stop::work().cut()),
             Self::Paused(_) => f.write_str("the usage limit was reached"),
         }

@@ -75,7 +75,7 @@ flowchart TB
 | Part | Where | Role |
 |---|---|---|
 | Task | `src/task.rs` | Picks up the issue, goes through the stages and records how each one ended |
-| Queue | `src/queue.rs` | Picks the next approved issue of the listed projects and runs it as a task, without more time and without asking. See [ADR 29](adr/0029-a-queue-starts-approved-issues.md) |
+| Queue | `src/queue.rs` | Goes on with a started task, or picks the next approved issue of the listed projects if fewer than 3 things wait for the person. It gives no time and does not ask. See [ADR 29](adr/0029-a-queue-starts-approved-issues.md) and [ADR 30](adr/0030-the-queue-goes-on-with-started-tasks.md) |
 | Stages | `src/plan.rs`, `src/write.rs`, `src/publish.rs` | Contract; code and checks; pull request and CI |
 | Adjustment | `src/adjust.rs` | Starts a task from a pull request that is already open, and adds a commit to it |
 | Review | `src/review.rs` | The blind reviewer: its sandbox, its two answers and what may stop a change. [`gaia review`](runbook.md#try-the-reviewer-alone) runs it alone. See [ADR 18](adr/0018-a-blind-reviewer-whose-proof-the-code-weighs.md) |
@@ -83,7 +83,7 @@ flowchart TB
 | Instructions | `stages/` | What the agent reads in each stage |
 | Contract checks | `src/stage.rs` | Compares what was promised with what was written |
 | Guards | `src/guard.rs` | Texts, secrets, protected paths and risk |
-| Record | `src/record.rs` | One SQLite file for every project: tasks, attempts, cost and what paid for it, questions and corrections |
+| Record | `src/record.rs` | One SQLite file for every project: tasks, with the limits that the person lowered and how many times each was cut, attempts, cost and what paid for it, questions and corrections |
 | Usage | `src/usage.rs` | Time, tokens, cost and tools of each stage, from what Claude Code reports. A charge and an estimate are never added together. From the events already recorded, also how much the context grew after each turn, which is exact, and an estimate of what each command brought into it |
 | Retention | `src/keep.rs` | Copies of the project, worktrees, and the locks of what is at work |
 | GitHub login | `src/login.rs` | Gives the restricted token to `gh` and to the Git commands that reach GitHub, and to nothing else |
@@ -187,14 +187,14 @@ ignores counts too, but not a folder that is ignored as a whole, such as `target
 
 | State | Meaning |
 |---|---|
-| `running` or `interrupted` | In progress, or stopped by `gaia stop`, with a last copy made then, or `gaia` died in the middle, with a copy up to about a minute old. `gaia run` continues |
+| `running` or `interrupted` | In progress, or stopped by `gaia stop`, with a last copy made then, or `gaia` died in the middle, with a copy up to about a minute old. `gaia run` continues, and so does the queue, unless `gaia` died twice in it |
 | `waiting` | A question, a permission or something only the person can solve, such as no time, no disk or a pull request closed without a merge |
 | `paused` | The usage limit of the subscription or API key was reached |
-| `failed` | Something around the agent failed, such as the network. `gaia run` tries the stage again |
+| `failed` | Something around the agent failed, such as the network. `gaia run` tries the stage again. In the queue, a failure of Docker, GitHub or the server of the project leaves the task `interrupted` and stops the queue |
 | `stopped` | A limit was reached. `gaia run` starts over |
 | `done` or `cancelled` | Pull request open with CI passing, already merged, or closed without a merge and followed by a new task; or given up |
 
-**Planned:** publishing after the merge, and a queue that goes on with started tasks. More than one agent on the same task
+**Planned:** publishing after the merge. More than one agent on the same task
 will also be possible, but only when the person asks for it or accepts a suggestion. The default stays at one.
 
 ## Security

@@ -3,7 +3,7 @@
 //! The work is done by `sandbox/lib.sh`, the layer that the escape tests prove. It goes inside the binary, so the
 //! installed command does not depend on this repository.
 use crate::usage::PaidBy;
-use crate::{Result, Stop, agent, cmd, config, fail, keep, stop};
+use crate::{Result, Stop, agent, around, cmd, config, fail, keep, stop};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -73,12 +73,12 @@ impl Layer {
     }
 
     pub fn build(&self) -> Result<()> {
-        cmd::ok(&mut self.command(&["build_images"]), b"").map(|_| ())
+        around(cmd::ok(&mut self.command(&["build_images"]), b"")).map(|_| ())
     }
 
     /// `domains`: `None` for no network at all; empty for the package gateway only.
     pub fn create(&self, name: &str, domains: Option<&str>) -> Result<()> {
-        cmd::ok(&mut self.command(&["create", name, domains.unwrap_or("no-network")]), b"").map(|_| ())
+        around(cmd::ok(&mut self.command(&["create", name, domains.unwrap_or("no-network")]), b"")).map(|_| ())
     }
 
     pub fn copy_in(&self, name: &str, folder: &str, tar: &[u8]) -> Result<()> {
@@ -158,7 +158,7 @@ impl Layer {
     }
 
     pub fn destroy_all(&self) -> Result<()> {
-        cmd::ok(&mut self.command(&["destroy_all"]), b"").map(|_| ())
+        around(cmd::ok(&mut self.command(&["destroy_all"]), b"")).map(|_| ())
     }
 
     /// Starts the agent. The caller reads the events from its output.
@@ -239,7 +239,7 @@ impl Layer {
                                     "the disk could not be checked for {seconds} s, so the sandbox was \
                                                     destroyed to be safe. Run it again to continue. {e}"
                                 );
-                                drop(reason.set(Stop::Failed(text)));
+                                drop(reason.set(Stop::Around(text)));
                             }
                         }
                         for _ in 0..10 {
@@ -255,7 +255,7 @@ impl Layer {
         });
         match reached.into_inner() {
             // It ended by itself just before: only what fails without its sandbox was cut by the request.
-            Some(Stop::Asked) if !matches!(result, Err(Stop::Failed(_))) => result,
+            Some(Stop::Asked) if !matches!(result, Err(Stop::Failed(_) | Stop::Around(_))) => result,
             reached => reached.map_or(result, Err),
         }
     }

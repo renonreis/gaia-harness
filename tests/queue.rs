@@ -10,19 +10,27 @@ use world::{CONTRACT, ISSUE, REPORT, World, answer};
 const READING: &str = r#"echo '{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.1},"seven_day":{"utilization":0.1}}}}'"#;
 const NOTHING: &str = "there is no new issue";
 
-/// The text of the issue says what the agent does.
+/// The text of the issue says what the agent does. Each pull request is merged at once, unless `gh/view` says otherwise.
 fn world(name: &str, reading: &str) -> World {
     let w = World::new(name);
+    let gh = w.read("bin/gh").replace("$(cat state 2>/dev/null || echo OPEN)\\\",\\\"merg", "$(cat view)\\\",\\\"merg");
+    w.write("bin/gh", &gh);
+    w.write("gh/view", "MERGED");
     w.program("tell", "echo \"$1\" >> \"$GAIA_STATE/../told\"");
     let projects = format!("projects = [\"/gone\", \"{0}other\", \"{0}repo\"]", w.path("").display());
     w.write("config/config.toml", &format!("notify = [\"tell\"]\n{projects}"));
+    agent(&w, reading);
+    w
+}
+
+fn agent(w: &World, reading: &str) {
     let asks = CONTRACT.replace("\"questions\":[]", r#""questions":[{"question":"Blue?","recommendation":"Yes"}]"#);
     let (asks, plan) = (answer(&asks.replace("Questions\\nNone.", "Questions\\nBlue?")), answer(CONTRACT));
     let limit = r#"echo '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected"}}'"#;
-    let does = format!("*fails*) exit 1 ;; *limits*) {limit}; exit ;; *asks*) {asks}exit ;; esac\n{plan}");
+    let asks = format!("grep -q '  Answer: ' $W/state/runs/$GAIA_RUN/request.md || {{ {asks}exit; }}");
+    let does = format!("*fails*) exit 1 ;; *limits*) {limit}; exit ;; *asks*) {asks} ;; esac\n{plan}");
     let write = format!("echo hello > hello.txt; echo x >> \"$W/writing\"\n{}", answer(REPORT));
     w.agent(&format!("{reading}\ncase $(grep '^it ' $W/state/runs/$GAIA_RUN/request.md) in {does}"), &write);
-    w
 }
 
 /// The approved issues of a project, such as `7 02 it asks`: the number, the day of the approval and the text.
@@ -60,14 +68,26 @@ fn until(w: &World, file: &str, text: &str) {
     }
 }
 
-/// The issues that it took, in order, until it said this, and all that it said. Then it ends.
+/// Kills this `gaia` while its agent writes.
+fn kill(w: &World, args: &[&str]) {
+    let _ = fs::remove_file(w.path("writing"));
+    w.agent(&answer(CONTRACT), "touch \"$W/writing\"; sleep 60");
+    w.kill_while_writing(args);
+}
+
+fn sql(w: &World, text: &str) {
+    rusqlite::Connection::open(w.path("state/gaia.db")).unwrap().execute(text, []).unwrap();
+}
+
+/// The issues that it took, in order, with a + if it went on, until it said this, and all that it said. Then it ends.
 fn takes(w: &World, mut queue: Child, text: &str) -> (String, String) {
     until(w, "said", text);
     assert_eq!(w.gaia(&["stop"]).0, Some(0));
     assert!(!queue.wait().unwrap().success());
     let said = w.read("said");
-    let taken = said.lines().filter_map(|l| l.trim().strip_prefix("The queue takes issue #"));
-    (taken.map(|l| l.replace(" of o/r", "")).collect::<Vec<_>>().join(" "), said)
+    let taken = said.lines().filter_map(|l| l.trim().strip_prefix("The queue "));
+    let number = |l: &str| l.replace("takes issue #", "").replace("goes on with issue #", "+").replace(" of o/r", "");
+    (taken.map(number).collect::<Vec<_>>().join(" "), said)
 }
 
 #[test]
@@ -94,16 +114,20 @@ fn a_question_does_not_block_two_failures_stop_it_and_only_a_new_approval_may_br
         assert_eq!(takes(&w, start(&w), text).0, expected);
     }
 
-    let issues = "1 01 it asks, 2 02 it fails, 3 03 a, 4 04 it fails, 5 05 SECRET, 6 06 it fails, 7 07 a";
+    ready(&w, "repo", "1 01 it asks, 2 02 it fails, 3 03 a, 4 04 it fails, 7 07 a");
+    assert_eq!(takes(&w, start(&w), "3 things wait for you").0, "1 2 3 4");
+    assert!(["1", "2", "4"].iter().all(|n| w.gaia(&["cancel", n]).0 == Some(0)), "what is cancelled waits for nothing");
+    let issues = "5 05 SECRET, 6 06 it fails, 8 06 it fails, 7 07 a";
     ready(&w, "repo", &issues.replace("SECRET", &["gh", "p_", &"a".repeat(36)].concat()));
-    assert_eq!(takes(&w, start(&w), "two tasks failed in a row").0, "1 2 3 4 5 6");
+    assert_eq!(takes(&w, start(&w), "two tasks failed in a row").0, "5 6 8");
+    assert_eq!(w.gaia(&["cancel", "8"]).0, Some(0));
     let (told, all) = (w.read("told"), ["#1 waiting: Blue?", "#2 failed", "#5 waits for you", "The queue stopped"]);
     assert!(all.iter().all(|text| told.contains(text)), "{told}");
     let (taken, said) = takes(&w, start(&w), NOTHING);
     assert!(taken == "7" && said.contains("#5 of o/r was skipped: no task began") && !said.contains("#3"), "{said}");
 
     let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
-    let states = "CASE issue WHEN 4 THEN 'stopped' WHEN 6 THEN 'cancelled' ELSE state END";
+    let states = "CASE issue WHEN 4 THEN 'stopped' WHEN 6 THEN 'cancelled' WHEN 2 THEN 'failed' ELSE 'done' END";
     let pr = "CASE issue WHEN 7 THEN 'unreadable' WHEN 2 THEN NULL ELSE 'url' END";
     record.execute(&format!("UPDATE tasks SET state = {states}, pr = {pr}"), []).unwrap();
     w.write("gh/state", "MERGED");
@@ -159,7 +183,12 @@ fn it_holds_a_place_even_waiting_and_stops_with_its_task_keeping_the_work() {
     let kept = w.runs(false).into_iter().filter_map(|run| fs::read_to_string(run.join("unfinished.diff")).ok());
     assert_eq!(kept.filter(|copy| copy.contains("+hello")).count(), 2);
     assert_eq!(takes(&w, queue, "takes issue #7").0, "7");
-    assert_eq!(takes(&w, start(&w), "its task is interrupted").0, "");
+    for _ in 0..2 {
+        fs::remove_file(w.path("writing")).unwrap();
+        let queue = start(&w);
+        until(&w, "writing", "x\n");
+        assert_eq!(takes(&w, queue, "issue #7").0, "+7");
+    }
 }
 
 #[test]
@@ -245,4 +274,157 @@ fn without_internet_it_stops_and_says_why() {
     until(&w, "views", &"x\n".repeat(6));
     let (_, said) = takes(&w, queue, NOTHING);
     assert!(!said.contains("the queue stopped"), "{said}");
+}
+
+#[test]
+fn what_started_goes_on_before_new_issues_and_without_more_time() {
+    let w = world("queue-started", READING);
+    ready(&w, "repo", "4 01 a, 5 02 a, 1 03 a, 2 04 a, 3 05 it asks, 6 06 a, 7 07 a");
+    assert_eq!(w.gaia(&["run", "3"]).0, Some(3));
+    for n in ["1", "2", "5", "6", "7"] {
+        kill(&w, &["run", n]);
+    }
+    sql(&w, "UPDATE tasks SET state = 'paused', updated = 0, resumes_at = nullif(issue, 7) WHERE issue IN (2, 7)");
+    sql(&w, "UPDATE tasks SET limits = NULL WHERE issue = 6");
+    sql(&w, "UPDATE tasks SET seconds = 1800 WHERE issue IN (3, 5)");
+    assert_eq!(w.gaia(&["answer", "3", "Yes"]).0, Some(0));
+    agent(&w, READING);
+    let (taken, said) = takes(&w, start(&w), NOTHING);
+    assert_eq!(taken, "+5 +1 +2 +3 4", "each one once, even the answered one, which now waits for time: {said}");
+    assert!(said.contains("minute(s)") && !said.contains("Up to 15"), "only the person gives time: {said}");
+    let skipped = |n, why| said.contains(&format!("#{n} of o/r was skipped: it{why}"));
+    assert!(skipped(3, "s task is waiting") && skipped(5, "s task is waiting"), "for time: {said}");
+    assert!(skipped(6, " is from an earlier version of gaia") && skipped(7, "s task is paused"), "{said}");
+}
+
+#[test]
+fn a_task_that_cannot_even_go_on_fails_and_is_not_tried_forever() {
+    let w = world("queue-stuck", READING);
+    ready(&w, "repo", "7 01 a");
+    kill(&w, &["run", "7"]);
+    // Its pull request was closed, which is about the task.
+    for (file, text) in [("gh/pr", "--head main x"), ("gh/body", ""), ("gh/view", "CLOSED")] {
+        w.write(file, text);
+    }
+    sql(&w, "UPDATE tasks SET pr = 'url'");
+    let (taken, said) = takes(&w, start(&w), NOTHING);
+    assert!(taken == "+7" && said.contains("#7 of o/r was skipped: its task is failed"), "{said}");
+    assert!(w.read("told").contains("Issue #7 waits for you"));
+}
+
+/// The queue tries once, says why and ends, with the task ready to go on.
+fn leaves(w: &World, taken: &str, why: &str) {
+    let mut queue = start(w);
+    until(w, "said", "the queue stopped");
+    assert_eq!(queue.wait().unwrap().code(), Some(1));
+    let said = w.read("said");
+    assert!(said.matches("The queue ").count() == 1 && said.contains(&format!("The queue {taken}")), "{said}");
+    assert!(said.contains("its task was left as it was") && said.contains(why), "{said}");
+    let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+    let states = "SELECT group_concat(state) FROM tasks";
+    let states = record.query_row(states, [], |r| r.get::<_, String>(0)).unwrap();
+    assert!(!states.contains("failed"), "{states}: {said}");
+    assert!(w.read("told").contains("The queue stopped: issue #"));
+}
+
+#[test]
+fn without_docker_or_the_server_what_was_interrupted_stays_for_the_next_start() {
+    let w = world("queue-around", READING);
+    ready(&w, "repo", "7 01 a, 8 02 a");
+    kill(&w, &["run", "7"]);
+    kill(&w, &["run", "8"]);
+    agent(&w, READING);
+    // With the sandboxes of the cut to clean up, and with nothing to clean up.
+    for closed in [false, true] {
+        if closed {
+            sql(&w, "UPDATE steps SET outcome = 'interrupted', ended = 0");
+        }
+        w.write("state/docker-down", "");
+        (0..2)
+            .for_each(|_| leaves(&w, "goes on with issue #7", if closed { "no Docker" } else { "Is Docker running?" }));
+        fs::remove_file(w.path("state/docker-down")).unwrap();
+    }
+    fs::rename(w.path("origin.git"), w.path("gone.git")).unwrap();
+    leaves(&w, "goes on with issue #7", "Could not read from remote repository");
+    fs::rename(w.path("gone.git"), w.path("origin.git")).unwrap();
+    let (taken, said) = takes(&w, start(&w), NOTHING);
+    assert_eq!(taken, "+7 +8", "none of it counts as a cut: {said}");
+}
+
+#[test]
+fn a_failed_call_to_github_in_the_middle_leaves_the_task_but_a_refused_push_fails_it() {
+    let w = world("queue-call", READING);
+    ready(&w, "repo", "7 01 a, 8 02 a");
+    w.write("gh/refuse", "");
+    leaves(&w, "takes issue #7", "gh pr failed");
+    leaves(&w, "goes on with issue #7", "gh pr failed");
+    fs::remove_file(w.path("gh/refuse")).unwrap();
+    // The server refuses what 8 sends, which is about the task.
+    let hook = "#!/bin/sh\nwhile read -r _ _ name; do case $name in */8-*) exit 1 ;; esac; done\n";
+    w.write("origin.git/hooks/pre-receive", hook);
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    fs::set_permissions(w.path("origin.git/hooks/pre-receive"), mode).unwrap();
+    let (taken, said) = takes(&w, start(&w), NOTHING);
+    assert!(taken == "+7 8" && said.contains("#8 of o/r was skipped: its task is failed"), "{said}");
+    assert_eq!(w.log(), "plan execute plan execute", "what was written is not written again");
+}
+
+#[test]
+fn a_task_cut_twice_waits_for_the_person_who_may_still_go_on() {
+    let w = world("queue-cut", READING);
+    ready(&w, "repo", "7 01 a, 8 02 a, 9 03 a, 6 04 a");
+    // 7 in both commands, 8 twice in `gaia run`, and 9 only once.
+    for args in [&["run", "7"][..], &["queue"], &["run", "8"], &["run", "8"], &["run", "9"]] {
+        kill(&w, args);
+    }
+    agent(&w, READING);
+    let (taken, said) = takes(&w, start(&w), NOTHING);
+    assert_eq!(taken, "+9 6", "{said}");
+    let waits = |n| said.contains(&format!("#{n} of o/r was skipped: it was cut twice, so it waits for you"));
+    assert!(waits(7) && waits(8), "{said}");
+    // While the person goes on with 7, only 8 and the question wait.
+    w.agent(&answer(CONTRACT), "echo at work > \"$W/writing\"; sleep 60");
+    let mut other = w.start(&["run", "7"]);
+    until(&w, "writing", "at work");
+    agent(&w, READING);
+    ready(&w, "repo", "7 01 a, 8 02 a, 5 03 it asks, 4 04 a");
+    let (taken, said) = takes(&w, start(&w), "takes issue #4");
+    assert!(taken == "5 4" && said.contains("#7 of o/r was skipped: another gaia is at work"), "{said}");
+    assert_eq!((other.wait().unwrap().code(), w.gaia(&["run", "7"]).0), (Some(3), Some(0)));
+}
+
+#[test]
+fn the_queue_keeps_a_limit_that_the_person_lowered() {
+    // Without the lower limit, each of these would go on: three attempts, 30 minutes and 400 lines.
+    let bye = format!("echo bye > hello.txt\n{}", answer(REPORT));
+    let long = format!("printf 'hello\\n\\n\\n' > hello.txt\n{}", answer(REPORT));
+    for (limit, value, writes, log, why) in [
+        ("--attempts", "1", &bye, "plan execute execute", "its task is stopped"),
+        ("--minutes", "10", &bye, "plan execute", "There is time without the lower --minutes"),
+        ("--lines", "2", &long, "plan execute execute", "its task is stopped"),
+    ] {
+        let w = world(&format!("queue-limit{limit}"), READING);
+        ready(&w, "repo", "7 01 a");
+        kill(&w, &["run", "7", limit, value]);
+        w.used(if limit == "--minutes" { 600 } else { 0 });
+        w.agent("exit 1", writes);
+        let (taken, said) = takes(&w, start(&w), why);
+        assert_eq!((taken.as_str(), w.log().as_str()), ("+7", log), "{limit}: {said}");
+    }
+}
+
+#[test]
+fn with_three_things_waiting_only_what_started_goes_on_until_a_merge() {
+    let w = world("queue-waiting", READING);
+    w.write("gh/view", "OPEN");
+    ready(&w, "repo", "1 01 a, 2 02 it asks, 3 03 it fails, 4 04 a");
+    let queue = start(&w);
+    until(&w, "said", "3 things wait for you, so no new issue is taken: #3 of o/r, #2 of o/r, #1 of o/r");
+    assert_eq!(w.gaia(&["answer", "2", "Yes"]).0, Some(0));
+    until(&w, "told", "#2: the pull request is ready");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!w.read("said").contains("takes issue #4"), "the question is now an open pull request");
+    w.write("gh/view", "MERGED");
+    let (taken, said) = takes(&w, queue, NOTHING);
+    assert_eq!(taken, "1 2 3 +2 4", "{said}");
 }
