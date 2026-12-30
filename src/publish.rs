@@ -65,7 +65,9 @@ impl Harness {
         }
         body += &public::section(&review, &self.record.questions(t.id)?, security, level);
         t.risk = Some(risk.to_string());
-        for (kind, text) in [("title", &report.title), ("text", &body), ("secrets", &body)] {
+        // Secrets first: the other rules quote what they refuse, and a secret could be in it.
+        let title = &report.title;
+        for (kind, text) in [("secrets", title), ("secrets", &body), ("title", title), ("text", &body)] {
             guard::rule(kind, text).or_else(|e| fail(format!("the pull request was refused: {e}")))?;
         }
         let url = if rules.adjustment.is_some() {

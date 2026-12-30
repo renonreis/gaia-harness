@@ -793,7 +793,8 @@ fn more_time(minutes: u64, asked: Option<u64>, from: u64, had_none: bool, most: 
 }
 
 fn no_secret(issue: &github::Issue) -> Result<()> {
-    guard::rule("secrets", &issue.body).map_err(|e| Stop::Waiting(format!("the issue seems to have a secret: {e}")))
+    let text = format!("{}\n{}", issue.title, issue.body);
+    guard::rule("secrets", &text).map_err(|e| Stop::Waiting(format!("the issue seems to have a secret: {e}")))
 }
 
 fn branch(issue: u64, title: &str, earlier: usize) -> String {

@@ -13,4 +13,9 @@ protected = [
   "src/config.rs",
   "src/guard.rs",
   "src/layer.rs",
+  "src/review.rs",
+  "src/write.rs",
+  "src/publish.rs",
+  "src/task.rs",
+  "src/agent.rs",
 ]

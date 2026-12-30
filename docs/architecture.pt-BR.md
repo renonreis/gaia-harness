@@ -99,7 +99,7 @@ flowchart TB
 
 ## Fluxo de uma tarefa
 1. **Issue.** Precisa estar marcada como pronta pela pessoa e não pode ter sido editada depois. O texto aprovado vai pro
-   registro.
+   registro. Com um segredo no título ou no texto, a tarefa não começa nem continua, e a mensagem não o repete.
 2. **Planejar.** O agente lê uma cópia do projeto e escreve o contrato. O que ele altera é jogado fora. Uma decisão
    vira pergunta, e a tarefa espera a resposta, quando contradiz a issue, muda a aparência ou o comportamento de outra
    coisa, ou é cara de desfazer. As outras ficam escritas no contrato. Os documentos que têm de mudar aparecem pelo
@@ -112,7 +112,8 @@ flowchart TB
 4. **Conferir.** A mudança é comparada com o contrato. Se não bate, volta pro agente na hora, e a tentativa conta. Se
    bate, um terceiro sandbox, sem o token e sem o modelo, instala os pacotes de novo e roda todos os checks do
    projeto. Só essa rodada vale; o que o agente diz sobre os testes dele vai pro pull request marcado como não
-   conferido. O que está errado volta pro agente, até o limite de tentativas.
+   conferido. Um segredo na mudança, ou no título ou texto do pull request, também é um erro. O que está
+   errado volta pro agente, até o limite de tentativas.
 5. **Revisar.** Outro agente, em um sandbox novo, procura o que os checks não veem. Ele vê a mudança antes de ver o que o
    autor diz, e o que ele altera é jogado fora. Um achado grave e provado volta pro autor uma vez por tarefa,
    e o que mudar é comparado, checado e revisado de novo, por um revisor que não sabe disso. Se ainda houver um, a tarefa
@@ -124,8 +125,9 @@ flowchart TB
    que parou um conteúdo continua parando na tarefa toda, mesmo que o autor devolva o mesmo com outro texto.
    Se a mudança passa e decide algo que era da pessoa, a tarefa pergunta antes de qualquer envio. Veja o
    [ADR 22](adr/0022-the-person-is-asked-once-about-what-was-theirs.md).
-6. **Publicar.** O código calcula o risco e recusa segredos e atribuição a IA. Se houver arquivos protegidos, espera a
-   pessoa. Depois faz o commit, o push e abre o pull request, com os hooks desligados.
+6. **Publicar.** O código calcula o risco e recusa segredos e atribuição a IA, no título, que também é a mensagem do
+   commit, e no texto. Se houver arquivos protegidos, espera a pessoa. Depois faz o commit, o push e
+   abre o pull request, com os hooks desligados.
    O texto termina com o que a revisão daquele conteúdo achou. Se uma parte é de segurança, ele não mostra nada dela, e o
    terminal avisa. Veja o [ADR 23](adr/0023-the-pull-request-shows-the-review-as-data.md).
 7. **CI.** Se o pull request tem conflito com a base, o CI não começa: em vez de esperar por ele, a tarefa espera a
