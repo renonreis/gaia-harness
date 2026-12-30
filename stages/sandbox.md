@@ -3,6 +3,9 @@ It has @CPUS@ CPUs and @MEMORY@ of memory, and a command that goes over the memo
 the whole machine, not these limits. Run one heavy command at a time, such as a build, a test suite or a browser, with
 nothing else in the background.
 
+- **`/tmp` is small:** 256 MB, kept in memory. Put large temporary files, such as a copy of the project or the output of
+  a build, in `/work/tmp`, where `TMPDIR` already points. It is outside the project, so nothing in it goes into the
+  change. Delete each copy after using it: it counts toward the 5 GB of disk of this sandbox.
 - **Run at most two browser tests at a time,** for example with `--workers=2` in Playwright. By itself, the runner starts
   more, for the CPUs of the whole machine, and the browsers use every process allowed here. Tests then fail with "Target
   crashed" or "Resource temporarily unavailable", and that is not about your change.
