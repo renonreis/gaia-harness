@@ -62,7 +62,8 @@ fn start(w: &World) -> Child {
 fn until(w: &World, file: &str, text: &str) {
     let start = Instant::now();
     while !fs::read_to_string(w.path(file)).unwrap_or_default().contains(text) {
-        let late = start.elapsed().as_secs() > 12 && w.gaia(&["stop"]).0.is_some(); // The queue must not outlive the test.
+        // Some computers take long: the first test here has three tasks in a row.
+        let late = start.elapsed().as_secs() > 60 && w.gaia(&["stop"]).0.is_some(); // The queue must not outlive the test.
         assert!(!late, "no {text:?} in: {}", w.read(file));
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -94,12 +95,20 @@ fn takes(w: &World, mut queue: Child, text: &str) -> (String, String) {
 fn listed_projects_go_from_the_first_approval_and_one_that_cannot_be_read_is_named() {
     let w = world("queue-order", READING);
     w.git("", &["clone", "-q", "origin.git", "other"]);
+    for (k, v) in [("user.name", "Me"), ("user.email", "me@users.noreply.github.com")] {
+        w.git("other", &["config", k, v]);
+    }
     w.write("gh/name-other", "o/other");
     ready(&w, "repo", "7 05 a, 8 03 a, 9 02 stranger");
     ready(&w, "other", "5 04 a");
     let (taken, said) = takes(&w, start(&w), NOTHING);
     assert_eq!(taken, "8 5 of o/other 7", "{said}");
     assert!(said.contains("/gone could not be read") && said.contains("#9 of o/r was skipped: it was marked"));
+    let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+    let ended = "SELECT group_concat(issue || ' ' || state || ' ' || coalesce(pr, 'no pull request'), ', ') FROM tasks";
+    let ended = record.query_row(ended, [], |r| r.get::<_, String>(0)).unwrap();
+    let pr = "done https://github.com/o/r/pull/9";
+    assert_eq!(ended, format!("8 {pr}, 5 {pr}, 7 {pr}"), "{said}");
 }
 
 #[test]
