@@ -5,8 +5,8 @@ use crate::github::Ready;
 use crate::measure::Measures;
 use crate::usage::{PaidBy, Tokens};
 use crate::{Result, fail, person};
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
-use std::fs;
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, Transaction, TransactionBehavior, params};
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -324,6 +324,30 @@ impl Record {
             change.commit()?;
         }
         Ok(Self { db, path })
+    }
+
+    /// Writes to `to`, which must not exist, all that the record has at one moment. It stops nobody who is writing, and an
+    /// error means that `to` is not a good copy.
+    pub fn copy_to(&self, to: &Path) -> Result<()> {
+        let Some(name) = to.to_str() else { return fail(format!("{} is not in UTF-8", to.display())) };
+        let read = |path: &Path| Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY);
+        // Its own connection, which cannot change the record. The copy has everything in one file, without a `-wal`.
+        let db = read(&self.path)?;
+        db.busy_timeout(Duration::from_secs(10))?;
+        db.execute("VACUUM INTO ?1", [name])?;
+        let found: String = read(to)?.query_row("PRAGMA integrity_check(1)", [], |r| r.get(0))?;
+        if found != "ok" {
+            return fail(format!("the copy is damaged: {found}"));
+        }
+        fs::set_permissions(to, fs::metadata(&self.path)?.permissions())?;
+        Ok(File::open(to)?.sync_all()?)
+    }
+
+    /// The name of a copy made a day ago, now and in a day. In UTC, so that the order of the names is the order of the copies.
+    pub fn copy_names(&self) -> Result<[String; 3]> {
+        let name = |when: &str| format!("strftime('gaia-%Y%m%d-%H%M%S.db', 'now', '{when}')");
+        let sql = format!("SELECT {}, {}, {}", name("-1 day"), name("+0 days"), name("+1 day"));
+        Ok(self.db.query_row(&sql, [], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?]))?)
     }
 
     /// Name for a new run, readable and in order.

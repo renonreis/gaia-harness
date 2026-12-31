@@ -85,10 +85,10 @@ flowchart TB
 | Instruções | `stages/` | O que o agente lê em cada etapa |
 | Conferência do contrato | `src/stage.rs` | Compara o que foi prometido com o que foi escrito |
 | Guardas | `src/guard.rs` | Textos, segredos, caminhos protegidos e risco |
-| Registro | `src/record.rs` | Um arquivo SQLite pra todos os projetos: tarefas, com os limites que a pessoa diminuiu e quantas vezes cada uma foi cortada, tentativas, custo e o que pagou por ele, o limite de uso que cada tentativa atingiu e quando ele volta, o que os sandboxes dela usaram deste computador, perguntas e correções |
+| Registro | `src/record.rs` | Um arquivo SQLite pra todos os projetos: tarefas, com os limites que a pessoa diminuiu e quantas vezes cada uma foi cortada, tentativas, custo e o que pagou por ele, o limite de uso que cada tentativa atingiu e quando ele volta, o que os sandboxes dela usaram deste computador, perguntas e correções. Também faz e confere uma [cópia de si mesmo](#cópias-do-registro) |
 | Uso | `src/usage.rs` | Tempo, tokens, custo e ferramentas de cada etapa, pelo que o Claude Code informa. Cobrança e estimativa nunca são somadas. Dos eventos já registrados, também quanto o contexto cresceu depois de cada turno, que é exato, e uma estimativa do que cada comando trouxe pra ele |
 | Medidas | `src/measure.rs` | CPU, memória e disco de cada sandbox e proxy, de cada check e de cada comando longo do agente. Veja [como é medido](#o-que-uma-etapa-usa-deste-computador) |
-| Retenção | `src/keep.rs` | Cópias do projeto, worktrees e as travas do que está em andamento |
+| Retenção | `src/keep.rs` | Cópias do projeto e do registro, worktrees e as travas do que está em andamento |
 | Login no GitHub | `src/login.rs` | Entrega o token restrito ao `gh` e aos comandos do Git que falam com o GitHub, e a mais ninguém |
 | Motor do sandbox | `src/layer.rs`, `src/agent.rs` | Chama a camada, limita o tempo e acompanha o agente |
 | Progresso | `src/progress.rs` | Mostra cada ferramenta que o agente usa, e o alvo dela, enquanto ele trabalha. Nos checks, preparos e esperas, diz a cada 30 segundos há quanto tempo duram, de uma thread que nunca os segura |
@@ -229,6 +229,17 @@ nada conta nos limites dele. O disco de um sandbox é o número que a conferênc
   mudou: uma versão anterior ignora a coluna. O `gaia review`, que não tem tarefa, escreve `measures.json` junto aos registros dele.
 - **Fica aqui.** Só o `gaia status` mostra. Não está no que um agente recebe, num commit nem no que vai pro GitHub.
 
+## Cópias do registro
+Quando uma etapa começa, e a cada volta de uma fila que espera, o `gaia` copia o registro pra `backups/`, ao lado dele, se a última
+cópia tem 24 horas ou mais. Sem o `gaia` em uso não há cópia. O [runbook](runbook.pt-BR.md#voltar-pra-uma-cópia-do-registro) diz como voltar pra uma.
+
+- **Ela é inteira, mesmo com outra tarefa gravando.** O SQLite escreve, com `VACUUM INTO`, o que o registro tinha num instante, por
+  uma conexão que só lê. Ninguém espera por ela pra gravar.
+- **Só vale quando está boa.** Ela é feita como `gaia-unfinished.db`, conferida, e só então ganha o nome, com a data em UTC.
+- **Ficam as 7 mais recentes.** As mais antigas só são apagadas depois de uma cópia boa, e só arquivos com o nome exato que o `gaia` dá.
+- **Uma por vez.** Uma trava em `backups/` faz dois `gaia` em andamento fazerem uma cópia só: o segundo não espera.
+- **Uma falha é só um aviso.** A tarefa continua, e a próxima etapa tenta de novo.
+
 ## Segurança
 As camadas de proteção, e o que elas não cobrem, estão na [documentação do sandbox](../sandbox/README.pt-BR.md).
 
@@ -266,6 +277,7 @@ As camadas de proteção, e o que elas não cobrem, estão na [documentação do
 | Um arquivo da pessoa dentro de uma pasta que o Git ignora inteira, como `target/`, se perde com a worktree | Compilações enchem essas pastas, e perguntar por cada uma pararia toda tarefa. Um arquivo ignorado solto faz a tarefa esperar |
 | Um defeito que só existe no macOS pode chegar à `main` | Por enquanto, o CI não testa no macOS; instalar uma versão nele testa. Antes, era um aviso: veja o [ADR 8](adr/0008-macos-check-does-not-block.md) |
 | Depois de instalado, o CodeRabbit ainda pode escrever num pull request ou enviar um commit pra branch dele quando uma pessoa digita um comando | Nenhuma opção conhecida desliga esses comandos. O que ele faz sozinho está desligado, ele não é um check obrigatório, e uma pessoa lê todo pull request. Veja o [ADR 35](adr/0035-coderabbit-only-comments.md) |
+| As cópias do registro ficam no mesmo disco que ele | Elas servem pra um registro estragado ou apagado. Perder o disco perde o histórico; o código está no GitHub |
 
 **Sem prova:** projetos Rust grandes nos 6 GB de memória padrão, ou com uma diferença que precise de mais que os 256 MB do
 sandbox dela, e as imagens em Intel ou AMD.
