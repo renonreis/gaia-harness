@@ -112,9 +112,9 @@ fn an_answer_may_undo_a_document_that_the_contract_promised() {
     assert_eq!(w.git("origin.git", &["show", "gaia/7-say-hello:note.md"]), "old");
 }
 
-#[test]
-fn after_a_fix_of_ci_the_person_may_still_ask_for_an_image() {
-    let w = world("decision-image", "");
+/// A task whose fix of CI was reviewed and left a question. What it does next changes an image.
+fn asked_after_ci(name: &str) -> World {
+    let w = world(name, "");
     w.write("repo/gaia.toml", "checks = [\"sh check.sh\"]\nvisual_checks = [\"checks\"]\n");
     w.commit("chore: name the visual check");
     w.git("repo", &["push", "-q", "origin", "HEAD:main"]);
@@ -134,10 +134,71 @@ fn after_a_fix_of_ci_the_person_may_still_ask_for_an_image() {
     ));
     let (code, text) = w.gaia(&RUN);
     assert!(code == Some(3) && text.contains("yours: It has no image"), "{text}");
-    assert_eq!(w.gaia(&["answer", "7", "no", "--instead", "Add an image"]).0, Some(0));
+    assert!(text.contains("changes no image, unless you add --images"), "{text}");
+    w
+}
+
+const NOT_ALLOWED: &str = "Do not add, change or remove an image, even if an answer mentions one";
+
+#[test]
+fn after_a_fix_of_ci_an_answer_about_an_image_does_not_allow_it_without_the_option() {
+    let w = asked_after_ci("decision-no-image");
+    let sent = w.git("origin.git", &["rev-parse", "gaia/7-say-hello"]);
+    // Alone, it does not say what to do.
+    let (code, text) = w.gaia(&["answer", "7", "no", "--images"]);
+    assert!(code == Some(2) && text.contains("--instead"), "{text}");
+    let (code, text) = w.gaia(&["answer", "7", "yes", "--instead", "Add an image", "--images"]);
+    assert!(code == Some(1) && text.contains("unless you add --images"), "{text}");
+    let (code, text) = w.gaia(&["answer", "7", "no", "--instead", "Add an image"]);
+    assert!(code == Some(0) && text.contains("Without --images, this answer does not let"), "{text}");
     let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.log().as_str()), (Some(3), "plan execute execute execute"), "{text}");
+    assert!(text.contains("`a.svg` is an image: leave it as it was"), "{text}");
+    assert!(told(&w, false).contains(NOT_ALLOWED));
+    assert_eq!(w.git("origin.git", &["rev-parse", "gaia/7-say-hello"]), sent, "nothing was sent");
+}
+
+#[test]
+fn after_a_fix_of_ci_the_person_may_still_ask_for_an_image() {
+    let w = asked_after_ci("decision-image");
+    let (code, text) = w.gaia(&["answer", "7", "no", "--instead", "Add an image", "--images"]);
+    assert!(code == Some(0) && !text.contains("Without --images"), "{text}");
+    let (code, text) = w.gaia(&RUN);
+    assert!(!told(&w, false).contains(NOT_ALLOWED));
     assert_eq!((code, w.log().as_str()), (Some(0), "plan execute execute execute execute"), "{text}");
     assert_eq!(w.git("origin.git", &["show", "gaia/7-say-hello:a.svg"]), "x\nx");
+}
+
+#[test]
+fn what_was_answered_before_the_pull_request_counts_in_the_fix_of_ci() {
+    for (name, images) in [("decision-early-image", true), ("decision-early-no-image", false)] {
+        let w = world(name, "");
+        w.write("repo/gaia.toml", "checks = [\"sh check.sh\"]\nvisual_checks = [\"checks\"]\n");
+        w.commit("chore: name the visual check");
+        w.git("repo", &["push", "-q", "origin", "HEAD:main"]);
+        let tests = PASS.replace("pass", "fail").replace("checks", "tests");
+        w.write("gh/checks", &tests.replace(']', &format!(",{}", PASS.trim_start_matches('['))));
+        w.write("gh/checks-next", PASS);
+        // The image comes with the answer, before CI, and the fix of CI changes it.
+        let contract = CONTRACT.replace(r#"["hello.txt"]"#, r#"["hello.txt","a.svg"]"#);
+        let write = "if [ -e hello.txt ]; then echo x >> a.svg; else echo hello > hello.txt; fi\n";
+        w.agent(&answer(&contract), &(write.to_string() + &answer(REPORT)));
+        assert_eq!(w.gaia(&RUN).0, Some(3));
+        let ask = ["answer", "7", "no", "--instead", "Add an image", "--images"];
+        assert_eq!(w.gaia(&ask[..if images { 6 } else { 5 }]).0, Some(0));
+        let (code, text) = w.gaia(&RUN);
+        assert_eq!(
+            (code, w.log().as_str()),
+            (Some(if images { 0 } else { 3 }), "plan execute execute execute"),
+            "{text}"
+        );
+        let told = told(&w, false);
+        assert!(told.contains("CI check `tests` failed"), "{told}");
+        assert_eq!(told.contains("Do not add, change or remove an image"), !images, "{told}");
+        assert_eq!(text.contains("`a.svg` is an image: leave it as it was"), !images, "{text}");
+        let sent = if images { "x\nx" } else { "x" };
+        assert_eq!(w.git("origin.git", &["show", "gaia/7-say-hello:a.svg"]), sent);
+    }
 }
 
 #[test]

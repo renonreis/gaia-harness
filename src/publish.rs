@@ -280,8 +280,11 @@ impl Harness {
                     };
                     format!("CI check `{}` failed:\n{log}\n", c.name)
                 });
-                let images =
-                    if visual.is_empty() { "" } else { "Do not add, change or remove an image: the person decides.\n" };
+                let images = if visual.is_empty() || self.record.images_asked(t.id)? {
+                    ""
+                } else {
+                    "Do not add, change or remove an image: the person decides.\n"
+                };
                 (t.feedback, t.stage) = (logs.collect::<String>() + images, "fix".into());
                 return Ok(());
             }

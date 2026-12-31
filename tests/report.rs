@@ -169,7 +169,7 @@ fn stops_are_counted_by_reason_and_a_pull_request_only_once() {
     r.step(&refused, DAY, Some("passed"), &some);
     r.record.ask(refused.id, "protected", "Send it?", "read it").unwrap();
     let question = r.record.questions(refused.id).unwrap()[0].id;
-    r.record.answer(question, "no").unwrap();
+    r.record.answer(question, "no", false).unwrap();
     let text = r.december();
     let expected = "
   Stops:
@@ -195,7 +195,7 @@ fn an_answer_adds_no_stop_until_the_task_runs_again() {
         r.record.ask(t.id, kind, "A?", "yes").unwrap();
         t.asks = true;
         r.record.save(&t).unwrap();
-        r.record.answer(r.record.questions(t.id).unwrap()[0].id, answer).unwrap();
+        r.record.answer(r.record.questions(t.id).unwrap()[0].id, answer, false).unwrap();
         let text = r.december();
         assert!(text.contains(&format!("  Stops:\n    - question ({kind}): 1\n  Pull")), "{text}");
         // It ran again and waits for something else, which is only a text.
