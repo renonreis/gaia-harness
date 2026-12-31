@@ -246,3 +246,105 @@ fn warns_about_a_document_that_changed_without_its_pair() {
          ::warning file=b.pt-BR.md::b.pt-BR.md changed, but b.md did not\n"
     );
 }
+
+/// Made up, and in pieces so that this file has none: the name of each format, one that has it and one that almost does.
+fn secrets() -> [(&'static str, String, String); 9] {
+    let made = |start: [&str; 2], rest: &str, size: usize| (start.concat() + &rest.repeat(size), start.concat() + rest);
+    let named = |name, (key, almost)| (name, key, almost);
+    let first = |kind: &str| ["-----BEGIN ", kind, " KEY-----"].concat();
+    [
+        named("GitHub token", made(["gh", "p_"], "a1", 15)),
+        named("Anthropic key", made(["sk-", "ant-"], "b2", 10)),
+        named("API key", made(["sk-", "proj-"], "c3", 16)),
+        named("AWS key", made(["AK", "IA"], "D4", 8)),
+        named("Google key", made(["AI", "za"], "e", 35)),
+        named("Slack token", made(["xo", "xb-"], "5f", 5)),
+        named("Stripe key", made(["rk_", "live_"], "g6", 10)),
+        ("private key", first("EC PRIVATE"), first("PUBLIC")),
+        ("password in link", ["ssh:", "//me:", "made-up@"].concat(), "ssh://me@host:22".into()),
+    ]
+}
+
+#[test]
+fn secrets_refuses_each_format_and_nothing_else() {
+    let check = |text: &str| {
+        let output = run(Command::new(project().join("scripts/rules.sh")).arg("secrets"), text);
+        assert!(output.stdout.is_empty());
+        (output.status.code(), String::from_utf8(output.stderr).unwrap())
+    };
+    for (name, key, almost) in secrets() {
+        let (code, said) = check(&format!("one line\nkey = {key} and more\n"));
+        assert_eq!(code, Some(1), "{name}");
+        assert!(said.contains(&format!("FORBIDDEN (secret): {name}\n")) && !said.contains(&key), "{said}");
+        assert_eq!(check(&format!("one line\nkey = {almost} and more\n")), (Some(0), String::new()), "{name}");
+    }
+    assert_eq!(check(""), (Some(0), String::new()));
+}
+
+fn redact(kind: &str, text: &str) -> String {
+    let output = run(Command::new(project().join("scripts/rules.sh")).args(["redact", kind]), text);
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn redact_takes_out_what_secrets_refuses_and_nothing_else() {
+    for kind in ["text", "events"] {
+        for (name, key, almost) in secrets() {
+            // The first line of a private key, alone, takes only what looks like the rest of it.
+            let clean = redact(kind, &format!("key = {key}, {key} and more\n\nlast"));
+            assert_eq!(clean, format!("key = [removed: {name}], [removed: {name}] and more\n\nlast"));
+            assert!(rule("secrets", &clean), "{clean}");
+            let text = format!("key = {almost} and more\r\n{{\"a\": \"\\n{almost}\"}} ção \\ \"\n");
+            assert_eq!(redact(kind, &text), text);
+        }
+        assert_eq!(redact(kind, ""), "");
+    }
+    // A key inside a password does not leave the rest of the password behind.
+    let inside = ["https:", "//me:", &secrets()[0].1, ".rest@host"].concat();
+    assert_eq!(redact("text", &inside), "[removed: password in link]host");
+}
+
+#[test]
+fn a_private_key_goes_whole_even_without_its_end() {
+    let (first, last) = (secrets()[7].1.clone(), ["-----END EC PRIVATE", " KEY-----"].concat());
+    let body = format!("Proc-Type: 4,ENCRYPTED\n\n{}\n{}\nQ=", "Q".repeat(64), "R".repeat(64));
+    for kind in ["text", "events"] {
+        let whole = format!("a\n{first}\n{body}\n{last} b\nc d\n");
+        assert_eq!(redact(kind, &whole), "a\n[removed: private key] b\nc d\n");
+        let numbered = format!("1 {first}\n2 {}\n3 Q=\n4 {last}\nc d\n", "Q".repeat(64));
+        assert_eq!(redact(kind, &numbered), "1 [removed: private key]\nc d\n");
+        let cut = format!("a\n{first}\n{body}\nc d\n");
+        assert_eq!(redact(kind, &cut), "a\n[removed: private key]\nc d\n");
+    }
+    // An event in the middle of it stays, and a key that is all in one text of an event goes whole too.
+    let event = r#"{"type":"x"}"#;
+    let text = format!("{first}\n{event}\n{body}\n{last}\n");
+    assert_eq!(redact("events", &text), format!("{event}\n[removed: private key]\n"));
+    let text = format!("a\n{first}\n{body}\n{last}\nb");
+    let line = format!("{}\n", serde_json::json!({ "a": text, "b": 1 }));
+    let clean: serde_json::Value = serde_json::from_str(&redact("events", &line)).unwrap();
+    assert_eq!(clean, serde_json::json!({"a": "a\n[removed: private key]\nb", "b": 1}));
+}
+
+#[test]
+fn an_event_only_changes_where_a_key_was() {
+    let key = &secrets()[0].1;
+    let escaped = format!("\\u{:04x}{}", key.as_bytes()[0], &key[1..]);
+    for (text, expected) in [
+        // After an escape, with its first letter escaped, as a name, and next to half of a character.
+        (format!(r#"{{"a":"x\n{key}\t\u00e9\"\\\/","n":1.50}}"#), r#"{"a":"x\u000a[X]\u0009\u00e9\"\\/","n":1.50}"#),
+        (format!(r#"{{"a":"{escaped}"}}"#), r#"{"a":"[X]"}"#),
+        (format!(r#"{{"{key}":null}}"#), r#"{"[X]":null}"#),
+        (format!(r#"{{"a":"\ud83d {key}\ud83d"}}"#), r#"{"a":"\ud83d [X]\ud83d"}"#),
+        // Cut in the middle, or not JSON after all.
+        (format!(r#"{{"a":"\n{key}"#), r#"{"a":"\u000a[X]"#),
+        (format!(r#"{{"a":"\n{key}\"#), r#"{"a":"\u000a[X]\"#),
+        (format!("{{ {key} }}"), "{ [X] }"),
+    ] {
+        let expected = expected.replace("[X]", "[removed: GitHub token]");
+        assert_eq!(redact("events", &format!("{text}\n")), format!("{expected}\n"), "{text}");
+    }
+    let text = r#"{"a":"\u00e9\/\ud83d","b":[1e5,-2,true,false,null],"a":""}"#;
+    assert_eq!(redact("events", text), text, "without a key, not even how it is written changes");
+}

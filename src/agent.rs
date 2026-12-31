@@ -1,15 +1,15 @@
 //! One use of the agent: sends the request, follows the events and returns the structured answer.
+use crate::guard::Log;
 use crate::layer::Layer;
 use crate::record::{Reached, Usage};
 use crate::usage::{Answers, Tokens};
 use crate::{Kind, Result, Stop, cmd, fail, private, progress};
 use serde_json::Value;
-use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read};
 use std::path::PathBuf;
 use std::process::{Child, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 pub struct Request<'a> {
@@ -44,6 +44,8 @@ struct Events {
     gave_up: bool,
     /// It never got an answer of the API, or lost the connection in the middle of one.
     unreachable: bool,
+    /// The end of what the layer printed as errors.
+    errors: Vec<u8>,
 }
 
 impl Events {
@@ -180,8 +182,7 @@ pub fn run(layer: &Layer, r: &Request, so_far: impl FnMut(&Usage) + Send) -> (Us
             (None, None) if events.ended => Err(Stop::GaveUp("the agent did not answer in the expected format".into())),
             (None, None) => {
                 // The layer may have refused to start it, and says why there.
-                let errors = fs::read(layer.folder().join("agent-errors.txt")).unwrap_or_default();
-                fail(format!("the agent ended without a result. {}", cmd::tail(&errors, 1)).trim_end())
+                fail(format!("the agent ended without a result. {}", cmd::tail(&events.errors, 1)).trim_end())
             }
         }
     });
@@ -219,7 +220,8 @@ fn follow(layer: &Layer, r: &Request, events: &mut Events, so_far: impl FnMut(&U
         Ok(path)
     };
     // One run may use the agent twice, in the same session. The events of both stay in one file.
-    let append = |name: &str| private::options().append(true).open(folder.join(name));
+    let log = Log::events(&folder.join("events.jsonl"))?;
+    let errors = Log::open(&folder.join("agent-errors.txt"))?;
     let request = write(if r.resume.is_some() { "request-2.md" } else { "request.md" }, r.text)?;
     let instructions = write("instructions.md", r.instructions)?;
     let schema = write("schema.json", r.schema)?;
@@ -227,17 +229,22 @@ fn follow(layer: &Layer, r: &Request, events: &mut Events, so_far: impl FnMut(&U
         .agent(r, [&request, &instructions, &schema])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(append("agent-errors.txt")?)
+        .stderr(Stdio::piped())
         .spawn()?;
+    // Not in the scope below, which would wait for it also when the log fails and the agent goes on.
+    let errors = child.stderr.take().map(|output| thread::spawn(move || errors.copy(output)));
     let start = Instant::now();
     events.started = Some(start);
     thread::scope(|s| {
         // It ends when this scope does, also after an error.
         let (news, received) = channel();
         s.spawn(move || tell(received, start, so_far));
-        read(layer, r, events, &mut child, append("events.jsonl")?, |usage| drop(news.send(usage)))
+        read(layer, r, events, &mut child, (log, errors), |usage| drop(news.send(usage)))
     })
 }
+
+/// Keeps the errors of the layer while the agent works.
+type Errors = JoinHandle<(Vec<u8>, Result<()>)>;
 
 /// Until the agent ends. `news` receives what was used each time that it changes.
 fn read(
@@ -245,7 +252,7 @@ fn read(
     r: &Request,
     events: &mut Events,
     child: &mut Child,
-    mut log: File,
+    (mut log, errors): (Log, Option<Errors>),
     news: impl Fn(Usage),
 ) -> Result<()> {
     let mut stop = Ok(());
@@ -254,7 +261,7 @@ fn read(
         let mut output = BufReader::new(output.take(OUTPUT));
         let mut line = Vec::new();
         while output.read_until(b'\n', &mut line)? > 0 {
-            log.write_all(&line)?;
+            log.write(&line)?;
             if stop.is_ok() {
                 let event = String::from_utf8_lossy(&line);
                 stop = events.read(&event, r.model);
@@ -279,7 +286,12 @@ fn read(
         }
     }
     child.wait()?;
-    stop
+    let mut kept = log.close();
+    if let Some((last, result)) = errors.and_then(|errors| errors.join().ok()) {
+        events.errors = last;
+        kept = kept.and(result);
+    }
+    stop.and(kept)
 }
 
 #[cfg(test)]

@@ -204,10 +204,7 @@ impl Layer {
 
     /// Has the sandboxes measured until the meter ends. Why it could not goes next to the logs.
     fn measure(&self) {
-        let errors = keep::open(&self.folder().join("measure-errors.txt"));
-        let mut c = self.command(&["measure"]);
-        c.stderr(errors.map_or_else(|_| Stdio::null(), Stdio::from));
-        self.meter.start(c);
+        self.meter.start(self.command(&["measure"]), self.folder().join("measure-errors.txt"));
     }
 
     /// Runs `work` while watching the disk and the time already spent on the task. Over a limit, everything in this

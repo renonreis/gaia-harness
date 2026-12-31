@@ -7,10 +7,11 @@ build_images() { [ ! -e "$GAIA_STATE/docker-down" ] || { echo 'no Docker' >&2; r
 create() { slow; echo "$1 $CPUS $MEMORY" >> "$GAIA_STATE/sizes"; echo "$1 $GAIA_STACK" >> "$GAIA_STATE/created"; mkdir -p "$D-$1/work"; }
 limits() { echo "${GAIA_CPUS:-5} ${GAIA_MEMORY:-7g}"; }
 copy_in() { mkdir -p "$D-$1$2" && tar -xf - -C "$D-$1$2"; }
-# Each command gets its own process group, so that destroying the sandbox also ends its children.
+# Each command gets its own process group, so that destroying the sandbox also ends its children. Only while it
+# starts: with `set -m` still on, Bash may print that an earlier one is done, in the middle of what this one prints.
 run_in() {
   local s=$D-$1 d=$2 p; shift 2
-  set -m; (cd "$s$d" && exec sh -c 'echo $$ >> "$0" && exec "$@"' "$s/pids" "$@") <&0 & p=$!
+  set -m; (cd "$s$d" && exec sh -c 'echo $$ >> "$0" && exec "$@"' "$s/pids" "$@") <&0 & p=$!; set +m
   wait $p
 }
 # With 3, there is no space. With anything else, there is no answer.

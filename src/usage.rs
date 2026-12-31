@@ -1,7 +1,7 @@
 //! What a task consumed, in words. The numbers are the ones Claude Code reports. It gives no tokens per tool, so a tool
 //! shows how many times it was used, how long it took and how much it returned, and what each command brought into the
 //! context is an estimate that says so. What is not known is shown as unknown.
-use crate::{cmd, keep, progress};
+use crate::{cmd, guard, keep, progress};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::Path;
@@ -129,11 +129,18 @@ impl std::fmt::Display for Tool {
     }
 }
 
-/// `None` when the log of the agent was deleted or cannot be read.
+/// The events of a use of the agent. `None` when they were deleted, cannot be read or are not all there: a part of them
+/// would look like the whole.
+fn recorded(events: &Path) -> Option<String> {
+    let text = String::from_utf8_lossy(&keep::read_log(events)?).into_owned();
+    (!text.lines().any(|line| line == guard::MISSING_EVENTS)).then_some(text)
+}
+
+/// `None` when the events are not known.
 pub fn tools(events: &Path) -> Option<Vec<Tool>> {
-    let text = keep::read_log(events)?;
+    let text = recorded(events)?;
     let mut uses: Vec<(String, String, Option<u64>, Option<u64>)> = Vec::new(); // id, name, start or duration, size
-    for line in String::from_utf8_lossy(&text).lines() {
+    for line in text.lines() {
         let Ok(event) = serde_json::from_str::<Value>(line) else { continue };
         let time = event["timestamp"].as_str().and_then(millis);
         for part in event["message"]["content"].as_array().into_iter().flatten() {
@@ -257,11 +264,11 @@ pub fn context(events: &Path) -> Context {
         command: usize,
         size: Option<u64>,
     }
-    let text = keep::read_log(events).unwrap_or_default();
+    let text = recorded(events).unwrap_or_default();
     let mut all = Context::default();
     let mut uses: Vec<Use> = Vec::new();
     let mut same: Vec<(Value, Value)> = Vec::new(); // tool and whole input of each command
-    for line in String::from_utf8_lossy(&text).lines() {
+    for line in text.lines() {
         let Ok(event) = serde_json::from_str::<Value>(line) else { continue };
         let message = &event["message"];
         // What Claude Code writes in the place of the model, such as an error, has a usage of zero.

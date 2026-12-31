@@ -82,7 +82,7 @@ flowchart TB
 | Review in the pull request | `src/public.rs` | What of a review becomes public, and how its texts are made harmless |
 | Instructions | `stages/` | What the agent reads in each stage |
 | Contract checks | `src/stage.rs` | Compares what was promised with what was written |
-| Guards | `src/guard.rs` | Texts, secrets, protected paths and risk |
+| Guards | `src/guard.rs` | Texts, secrets, protected paths and risk. Writes the logs of a run, [without the keys that it knows](#what-stays-out-of-the-logs) |
 | Record | `src/record.rs` | One SQLite file for every project: tasks, with the limits that the person lowered and how many times each was cut, attempts, the [kind of each stop](#the-kind-of-a-stop), cost and what paid for it, the usage limit that each attempt reached and when it comes back, what its sandboxes used of this computer, [each check and each wait for CI](#how-the-checks-and-ci-are-recorded), questions, corrections, the merge of each pull request and what each review found (see [what was delivered](#what-was-delivered)). It also makes and checks a [copy of itself](#copies-of-the-record) |
 | Usage | `src/usage.rs` | Time, turns, tokens, cost and tools of each stage, from what Claude Code reports. For one that was cut, see [below](#what-a-cut-step-used). A charge and an estimate are never added together. From the events already recorded, also how much the context grew after each turn, which is exact, and an estimate of what each command brought into it |
 | Report | `src/report.rs` | Cost, time, stops and pull requests of each project in a period, only from the record. It does not interpret the texts of the reasons: those, and the merge, are `unknown`. See [how to read it](runbook.md#see-what-each-project-used-in-a-period) |
@@ -323,6 +323,18 @@ the folder of a run. See [ADR 39](adr/0039-how-long-logs-are-kept.md).
   adjustment that continues it. `gaia clean` alone only lists.
 - **At work:** both need the lock of the task, so they skip what another `gaia` is working on.
 - **Never touched:** the record, the changes and the reviews. Tasks still read them.
+
+## What stays out of the logs
+Before a log is written, `rules.sh redact` replaces each key with a known format by a marker, such as `[removed: AWS key]`. The formats
+are the ones that `rules.sh secrets` refuses in a pull request. See [ADR 40](adr/0040-keys-stay-out-of-the-logs.md).
+
+- **Never on the disk:** the text goes from memory to the search, and only the search writes to the log.
+- **The events stay valid JSON.** Each text in them is searched apart, and a line without a key does not change.
+- **A private key goes whole,** with all its lines.
+- **If the search fails,** the log gets a line that says so in the place of the rest, and the task goes on. For events that are not all
+  there, `gaia status` shows the tools and the context as `unknown`.
+- **Not covered:** the record, requests, changes and reviews, `installs.log`, what the scripts in `sandbox/` write, and logs from before
+  this. A key may still be there.
 
 ## Copies of the record
 When a stage begins, and at each turn of a queue that waits, `gaia` copies the record to `backups/`, next to it, if the last copy is

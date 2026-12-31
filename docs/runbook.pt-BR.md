@@ -48,6 +48,8 @@ paradas continuam no registro e não aparecem.
 Os merges e os achados das revisões ficam no registro, e a versão antiga os ignora. Uma tarefa que ela começar fica com o
 merge `unknown` quando você voltar pra mais nova, até o GitHub confirmar.
 
+Uma versão anterior aos [marcadores nos logs](#uma-tarefa-parou) volta a gravar chaves nos logs novos. O que já foi trocado não volta.
+
 Tire também o `cpus` e o `memory` do seu [`config.toml`](configuration.pt-BR.md): uma versão anterior a eles recusa o arquivo.
 
 Uma versão anterior aos [logs comprimidos](#logs-antigos) não os lê, e o `gaia status <issue>` mostra as ferramentas e o contexto deles
@@ -111,6 +113,13 @@ gaia run <issue>         # continua, com mais tempo se ele tinha acabado; recome
 Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `events.jsonl` tem o que o agente fez,
 `change.diff` o que ele escreveu, `check-*.log` os checks, `review.json` o que o revisor achou, e `measure-errors.txt` por que algo não pôde ser medido.
 O nome de um [log antigo](#logs-antigos) termina em `.gz`.
+
+- **`[removed: ...]` num log:** havia ali uma chave de formato conhecido, e o marcador diz o tipo dela. Ela nunca foi gravada no log
+  e não volta. Se a chave é de verdade, revogue: quem a imprimiu conseguia ler. Ela ainda pode estar
+  [no que não é log](architecture.pt-BR.md#o-que-fica-fora-dos-logs).
+- **"the search for keys failed, so the rest was not written here":** essa parte do log se perdeu, e a tarefa não foi afetada. O
+  `gaia status <issue>` mostra as ferramentas e o contexto dessa tentativa como `unknown`. A busca precisa do `bash` e do `perl`:
+  veja se `echo test | scripts/rules.sh redact`, neste repositório, imprime `test`.
 
 O `gaia status` mostra o tipo de cada parada, como `time`, `gate` ou `finding`: depois do estado na lista, e como `Kind` nos
 detalhes, pra tarefa e pra cada tentativa que não passou. A [tabela](architecture.pt-BR.md#o-tipo-de-uma-parada) diz o que cada

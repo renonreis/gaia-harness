@@ -1,12 +1,14 @@
 //! What each sandbox uses of this computer: CPU time, memory and disk, as the layer reads them from outside, about once a
 //! second. A shorter peak may not be seen. Nothing here can fail or hold a task: what was not read is not known, which is
 //! never the same as zero. It stays in the record, or next to the logs, and goes to no agent, issue or pull request.
+use crate::guard::Log;
 use crate::progress;
 use crate::usage::{number, time};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
@@ -260,6 +262,8 @@ struct State {
     asked: u64,
     answered: u64,
     child: Option<Child>,
+    /// How many are still writing why it could not read.
+    writing: u32,
     over: bool,
 }
 
@@ -420,12 +424,12 @@ impl Meter {
     }
 
     /// Has the layer read until `end`. Nothing waits for this thread, so an answer that never comes holds nobody.
-    pub(crate) fn start(&self, mut layer: Command) {
+    pub(crate) fn start(&self, mut layer: Command, errors: PathBuf) {
         let meter = self.clone();
         layer.stdin(Stdio::piped()).stdout(Stdio::piped());
         // Without the thread there are no numbers, and nothing else changes.
         let _ = thread::Builder::new().spawn(move || {
-            while let Some(output) = meter.spawn(&mut layer) {
+            while let Some(output) = meter.spawn(&mut layer, &errors) {
                 meter.follow(output);
                 thread::sleep(AGAIN);
             }
@@ -433,12 +437,24 @@ impl Meter {
     }
 
     /// `None` when it is over.
-    fn spawn(&self, layer: &mut Command) -> Option<Option<std::process::ChildStdout>> {
+    fn spawn(&self, layer: &mut Command, errors: &Path) -> Option<Option<std::process::ChildStdout>> {
         let mut state = self.state();
         if state.over {
             return None;
         }
+        let log = Log::open(errors).ok();
+        layer.stderr(if log.is_some() { Stdio::piped() } else { Stdio::null() });
         let Ok(mut child) = layer.spawn() else { return Some(None) };
+        if let (Some(log), Some(errors)) = (log, child.stderr.take()) {
+            let meter = self.clone();
+            let writes = thread::Builder::new().spawn(move || {
+                let _ = log.copy(errors);
+                meter.state().writing -= 1;
+                meter.0.1.notify_all();
+            });
+            // It cannot be done before this: the state is locked.
+            state.writing += u32::from(writes.is_ok());
+        }
         (state.ask, state.asked, state.answered) = (child.stdin.take(), 0, 0);
         let output = child.stdout.take();
         state.child = Some(child);
@@ -554,6 +570,8 @@ impl Meter {
         if let Some(child) = &mut state.child {
             let _ = child.kill();
         }
+        // What it already said is not lost if `gaia` ends now.
+        drop(self.0.1.wait_timeout_while(state, PATIENCE, |s| s.writing > 0));
     }
 }
 
