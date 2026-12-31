@@ -87,6 +87,7 @@ flowchart TB
 | Guardas | `src/guard.rs` | Textos, segredos, caminhos protegidos e risco |
 | Registro | `src/record.rs` | Um arquivo SQLite pra todos os projetos: tarefas, com os limites que a pessoa diminuiu e quantas vezes cada uma foi cortada, tentativas, custo e o que pagou por ele, o limite de uso que cada tentativa atingiu e quando ele volta, o que os sandboxes dela usaram deste computador, perguntas e correções. Também faz e confere uma [cópia de si mesmo](#cópias-do-registro) |
 | Uso | `src/usage.rs` | Tempo, tokens, custo e ferramentas de cada etapa, pelo que o Claude Code informa. Cobrança e estimativa nunca são somadas. Dos eventos já registrados, também quanto o contexto cresceu depois de cada turno, que é exato, e uma estimativa do que cada comando trouxe pra ele |
+| Relatório | `src/report.rs` | Custo, tempo, paradas e pull requests de cada projeto num período, só pelo registro. Ele não interpreta os textos dos motivos: esses, e o merge, são `unknown`. Veja [como ler](runbook.pt-BR.md#ver-o-que-cada-projeto-usou-num-período) |
 | Medidas | `src/measure.rs` | CPU, memória e disco de cada sandbox e proxy, de cada check e de cada comando longo do agente. Veja [como é medido](#o-que-uma-etapa-usa-deste-computador) |
 | Retenção | `src/keep.rs` | Cópias do projeto e do registro, worktrees e as travas do que está em andamento |
 | Login no GitHub | `src/login.rs` | Entrega o token restrito ao `gh` e aos comandos do Git que falam com o GitHub, e a mais ninguém |
@@ -140,7 +141,10 @@ flowchart TB
 7. **CI.** Se o pull request tem conflito com a base, o CI não começa: em vez de esperar por ele, a tarefa espera a
    pessoa e diz quais arquivos conflitam, quando o Git daqui também os acha. O `gaia` não resolve o conflito. Uma falha pode voltar pro agente uma vez, e o que mudar passa pelos checks e pela revisão de novo. Se só um check visual falhar, vai pra pessoa: não cabe ao agente
    dizer se uma imagem deve mudar. A mensagem traz as imagens que mudaram e as novas. O agente
-   não recebe o log desse check quando outra coisa falha junto, e a correção dele não pode mudar uma imagem. Um check
+   não recebe o log desse check quando outra coisa falha junto, e nenhuma correção depois do CI pode mudar uma imagem, a não
+   ser que a pessoa tenha respondido com `--images`. Pelo fim do nome, em maiúsculas ou minúsculas, contam como imagem:
+   `.png`, `.apng`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.svg`, `.avif`, `.bmp`, `.ico`, `.tif`, `.tiff`, `.heic`, `.heif` e
+   `.jxl`. Veja o [ADR 36](adr/0036-images-change-after-ci-only-when-asked.md) (em inglês). Um check
    visual pulado também espera a pessoa. Antes de chamar o agente por uma falha, também quando a correção foi interrompida
    e continua, na escrita ou na revisão dela, o `gaia` confere se o último commit da branch no GitHub é o que ele enviou.
    Se não é, a correção não poderia ser enviada: o CI é olhado de novo e, se não passou, a tarefa espera e a mensagem diz
