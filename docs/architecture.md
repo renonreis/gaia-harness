@@ -85,6 +85,7 @@ flowchart TB
 | Guards | `src/guard.rs` | Texts, secrets, protected paths and risk |
 | Record | `src/record.rs` | One SQLite file for every project: tasks, with the limits that the person lowered and how many times each was cut, attempts, cost and what paid for it, the usage limit that each attempt reached and when it comes back, what its sandboxes used of this computer, questions and corrections |
 | Usage | `src/usage.rs` | Time, tokens, cost and tools of each stage, from what Claude Code reports. A charge and an estimate are never added together. From the events already recorded, also how much the context grew after each turn, which is exact, and an estimate of what each command brought into it |
+| Report | `src/report.rs` | Cost, time, stops and pull requests of each project in a period, only from the record. It does not interpret the texts of the reasons: those, and the merge, are `unknown`. See [how to read it](runbook.md#see-what-each-project-used-in-a-period) |
 | Measures | `src/measure.rs` | CPU, memory and disk of each sandbox and proxy, of each check and of each long command of the agent. See [how it is measured](#what-a-step-uses-of-this-computer) |
 | Retention | `src/keep.rs` | Copies of the project, worktrees, and the locks of what is at work |
 | GitHub login | `src/login.rs` | Gives the restricted token to `gh` and to the Git commands that reach GitHub, and to nothing else |
@@ -95,6 +96,7 @@ flowchart TB
 | Versions | `scripts/version.sh` | Installs, saves and rolls back |
 | Commit and PR rules | `scripts/rules.sh` | Used by `gaia`, by the Git hook and by CI |
 | CI | `.github/workflows/` | `ci.yml` tests the code and warns about a document that changed without its pair; `rules.yml` checks titles, texts and commits |
+| CodeRabbit | `.coderabbit.yaml` | **Planned:** an external service that only comments on pull requests, once the maintainer installs its app. See [ADR 35](adr/0035-coderabbit-only-comments.md) |
 
 ## Flow of a task
 1. **Issue.** It has to be marked as ready by the person and not edited afterwards. The approved text goes to the record.
@@ -141,7 +143,7 @@ flowchart TB
    does not get the log of that check when something else fails too, and no correction after CI may change an image, unless
    the person answered with `--images`. By the end of the name, in upper or lower case, these count as images: `.png`,
    `.apng`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.svg`, `.avif`, `.bmp`, `.ico`, `.tif`, `.tiff`, `.heic`, `.heif` and `.jxl`.
-   See [ADR 35](adr/0035-images-change-after-ci-only-when-asked.md). A visual check
+   See [ADR 36](adr/0036-images-change-after-ci-only-when-asked.md). A visual check
    that was skipped also waits for the person. Before the agent is called for a failure, also when its correction was cut
    and goes on, in the writing or in its review, `gaia` checks that the latest commit of the branch on GitHub is the one it
    sent. If it is not, the correction could not be sent: CI is looked at again, and if it did not pass, the task waits and
@@ -270,6 +272,7 @@ The layers of protection, and what they do not cover, are in the [sandbox docume
 | A dangerous change in an ordinary file comes out as medium risk | Paths do not explain intent. A person reads every pull request |
 | A file of the person inside a folder that Git ignores as a whole, such as `target/`, is lost with the worktree | Builds fill these folders, and asking about each one would stop every task. A loose ignored file makes the task wait |
 | A macOS-only bug can reach `main` | CI does not test on macOS for now; installing a version there does. Before, it was a warning: see [ADR 8](adr/0008-macos-check-does-not-block.md) |
+| Once installed, CodeRabbit may still write in a pull request or commit to its branch when a person types a command | No known option turns these commands off. What it does by itself is off, it is not a required check, and a person reads every pull request. See [ADR 35](adr/0035-coderabbit-only-comments.md) |
 
 **Not proven:** large Rust projects within the default 6 GB of memory, or whose difference needs more than the 256 MB of
 its sandbox, and the images on Intel or AMD.

@@ -87,6 +87,7 @@ flowchart TB
 | Guardas | `src/guard.rs` | Textos, segredos, caminhos protegidos e risco |
 | Registro | `src/record.rs` | Um arquivo SQLite pra todos os projetos: tarefas, com os limites que a pessoa diminuiu e quantas vezes cada uma foi cortada, tentativas, custo e o que pagou por ele, o limite de uso que cada tentativa atingiu e quando ele volta, o que os sandboxes dela usaram deste computador, perguntas e correções |
 | Uso | `src/usage.rs` | Tempo, tokens, custo e ferramentas de cada etapa, pelo que o Claude Code informa. Cobrança e estimativa nunca são somadas. Dos eventos já registrados, também quanto o contexto cresceu depois de cada turno, que é exato, e uma estimativa do que cada comando trouxe pra ele |
+| Relatório | `src/report.rs` | Custo, tempo, paradas e pull requests de cada projeto num período, só pelo registro. Ele não interpreta os textos dos motivos: esses, e o merge, são `unknown`. Veja [como ler](runbook.pt-BR.md#ver-o-que-cada-projeto-usou-num-período) |
 | Medidas | `src/measure.rs` | CPU, memória e disco de cada sandbox e proxy, de cada check e de cada comando longo do agente. Veja [como é medido](#o-que-uma-etapa-usa-deste-computador) |
 | Retenção | `src/keep.rs` | Cópias do projeto, worktrees e as travas do que está em andamento |
 | Login no GitHub | `src/login.rs` | Entrega o token restrito ao `gh` e aos comandos do Git que falam com o GitHub, e a mais ninguém |
@@ -97,6 +98,7 @@ flowchart TB
 | Versões | `scripts/version.sh` | Instala, guarda e volta |
 | Regras de commit e PR | `scripts/rules.sh` | Usadas pelo `gaia`, pelo hook do Git e pelo CI |
 | CI | `.github/workflows/` | `ci.yml` testa o código e avisa quando um documento muda sem o par; `rules.yml` confere títulos, textos e commits |
+| CodeRabbit | `.coderabbit.yaml` | **Planejado:** um serviço externo que só comenta nos pull requests, depois que o mantenedor instalar o aplicativo dele. Veja o [ADR 35](adr/0035-coderabbit-only-comments.md) |
 
 ## Fluxo de uma tarefa
 1. **Issue.** Precisa estar marcada como pronta pela pessoa e não pode ter sido editada depois. O texto aprovado vai pro
@@ -142,7 +144,7 @@ flowchart TB
    não recebe o log desse check quando outra coisa falha junto, e nenhuma correção depois do CI pode mudar uma imagem, a não
    ser que a pessoa tenha respondido com `--images`. Pelo fim do nome, em maiúsculas ou minúsculas, contam como imagem:
    `.png`, `.apng`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.svg`, `.avif`, `.bmp`, `.ico`, `.tif`, `.tiff`, `.heic`, `.heif` e
-   `.jxl`. Veja o [ADR 35](adr/0035-images-change-after-ci-only-when-asked.md) (em inglês). Um check
+   `.jxl`. Veja o [ADR 36](adr/0036-images-change-after-ci-only-when-asked.md) (em inglês). Um check
    visual pulado também espera a pessoa. Antes de chamar o agente por uma falha, também quando a correção foi interrompida
    e continua, na escrita ou na revisão dela, o `gaia` confere se o último commit da branch no GitHub é o que ele enviou.
    Se não é, a correção não poderia ser enviada: o CI é olhado de novo e, se não passou, a tarefa espera e a mensagem diz
@@ -267,6 +269,7 @@ As camadas de proteção, e o que elas não cobrem, estão na [documentação do
 | Uma mudança perigosa num arquivo comum sai como risco médio | Caminhos não explicam a intenção. Uma pessoa lê todo pull request |
 | Um arquivo da pessoa dentro de uma pasta que o Git ignora inteira, como `target/`, se perde com a worktree | Compilações enchem essas pastas, e perguntar por cada uma pararia toda tarefa. Um arquivo ignorado solto faz a tarefa esperar |
 | Um defeito que só existe no macOS pode chegar à `main` | Por enquanto, o CI não testa no macOS; instalar uma versão nele testa. Antes, era um aviso: veja o [ADR 8](adr/0008-macos-check-does-not-block.md) |
+| Depois de instalado, o CodeRabbit ainda pode escrever num pull request ou enviar um commit pra branch dele quando uma pessoa digita um comando | Nenhuma opção conhecida desliga esses comandos. O que ele faz sozinho está desligado, ele não é um check obrigatório, e uma pessoa lê todo pull request. Veja o [ADR 35](adr/0035-coderabbit-only-comments.md) |
 
 **Sem prova:** projetos Rust grandes nos 6 GB de memória padrão, ou com uma diferença que precise de mais que os 256 MB do
 sandbox dela, e as imagens em Intel ou AMD.

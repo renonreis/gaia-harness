@@ -6,7 +6,7 @@ mod world;
 use common::project;
 use std::fs;
 use std::process::Command;
-use world::World;
+use world::{CONTRACT, PASS, REPORT, World, answer};
 
 const TOKEN: &str = "sk-ant-oat01-made-up";
 const KEYS: [&str; 2] = ["sk-ant-api03-made-up", "sk-ant-usr-made-up"];
@@ -89,6 +89,75 @@ fn a_key_that_was_not_asked_for_is_never_used() {
             assert_eq!(events, "", "{variables:?}: Claude Code was called");
         }
     }
+}
+
+#[test]
+fn settings_that_name_the_variable_of_the_secret_in_use_stop_the_agent_before_it_starts() {
+    let w = world("secret-named", &[("gaia-claude", TOKEN), ("key", KEYS[0])]);
+    let (token, key) = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY");
+    let settings = |name: &str| format!(r#"{{"env":{{"{name}":"theirs"}}}}"#);
+    for (variables, used, other, expected) in
+        [(vec![], token, key, AS_TOKEN), (vec![("GAIA_KEYCHAIN", "key")], key, token, AS_KEY)]
+    {
+        // Also when the name is written in another way that means the same.
+        let escaped = settings(&format!("\\u{:04x}{}", used.as_bytes()[0], &used[1..]));
+        // A quote alone, as in a comment, changes where each text seems to start.
+        for file in [settings(used), escaped, format!("// \"\n{}", settings(used))] {
+            w.write("repo/.claude/settings.json", &file);
+            let (text, events) = run(&w, &variables);
+            assert_eq!(events, "", "{file}: Claude Code was called");
+            let reason = format!(".claude/settings.json, which the change adds, names {used}");
+            assert!(text.contains(&reason), "{file}: {text}");
+            assert!(w.gaia(&["status", "7"]).1.contains("State: failed"), "{file}");
+        }
+        w.write("repo/.claude/settings.json", &settings(other));
+        let (text, events) = run(&w, &variables);
+        assert!(events.starts_with(expected), "the other variable gets in the way of nothing: {events}\n{text}");
+    }
+}
+
+/// With a pull request open, starting over would open another one, so an adjustment is the way out.
+#[test]
+fn an_adjustment_gets_out_of_settings_that_name_the_variable_of_the_secret() {
+    let w = world("secret-named-adjust", &[("gaia-claude", TOKEN)]);
+    let adjust = ["correct", "7", "Also say bye", "--why", "it is polite", "--apply"];
+    // CI fails, and the usage limit stops who would fix it.
+    w.write("gh/checks", &PASS.replace("pass", "fail"));
+    let limit =
+        r#"echo '{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"limit"}'"#;
+    let write = format!("if [ -e hello.txt ]; then {limit}; exit; fi\necho hello > hello.txt\n{}", answer(REPORT));
+    w.agent(&answer(CONTRACT), &write);
+    let (_, text) = w.gaia(&["run", "7"]);
+    let status = w.gaia(&["status", "7"]).1;
+    assert!(status.contains("State: paused (fix)") && status.contains("Pull request: "), "{status}\n{text}");
+
+    let real = || {
+        let mut command = w.command(&["run", "7"]);
+        command.env_remove("GAIA_FAKE_AGENT").env("USER", "me").env("GAIA_DISK_FREE", "0");
+        command.env_remove("GAIA_LAYER");
+        common::run(&mut command, "")
+    };
+    // Another failure is still for `gaia run` to continue.
+    fs::rename(w.path("items/gaia-claude"), w.path("items/away")).unwrap();
+    real();
+    let status = w.gaia(&["status", "7"]).1;
+    assert!(status.contains("State: failed (fix)") && status.contains("no token"), "{status}");
+    let (code, text) = w.gaia(&adjust);
+    assert!(code == Some(3) && text.contains("is still failed. Continue it first: gaia run 7"), "{text}");
+
+    fs::rename(w.path("items/away"), w.path("items/gaia-claude")).unwrap();
+    w.write("repo/.claude/settings.json", r#"{"env":{"CLAUDE_CODE_OAUTH_TOKEN":"theirs"}}"#);
+    real();
+    let status = w.gaia(&["status", "7"]).1;
+    assert!(status.contains("State: failed (fix)") && status.contains("names CLAUDE_CODE_OAUTH_TOKEN"), "{status}");
+    fs::remove_dir_all(w.path("repo/.claude")).unwrap();
+
+    w.write("gh/checks", PASS);
+    let contract = CONTRACT.replace(r#"["hello.txt"]"#, r#"["bye.txt"]"#);
+    w.agent(&answer(&contract), &format!("echo bye > bye.txt\n{}", answer(&REPORT.replace("say hello", "say bye"))));
+    let (code, text) = w.gaia(&adjust);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(w.branches().lines().count(), 2, "the same pull request");
 }
 
 #[test]

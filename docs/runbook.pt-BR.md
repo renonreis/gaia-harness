@@ -117,11 +117,22 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
   não é um tamanho. Corrija, ou tire a variável pra usar o seu `config.toml`.
 - **"the change writes over ..., which the project already has":** a tarefa precisou editar `.claude/settings*.json` ou algo
   em `.claude/hooks/`. Eles ficam fora do sandbox, então o agente não via o que ia apagar, e nada dessa tentativa foi
-  enviado. Faça essa edição você, num commit seu.
+  enviado. Renomear ou apagar um deles também conta. Se quem salvou a mudança foi uma versão anterior do `gaia`, a tarefa
+  espera antes de chamar o agente. Faça essa edição você, num commit seu.
   - **Ainda sem pull request:** diga na issue que já está feita. Mudar a issue pede a aprovação de novo, e aí o
     `gaia run <issue>` recomeça.
   - **Com um pull request aberto,** como em um ajuste ou depois de uma falha no CI: envie o commit pra branch dele, e não
     mude a issue. Depois peça o resto com `gaia correct ... --apply`, que parte dele.
+- **"the agent did not start: .claude/settings.json, which the change adds, names ...":** uma tentativa anterior escreveu
+  configurações que citam a variável do seu token ou da sua chave de API, e que poderiam tomar o lugar dele. A tarefa falha, e
+  rodar de novo dá a mesma resposta, sem usar o agente. O arquivo está no `change.diff` ou no `unfinished.diff`, nos registros
+  das tentativas.
+  - **Ainda sem pull request:** diga na issue que as configurações não podem citar essa variável e aprove de novo, ou
+    recomece com `gaia run <issue> --restart`.
+  - **Com um pull request aberto:** não mude a issue. Peça o que falta com `gaia correct ... --apply`, que aceita uma
+    tarefa que falhou assim e parte do pull request. Se as configurações ainda não foram enviadas, diga ali que elas não
+    podem citar essa variável. Se já estão no pull request, elas não param este pedido: ficam fora do sandbox, então edite
+    você, num commit na branch dele, se for preciso.
 - **Um check falha só no sandbox porque não acha `.claude/settings.json` ou um hook:** eles faltam de propósito. Faça o
   check aceitar isso, ou tire ele de `checks` no `gaia.toml` e deixe pro CI.
 - **Sobrou uma worktree:** ela fica até o pull request receber merge ou ser fechado, e o próximo `gaia run` a remove. Pra
@@ -203,6 +214,40 @@ cada comando longo do agente.
 
 Se uma medição falha, a tarefa segue sem ela. Depois de voltar pra uma versão anterior, os números continuam no registro e não
 aparecem.
+
+## Ver o que cada projeto usou num período
+```bash
+gaia report                                         # os últimos 30 dias, com hoje
+gaia report --since 2026-12-01 --until 2026-12-31   # os dois dias incluídos
+```
+
+Ele funciona de qualquer pasta e mostra todo projeto do registro com uma etapa no período. Só com `--until`, o período são os 30 dias que
+terminam ali; só com `--since`, ele vai até hoje.
+
+- **O que conta** é cada etapa que começou nesses dias, no horário local deste computador. Uma etapa que passa da meia-noite conta inteira no
+  dia em que começou.
+- **Custo:** o que foi cobrado de uma chave de API, a estimativa com assinatura e o que não tem origem conhecida ficam em linhas diferentes,
+  nunca somados. `Without the cost of 1 step(s)` quer dizer que falta o valor dessa etapa.
+- **Tempo:** do agente e dos checks. `unknown in 1 step(s)` quer dizer que o tempo real pode ser maior. Um check cortado não deixa
+  tempo.
+- **As paradas (`Stops`)** vêm de como cada etapa terminou e das perguntas, com os nomes do `gaia status`:
+
+  | Motivo | O que aconteceu |
+  |---|---|
+  | `failed` | A última tentativa da tarefa não passou, e não houve outra |
+  | `limit`, `out of time`, `no space` | Um limite, o tempo ou o disco acabou |
+  | `paused` | O limite de uso foi atingido |
+  | `interrupted` | O `gaia stop`, ou o `gaia` morreu, também entre duas etapas, como na espera pelo CI; ou a fila deixou a tarefa como estava, porque algo em volta dela falhou |
+  | `refused`, `gave up` | O agente recusou, ou o token do modelo estava na mudança; o agente não tinha nada pra entregar |
+  | `error` | Algo falhou, como o Docker ou a rede |
+  | `waiting` | Só você podia resolver, como uma diferença grande demais pra revisar |
+  | `question (...)` | Ele perguntou sobre o contrato (`contract`), arquivos protegidos (`protected`) ou uma decisão que a revisão achou (`review` ou `security`). Perguntas feitas juntas contam uma vez, mesmo que você tenha respondido na hora |
+  | `unknown` | A etapa não tem resultado, ou o motivo é só um texto, como o CI que não passou. Desses textos, só o do estado atual da tarefa é conhecido: os anteriores não são contados |
+
+- **`Still at work`:** uma etapa que ainda não terminou. Não é uma parada, e o custo e o tempo dela ainda são `unknown`.
+- **Os pull requests** são os das tarefas com uma etapa no período, cada um uma vez, também com ajustes. Eles podem ter sido abertos antes:
+  a data não é registrada.
+- **`merge: unknown`:** o registro não tem o merge, e o comando não consulta o GitHub. Abra o link pra ver.
 
 ## Testar só o revisor
 Tudo o que ele lê fica em arquivos, e o resultado também. Serve pros mesmos tipos de projeto de uma tarefa:

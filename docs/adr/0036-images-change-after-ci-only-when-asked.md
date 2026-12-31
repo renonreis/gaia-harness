@@ -1,4 +1,4 @@
-# 35. Images change after CI only when the person asked
+# 36. Images change after CI only when the person asked
 
 **Status:** accepted, 2026-12-31
 

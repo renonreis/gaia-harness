@@ -47,11 +47,17 @@ enough: `apiKeyHelper` is a command too, and a variable such as `BASH_ENV` makes
 project` stays, because it is what loads `CLAUDE.md`. `test.sh` proves it with the real Claude Code, a fake token and no
 network, so it costs nothing.
 
+**Settings that name the variable of the token stop the agent.** Every other variable that they name keeps the value it had.
+The one that holds the token or API key in use has none yet, and giving it the secret there would put it in an argument. So,
+if the `.claude/settings.json` of a change names it anywhere, the agent does not start, and the error says the file and the
+variable.
+
 **The agent that writes still loads settings that a change adds,** such as when it corrects that change or goes on from
 unfinished work. Their hooks, commands and variables are overridden, and nothing else is: permissions, for example, still
 apply. The reviewer loads none of it. Before it starts, `gaia` puts these settings in the difference, whole, and takes the
-files out of its sandbox. When `.claude` is a link to a folder with settings, the link is what goes. The reviewer is told what
-was taken out, and the change keeps it all. Scripts in `.claude/hooks/` stay there to be read: without settings, nothing runs
+files out of its sandbox. When `.claude` is a link to a folder with settings, the link is what goes, also when the project
+already had it. The reviewer is told what was taken out, and that it may not come from the change. The project and the change
+keep it all. Scripts in `.claude/hooks/` stay there to be read: without settings, nothing runs
 them.
 
 **A check that reads settings or hooks of the project does not find them** in the sandbox. Leave it to CI, or make it accept that they are missing.

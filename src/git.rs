@@ -232,9 +232,19 @@ impl Repo {
         let mut settings = names(&self.settings(commit)?);
         if !settings.is_empty() {
             // Added and removed lines, and the path. A change that cannot be read is refused by who applies it.
-            let output = cmd::run(&mut self.git(&["apply", "--numstat", "-z", "-"]), diff)?;
-            let changed = names(&output.stdout);
-            let changed: Vec<_> = changed.iter().filter_map(|line| line.splitn(3, '\t').nth(2)).collect();
+            let paths = |options: &[&str]| -> Result<Vec<String>> {
+                let args = [&["apply", "--numstat", "-z"], options, &["-"]].concat();
+                let lines = names(&cmd::run(&mut self.git(&args), diff)?.stdout);
+                Ok(lines.iter().filter_map(|line| line.splitn(3, '\t').nth(2)).map(String::from).collect())
+            };
+            // Of a renamed file, Git only gives the new name. In reverse, that is the old one. A copy also has another name
+            // there, but leaves the file as it is. A name in quotes is not read here: the one that Git gives is enough.
+            let (mut changed, text) = (paths(&[])?, String::from_utf8_lossy(diff));
+            let renamed: Vec<_> = text.lines().filter_map(|line| line.strip_prefix("rename from ")).collect();
+            if !renamed.is_empty() {
+                let old = paths(&["--reverse"])?.into_iter();
+                changed.extend(old.filter(|old| renamed.iter().any(|name| name == old || name.starts_with('"'))));
+            }
             // A file may also take the place of a folder that has them.
             let over = |old: &str, new: &str| old.strip_prefix(new).is_some_and(|r| r.is_empty() || r.starts_with('/'));
             settings.retain(|old| changed.iter().any(|new| over(old, new)));

@@ -31,6 +31,10 @@ impl Harness {
                 return Ok(());
             }
             let change = t.change(&self.state)?;
+            if let Some(change) = &change {
+                // One from a version that still showed them to the author. It does not apply where they are missing.
+                keep::seen(&self.repo, &t.base_commit, change, &self.edit_yourself(t)?)?;
+            }
             let told = contract.to_carry_out();
             let runs = self.record.cut(t)?.into_iter();
             let mut copies = runs.map(|run| self.state.join("runs").join(run).join(keep::UNFINISHED));

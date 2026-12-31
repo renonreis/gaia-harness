@@ -1,0 +1,59 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+#
+# CodeRabbit only comments on pull requests. The reasons, and what this file cannot turn off, are in
+# docs/adr/0035-coderabbit-only-comments.md.
+language: pt-BR
+
+reviews:
+  # Nothing in the description or in the title. The two placeholders are texts that CodeRabbit replaces when it finds
+  # them there. They are not empty, because every text contains an empty one.
+  high_level_summary: false
+  high_level_summary_placeholder: "[[coderabbit-summary-is-off]]"
+  auto_title_placeholder: "[[coderabbit-title-is-off]]"
+
+  # Never blocks a merge: no request for changes, no approval, no status on the commit.
+  request_changes_workflow: false
+  auto_approvals:
+    enabled: false
+  review_progress: false
+  commit_status: false
+  fail_commit_status: false
+  pre_merge_checks: # "off" needs the quotes: without them, some YAML readers see false
+    docstrings:
+      mode: "off"
+    title:
+      mode: "off"
+    description:
+      mode: "off"
+    issue_assessment:
+      mode: "off"
+    custom_checks: []
+
+  # No commits and no pull requests of its own.
+  finishing_touches:
+    docstrings:
+      enabled: false
+    unit_tests:
+      enabled: false
+    simplify:
+      enabled: false
+    autofix:
+      enabled: false
+    fix_ci:
+      enabled: false
+    resolve_merge_conflict:
+      enabled: false
+    custom: []
+
+  # No labels and no reviewers.
+  suggested_labels: false
+  auto_apply_labels: false
+  suggested_reviewers: false
+  auto_assign_reviewers: false
+
+  # No decoration.
+  poem: false
+  in_progress_fortune: false
+
+chat:
+  art: false

@@ -117,11 +117,21 @@ what it wrote, `check-*.log` the checks, `review.json` what the reviewer found, 
   a size. Correct it, or unset it to use your `config.toml`.
 - **"the change writes over ..., which the project already has":** the task needed to edit `.claude/settings*.json` or
   something in `.claude/hooks/`. They stay out of the sandbox, so the agent could not see what it would erase, and nothing
-  of that attempt was sent. Make that edit yourself, in a commit of yours.
+  of that attempt was sent. Renaming or deleting one counts too. If an earlier version of `gaia` saved the change, the task
+  waits before the agent is called. Make that edit yourself, in a commit of yours.
   - **No pull request yet:** say in the issue that it is done. Changing the issue asks for the approval again, and then
     `gaia run <issue>` starts over.
   - **With a pull request open,** as in an adjustment or after a failure in CI: send the commit to its branch, and do not
     change the issue. Then ask for the rest with `gaia correct ... --apply`, which starts from it.
+- **"the agent did not start: .claude/settings.json, which the change adds, names ...":** an earlier attempt wrote settings
+  that name the variable of your token or API key, which could take its place. The task fails, and running it again gives the
+  same answer, without using the agent. The file is in `change.diff` or `unfinished.diff`, in the logs of the attempts.
+  - **No pull request yet:** say in the issue that the settings must not name that variable and approve it again, or start
+    over with `gaia run <issue> --restart`.
+  - **With a pull request open:** do not change the issue. Ask for what is missing with `gaia correct ... --apply`, which
+    accepts a task that failed this way and starts from the pull request. If the settings were not sent yet, say there that
+    they must not name that variable. If they are already in the pull request, they do not stop this one: they stay out of
+    the sandbox, so edit them yourself, in a commit to its branch, if they need it.
 - **A check fails only in the sandbox because it does not find `.claude/settings.json` or a hook:** they are not there on
   purpose. Make the check accept that, or take it out of `checks` in `gaia.toml` and leave it to CI.
 - **A worktree was left behind:** it stays until the pull request is merged or closed, and the next `gaia run` removes
@@ -203,6 +213,40 @@ each long command of the agent.
 
 If a measurement fails, the task goes on without it. After going back to an earlier version, the numbers stay in the record and are not
 shown.
+
+## See what each project used in a period
+```bash
+gaia report                                         # the last 30 days, today included
+gaia report --since 2026-12-01 --until 2026-12-31   # both days included
+```
+
+It works from any folder and shows every project of the record with a step in the period. With only `--until`, the period is the 30 days that end
+there; with only `--since`, it goes until today.
+
+- **What counts** is each step that started in these days, in the local time of this computer. A step that goes past midnight counts whole on
+  the day it started.
+- **Cost:** what was charged to an API key, the estimate with a subscription and what has no known origin are in different lines, never
+  added together. `Without the cost of 1 step(s)` means that the amount is missing that one.
+- **Time:** of the agent and of the checks. `unknown in 1 step(s)` means that the real time may be higher. A check that was cut
+  leaves no time.
+- **Stops** come from how each step ended and from the questions, with the names of `gaia status`:
+
+  | Reason | What happened |
+  |---|---|
+  | `failed` | The last attempt of the task did not pass, and there was no other one |
+  | `limit`, `out of time`, `no space` | A limit, the time or the disk ended |
+  | `paused` | The usage limit was reached |
+  | `interrupted` | `gaia stop`, or `gaia` died, also between two steps, such as while it waits for CI; or the queue left the task as it was, because something around it failed |
+  | `refused`, `gave up` | The agent refused, or the token of the model was in the change; the agent had nothing to hand in |
+  | `error` | Something failed, such as Docker or the network |
+  | `waiting` | Only you could solve it, such as a difference too large to review |
+  | `question (...)` | It asked you about the contract, protected files, or a decision that the review found (`review` or `security`). Questions asked together count once, even if you answered at once |
+  | `unknown` | The step has no result, or the reason is only a text, such as CI that did not pass. Of these texts, only the one of the current state of the task is known: earlier ones are not counted |
+
+- **`Still at work`:** a step that did not end yet. It is not a stop, and its cost and time are still `unknown`.
+- **Pull requests** are the ones of the tasks with a step in the period, each one once, also with adjustments. They may have been opened before
+  it: the date is not recorded.
+- **`merge: unknown`:** the record does not have the merge, and the command does not ask GitHub. Open the link to see it.
 
 ## Try the reviewer alone
 Everything it reads is in files, and so is the result. It works on the same kinds of project as a task:

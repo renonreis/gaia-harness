@@ -298,6 +298,8 @@ oom_kills() { docker exec "$N-$1" awk '$1=="oom_kill"{print $2}' /sys/fs/cgroup/
 # loads CLAUDE.md. `--settings` wins over them, also when they are read again in the middle of a session: no hook, no
 # command that gets a key, and every variable that they may set, such as BASH_ENV, keeps the value it had. Each text of
 # the file is taken as the name of one, so that nothing depends on how it is read. If this fails, the agent does not start.
+# The variable of the secret has no value to keep yet, and giving it the secret here would put it in an argument. So a file
+# that names it stops the agent, which would get no secret or the one of the change.
 # agent <name> <request file> [instructions file] [JSON schema file]: writes the events to the output, with the
 # token removed. The caller chooses the tools: a stage that only reads does not get the ones that edit. GAIA_RESUME is
 # the session to continue, in the same sandbox.
@@ -320,22 +322,31 @@ agent() {
   within "${GAIA_TIMEOUT:-1800}" \
     docker exec -i -w /work/repo -e CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=$off -e CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK=$off \
       "$N-$1" sh -c '
-      settings=$(perl -MJSON::PP -e "$8") || exit
+      settings=$(perl -MJSON::PP -e "$8" "$7") || exit
       IFS= read -r "$7"; export "$7"
       exec claude -p --model "$1" --effort "$2" --tools "$3" --output-format stream-json --verbose \
         --dangerously-skip-permissions --setting-sources project --settings "$settings" --strict-mcp-config \
         ${4:+--append-system-prompt-file "$4"} ${5:+--json-schema "$5"} ${6:+--resume "$6"}' _ \
       "${GAIA_MODEL:-claude-opus-5-6}" "${GAIA_EFFORT:-medium}" "${GAIA_TOOLS:-Bash,Read,Edit,Write}" \
       "$instructions" "${4:+$(cat "$4")}" "${GAIA_RESUME:-}" "$variable" "$NO_COMMANDS" 2>&1 | strip_token
+  local ended=$? started=${PIPESTATUS[1]}
+  # `src/adjust.rs` looks for this text: it is a failure that an adjustment gets out of.
+  [ "$started" != "$NAMES_SECRET" ] || die "the agent did not start: .claude/settings.json, which the change adds, names $variable, the variable of the token or API key in use. Leave that name out of the file"
+  return $ended
 }
+NAMES_SECRET=78   # how the command below ends when the settings name the variable that it gets, the one of the secret
 # Runs before the secret is read, so it cannot see it.
 NO_COMMANDS='
+  my $secret = shift // "";
   my %all = (disableAllHooks => JSON::PP::true, env => {});
   $all{$_} = "" for qw(apiKeyHelper awsAuthRefresh awsCredentialExport gcpAuthRefresh otelHeadersHelper proxyAuthHelper);
   my $file = ".claude/settings.json";
   if (-e $file) {
     open my $f, "<", $file or die "$file: $!\n";
     my $text = do { local $/; <$f> };
+    # Anywhere in the file, also written with escapes: a stray quote must not hide it.
+    (my $plain = $text) =~ s/\\u([0-9a-f]{4})/chr hex $1/gei;
+    exit '$NAMES_SECRET' if length $secret && $plain =~ /(?<!\w)\Q$secret\E(?!\w)/;
     while ($text =~ /("(?:[^"\\]|\\.)*")/gs) {
       my $name = eval { JSON::PP->new->utf8->allow_nonref->decode($1) };
       $all{env}{$name} = $ENV{$name} // "" if length $name && $name !~ /[=\0]/;
