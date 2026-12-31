@@ -95,6 +95,7 @@ flowchart TB
 | Versions | `scripts/version.sh` | Installs, saves and rolls back |
 | Commit and PR rules | `scripts/rules.sh` | Used by `gaia`, by the Git hook and by CI |
 | CI | `.github/workflows/` | `ci.yml` tests the code and warns about a document that changed without its pair; `rules.yml` checks titles, texts and commits |
+| CodeRabbit | `.coderabbit.yaml` | **Planned:** an external service that only comments on pull requests, once the maintainer installs its app. See [ADR 35](adr/0035-coderabbit-only-comments.md) |
 
 ## Flow of a task
 1. **Issue.** It has to be marked as ready by the person and not edited afterwards. The approved text goes to the record.
@@ -267,6 +268,7 @@ The layers of protection, and what they do not cover, are in the [sandbox docume
 | A dangerous change in an ordinary file comes out as medium risk | Paths do not explain intent. A person reads every pull request |
 | A file of the person inside a folder that Git ignores as a whole, such as `target/`, is lost with the worktree | Builds fill these folders, and asking about each one would stop every task. A loose ignored file makes the task wait |
 | A macOS-only bug can reach `main` | CI does not test on macOS for now; installing a version there does. Before, it was a warning: see [ADR 8](adr/0008-macos-check-does-not-block.md) |
+| Once installed, CodeRabbit may still write in a pull request or commit to its branch when a person types a command | No known option turns these commands off. What it does by itself is off, it is not a required check, and a person reads every pull request. See [ADR 35](adr/0035-coderabbit-only-comments.md) |
 
 **Not proven:** large Rust projects within the default 6 GB of memory, or whose difference needs more than the 256 MB of
 its sandbox, and the images on Intel or AMD.
