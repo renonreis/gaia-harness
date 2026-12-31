@@ -104,6 +104,22 @@ fn an_adjustment_adds_a_commit_after_what_the_pull_request_has_now() {
     w.write("gh/issue.json", &ISSUE.replace("OPEN", "CLOSED"));
     let (code, text) = w.gaia(&["run", "7"]);
     assert_eq!((code, w.worktrees()), (Some(0), 0), "{text}");
+    assert_eq!(merged(&w), (3, 3), "the task and its two adjustments have the same pull request");
+}
+
+/// How many tasks have a merge, and how many there are.
+fn merged(w: &World) -> (i64, i64) {
+    let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+    record.query_row("SELECT count(merge_commit), count(*) FROM tasks", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
+}
+
+#[test]
+fn asking_for_an_adjustment_of_a_merged_pull_request_keeps_the_merge() {
+    let w = open("adjust-merged");
+    w.write("gh/state", "MERGED");
+    let (code, text) = w.gaia(&ADJUST);
+    assert!(code == Some(3) && text.contains("already merged. Open a new issue"), "{text}");
+    assert_eq!(merged(&w), (1, 1));
 }
 
 #[test]

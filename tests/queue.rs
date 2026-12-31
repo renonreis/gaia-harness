@@ -13,8 +13,6 @@ const NOTHING: &str = "there is no new issue";
 /// The text of the issue says what the agent does. Each pull request is merged at once, unless `gh/view` says otherwise.
 fn world(name: &str, reading: &str) -> World {
     let w = World::new(name);
-    let gh = w.read("bin/gh").replace("$(cat state 2>/dev/null || echo OPEN)\\\",\\\"merg", "$(cat view)\\\",\\\"merg");
-    w.write("bin/gh", &gh);
     w.write("gh/view", "MERGED");
     w.program("tell", "echo \"$1\" >> \"$GAIA_STATE/../told\"");
     let projects = format!("projects = [\"/gone\", \"{0}other\", \"{0}repo\"]", w.path("").display());
@@ -450,6 +448,25 @@ fn with_three_things_waiting_only_what_started_goes_on_until_a_merge() {
     w.write("gh/view", "MERGED");
     let (taken, said) = takes(&w, queue, NOTHING);
     assert_eq!(taken, "1 2 3 +2 4", "{said}");
+}
+
+#[test]
+fn a_merge_is_noticed_while_the_queue_only_waits() {
+    let w = world("queue-merge", READING);
+    w.write("gh/view", "OPEN");
+    w.write("gh/checks", &world::PASS.replace("pass", "cancel"));
+    ready(&w, "repo", "7 01 a");
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(3));
+    ready(&w, "repo", "");
+    let queue = start(&w);
+    until(&w, "said", NOTHING);
+    let state = || w.gaia(&["status", "7"]).1;
+    assert!(state().contains("State: waiting (ci)") && !state().contains("Merge:"), "{}", state());
+    w.write("gh/view", "MERGED");
+    let (taken, said) = takes(&w, queue, "Issue #7 of o/r: the pull request was merged, so the task is done");
+    assert!(taken.is_empty(), "{said}");
+    let shown = "Merge: 5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e at 2026-01-05T10:00:00Z";
+    assert!(state().contains("State: done (done)") && state().contains(shown), "{}", state());
 }
 
 /// An agent that gives no reading and finds the usage limit reached the first time, for this many seconds. What it begins

@@ -120,6 +120,9 @@ pub fn run(options: Options) -> Result<bool> {
 pub(crate) fn run_in_place(options: Options) -> Result<bool> {
     let h = start(options)?;
     let next = h.after_pull_request();
+    if let Some(why) = keep::merges(&h.record, &h.lock_name())? {
+        eprintln!("gaia: {why}");
+    }
     keep::finished_worktrees(&h.record, &h.lock_name())?;
     let t = match next? {
         Next::End(t) => return h.end(&t, Ok(true)),
@@ -235,6 +238,10 @@ impl Harness {
         done
     }
 
+    pub(crate) fn view(&self, url: &str) -> Result<github::PullRequest> {
+        keep::view(&self.record, &self.repo, url)
+    }
+
     fn lock_name(&self) -> String {
         keep::name(&self.name, self.options.issue)
     }
@@ -250,10 +257,9 @@ impl Harness {
         let over = |t: &Task| self.options.restart || t.state == "cancelled" || t.state == "stopped";
         let Some(mut t) = latest.filter(|t| !over(t)) else { return Ok(Next::Pick) };
         let Some(url) = t.pr.clone() else { return Ok(Next::Pick) };
-        match github::view(&self.repo, &url)?.state.as_str() {
+        match self.view(&url)?.state.as_str() {
             "MERGED" => {
-                (t.state, t.stage, t.reason) = ("done".into(), "done".into(), String::new());
-                self.record.save(&t)?;
+                keep::end_merged(&self.record, &mut t)?;
                 say!("Issue #{}: the pull request was merged, so the task is done. {url}", t.issue);
                 Ok(match self.changed(&t)? {
                     Some(issue) => Next::Again(t, issue),
@@ -394,7 +400,8 @@ impl Harness {
                 (t.state, t.stage) = ("done".into(), "done".into());
                 self.record.save(t)?;
                 let pr = t.pr.clone().unwrap_or_default();
-                let text = format!("Issue #{}: the pull request is ready to review. {pr}", t.issue);
+                let how = if t.merge.is_some() { "was merged, so the task is done" } else { "is ready to review" };
+                let text = format!("Issue #{}: the pull request {how}. {pr}", t.issue);
                 say!("\n{text}");
                 person::notify(&self.personal, &text);
                 return Ok(true);

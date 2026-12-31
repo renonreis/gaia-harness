@@ -5,7 +5,7 @@ use crate::layer::Layer;
 use crate::measure::{self, Measures};
 use crate::progress::{PREPARING, Waiting};
 use crate::publish::Draft;
-use crate::record::{Question, Task, Usage};
+use crate::record::{Found, Question, Task, Usage};
 use crate::stage::{self, list, object};
 use crate::stop::{Phase, Work};
 use crate::task::{self, Harness, REPO, REVIEW_EXTRA, REVIEW_NEEDS, Rules};
@@ -121,6 +121,27 @@ struct Kept {
     review: Review,
 }
 
+/// A review that counts for a content, and the run that it is of.
+pub(crate) struct Reviewed {
+    pub run: String,
+    pub review: Review,
+}
+
+/// What was done with a finding, for the record.
+const SENT_BACK: &str = "sent back";
+const STOPPED: &str = "stopped";
+const REPORTED: &str = "reported";
+
+/// The same, for the person.
+pub fn done(fate: &str) -> &str {
+    match fate {
+        SENT_BACK => "sent back to the author",
+        STOPPED => "stopped the task",
+        REPORTED => "only reported",
+        other => other,
+    }
+}
+
 /// The review of a run, if it had one. A file cut short by a crash is the same as none.
 pub fn of_run(folder: &Path) -> Option<Review> {
     kept(folder).map(|k| k.review)
@@ -228,6 +249,23 @@ impl Review {
     /// Whether something that stops the change is about security.
     fn secret(&self) -> bool {
         self.blocking().iter().any(|n| self.findings[n - 1].security)
+    }
+
+    /// Its findings for the record, when this is what was done with the ones that stop the change.
+    fn found(&self, fate: &str) -> Vec<Found> {
+        // The same names as in `review.json`.
+        let name = |v: serde_json::Value| v.as_str().unwrap_or_default().to_string();
+        let blocking = self.blocking();
+        let all = self.findings.iter().zip(1..).map(|(x, number)| Found {
+            number,
+            file: x.file.clone(),
+            line: x.line,
+            severity: name(json!(x.severity)),
+            proof: name(json!(x.proof)),
+            security: x.security,
+            fate: if blocking.contains(&number) { fate } else { REPORTED }.into(),
+        });
+        all.collect()
     }
 
     /// Numbers of the findings that stop the change: serious, proved, and still there after the author's text.
@@ -363,18 +401,20 @@ impl Harness {
         if self.record.attempts(t.id, "revise")? > 0 && self.asked_about(t)?.as_ref() == Some(&draft.tree) {
             return self.not_done(t, rules);
         }
-        let review = match self.reviewed(t, &draft.tree)? {
-            Some(review) => review,
+        let reviewed = match self.reviewed(t, &draft.tree)? {
+            Some(reviewed) => reviewed,
             None if self.outdated(t)? => return Ok(()),
             None => self.review_now(t, rules, &draft)?,
         };
-        if self.goes_back(t, &review)? {
+        let Reviewed { run, review } = &reviewed;
+        if self.goes_back(t, review)? {
+            self.record.save_findings(run, &review.found(SENT_BACK))?;
             say!("The author corrects what stops it, once");
             (t.feedback, t.stage) = (review.to_correct()?, "rework".into());
             return Ok(());
         }
-        self.allowed(t, rules, &review)?;
-        t.stage = if self.decided(t, &review)? { "publish" } else { "revise" }.into();
+        self.allowed(t, rules, &reviewed)?;
+        t.stage = if self.decided(t, review)? { "publish" } else { "revise" }.into();
         Ok(())
     }
 
@@ -460,14 +500,16 @@ impl Harness {
         let tree = self.draft(t, rules)?.tree;
         let allowed = match self.reviewed(t, &tree)? {
             _ if revise => self.not_done(t, rules),
-            Some(review) => self.allowed(t, rules, &review),
+            Some(reviewed) => self.allowed(t, rules, &reviewed),
             None => Ok(()),
         };
         allowed.map_err(|stop| if refused { Stop::Waiting(format!("{why}\n{stop}")) } else { stop })
     }
 
-    /// An error if the change may not be sent, with what happened to it and what the person can do.
-    pub(crate) fn allowed(&self, t: &Task, rules: &Rules, review: &Review) -> Result<()> {
+    /// An error if the change may not be sent, with what happened to it and what the person can do. Whatever was done with
+    /// the findings before, this is the last thing.
+    pub(crate) fn allowed(&self, t: &Task, rules: &Rules, Reviewed { run, review }: &Reviewed) -> Result<()> {
+        self.record.save_findings(run, &review.found(STOPPED))?;
         let mut then = format!("Then {}", self.way_out(t)?);
         let why = match self.record.last_outcome(t.id, "rework")?.as_deref() {
             _ if review.secret() => "What is about security does not go back to the author.",
@@ -533,13 +575,13 @@ impl Harness {
 
     /// The review that counts for this content, if there is one. What stopped it once stops it for the whole task,
     /// whatever the author says about it the next time. What let it pass is only good for the same text too.
-    pub(crate) fn reviewed(&self, t: &Task, tree: &str) -> Result<Option<Review>> {
+    pub(crate) fn reviewed(&self, t: &Task, tree: &str) -> Result<Option<Reviewed>> {
         let runs = self.record.history(t.id)?.into_iter().rev();
-        let all = runs.filter_map(|step| kept(&self.state.join("runs").join(step.run)));
+        let all = runs.filter_map(|step| Some((kept(&self.state.join("runs").join(&step.run))?, step.run)));
         let (stopped, others): (Vec<_>, Vec<_>) =
-            all.filter(|k| k.tree == tree).partition(|k| !k.review.blocking().is_empty());
-        let found = stopped.into_iter().next().or_else(|| others.into_iter().find(|k| k.change == t.change_run));
-        Ok(found.map(|k| k.review))
+            all.filter(|(k, _)| k.tree == tree).partition(|(k, _)| !k.review.blocking().is_empty());
+        let found = stopped.into_iter().next().or_else(|| others.into_iter().find(|(k, _)| k.change == t.change_run));
+        Ok(found.map(|(k, run)| Reviewed { run, review: k.review }))
     }
 
     /// Whether any review of the task, or of the ones before it in the same pull request, has something about security.
@@ -555,7 +597,7 @@ impl Harness {
         Ok(false)
     }
 
-    fn review_now(&self, t: &Task, rules: &Rules, draft: &Draft) -> Result<Review> {
+    fn review_now(&self, t: &Task, rules: &Rules, draft: &Draft) -> Result<Reviewed> {
         let questions = self.record.questions(t.id)?;
         let mut told = stage::request(&t.title, &t.request, Some(&t.contract()?.shown()), &questions, "");
         if rules.adjustment.is_some() {
@@ -576,9 +618,14 @@ impl Harness {
             let kept = Kept { tree: draft.tree.clone(), change: t.change_run.clone(), review: result? };
             fs::write(layer.folder().join("review.json"), serde_json::to_vec_pretty(&kept)?)?;
             say!("{}", kept.review);
-            let what = if self.goes_back(t, &kept.review)? { "goes back to the author" } else { "stops the task" };
+            let (what, fate) = match self.goes_back(t, &kept.review)? {
+                true => ("goes back to the author", SENT_BACK),
+                false => ("stops the task", STOPPED),
+            };
+            let run = layer.folder().file_name().unwrap_or_default().to_string_lossy().into_owned();
+            self.record.save_findings(&run, &kept.review.found(fate))?;
             let problems = kept.review.blocking().iter().map(|n| format!("finding {n} {what}")).collect();
-            done = Some(kept.review);
+            done = Some(Reviewed { run, review: kept.review });
             Ok(problems)
         });
         match ended {

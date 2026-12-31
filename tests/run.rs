@@ -1019,7 +1019,111 @@ fn a_cancelled_task_stays_cancelled_after_the_merge() {
     w.write("gh/issue.json", &ISSUE.replace("OPEN", "CLOSED"));
     let (code, text) = w.gaia(&["run", "7"]);
     assert_eq!(code, Some(3), "{text}");
+    let (_, status) = w.gaia(&["status", "7"]);
+    assert!(status.contains("State: cancelled") && status.contains(MERGE), "{status}");
+    // Neither does cancelling it again.
+    assert_eq!(w.gaia(&["cancel", "7"]).0, Some(0));
     assert!(w.gaia(&["status", "7"]).1.contains("State: cancelled"));
+}
+
+/// How `gaia status` shows the merge of the fake GitHub.
+const MERGE: &str = "\nMerge: 5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e at 2026-01-05T10:00:00Z\n";
+
+/// A task that waits because of CI, and another issue that does not start.
+fn waiting_in_ci(name: &str) -> World {
+    let w = World::new(name);
+    w.write("gh/checks", &PASS.replace("pass", "cancel"));
+    w.write("gh/issue-8.json", &ISSUE.replace("OPEN", "CLOSED"));
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(3));
+    w
+}
+
+#[test]
+fn running_another_task_ends_the_merged_one_and_keeps_the_commit_and_the_date() {
+    let w = waiting_in_ci("run-merge-other");
+    // Without a merge, nothing is recorded, and the state stays.
+    for state in ["OPEN", "CLOSED"] {
+        w.write("gh/state", state);
+        let (_, text) = w.gaia(&["run", "8"]);
+        let (_, status) = w.gaia(&["status", "7"]);
+        assert!(status.contains("State: waiting (ci)") && !status.contains("Merge:"), "{state}: {text}\n{status}");
+    }
+    w.write("gh/state", "MERGED");
+    let (_, text) = w.gaia(&["run", "8"]);
+    assert!(text.contains("Issue #7 of o/r: the pull request was merged, so the task is done. https:"), "{text}");
+    let (_, status) = w.gaia(&["status", "7"]);
+    assert!(status.contains("State: done (done)") && status.contains(MERGE), "{status}");
+    assert_eq!((w.worktrees(), w.log().as_str()), (0, "plan execute"));
+    // It is known now, so nobody asks again.
+    w.write("gh/state", "OPEN");
+    let (_, text) = w.gaia(&["run", "8"]);
+    assert!(!text.contains("Issue #7") && w.gaia(&["status", "7"]).1.contains(MERGE), "{text}");
+}
+
+#[test]
+fn a_merge_that_cannot_be_seen_is_said_and_ends_nothing() {
+    let w = waiting_in_ci("run-merge-unseen");
+    w.write("gh/state", "MERGED");
+    let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+    record.execute("UPDATE tasks SET pr = 'unreadable'", []).unwrap();
+    let (_, text) = w.gaia(&["run", "8"]);
+    assert!(text.contains("could not see if 1 pull request(s) were merged, such as unreadable: "), "{text}");
+    let (_, status) = w.gaia(&["status", "7"]);
+    assert!(status.contains("State: waiting (ci)") && !status.contains("Merge:"), "{status}");
+}
+
+#[test]
+fn a_merge_during_the_wait_for_ci_ends_the_task_without_the_agent() {
+    let w = World::new("run-merge-ci");
+    w.write("gh/checks", &PASS.replace("pass", "fail"));
+    // The person merges as soon as the pull request opens.
+    w.reviewer(&format!("echo MERGED > \"$W/gh/state\"\n{}", world::review("[]")));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute"), "{text}");
+    assert!(text.contains("Issue #7: the pull request was merged, so the task is done"), "{text}");
+    let (_, status) = w.gaia(&["status", "7"]);
+    assert!(status.contains("State: done (done)") && status.contains(MERGE), "{status}");
+}
+
+#[test]
+fn cancelling_after_the_merge_records_the_task_as_done_and_says_so() {
+    let w = waiting_in_ci("run-cancel-merged");
+    w.write("state/worktrees/o-r-7/mine.txt", "mine");
+    w.write("gh/state", "MERGED");
+    let (code, text) = w.gaia(&["cancel", "7"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("the pull request was merged, so the task is done, and not cancelled. https:"), "{text}");
+    assert!(text.contains("has changes that gaia did not make"), "{text}");
+    assert_eq!(w.read("state/worktrees/o-r-7/mine.txt"), "mine", "the work of the person stays");
+    let (_, status) = w.gaia(&["status", "7"]);
+    assert!(status.contains("State: done (done)") && status.contains(MERGE) && !status.contains("Reason"), "{status}");
+    // The merge is already known, so this does not need GitHub.
+    w.write("gh/offline", "");
+    let (code, text) = w.gaia(&["cancel", "7", "--force"]);
+    assert_eq!((code, w.worktrees()), (Some(0), 0), "{text}");
+    assert!(w.gaia(&["status", "7"]).1.contains("State: done (done)"));
+}
+
+#[test]
+fn cancelling_without_github_cancels_and_says_that_it_could_not_check() {
+    let w = waiting_in_ci("run-cancel-offline");
+    w.write("gh/state", "MERGED");
+    w.write("gh/offline", "");
+    let (code, text) = w.gaia(&["cancel", "7"]);
+    assert_eq!((code, w.worktrees()), (Some(0), 0), "{text}");
+    assert!(text.contains("could not check if https://github.com/o/r/pull/9 was merged: "), "{text}");
+    assert!(text.contains("Issue #7 cancelled."), "{text}");
+    let (_, status) = w.gaia(&["status", "7"]);
+    assert!(status.contains("State: cancelled") && !status.contains("Merge:"), "{status}");
+}
+
+#[test]
+fn cancelling_with_the_pull_request_open_cancels() {
+    let w = waiting_in_ci("run-cancel-open");
+    let (code, text) = w.gaia(&["cancel", "7"]);
+    assert!(code == Some(0) && text.contains("Issue #7 cancelled.") && !text.contains("could not check"), "{text}");
+    let (_, status) = w.gaia(&["status", "7"]);
+    assert!(status.contains("State: cancelled") && !status.contains("Merge:"), "{status}");
 }
 
 #[test]

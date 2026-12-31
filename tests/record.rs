@@ -3,6 +3,7 @@ mod common;
 mod world;
 
 use common::Folder;
+use gaia::github::Merge;
 use gaia::record::{Record, Task, Usage};
 use gaia::usage::Tokens;
 use std::thread;
@@ -50,6 +51,47 @@ fn two_projects_write_at_the_same_time_without_losing_or_mixing_anything() {
     assert!(half.is_err() && record.questions(1).unwrap().is_empty(), "all of them, or none");
     assert!(record.unfinished().unwrap().is_empty());
     assert!(folder.0.join("gaia.db-wal").exists(), "reading does not stop writing");
+}
+
+#[test]
+fn a_record_from_the_version_before_keeps_everything_and_its_format() {
+    let folder = Folder::new("record-before");
+    work(&folder, "o/r", 3);
+    let db = rusqlite::Connection::open(folder.0.join("gaia.db")).unwrap();
+    db.execute_batch(
+        "ALTER TABLE tasks DROP COLUMN merge_commit; ALTER TABLE tasks DROP COLUMN merged_at;
+         ALTER TABLE tasks DROP COLUMN merge_watched; ALTER TABLE steps DROP COLUMN findings; DROP TABLE findings;
+         UPDATE tasks SET pr = 'url-' || issue",
+    )
+    .unwrap();
+    let record = Record::open(&folder.0).unwrap();
+    let tasks = record.tasks().unwrap();
+    assert_eq!(tasks.len(), 3);
+    assert!(tasks.iter().all(|t| t.state == "done" && t.merge.is_none() && !t.merge_watched), "{tasks:?}");
+    assert_eq!(record.findings("o/r-1").unwrap(), None, "not known, which is not the same as none");
+    assert_eq!(record.total(tasks[0].id).unwrap().tokens.output, Some(3));
+    let format: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+    assert_eq!(format, 2, "an earlier version refuses any other number");
+
+    // A commit that GitHub did not say yet is not lost when it does, nor taken out when it does not.
+    let merge = |commit: Option<&str>| Merge { commit: commit.map(String::from), at: "2026-01-05T10:00:00Z".into() };
+    for (said, kept) in [(None, None), (Some("abc"), Some("abc")), (None, Some("abc"))] {
+        record.save_merge("url-2", &merge(said)).unwrap();
+        // Everything else that is saved leaves it there.
+        record.save(&record.latest("o/r", 1).unwrap().unwrap()).unwrap();
+        record.save(&Task { merge: None, ..record.latest("o/r", 2).unwrap().unwrap() }).unwrap();
+        assert_eq!(record.latest("o/r", 2).unwrap().unwrap().merge, Some(merge(kept)));
+        assert_eq!(record.latest("o/r", 1).unwrap().unwrap().merge, None, "only of its pull request");
+    }
+
+    // The version before writes a new task without the new columns, as after a rollback.
+    db.execute(
+        "INSERT INTO tasks (repo, issue, title, request, state, stage, folder, base, base_commit, branch)
+         VALUES ('o/r', 9, '', '', 'done', 'done', '', '', '', '')",
+        [],
+    )
+    .unwrap();
+    assert!(!record.latest("o/r", 9).unwrap().unwrap().merge_watched);
 }
 
 #[test]

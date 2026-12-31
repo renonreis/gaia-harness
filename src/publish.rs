@@ -45,11 +45,12 @@ impl Harness {
     pub(crate) fn publish(&self, t: &mut Task, rules: &Rules) -> Result<()> {
         let Draft { worktree, files, tree, risk, report, mut body } = self.draft(t, rules)?;
         // Whatever brought the task here, nothing leaves without a review of exactly this content.
-        let Some(review) = self.reviewed(t, &tree)? else {
+        let Some(reviewed) = self.reviewed(t, &tree)? else {
             t.stage = "review".into();
             return Ok(());
         };
-        self.allowed(t, rules, &review)?;
+        self.allowed(t, rules, &reviewed)?;
+        let review = reviewed.review;
         // A version from before these questions may have left the task here.
         if !self.settled(t, &review)? {
             t.stage = "review".into();
@@ -131,7 +132,7 @@ impl Harness {
         let next = match &t.pr {
             None if there => format!("To use what is there, open the pull request yourself.\n{over}"),
             None => over,
-            Some(url) => match github::view(&self.repo, url)?.state.as_str() {
+            Some(url) => match self.view(url)?.state.as_str() {
                 "OPEN" => format!(
                     "The pull request stays open: {url}\nTo have {} done on top of them: gaia correct {issue} \"<what>\" \
                      --why \"<reason>\" --apply",
@@ -224,7 +225,12 @@ impl Harness {
         for _ in 0..90 {
             stop::wait(config::poll())?;
             // CI does not start with a conflict.
-            let pr = github::view(&self.repo, &url)?;
+            let pr = self.view(&url)?;
+            // The person did not wait for the checks, so nothing else is done about them.
+            if pr.state == "MERGED" {
+                (t.merge, t.stage) = (pr.merge, "done".into());
+                return Ok(());
+            }
             if let Some(why) = self.conflict(t, &pr, &url, &mut seen) {
                 return Err(Stop::Waiting(format!("{why}\nThen run: gaia run {}", t.issue)));
             }

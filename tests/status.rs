@@ -39,6 +39,43 @@ fn outside_a_project_the_error_is_clear() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("git rev-parse failed"));
 }
 
+/// Takes out of the record what this version added, as the version before it would have left it.
+fn as_the_version_before(w: &World) {
+    let db = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+    let old = "ALTER TABLE tasks DROP COLUMN merge_commit; ALTER TABLE tasks DROP COLUMN merged_at;
+               ALTER TABLE tasks DROP COLUMN merge_watched; ALTER TABLE steps DROP COLUMN findings; DROP TABLE findings";
+    db.execute_batch(old).unwrap();
+}
+
+#[test]
+fn a_task_from_the_version_before_shows_what_is_not_known_until_github_says_it() {
+    let w = World::new("status-before");
+    let detail = r#"[{"file":"hello.txt","line":1,"severity":"fix","problem":"A detail","case":"Read it","proof":"read","evidence":"hello.txt:1","security":false}]"#;
+    w.reviewer(&world::review(detail));
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(0));
+    let (_, status) = w.gaia(&["status", "7"]);
+    assert!(!status.contains("Merge:") && !status.contains("each finding: unknown"), "{status}");
+    as_the_version_before(&w);
+    let unknown = "\n  What was done with each finding: unknown\n";
+    w.write("gh/offline", "");
+    let (code, status) = w.gaia(&["status", "7"]);
+    assert_eq!(code, Some(0), "it does not need GitHub: {status}");
+    assert!(status.contains("State: done (done)") && status.contains("\nMerge: unknown\n"), "{status}");
+    assert!(status.contains("minor, read in the code. hello.txt:1: A detail") && status.contains(unknown), "{status}");
+
+    // An open one says nothing about a merge.
+    fs::remove_file(w.path("gh/offline")).unwrap();
+    w.write("gh/issue-8.json", &world::ISSUE.replace("OPEN", "CLOSED"));
+    w.gaia(&["run", "8"]);
+    assert!(w.gaia(&["status", "7"]).1.contains("\nMerge: unknown\n"));
+    w.write("gh/state", "MERGED");
+    w.gaia(&["run", "8"]);
+    let (_, status) = w.gaia(&["status", "7"]);
+    let merge = "\nMerge: 5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e at 2026-01-05T10:00:00Z\n";
+    assert!(status.contains("State: done (done)") && status.contains(merge), "{status}");
+    assert!(status.contains(unknown), "nobody guesses what was done with it: {status}");
+}
+
 /// One call of the model, with its context in three parts, and what it asks for.
 fn turn(id: &str, context: u64, content: &[String]) -> String {
     let (input, read) = (3, context / 2);

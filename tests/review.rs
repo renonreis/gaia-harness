@@ -1,6 +1,7 @@
 mod common;
 mod world;
 
+use gaia::record::{Found, Record};
 use std::fs;
 use std::process::Stdio;
 use std::time::Instant;
@@ -627,6 +628,79 @@ fn the_author_corrects_what_stops_the_change_and_another_review_does_not_know() 
         cause.contains("finding 1 goes back to the author") && round.contains("an estimate, at API prices: US$ 0.50"),
         "{status}"
     );
+}
+
+/// What the record has of each review of the issue 7, in order.
+fn recorded(w: &World) -> Vec<Vec<Found>> {
+    let record = Record::open(&w.path("state")).unwrap();
+    let run = |path: std::path::PathBuf| path.file_name().unwrap().to_string_lossy().into_owned();
+    w.runs(true).into_iter().map(|path| record.findings(&run(path)).unwrap().unwrap()).collect()
+}
+
+fn fates(w: &World) -> Vec<Vec<String>> {
+    recorded(w).into_iter().map(|all| all.into_iter().map(|f| f.fate).collect()).collect()
+}
+
+#[test]
+fn the_record_has_each_finding_with_what_was_done_with_it() {
+    let w = World::new("found-sent-back");
+    until_fixed(&w);
+    assert_eq!(w.gaia(&RUN).0, Some(0));
+    let found = |number, severity: &str, proof: &str, fate: &str| Found {
+        number,
+        file: "hello.txt".into(),
+        line: 1,
+        severity: severity.into(),
+        proof: proof.into(),
+        security: false,
+        fate: fate.into(),
+    };
+    let first = [
+        found(1, "blocks", "read", "sent back"),
+        found(2, "fix", "read", "reported"),
+        found(3, "blocks", "doubt", "reported"),
+    ];
+    assert_eq!(recorded(&w), [first.to_vec(), vec![]], "the second review found nothing, which is known");
+    let (_, status) = w.gaia(&["status", "7"]);
+    let shown = "What was done with each finding: 1 sent back to the author, 2 only reported, 3 only reported\n";
+    assert!(status.contains(shown), "{status}");
+    // The task and the run come from the step.
+    let db = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+    let sql = "SELECT t.issue, s.run FROM findings JOIN steps s ON s.id = step JOIN tasks t ON t.id = s.task";
+    let (issue, run): (u64, String) = db.query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert!(issue == 7 && w.runs(true)[0].ends_with(run));
+
+    // One about security never goes back, and stops the task.
+    let w = World::new("found-stopped");
+    w.reviewer(&review(&SERIOUS.replace("false", "true")));
+    assert_eq!(w.gaia(&RUN).0, Some(3));
+    let all = recorded(&w);
+    assert!(all[0][0].security && all[0][0].fate == "stopped", "{all:?}");
+    let (_, status) = w.gaia(&["status", "7"]);
+    assert!(status.contains("What was done with each finding: 1 stopped the task\n"), "{status}");
+}
+
+#[test]
+fn a_finding_that_the_reviewer_withdraws_is_only_reported() {
+    let w = World::new("found-withdrawn");
+    let second = review("[]").replace(r#""withdrawn":[]"#, r#""withdrawn":[{"finding":1,"reason":"It is asked for"}]"#);
+    w.reviewer(&format!("if [ -z \"$GAIA_RESUME\" ]; then\n{}else\n{second}fi", review(SERIOUS)));
+    assert_eq!(w.gaia(&RUN).0, Some(0));
+    assert_eq!(fates(&w), [["reported"]]);
+}
+
+#[test]
+fn a_finding_sent_back_that_stops_the_task_later_has_the_last_fate() {
+    let w = World::new("found-last");
+    w.reviewer(&review(SERIOUS));
+    // The correction does not pass, and running it again reviews nothing.
+    let write = "if [ -e hello.txt ]; then cp hello.txt \"$W/corrects\"; echo bye; else echo hello; fi > ../new; mv ../new hello.txt\n";
+    w.agent(&answer(CONTRACT), &(write.to_string() + &answer(REPORT)));
+    for _ in 0..2 {
+        assert_eq!(w.gaia(&RUN).0, Some(3));
+        assert!(w.path("corrects").exists(), "it was sent back before");
+        assert_eq!(fates(&w), [["stopped"]]);
+    }
 }
 
 #[test]

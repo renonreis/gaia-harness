@@ -1,7 +1,7 @@
 //! The record of every task of every project, in one SQLite file. It is what allows a task to continue after a crash.
 //! Only this module knows the database, so replacing it means rewriting this file.
 use crate::config::Limits;
-use crate::github::Ready;
+use crate::github::{Merge, Ready};
 use crate::measure::Measures;
 use crate::usage::{PaidBy, Tokens};
 use crate::{Result, fail, person};
@@ -57,6 +57,20 @@ const REACHED: &str = "ALTER TABLE steps ADD COLUMN reached TEXT";
 /// What the sandboxes of a step used, as `Measures` in JSON. The number of the format stays here too, for the same reason.
 const MEASURES: &str = "ALTER TABLE steps ADD COLUMN measures TEXT";
 
+/// The merge of the pull request of a task. The number of the format stays here too. A task without `merge_watched` is from
+/// an earlier version, which did not look: if there is no merge, it is not known whether there was one.
+const MERGES: &str = "ALTER TABLE tasks ADD COLUMN merge_commit TEXT;
+  ALTER TABLE tasks ADD COLUMN merged_at TEXT;
+  ALTER TABLE tasks ADD COLUMN merge_watched INTEGER NOT NULL DEFAULT 0";
+
+/// What each review found, and what was done with it. The step says the task and the run. Its own column says how many there
+/// are: without a value, they are not known, as in a review from an earlier version. The number of the format stays here too.
+const FINDINGS: &str = "ALTER TABLE steps ADD COLUMN findings INTEGER;
+  CREATE TABLE IF NOT EXISTS findings (
+    step INTEGER NOT NULL REFERENCES steps, number INTEGER NOT NULL, file TEXT NOT NULL, line INTEGER NOT NULL,
+    severity TEXT NOT NULL, proof TEXT NOT NULL, security INTEGER NOT NULL, fate TEXT NOT NULL,
+    PRIMARY KEY (step, number))";
+
 #[derive(Debug, Clone, Default)]
 pub struct Task {
     pub id: i64,
@@ -96,9 +110,18 @@ pub struct Task {
     pub cuts: u64,
     /// It waits because of a question, and not of something else.
     pub asks: bool,
+    /// Of its pull request. `save` does not change it: it has its own writer.
+    pub merge: Option<Merge>,
+    /// Whether no `merge` means that none was seen. If not, it is not known.
+    pub merge_watched: bool,
 }
 
 impl Task {
+    /// Whether a merge does not change how it ended: it is already done, or was given up on before.
+    pub fn is_over(&self) -> bool {
+        ["done", "cancelled", "stopped"].contains(&self.state.as_str())
+    }
+
     /// Whether `gaia` died while it had this task, if nobody is working on it now. A pause with a known end is waited for.
     pub fn died(&self) -> bool {
         self.state == "running" || self.state == "paused" && self.resumes_at.is_some()
@@ -164,6 +187,22 @@ pub struct Step {
     pub paid_by: Option<PaidBy>,
     /// `None` if it was not recorded, or cannot be read.
     pub measures: Option<Measures>,
+}
+
+/// One finding of a review. What it says is only in `review.json`, in the folder of the run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Found {
+    /// Its position in the review, from 1.
+    pub number: usize,
+    pub file: String,
+    pub line: i64,
+    /// `blocks` or `fix`.
+    pub severity: String,
+    /// `read`, `doubt` or, in reviews from when the reviewer had a terminal, `ran`.
+    pub proof: String,
+    pub security: bool,
+    /// The last thing done with it: `sent back` to the author, `stopped` the task or only `reported`.
+    pub fate: String,
 }
 
 /// A usage limit that stopped the agent, when it is known to come back.
@@ -274,6 +313,11 @@ fn task(r: &Row) -> rusqlite::Result<Task> {
         limits: r.get::<_, Option<String>>("limits")?.and_then(|text| serde_json::from_str(&text).ok()),
         cuts: r.get("cuts")?,
         asks: r.get("asks")?,
+        merge: r
+            .get::<_, Option<String>>("merged_at")?
+            .map(|at| Ok::<_, rusqlite::Error>(Merge { commit: r.get("merge_commit")?, at }))
+            .transpose()?,
+        merge_watched: r.get("merge_watched")?,
     })
 }
 
@@ -297,7 +341,9 @@ impl Record {
                 has(db, "steps", "paid_by")?
                     && has(db, "tasks", "asks")?
                     && has(db, "steps", "reached")?
-                    && has(db, "steps", "measures")?,
+                    && has(db, "steps", "measures")?
+                    && has(db, "tasks", "merge_watched")?
+                    && has(db, "steps", "findings")?,
             )
         };
         if version(&db)? != 2 || !whole(&db)? {
@@ -321,6 +367,12 @@ impl Record {
             if !has(&change, "steps", "measures")? {
                 change.execute_batch(MEASURES)?;
             }
+            if !has(&change, "tasks", "merge_watched")? {
+                change.execute_batch(MERGES)?;
+            }
+            if !has(&change, "steps", "findings")? {
+                change.execute_batch(FINDINGS)?;
+            }
             change.commit()?;
         }
         Ok(Self { db, path })
@@ -334,8 +386,8 @@ impl Record {
 
     pub fn add_task(&self, t: &mut Task) -> Result<()> {
         self.db.execute(
-            "INSERT INTO tasks (repo, issue, title, request, state, stage, folder, base, base_commit, branch)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            "INSERT INTO tasks (repo, issue, title, request, state, stage, folder, base, base_commit, branch, merge_watched)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1)",
             params![t.repo, t.issue, t.title, t.request, t.state, t.stage, t.folder, t.base, t.base_commit, t.branch],
         )?;
         t.id = self.db.last_insert_rowid();
@@ -387,6 +439,53 @@ impl Record {
     pub fn save_tree(&self, task: i64, tree: &str) -> Result<()> {
         self.db.execute("UPDATE tasks SET tree = ?2 WHERE id = ?1", params![task, tree])?;
         Ok(())
+    }
+
+    /// Only with what GitHub said. An adjustment has the pull request of the task before it, so it is of all of them.
+    pub fn save_merge(&self, url: &str, merge: &Merge) -> Result<()> {
+        let sql = "UPDATE tasks SET merge_commit = coalesce(?2, merge_commit), merged_at = ?3 WHERE pr = ?1";
+        self.db.execute(sql, params![url, merge.commit, merge.at])?;
+        Ok(())
+    }
+
+    /// Everything that the review of this run found, in the place of what was known of it before.
+    pub fn save_findings(&self, run: &str, all: &[Found]) -> Result<()> {
+        self.together(|| {
+            // First, because a write is what waits for another gaia.
+            self.db.execute("UPDATE steps SET findings = ?2 WHERE run = ?1", params![run, all.len()])?;
+            let step: i64 = self.db.query_row("SELECT id FROM steps WHERE run = ?1", [run], |r| r.get(0))?;
+            self.db.execute("DELETE FROM findings WHERE step = ?1", [step])?;
+            for f in all {
+                self.db.execute(
+                    "INSERT INTO findings (step, number, file, line, severity, proof, security, fate)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    params![step, f.number, f.file, f.line, f.severity, f.proof, f.security, f.fate],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    /// What the review of this run found. `None` if it is not known.
+    pub fn findings(&self, run: &str) -> Result<Option<Vec<Found>>> {
+        let known = "SELECT findings IS NOT NULL FROM steps WHERE run = ?1";
+        if !self.db.query_row(known, [run], |r| r.get(0)).optional()?.unwrap_or(false) {
+            return Ok(None);
+        }
+        let sql = "SELECT f.* FROM findings f JOIN steps s ON s.id = f.step WHERE s.run = ?1 ORDER BY number";
+        let mut s = self.db.prepare(sql)?;
+        let found = |r: &Row| {
+            Ok(Found {
+                number: r.get("number")?,
+                file: r.get("file")?,
+                line: r.get("line")?,
+                severity: r.get("severity")?,
+                proof: r.get("proof")?,
+                security: r.get("security")?,
+                fate: r.get("fate")?,
+            })
+        };
+        Ok(Some(s.query_map([run], found)?.collect::<rusqlite::Result<_>>()?))
     }
 
     pub fn latest(&self, repo: &str, issue: u64) -> Result<Option<Task>> {

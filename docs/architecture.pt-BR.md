@@ -85,7 +85,7 @@ flowchart TB
 | Instruções | `stages/` | O que o agente lê em cada etapa |
 | Conferência do contrato | `src/stage.rs` | Compara o que foi prometido com o que foi escrito |
 | Guardas | `src/guard.rs` | Textos, segredos, caminhos protegidos e risco |
-| Registro | `src/record.rs` | Um arquivo SQLite pra todos os projetos: tarefas, com os limites que a pessoa diminuiu e quantas vezes cada uma foi cortada, tentativas, custo e o que pagou por ele, o limite de uso que cada tentativa atingiu e quando ele volta, o que os sandboxes dela usaram deste computador, perguntas e correções |
+| Registro | `src/record.rs` | Um arquivo SQLite pra todos os projetos: tarefas, com os limites que a pessoa diminuiu e quantas vezes cada uma foi cortada, tentativas, custo e o que pagou por ele, o limite de uso que cada tentativa atingiu e quando ele volta, o que os sandboxes dela usaram deste computador, perguntas, correções, o merge de cada pull request e o que cada revisão achou. Veja [o que foi entregue](#o-que-foi-entregue) |
 | Uso | `src/usage.rs` | Tempo, tokens, custo e ferramentas de cada etapa, pelo que o Claude Code informa. Cobrança e estimativa nunca são somadas. Dos eventos já registrados, também quanto o contexto cresceu depois de cada turno, que é exato, e uma estimativa do que cada comando trouxe pra ele |
 | Medidas | `src/measure.rs` | CPU, memória e disco de cada sandbox e proxy, de cada check e de cada comando longo do agente. Veja [como é medido](#o-que-uma-etapa-usa-deste-computador) |
 | Retenção | `src/keep.rs` | Cópias do projeto, worktrees e as travas do que está em andamento |
@@ -147,7 +147,8 @@ flowchart TB
    como pedir a correção por cima desses commits, com um ajuste. Se o CI passa com eles, nada muda.
    Um pull request sem nenhum check não passa por esperar: a tarefa espera a pessoa, a não ser que `allow_no_ci_checks` no
    `gaia.toml` diga que o projeto não tem CI. Se o `gh pr checks` falha, ou a resposta dele não pode ser lida, a tarefa
-   falha, e o próximo `gaia run` consulta de novo. Depois, a pessoa revisa e faz o merge. O próximo `gaia run` dessa issue vê o merge, antes de olhar a issue, e termina a tarefa.
+   falha, e o próximo `gaia run` consulta de novo. Depois, a pessoa revisa e faz o merge. O próximo `gaia run`, dessa issue ou de outra, vê o merge e termina a tarefa, e a fila também.
+   O dessa issue vê o merge antes de olhar a issue. Um merge durante a espera pelo CI termina a tarefa na hora, sem o agente.
 8. **Mais trabalho na mesma issue.** Com o pull request mesclado ou fechado, o `gaia run` compara o título e o texto da
    issue, se ela está aberta, com os do registro. Se mudaram e a pessoa aprovou de novo, uma tarefa nova começa da base
    atual, em outro branch, e a anterior fica no registro como concluída. Sem a aprovação, ele pede. Com o mesmo texto,
@@ -210,6 +211,28 @@ o Git ignora também conta, mas não uma pasta ignorada inteira, como `target/`.
 
 **Planejado:** a publicação depois do merge. Também vai dar pra usar mais de um
 agente na mesma tarefa, mas só quando a pessoa pedir ou aceitar uma sugestão. O padrão continua sendo um.
+
+## O que foi entregue
+O registro diz quais tarefas receberam merge e o que as revisões delas acharam, pra que os dois possam ser contados entre
+tarefas. Nenhum comando faz isso ainda.
+
+- **O merge** fica nas colunas `merge_commit` e `merged_at` da tarefa, em UTC. Só uma resposta do GitHub que diz `MERGED`
+  escreve nelas. Um ajuste tem o mesmo pull request da tarefa anterior, então as duas recebem o mesmo merge: conte pull
+  requests, não tarefas.
+- **Quando ele é visto:** cada `gaia run` pergunta ao GitHub sobre todo pull request registrado sem merge conhecido, um de cada
+  vez. A fila também faz isso quando começa e, enquanto trabalha ou espera, no máximo uma vez a cada 10 minutos. O `gaia cancel`
+  pergunta sobre o dele. O que não pode ser lido é avisado, e não atrapalha. O `gaia status` nunca pergunta.
+- **O que ele muda:** a tarefa termina como `done`. Uma que já estava `cancelled` ou `stopped` continua assim, e só guarda o
+  merge. Uma em que outro `gaia` está trabalhando fica pra ele.
+- **O que uma revisão achou** fica na tabela `findings`, uma linha por achado: número, arquivo, linha, gravidade, prova, a marca
+  de segurança e o que foi feito com ele. A tarefa e a execução vêm da etapa. A coluna `findings` da etapa diz quantos são,
+  também quando não há nenhum. O texto de um achado só está no `review.json`.
+- **O que foi feito com ele** é a última coisa: voltou pro autor (`sent back`), parou a tarefa (`stopped`) ou só foi relatado
+  (`reported`), como um que o revisor retirou. Um que voltou, cuja correção não passa e que então para a tarefa, é `stopped`.
+- **O que não se sabe** continua assim. Uma tarefa de uma versão anterior tem `merge_watched` igual a 0, e o `gaia status` mostra
+  o merge dela como `unknown` até o GitHub confirmar um. Uma revisão sem valor na coluna `findings` também não é conhecida.
+- **O número do formato** não mudou: uma versão anterior abre o registro depois de uma volta, e ignora tudo isso. O `gaia
+  review`, que não tem tarefa, não escreve nada disso.
 
 ## O que uma etapa usa deste computador
 Enquanto uma etapa trabalha, a operação `measure` pergunta ao Docker, pelo socket dele neste computador, o que cada sandbox daquela
