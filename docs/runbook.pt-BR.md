@@ -147,7 +147,7 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
   - **Ainda sem pull request:** deixe a issue mais clara e aprove de novo, ou recomece com `--restart`. Os dois dão duas
     tentativas novas.
   - **Com um pull request aberto,** como em um ajuste: ele fica como estava. Peça de novo com `gaia correct ... --apply`.
-- **"the difference has ... bytes and the reviewer gets at most 80000":** o código está escrito e checado, e fica guardado, mas
+- **"the difference has ... bytes and the reviewer gets at most 110000":** o código está escrito e checado, e fica guardado, mas
   ninguém o revisou e nada foi enviado. O `gaia run <issue>` mede de novo e dá a mesma resposta, sem gastar a assinatura.
   Nenhuma opção aumenta o máximo: divida a tarefa.
   - **Ainda sem pull request:** deixe uma parte na issue, aprove de novo e rode, o que recomeça. As outras partes vão em outras
@@ -186,7 +186,7 @@ gaia review --base <commit ou pasta> --diff mudanca.diff --request pedido.md --c
 
 - **`--base`:** um commit, de dentro do projeto dele, ou uma pasta com o projeto **antes** da mudança. As regras e os
   checks vêm do `gaia.toml` que está ali. Numa pasta, o que o `.gitignore` cita fica de fora.
-- **`--diff`:** o que o `git diff --binary` escreve. O fim conta: um patch cortado é recusado. Um que mostraria mais de 80.000 bytes ao
+- **`--diff`:** o que o `git diff --binary` escreve. O fim conta: um patch cortado é recusado. Um que mostraria mais de 110.000 bytes ao
   revisor também, o mesmo máximo de uma tarefa: divida.
 - **`--answers`:** o que a pessoa respondeu. Deixe de fora se não houve pergunta.
 - **`--report`:** o que o autor diz. O revisor só recebe depois da primeira resposta.

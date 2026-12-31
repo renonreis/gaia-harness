@@ -116,7 +116,7 @@ flowchart TB
    wrong. What is wrong goes back to the agent, up to the limit of attempts.
 5. **Review.** Another agent, in a new sandbox, looks for what the checks do not see. It only reads and
    searches: it has no terminal, and the packages are not installed. See [ADR 32](adr/0032-the-review-only-reads.md). It
-   sees the change before it sees what the author says. The difference it gets has at most 80,000 bytes, without the
+   sees the change before it sees what the author says. The difference it gets has at most 110,000 bytes, without the
    content of lock files and of binary files. A larger one is never cut: the reviewer is not called, and the task waits
    with the checked code kept, to be split. A serious finding with proof goes back to the author once
    for each task, and what changes is compared, checked and reviewed again, by a reviewer that does not know about it. If
@@ -189,7 +189,7 @@ the pull request shares with its base. The reasons are in [ADR
 | CPUs and memory | 4 CPUs and 6 GB for each sandbox, in Rust and web projects, or what `config.toml` says | A command over the memory is killed. Zero, an invalid value or more CPUs or memory than Docker has is refused before the sandbox is created. A second task only starts if it fits next to the first, counted with the memory that the first started with |
 | Memory for the difference | 256 MB, next to the sandbox of the agent | The task fails with the reason, and the next `gaia run` goes on from the last copy. If it was a copy, only the copy is lost |
 | Size of the change | 20 MB | The task stops, before the change reaches this computer |
-| Difference that the reviewer gets | 80,000 bytes, without the content of lock files and of binary files | The task waits, with the checked code kept, and says to split it. Running it again measures it again, without the agent. `gaia review` has the same maximum |
+| Difference that the reviewer gets | 110,000 bytes, without the content of lock files and of binary files | The task waits, with the checked code kept, and says to split it. Running it again measures it again, without the agent. `gaia review` has the same maximum |
 | What the agent prints | 100 MB | The task stops |
 | Correction after CI | 1 | The task waits for the person |
 | Correction after the review | 1, and none for security | The task waits for the person, with the checked code kept. Being cut by time, or by something around the agent such as a change of the model, does not use it. See [ADR 21](adr/0021-what-uses-up-the-round-of-the-author.md) |
