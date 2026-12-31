@@ -1,10 +1,12 @@
 //! What stays on this computer and for how long. The record and the logs stay; copies of the project and worktrees go.
 use crate::config::Personal;
 use crate::git::{Changed, Repo};
+use crate::github::PullRequest;
 use crate::layer::{self, Done, Layer};
 use crate::record::{Record, Task};
 use crate::stop::{Phase, Work};
 use crate::{Kind, Result, Stop, cmd, config, fail, github, stop};
+use std::collections::BTreeSet;
 use std::fs::{self, File, TryLockError};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -199,12 +201,19 @@ pub fn worktree(state: &Path, t: &Task) -> PathBuf {
 
 /// Ends a task and removes its worktree and local branch. The change stays in the logs, and what was sent stays sent.
 /// If the person worked there, everything stays where it is.
-pub fn discard(state: &Path, record: &Record, t: &mut Task, state_name: &str, kind: Kind, reason: &str) -> Result<()> {
+pub fn discard(
+    state: &Path,
+    record: &Record,
+    t: &mut Task,
+    state_name: &str,
+    kind: impl Into<Option<Kind>>,
+    reason: &str,
+) -> Result<()> {
     match untouched(state, record, t) {
         Ok(()) => Repo((&t.folder).into()).remove_worktree(&worktree(state, t), &t.branch)?,
         Err(why) => eprintln!("{why}"),
     }
-    (t.state, t.kind, t.reason) = (state_name.into(), Some(kind), reason.into());
+    (t.state, t.kind, t.reason) = (state_name.into(), kind.into(), reason.into());
     record.save(t)
 }
 
@@ -382,6 +391,54 @@ pub fn closed(url: &str, issue: u64) -> String {
         "{url} was closed without a merge. End the task with: gaia cancel {issue}\nOr start over with: gaia run {issue} \
          --restart"
     )
+}
+
+/// The pull request as it is now. A merge that is seen here goes to the record.
+pub fn view(record: &Record, repo: &Repo, url: &str) -> Result<PullRequest> {
+    let pr = github::view(repo, url)?;
+    pr.merge.iter().try_for_each(|merge| record.save_merge(url, merge))?;
+    Ok(pr)
+}
+
+/// How a merge leaves a task.
+pub fn end_merged(record: &Record, t: &mut Task) -> Result<()> {
+    (t.state, t.stage) = ("done".into(), "done".into());
+    (t.kind, t.reason) = (None, String::new());
+    record.save(t)
+}
+
+/// Asks GitHub about each pull request whose merge is not in the record, and ends the tasks of the merged ones. One that was
+/// given up on stays so. The task of this process, and one that another `gaia` is working on, only get the merge.
+/// Says what could not be seen, which does not get in the way of the others.
+pub fn merges(record: &Record, mine: &str) -> Result<Option<String>> {
+    let state = record.path.parent().unwrap_or(Path::new(""));
+    let unknown = |t: &Task| t.merge.as_ref().is_none_or(|m| m.commit.is_none());
+    let asked: BTreeSet<_> = record.tasks()?.into_iter().filter(unknown).filter_map(|t| t.pr).collect();
+    let mut unseen = vec![];
+    for url in asked {
+        stop::check()?;
+        match github::merged(&Repo(".".into()), &url) {
+            Ok(merge) => merge.iter().try_for_each(|merge| record.save_merge(&url, merge))?,
+            Err(why) => unseen.push((url, why)),
+        }
+    }
+    let ends = |t: &Task| t.merge.is_some() && !t.is_over();
+    for t in record.tasks()?.into_iter().filter(ends) {
+        let name = name(&t.repo, t.issue);
+        if name == mine {
+            continue;
+        }
+        let Some(_free) = free(state, mine, &name)? else { continue };
+        // Read again: until now, it could change.
+        let Some(mut t) = record.tasks()?.into_iter().find(|now| now.id == t.id && ends(now)) else { continue };
+        end_merged(record, &mut t)?;
+        let url = t.pr.unwrap_or_default();
+        say!("Issue #{} of {}: the pull request was merged, so the task is done. {url}", t.issue, t.repo);
+    }
+    Ok(unseen.first().map(|(url, why)| {
+        let many = unseen.len();
+        format!("could not see if {many} pull request(s) were merged, such as {url}: {why}")
+    }))
 }
 
 /// Removes the worktrees whose pull requests were merged or closed. A closed one leaves its task to the person. One that

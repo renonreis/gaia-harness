@@ -179,6 +179,27 @@ pub fn pull_request(repo: &Repo, branch: &str) -> Result<Option<(String, String)
     Ok(latest.and_then(|p| Some((p["url"].as_str()?.into(), p["state"].as_str()?.into()))))
 }
 
+/// What GitHub says of a pull request that was merged.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Merge {
+    /// `None` if GitHub did not say it.
+    pub commit: Option<String>,
+    /// In UTC, as GitHub writes it.
+    pub at: String,
+}
+
+/// Only the state says that it was merged.
+fn merge(pr: &Value) -> Option<Merge> {
+    let text = |v: &Value| v.as_str().map(String::from);
+    let at = text(&pr["mergedAt"]).filter(|_| pr["state"] == "MERGED")?;
+    Some(Merge { commit: text(&pr["mergeCommit"]["oid"]), at })
+}
+
+/// The merge of a pull request, if there was one. The address is whole, so any folder is good.
+pub fn merged(repo: &Repo, url: &str) -> Result<Option<Merge>> {
+    Ok(merge(&json(&mut gh(repo, &["pr", "view", url, "--json", "state,mergeCommit,mergedAt"]))?))
+}
+
 pub struct PullRequest {
     /// `OPEN`, `MERGED` or `CLOSED`.
     pub state: String,
@@ -189,10 +210,13 @@ pub struct PullRequest {
     pub head: String,
     pub title: String,
     pub body: String,
+    pub merge: Option<Merge>,
 }
 
+/// `keep::view` is the one that also keeps the merge.
 pub fn view(repo: &Repo, url: &str) -> Result<PullRequest> {
-    let v = json(&mut gh(repo, &["pr", "view", url, "--json", "state,mergeable,baseRefName,headRefOid,title,body"]))?;
+    const FIELDS: &str = "state,mergeable,baseRefName,headRefOid,title,body,mergeCommit,mergedAt";
+    let v = json(&mut gh(repo, &["pr", "view", url, "--json", FIELDS]))?;
     let text = |k: &str| match v[k].as_str() {
         Some(text) => Ok(text.replace('\r', "")),
         None => fail(format!("GitHub did not say the `{k}` of {url}")),
@@ -204,6 +228,7 @@ pub fn view(repo: &Repo, url: &str) -> Result<PullRequest> {
         head: text("headRefOid")?,
         title: text("title")?,
         body: text("body")?,
+        merge: merge(&v),
     })
 }
 
@@ -376,6 +401,22 @@ mod tests {
         ] {
             assert!(matches!(read(code, stdout, stderr), Err(Stop::Failed(_))), "{code} {stdout:?} {stderr:?}");
         }
+    }
+
+    #[test]
+    fn only_the_state_says_that_a_pull_request_was_merged() {
+        let says = |state: &str, commit: Value, at: Value| {
+            merge(&json!({"state": state, "mergeCommit": commit, "mergedAt": at}))
+        };
+        let (commit, at) = (json!({"oid": "abc"}), json!("2026-01-05T10:00:00Z"));
+        let kept =
+            |commit: Option<&str>| Some(Merge { commit: commit.map(String::from), at: "2026-01-05T10:00:00Z".into() });
+        assert_eq!(says("MERGED", commit.clone(), at.clone()), kept(Some("abc")));
+        assert_eq!(says("MERGED", Value::Null, at.clone()), kept(None), "the commit is not known");
+        for state in ["OPEN", "CLOSED"] {
+            assert_eq!(says(state, commit.clone(), at.clone()), None, "{state}");
+        }
+        assert_eq!(merge(&json!({})), None);
     }
 
     #[test]

@@ -83,7 +83,7 @@ flowchart TB
 | Instructions | `stages/` | What the agent reads in each stage |
 | Contract checks | `src/stage.rs` | Compares what was promised with what was written |
 | Guards | `src/guard.rs` | Texts, secrets, protected paths and risk |
-| Record | `src/record.rs` | One SQLite file for every project: tasks, with the limits that the person lowered and how many times each was cut, attempts, the [kind of each stop](#the-kind-of-a-stop), cost and what paid for it, the usage limit that each attempt reached and when it comes back, what its sandboxes used of this computer, questions and corrections. It also makes and checks a [copy of itself](#copies-of-the-record) |
+| Record | `src/record.rs` | One SQLite file for every project: tasks, with the limits that the person lowered and how many times each was cut, attempts, the [kind of each stop](#the-kind-of-a-stop), cost and what paid for it, the usage limit that each attempt reached and when it comes back, what its sandboxes used of this computer, questions, corrections, the merge of each pull request and what each review found (see [what was delivered](#what-was-delivered)). It also makes and checks a [copy of itself](#copies-of-the-record) |
 | Usage | `src/usage.rs` | Time, turns, tokens, cost and tools of each stage, from what Claude Code reports. For one that was cut, see [below](#what-a-cut-step-used). A charge and an estimate are never added together. From the events already recorded, also how much the context grew after each turn, which is exact, and an estimate of what each command brought into it |
 | Report | `src/report.rs` | Cost, time, stops and pull requests of each project in a period, only from the record. It does not interpret the texts of the reasons: those, and the merge, are `unknown`. See [how to read it](runbook.md#see-what-each-project-used-in-a-period) |
 | Measures | `src/measure.rs` | CPU, memory and disk of each sandbox and proxy, of each check and of each long command of the agent. See [how it is measured](#what-a-step-uses-of-this-computer) |
@@ -152,8 +152,9 @@ flowchart TB
    nothing changes. A pull request without any check does not pass by waiting: the task waits for the person, unless
    `allow_no_ci_checks` in `gaia.toml` says that the project has no CI. If `gh pr checks` fails, or its answer cannot be read,
    the task fails, and the next `gaia run` looks again. Then the
-   person reviews and merges. The next `gaia run` of that issue sees the merge, before it looks at the issue, and ends
-   the task.
+   person reviews and merges. The next `gaia run`, of that issue or of another one, sees the merge and ends the task, and
+   so does the queue. The one of that issue sees it before it looks at the issue. A merge during the wait for CI ends the
+   task at once, without the agent.
 8. **More work on the same issue.** With the pull request merged or closed, `gaia run` compares the title and the text of
    the issue, if it is open, with the ones in the record. If they changed and the person approved them again, a new task
    starts from the current base branch, on another branch, and the earlier one stays in the record as done. Without the
@@ -253,6 +254,28 @@ way, and the record gets it with each answer of the model and at least once a se
 
 The final numbers, when they come, take the place of all these. In a review, which uses the agent twice, the step is the sum of
 both. What the queue decides with, such as the reading of the usage limit, is still only recorded when the agent ends.
+
+## What was delivered
+The record says which tasks were merged and what their reviews found, so that both can be counted across tasks. No command
+does that yet.
+
+- **The merge** is in the columns `merge_commit` and `merged_at` of the task, in UTC. Only an answer of GitHub that says
+  `MERGED` writes them. An adjustment has the same pull request as the task before it, so both get the same merge: count pull
+  requests, not tasks.
+- **When it is seen:** each `gaia run` asks GitHub about every recorded pull request without a known merge, one at a time. The
+  queue also does it when it starts and, while it works or waits, at most once every 10 minutes. `gaia cancel` asks about its
+  own. What cannot be read is said, and does not get in the way. `gaia status` never asks.
+- **What it changes:** the task ends as `done`. One that was `cancelled` or `stopped` before stays so, and only keeps the merge.
+  One that another `gaia` is working on is left to it.
+- **What a review found** is in the table `findings`, one row for each finding: its number, file, line, severity, proof, the
+  security mark and what was done with it. The task and the run come from its step. The column `findings` of the step says how
+  many there are, also when there are none. What a finding says is only in `review.json`.
+- **What was done with it** is the last thing: `sent back` to the author, `stopped` the task, or only `reported`, as one that
+  the reviewer withdrew. One sent back whose correction does not pass, and then stops the task, is `stopped`.
+- **What is not known** stays so. A task from an earlier version has `merge_watched` as 0, and `gaia status` shows its merge as
+  `unknown` until GitHub confirms one. A review without a value in the column `findings` is not known either.
+- **The number of the format** did not change: an earlier version opens the record after a rollback, and ignores all of this.
+  `gaia review`, which has no task, does not write it.
 
 ## What a step uses of this computer
 While a step works, the operation `measure` asks Docker, through its socket on this computer, what each sandbox of that run

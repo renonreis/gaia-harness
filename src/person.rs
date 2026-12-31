@@ -1,7 +1,7 @@
 //! Everything addressed to the person: warnings, questions at the terminal and the status.
 use crate::config::{Personal, Project};
 use crate::record::{Question, Record, Task, Total};
-use crate::{Kind, Result, cmd, config, fail, git::Repo, keep, review, usage};
+use crate::{Kind, Result, cmd, config, fail, git::Repo, github, keep, review, usage};
 use std::io::{self, BufRead, IsTerminal, Write};
 
 /// Warns that something is waiting. A failure here never gets in the way of the task.
@@ -197,6 +197,27 @@ pub fn cancel(issue: u64, force: bool) -> Result<()> {
     };
     // It may have gone on while this waited.
     t = find(&record, issue)?;
+    let url = t.pr.clone().unwrap_or_default();
+    if t.pr.is_some() && t.merge.is_none() {
+        match github::merged(&Repo::here()?, &url) {
+            Ok(Some(merge)) => {
+                record.save_merge(&url, &merge)?;
+                t.merge = Some(merge);
+            }
+            Ok(None) => (),
+            Err(why) => eprintln!("gaia: could not check if {url} was merged: {why}"),
+        }
+    }
+    // One that was cancelled before the merge stays cancelled.
+    if t.merge.is_some() && t.state != "cancelled" {
+        // Before the worktree, which may have work of the person and then stays.
+        keep::end_merged(&record, &mut t)?;
+        say!("Issue #{issue}: the pull request was merged, so the task is done, and not cancelled. {url}");
+        if force {
+            keep::forget(&state, &t)?;
+        }
+        return keep::discard(&state, &record, &mut t, "done", None, "");
+    }
     if force {
         keep::forget(&state, &t)?;
     } else {
@@ -250,6 +271,11 @@ pub fn status(issue: Option<u64>) -> Result<()> {
                 say!("{name}: {value}");
             }
         }
+        match (&t.merge, &t.pr) {
+            (Some(m), _) => say!("Merge: {} at {}", m.commit.as_deref().unwrap_or("unknown commit"), m.at),
+            (None, Some(_)) if !t.merge_watched => say!("Merge: unknown"),
+            _ => (),
+        }
         if let Ok(contract) = t.contract() {
             say!("\n{}\n", contract.shown());
         }
@@ -282,6 +308,15 @@ pub fn status(issue: Option<u64>) -> Result<()> {
             usage::context(&logs.join("events.jsonl")).to_string().lines().for_each(|line| say!("  {line}"));
             if let Some(review) = review::of_run(&logs) {
                 review.to_string().lines().for_each(|line| say!("  {line}"));
+                if !review.findings.is_empty() {
+                    let all = record.findings(&step.run)?.map(|all| {
+                        all.iter()
+                            .map(|f| format!("{} {}", f.number, review::done(&f.fate)))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    });
+                    say!("  What was done with each finding: {}", all.unwrap_or("unknown".into()));
+                }
             }
             step.kind.iter().for_each(|kind| say!("  Kind: {}", kind.name()));
             step.detail.lines().for_each(|line| say!("  {line}"));

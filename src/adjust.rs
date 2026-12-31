@@ -120,7 +120,7 @@ impl Harness {
     fn can_advance(&self, t: &Task, url: &str) -> Result<github::PullRequest> {
         let mut seen = 0;
         for left in (0..5).rev() {
-            let pr = github::view(&self.repo, url)?;
+            let pr = self.view(url)?;
             if left == 0 {
                 seen = seen.max(2); // There is no other answer to wait for.
             }

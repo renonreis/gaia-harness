@@ -45,6 +45,9 @@ Before going back, finish or cancel every task that `gaia status` does not show 
 does not know all the stages, answers and outcomes of a newer one, and could send what you did not accept. The kinds of the stops
 stay in the record and are not shown.
 
+The merges and the findings of the reviews stay in the record, and the older version ignores them. A task that it starts has
+its merge as `unknown` when you come back to the newer one, until GitHub confirms it.
+
 Take `cpus` and `memory` out of your [`config.toml`](configuration.md) too: a version from before them refuses the file.
 
 The copies of the record in `backups/` stay after a rollback. A version from before them makes no more and deletes none.
@@ -102,9 +105,19 @@ one means. What was recorded before the kinds has none.
   Console has the whole cost of an API key.
 - **"does not apply, so this attempt starts without it":** the copy of an attempt that was cut could not be used, so the
   work starts over. The copy stays in the folder that the message shows, and there is nothing for you to do.
-- **You merged the pull request while the task was waiting:** `gaia run <issue>` sees the merge and ends the task as done,
-  even with the issue closed or with commits from someone else. If you closed it without a merge, `gaia` explains
-  how to cancel or start over.
+- **You merged the pull request while the task was waiting:** the next `gaia run`, of any issue, or the queue sees the merge
+  and ends the task as done, even with the issue closed or with commits from someone else. If you closed it without a merge,
+  `gaia run <issue>` explains how to cancel or start over.
+- **You cancel a task whose pull request was merged:** `gaia cancel <issue>` records it as done, and says so. With "could not
+  check if ... was merged", GitHub did not answer and the task was cancelled: if there was a merge, the next `gaia run`
+  records it, but the task stays cancelled.
+- **`Merge:` in `gaia status <issue>`** has the commit and the date, in UTC, as of the last time `gaia` asked GitHub: the status
+  works without internet and does not ask. Without the line, no merge was seen. `unknown` is only for a task from an earlier
+  version, until GitHub confirms a merge.
+- **"What was done with each finding"** says which ones went back to the author, stopped the task or were only reported. It is
+  `unknown` in a review from an earlier version.
+- **"could not see if ... pull request(s) were merged":** GitHub did not answer about them, or your token does not reach them. The rest goes
+  on, and the next `gaia run` asks again.
 - **You want more work on an issue whose pull request was merged or closed:** reopen the issue if it is closed, change its
   text, then remove and add the label `ready`. `gaia run <issue>` starts a new task from the current base branch and opens
   another pull request. The earlier task stays as done. If the text is the same, nothing starts.
@@ -127,7 +140,7 @@ one means. What was recorded before the kinds has none.
     which does the work again and uses more tokens. `gaia cancel <issue>` gives up. If the change was
     already sent, you can also open the pull request yourself, from that branch. A pull request that `gaia` did not open
     or record counts as none, because `gaia correct` refuses it.
-  - **The pull request was merged:** `gaia run <issue>` ends the task.
+  - **The pull request was merged:** the next `gaia run` ends the task.
 - **"another gaia did not stop using":** the other one has had the clone for 5 minutes, probably in a download that hangs.
   End that one, if it does not end by itself, and run it again: both go on from where they were.
 - **"the disk could not be checked":** for 30 seconds, neither the sandbox nor Docker said how much disk it uses. See if
@@ -275,7 +288,7 @@ there; with only `--since`, it goes until today.
 - **`Still at work`:** a step that did not end yet. It is not a stop, and its cost and time are still `unknown`.
 - **Pull requests** are the ones of the tasks with a step in the period, each one once, also with adjustments. They may have been opened before
   it: the date is not recorded.
-- **`merge: unknown`:** the record does not have the merge, and the command does not ask GitHub. Open the link to see it.
+- **`merge: unknown`:** this command does not show the merge yet, and it does not ask GitHub. Open the link to see it.
 
 ## Try the reviewer alone
 Everything it reads is in files, and so is the result. It works on the same kinds of project as a task:

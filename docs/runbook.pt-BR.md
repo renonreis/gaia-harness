@@ -45,6 +45,9 @@ Antes de voltar, termine ou cancele todas as tarefas que o `gaia status` não mo
 antiga não conhece todas as etapas, respostas e resultados de uma mais nova, e poderia enviar o que você não aceitou. Os tipos das
 paradas continuam no registro e não aparecem.
 
+Os merges e os achados das revisões ficam no registro, e a versão antiga os ignora. Uma tarefa que ela começar fica com o
+merge `unknown` quando você voltar pra mais nova, até o GitHub confirmar.
+
 Tire também o `cpus` e o `memory` do seu [`config.toml`](configuration.pt-BR.md): uma versão anterior a eles recusa o arquivo.
 
 As cópias do registro em `backups/` ficam depois da volta. Uma versão anterior a elas não faz novas nem apaga nenhuma.
@@ -102,9 +105,19 @@ um significa. O que foi registrado antes dos tipos não tem nenhum.
   Console tem o custo inteiro de uma chave de API.
 - **"does not apply, so this attempt starts without it":** a cópia de uma tentativa interrompida não pôde ser usada, e o
   trabalho recomeça. A cópia fica na pasta que a mensagem mostra, e você não precisa fazer nada.
-- **Você fez o merge do pull request com a tarefa esperando:** o `gaia run <issue>` vê o merge e termina a tarefa como
-  concluída, mesmo com a issue fechada ou com commits de outra pessoa. Se você fechou sem merge, o `gaia` explica como
-  cancelar ou recomeçar.
+- **Você fez o merge do pull request com a tarefa esperando:** o próximo `gaia run`, de qualquer issue, ou a fila vê o merge
+  e termina a tarefa como concluída, mesmo com a issue fechada ou com commits de outra pessoa. Se você fechou sem merge, o
+  `gaia run <issue>` explica como cancelar ou recomeçar.
+- **Você cancela uma tarefa cujo pull request recebeu merge:** o `gaia cancel <issue>` registra a tarefa como concluída, e
+  avisa. Com "could not check if ... was merged", o GitHub não respondeu e a tarefa foi cancelada: se houve um merge, o
+  próximo `gaia run` o registra, mas a tarefa continua cancelada.
+- **`Merge:` no `gaia status <issue>`** tem o commit e a data, em UTC, como na última vez que o `gaia` perguntou ao GitHub: o
+  status funciona sem internet e não pergunta. Sem a linha, nenhum merge foi visto. `unknown` é só pra uma tarefa de uma
+  versão anterior, até o GitHub confirmar um merge.
+- **"What was done with each finding"** diz quais achados voltaram pro autor, pararam a tarefa ou só foram relatados. Fica
+  `unknown` em uma revisão de uma versão anterior.
+- **"could not see if ... pull request(s) were merged":** o GitHub não respondeu sobre eles, ou o seu token não os alcança. O
+  resto continua, e o próximo `gaia run` pergunta de novo.
 - **Você quer mais trabalho em uma issue com o pull request já mesclado ou fechado:** reabra a issue se ela está fechada,
   mude o texto, depois tire e ponha de novo o rótulo `ready`. O `gaia run <issue>` começa uma tarefa nova da base atual e
   abre outro pull request. A tarefa anterior fica como concluída. Se o texto é o mesmo, nada começa.
@@ -127,7 +140,7 @@ um significa. O que foi registrado antes dos tipos não tem nenhum.
     refaz o trabalho e gasta mais tokens. O `gaia cancel <issue>` desiste. Se a mudança já foi enviada, você
     também pode abrir o pull request, a partir dessa branch. Um pull request que o `gaia` não abriu ou não registrou
     conta como inexistente, porque o `gaia correct` o recusa.
-  - **O pull request recebeu merge:** o `gaia run <issue>` termina a tarefa.
+  - **O pull request recebeu merge:** o próximo `gaia run` termina a tarefa.
 - **"another gaia did not stop using":** o outro está com o clone há 5 minutos, talvez em um download travado. Encerre
   o outro, se ele não terminar sozinho, e rode de novo: os dois continuam de onde estavam.
 - **"the disk could not be checked":** por 30 segundos, nem o sandbox nem o Docker disseram quanto disco ele usa. Veja se
@@ -276,7 +289,7 @@ terminam ali; só com `--since`, ele vai até hoje.
 - **`Still at work`:** uma etapa que ainda não terminou. Não é uma parada, e o custo e o tempo dela ainda são `unknown`.
 - **Os pull requests** são os das tarefas com uma etapa no período, cada um uma vez, também com ajustes. Eles podem ter sido abertos antes:
   a data não é registrada.
-- **`merge: unknown`:** o registro não tem o merge, e o comando não consulta o GitHub. Abra o link pra ver.
+- **`merge: unknown`:** este comando ainda não mostra o merge, e não consulta o GitHub. Abra o link pra ver.
 
 ## Testar só o revisor
 Tudo o que ele lê fica em arquivos, e o resultado também. Serve pros mesmos tipos de projeto de uma tarefa:
