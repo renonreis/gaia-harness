@@ -152,6 +152,12 @@ what it wrote, `check-*.log` the checks, `review.json` what the reviewer found, 
   `revise`, and it is checked and reviewed again. No other answer is recorded, and **the pull request shows what you
   write in `--instead`**. Then `gaia run <issue>`. About security, the answer is only yes or no. With a no the task waits,
   and a yes is still accepted later.
+  - **To change an image,** in a project with `visual_checks`: add `--images`, as in
+    `gaia answer <issue> no --instead "Add an image" --images`. Without it, a correction after CI cannot change any image,
+    whatever the text says. It is refused without `--instead`. At the terminal, `gaia run` asks it, and an empty answer
+    leaves the whole question for later.
+  - **An answer recorded by an earlier version** does not allow images. If the round ended because of that, ask for the
+    image with `gaia correct ... --apply`.
 - **"the contract came out wrong twice":** nothing was written, and the message says what was wrong. `gaia run <issue>` gives the
   same answer without calling the agent, also after an interruption.
   - **No pull request yet:** make the issue clearer and approve it again, or start over with `--restart`. Both give two new

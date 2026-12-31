@@ -564,16 +564,25 @@ fn the_fix_of_a_failure_in_ci_changes_no_image() {
     w.write("repo/gaia.toml", "checks = [\"sh check.sh\"]\nvisual_checks = [\"Images\"]\n");
     w.commit("chore: name the visual check");
     // The first version may bring one, and the fix may not change it.
-    let contract = CONTRACT.replace(r#"["hello.txt"]"#, r#"["hello.txt","a.PNG","a.gif"]"#);
-    w.agent(
-        &answer(&contract),
-        &format!("echo x >> a.PNG; echo x >> a.gif; echo hello > hello.txt\n{}", answer(REPORT)),
-    );
+    let endings = "png apng jpg jpeg webp gif svg avif bmp ico tif tiff heic heif jxl";
+    // Two names, because some disks do not tell upper case from lower case.
+    let images: Vec<_> =
+        endings.split(' ').flat_map(|e| [format!("a.{e}"), format!("b.{}", e.to_uppercase())]).collect();
+    let contract =
+        CONTRACT.replace(r#"["hello.txt"]"#, &format!(r#"["hello.txt","a.txt","{}"]"#, images.join("\",\"")));
+    let write = format!("for f in a.txt {}; do echo x >> $f; done; echo hello > hello.txt\n", images.join(" "));
+    w.agent(&answer(&contract), &(write + &answer(REPORT)));
     w.write("gh/checks", &checks(&[("tests", "fail"), ("Images", "pass")]));
     let (code, text) = w.gaia(&["run", "7"]);
     assert_eq!((code, w.log().as_str()), (Some(3), "plan execute execute"), "{text}");
-    for name in ["a.PNG", "a.gif"] {
-        assert!(text.contains(&format!("`{name}` is an image: leave it as it was")), "{text}");
+    for name in &images {
+        assert!(text.contains(&format!("`{name}` is an image: leave it as it was")), "{name}: {text}");
+    }
+    assert!(!text.contains("`a.txt` is an image"), "{text}");
+    for document in [include_str!("../docs/architecture.md"), include_str!("../docs/architecture.pt-BR.md")] {
+        for ending in endings.split(' ') {
+            assert!(document.contains(&format!("`.{ending}`")), "the document has .{ending}");
+        }
     }
 }
 

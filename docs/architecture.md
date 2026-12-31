@@ -140,7 +140,10 @@ flowchart TB
 7. **CI.** If the pull request has conflicts with its base, CI does not start: instead of waiting for it, the task waits
    for the person and says which files conflict, when Git finds them here too. `gaia` does not solve them. One failure may go back to the agent once, and what changes is checked and reviewed again. If only a visual check fails, it goes to the person instead: whether
    an image should change is not for the agent to say. The message has the images that changed and the new ones. The agent
-   does not get the log of that check when something else fails too, and its fix may not change an image. A visual check
+   does not get the log of that check when something else fails too, and no correction after CI may change an image, unless
+   the person answered with `--images`. By the end of the name, in upper or lower case, these count as images: `.png`,
+   `.apng`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.svg`, `.avif`, `.bmp`, `.ico`, `.tif`, `.tiff`, `.heic`, `.heif` and `.jxl`.
+   See [ADR 36](adr/0036-images-change-after-ci-only-when-asked.md). A visual check
    that was skipped also waits for the person. Before the agent is called for a failure, also when its correction was cut
    and goes on, in the writing or in its review, `gaia` checks that the latest commit of the branch on GitHub is the one it
    sent. If it is not, the correction could not be sent: CI is looked at again, and if it did not pass, the task waits and
