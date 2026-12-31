@@ -36,7 +36,7 @@ fora do ar, a execução termina. Só o `agent-escape.sh` mantém a troca, porqu
 | Arquivos temporários | Em `/work/tmp`, no disco, pros comandos (`TMPDIR`) e pro Claude Code (`CLAUDE_CODE_TMPDIR`). Contam no limite de disco e nunca entram na mudança. A `/tmp` tem 256 MB, em memória |
 | Limites | CPU, memória, processos, tempo, disco e tamanho da mudança |
 | Token ou chave de API | Chega pela entrada padrão, é tirado dos registros e bloqueia o diff se aparecer nele |
-| Configurações e hooks do projeto | `.claude/settings*.json` e `.claude/hooks/`, em qualquer pasta, não entram. Se uma mudança adiciona esses arquivos, o Claude Code começa com os hooks, comandos e variáveis deles desligados. O `CLAUDE.md` entra |
+| Configurações e hooks do projeto | `.claude/settings*.json` e `.claude/hooks/`, em qualquer pasta, não entram. Se uma mudança adiciona configurações, a revisão dela não as carrega, e o agente que escreve carrega, com os hooks, comandos e variáveis delas anulados. O `CLAUDE.md` entra |
 | Checks | Outro sandbox, sem o token e sem acesso ao modelo |
 
 O `verify`, em `lib.sh`, lê o que o Docker aplicou e exige um 403 do proxy. Se faltar algo, nada roda.
@@ -48,7 +48,14 @@ basta: o `apiKeyHelper` também é um comando, e uma variável como `BASH_ENV` f
 `--setting-sources project` fica, porque é ele que carrega o `CLAUDE.md`. O `test.sh` prova isso com o Claude Code de verdade,
 um token falso e sem rede, então não custa nada.
 
-**Um check que lê esses arquivos não os encontra** no sandbox. Deixe ele pro CI, ou faça com que aceite que eles faltem.
+**O agente que escreve ainda carrega as configurações que uma mudança adiciona,** como quando corrige essa mudança ou
+continua um trabalho inacabado. Os hooks, comandos e variáveis delas são anulados, e mais nada: as permissões, por exemplo,
+ainda valem. O revisor não carrega nada disso. Antes de ele começar, o `gaia` põe essas configurações inteiras na diferença e
+tira os arquivos do sandbox dele. Quando `.claude` é um atalho pra uma pasta com configurações, o que sai é o atalho. O
+revisor é avisado do que foi retirado, e a mudança conserva tudo. Os scripts em `.claude/hooks/` ficam lá pra serem lidos:
+sem configurações, nada os executa.
+
+**Um check que lê configurações ou hooks do projeto não os encontra** no sandbox. Deixe ele pro CI, ou faça com que aceite que eles faltem.
 
 **Por que o crates.io não está na lista do proxy:** ele usa uma CDN compartilhada. O proxy vê o nome pedido, mas não o
 `Host` dentro do TLS, então liberar esse domínio liberaria outros sites da mesma CDN.
@@ -64,6 +71,7 @@ quem decide são as regras do projeto.
 ## O que ele não protege
 - O agente consegue ler o token ou a chave de API do modelo. Com isso, pode usar a API pelo domínio liberado, inclusive ferramentas que
   acessam a web a partir dos servidores do modelo.
+- As configurações que uma mudança adiciona valem pro agente que escreve, menos os hooks, comandos e variáveis delas.
 - O resto de `.claude/`, como skills e agentes, entra, e o que eles mandam o agente fazer também.
 - O contêiner divide o kernel com a VM do Docker.
 - O limite de disco é uma conferência que o `gaia` faz a cada segundo, não uma parede, e serve pra acidentes. Um arquivo

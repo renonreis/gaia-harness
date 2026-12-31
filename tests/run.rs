@@ -1327,6 +1327,9 @@ fn settings_that_a_change_adds_are_kept_reviewed_and_only_sent_with_permission()
     assert_eq!(code, Some(3), "{text}");
     assert!(text.contains("touches protected files: b/.claude/settings.json"), "{text}");
     assert_eq!(w.branches(), "main");
+    let seen = w.read("seen");
+    let seen: Vec<_> = seen.lines().map(|line| line.contains("b/.claude/settings.json")).collect();
+    assert_eq!(seen, [true, false, false], "the check has it, and no answer of the reviewer does");
     let review = fs::read_to_string(w.runs(true)[0].join("request.md")).unwrap();
     assert!(review.contains("+++ b/b/.claude/settings.json") && review.contains("touch ran"), "{review}");
     w.gaia(&["answer", "7", "yes"]);

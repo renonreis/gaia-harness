@@ -212,8 +212,9 @@ As camadas de proteção, e o que elas não cobrem, estão na [documentação do
 - **Configurações e hooks do projeto ficam fora de todo sandbox.** `.claude/settings*.json` e `.claude/hooks/`, em qualquer
   pasta, não entram na cópia do projeto nem na das últimas versões publicadas. A mudança é comparada com essa mesma cópia,
   então eles nunca parecem apagados. Os que uma mudança adiciona são conservados, mostrados ao revisor e só enviados com
-  permissão, e o Claude Code começa com o que eles poderiam rodar desligado. Uma mudança que escreve por cima de um que o
-  projeto já tem faz a tarefa esperar: o agente não o viu. Veja o [ADR 34](adr/0034-settings-and-hooks-stay-out-of-the-sandbox.md).
+  permissão. A revisão dela não carrega as configurações que estão entre eles: elas ficam na diferença, e o `src/review.rs` as
+  tira daquele sandbox. O agente que escreve ainda as carrega, com os hooks, comandos e variáveis delas anulados. Uma
+  mudança que escreve por cima de um que o projeto já tem faz a tarefa esperar: o agente não o viu. Veja o [ADR 34](adr/0034-settings-and-hooks-stay-out-of-the-sandbox.md).
 - **A mudança também não é confiável.** Ela é aplicada pelo Git com os hooks desligados, e os checks do projeto nunca
   rodam no computador. Os atributos do Git também são ignorados: eles poderiam rodar um filtro da configuração da pessoa
   ou esconder um arquivo da comparação. As regras do projeto são lidas da branch base, não da mudança.
