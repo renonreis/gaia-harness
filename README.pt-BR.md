@@ -15,6 +15,7 @@ pasta do projeto:
 gaia run 12                    # leva a issue 12 até um pull request; rode de novo pra continuar
 gaia queue                     # continua as tarefas começadas e depois roda as issues novas aprovadas dos projetos que você listou
 gaia status                    # todas as tarefas; com um número, os detalhes de uma
+gaia report                    # custo, tempo, paradas e pull requests de cada projeto nos últimos 30 dias
 gaia answer 12 "keep the data" # responde a uma pergunta que parou a tarefa
 gaia correct 12 "rename the flag to --quiet" --why "clearer for beginners" --apply
 gaia stop                      # para tudo o que está em andamento neste computador e guarda o que foi escrito
@@ -92,6 +93,26 @@ A leitura é feita por fora, mais ou menos uma vez por segundo, então um pico m
 `unknown`. Os números ficam neste computador: nenhuma issue, pull request ou agente os recebe. O
 [runbook](docs/runbook.pt-BR.md#ver-o-que-uma-tarefa-usou-deste-computador) explica como ler.
 
+### O que cada projeto usou num período
+O `gaia report --since 2026-12-01 --until 2026-12-31` mostra, por projeto, o custo, o tempo, por que as tarefas pararam e os pull
+requests delas. Sem datas, são os últimos 30 dias. Ele funciona de qualquer pasta e só lê o registro:
+
+```
+o/r: 9 step(s) of 3 task(s)
+  Charged to an API key, about: US$ 0.75.
+  Estimate at API prices, with a subscription: US$ 6.40. Without the cost of 1 step(s).
+  Agent: 52 min 7 s, and unknown in 1 step(s). Checks: 11 min 30 s
+  Stops:
+    - paused: 1
+    - question (contract): 2
+  Pull requests: 1
+    - https://github.com/o/r/pull/10 (merge: unknown)
+```
+
+Cobrança, estimativa e custo de origem desconhecida nunca são somados, e o que não foi registrado é `unknown`, nunca zero. É o caso do
+merge de todo pull request, porque o `gaia` ainda não o registra. O
+[runbook](docs/runbook.pt-BR.md#ver-o-que-cada-projeto-usou-num-período) explica o que conta e o que cada motivo significa.
+
 ## Documentação
 
 - **[Arquitetura](docs/architecture.pt-BR.md):** as partes, o fluxo, a segurança e os riscos aceitos.
@@ -135,6 +156,9 @@ depende do `gaia`: funciona mesmo que a versão nova não abra.
 
 Por enquanto, o CI testa só no Linux, porque as máquinas macOS do GitHub muitas vezes eram lentas demais. Por isso o
 `install` roda os testes neste computador; se eles falharem, a versão atual continua em uso.
+
+Cada `install` acrescenta uma linha a `~/.local/state/gaia/installs.log` com o tempo que levou, também quando falha. O
+[runbook](docs/runbook.pt-BR.md#comparar-o-tempo-das-instalações) explica como ler.
 
 ## Configuração
 [Esta página](docs/configuration.pt-BR.md) tem todas as opções, com o padrão e um exemplo para copiar.

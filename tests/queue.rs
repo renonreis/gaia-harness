@@ -214,6 +214,32 @@ fn it_holds_a_place_even_waiting_and_stops_with_its_task_keeping_the_work() {
     }
 }
 
+/// How many copies of the record there are.
+fn backups(w: &World) -> usize {
+    let names = fs::read_dir(w.path("state/backups")).into_iter().flatten().flatten().map(|f| f.file_name());
+    names.filter(|name| name.to_string_lossy().ends_with(".db") && name != "gaia-unfinished.db").count()
+}
+
+#[test]
+fn the_record_is_copied_while_the_queue_waits_and_a_failure_is_said_once() {
+    let w = world("queue-backup", READING);
+    ready(&w, "repo", "");
+    w.write("state/backups", "in the way");
+    let queue = start(&w);
+    let failure = "the record could not be copied";
+    until(&w, "said", failure);
+    // Some more turns of the queue, which also fail.
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(w.read("said").matches(failure).count(), 1);
+    fs::remove_file(w.path("state/backups")).unwrap();
+    let begin = Instant::now();
+    while backups(&w) == 0 && begin.elapsed().as_secs() < 60 {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    takes(&w, queue, NOTHING);
+    assert_eq!(backups(&w), 1);
+}
+
 #[test]
 fn what_an_api_key_reached_in_another_run_does_not_hold_the_queue() {
     let (key, own) = (World::paid_by("api_key"), World::paid_by("subscription"));

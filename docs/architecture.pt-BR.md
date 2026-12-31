@@ -77,7 +77,7 @@ flowchart TB
 | Parte | Onde | Papel |
 |---|---|---|
 | Tarefa | `src/task.rs` | Pega a issue, passa pelas etapas e registra como cada uma terminou |
-| Fila | `src/queue.rs` | Continua uma tarefa começada, ou escolhe a próxima issue aprovada dos projetos listados se menos de 3 coisas esperam a pessoa. Não dá mais tempo e não pergunta. Veja o [ADR 29](adr/0029-a-queue-starts-approved-issues.md) e o [ADR 30](adr/0030-the-queue-goes-on-with-started-tasks.md). Sem a API, mantém a tarefa e para: [ADR 36](adr/0036-without-the-api-the-queue-keeps-the-task.md). Não começa nada antes da volta de um limite de uso, mesmo depois de parada: [ADR 31](adr/0031-the-queue-remembers-the-usage-limit.md) |
+| Fila | `src/queue.rs` | Continua uma tarefa começada, ou escolhe a próxima issue aprovada dos projetos listados se menos de 3 coisas esperam a pessoa. Não dá mais tempo e não pergunta. Veja o [ADR 29](adr/0029-a-queue-starts-approved-issues.md) e o [ADR 30](adr/0030-the-queue-goes-on-with-started-tasks.md). Sem a API, mantém a tarefa e para: [ADR 37](adr/0037-without-the-api-the-queue-keeps-the-task.md). Não começa nada antes da volta de um limite de uso, mesmo depois de parada: [ADR 31](adr/0031-the-queue-remembers-the-usage-limit.md) |
 | Etapas | `src/plan.rs`, `src/write.rs`, `src/publish.rs` | Contrato; código e checks; pull request e CI |
 | Ajuste | `src/adjust.rs` | Começa uma tarefa a partir de um pull request já aberto e põe mais um commit nele |
 | Revisão | `src/review.rs` | O revisor às cegas: o sandbox, as duas respostas e o que pode parar uma mudança. O [`gaia review`](runbook.pt-BR.md#testar-só-o-revisor) roda só ele. Veja o [ADR 18](adr/0018-a-blind-reviewer-whose-proof-the-code-weighs.md) e o [ADR 32](adr/0032-the-review-only-reads.md) |
@@ -85,16 +85,17 @@ flowchart TB
 | Instruções | `stages/` | O que o agente lê em cada etapa |
 | Conferência do contrato | `src/stage.rs` | Compara o que foi prometido com o que foi escrito |
 | Guardas | `src/guard.rs` | Textos, segredos, caminhos protegidos e risco |
-| Registro | `src/record.rs` | Um arquivo SQLite pra todos os projetos: tarefas, com os limites que a pessoa diminuiu e quantas vezes cada uma foi cortada, tentativas, custo e o que pagou por ele, o limite de uso que cada tentativa atingiu e quando ele volta, o que os sandboxes dela usaram deste computador, perguntas e correções |
+| Registro | `src/record.rs` | Um arquivo SQLite pra todos os projetos: tarefas, com os limites que a pessoa diminuiu e quantas vezes cada uma foi cortada, tentativas, custo e o que pagou por ele, o limite de uso que cada tentativa atingiu e quando ele volta, o que os sandboxes dela usaram deste computador, perguntas e correções. Também faz e confere uma [cópia de si mesmo](#cópias-do-registro) |
 | Uso | `src/usage.rs` | Tempo, tokens, custo e ferramentas de cada etapa, pelo que o Claude Code informa. Cobrança e estimativa nunca são somadas. Dos eventos já registrados, também quanto o contexto cresceu depois de cada turno, que é exato, e uma estimativa do que cada comando trouxe pra ele |
+| Relatório | `src/report.rs` | Custo, tempo, paradas e pull requests de cada projeto num período, só pelo registro. Ele não interpreta os textos dos motivos: esses, e o merge, são `unknown`. Veja [como ler](runbook.pt-BR.md#ver-o-que-cada-projeto-usou-num-período) |
 | Medidas | `src/measure.rs` | CPU, memória e disco de cada sandbox e proxy, de cada check e de cada comando longo do agente. Veja [como é medido](#o-que-uma-etapa-usa-deste-computador) |
-| Retenção | `src/keep.rs` | Cópias do projeto, worktrees e as travas do que está em andamento |
+| Retenção | `src/keep.rs` | Cópias do projeto e do registro, worktrees e as travas do que está em andamento |
 | Login no GitHub | `src/login.rs` | Entrega o token restrito ao `gh` e aos comandos do Git que falam com o GitHub, e a mais ninguém |
 | Motor do sandbox | `src/layer.rs`, `src/agent.rs` | Chama a camada, limita o tempo e acompanha o agente |
 | Progresso | `src/progress.rs` | Mostra cada ferramenta que o agente usa, e o alvo dela, enquanto ele trabalha. Nos checks, preparos e esperas, diz a cada 30 segundos há quanto tempo duram, de uma thread que nunca os segura |
 | Camada do sandbox | `sandbox/lib.sh` | Dez operações: `create`, `limits`, `copy_in`, `run_in`, `get_diff`, `disk`, `host_disk`, `measure`, `fits`, `destroy`. O único arquivo que conhece o Docker |
 | Testes de fuga | `sandbox/test.sh`, `sandbox/agent-escape.sh` | Provam o isolamento, por script e com um agente de verdade |
-| Versões | `scripts/version.sh` | Instala, guarda e volta |
+| Versões | `scripts/version.sh` | Instala, guarda e volta. Acrescenta quanto tempo cada instalação levou a `~/.local/state/gaia/installs.log`, um arquivo de texto separado do registro, que nunca muda como a instalação termina. Veja [como ler](runbook.pt-BR.md#comparar-o-tempo-das-instalações) |
 | Regras de commit e PR | `scripts/rules.sh` | Usadas pelo `gaia`, pelo hook do Git e pelo CI |
 | CI | `.github/workflows/` | `ci.yml` testa o código e avisa quando um documento muda sem o par; `rules.yml` confere títulos, textos e commits |
 | CodeRabbit | `.coderabbit.yaml` | **Planejado:** um serviço externo que só comenta nos pull requests, depois que o mantenedor instalar o aplicativo dele. Veja o [ADR 35](adr/0035-coderabbit-only-comments.md) |
@@ -140,7 +141,10 @@ flowchart TB
 7. **CI.** Se o pull request tem conflito com a base, o CI não começa: em vez de esperar por ele, a tarefa espera a
    pessoa e diz quais arquivos conflitam, quando o Git daqui também os acha. O `gaia` não resolve o conflito. Uma falha pode voltar pro agente uma vez, e o que mudar passa pelos checks e pela revisão de novo. Se só um check visual falhar, vai pra pessoa: não cabe ao agente
    dizer se uma imagem deve mudar. A mensagem traz as imagens que mudaram e as novas. O agente
-   não recebe o log desse check quando outra coisa falha junto, e a correção dele não pode mudar uma imagem. Um check
+   não recebe o log desse check quando outra coisa falha junto, e nenhuma correção depois do CI pode mudar uma imagem, a não
+   ser que a pessoa tenha respondido com `--images`. Pelo fim do nome, em maiúsculas ou minúsculas, contam como imagem:
+   `.png`, `.apng`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.svg`, `.avif`, `.bmp`, `.ico`, `.tif`, `.tiff`, `.heic`, `.heif` e
+   `.jxl`. Veja o [ADR 36](adr/0036-images-change-after-ci-only-when-asked.md) (em inglês). Um check
    visual pulado também espera a pessoa. Antes de chamar o agente por uma falha, também quando a correção foi interrompida
    e continua, na escrita ou na revisão dela, o `gaia` confere se o último commit da branch no GitHub é o que ele enviou.
    Se não é, a correção não poderia ser enviada: o CI é olhado de novo e, se não passou, a tarefa espera e a mensagem diz
@@ -229,6 +233,17 @@ nada conta nos limites dele. O disco de um sandbox é o número que a conferênc
   mudou: uma versão anterior ignora a coluna. O `gaia review`, que não tem tarefa, escreve `measures.json` junto aos registros dele.
 - **Fica aqui.** Só o `gaia status` mostra. Não está no que um agente recebe, num commit nem no que vai pro GitHub.
 
+## Cópias do registro
+Quando uma etapa começa, e a cada volta de uma fila que espera, o `gaia` copia o registro pra `backups/`, ao lado dele, se a última
+cópia tem 24 horas ou mais. Sem o `gaia` em uso não há cópia. O [runbook](runbook.pt-BR.md#voltar-pra-uma-cópia-do-registro) diz como voltar pra uma.
+
+- **Ela é inteira, mesmo com outra tarefa gravando.** O SQLite escreve, com `VACUUM INTO`, o que o registro tinha num instante, por
+  uma conexão que só lê. Ninguém espera por ela pra gravar.
+- **Só vale quando está boa.** Ela é feita como `gaia-unfinished.db`, conferida, e só então ganha o nome, com a data em UTC.
+- **Ficam as 7 mais recentes.** As mais antigas só são apagadas depois de uma cópia boa, e só arquivos com o nome exato que o `gaia` dá.
+- **Uma por vez.** Uma trava em `backups/` faz dois `gaia` em andamento fazerem uma cópia só: o segundo não espera.
+- **Uma falha é só um aviso.** A tarefa continua, e a próxima etapa tenta de novo.
+
 ## Segurança
 As camadas de proteção, e o que elas não cobrem, estão na [documentação do sandbox](../sandbox/README.pt-BR.md).
 
@@ -266,6 +281,7 @@ As camadas de proteção, e o que elas não cobrem, estão na [documentação do
 | Um arquivo da pessoa dentro de uma pasta que o Git ignora inteira, como `target/`, se perde com a worktree | Compilações enchem essas pastas, e perguntar por cada uma pararia toda tarefa. Um arquivo ignorado solto faz a tarefa esperar |
 | Um defeito que só existe no macOS pode chegar à `main` | Por enquanto, o CI não testa no macOS; instalar uma versão nele testa. Antes, era um aviso: veja o [ADR 8](adr/0008-macos-check-does-not-block.md) |
 | Depois de instalado, o CodeRabbit ainda pode escrever num pull request ou enviar um commit pra branch dele quando uma pessoa digita um comando | Nenhuma opção conhecida desliga esses comandos. O que ele faz sozinho está desligado, ele não é um check obrigatório, e uma pessoa lê todo pull request. Veja o [ADR 35](adr/0035-coderabbit-only-comments.md) |
+| As cópias do registro ficam no mesmo disco que ele | Elas servem pra um registro estragado ou apagado. Perder o disco perde o histórico; o código está no GitHub |
 
 **Sem prova:** projetos Rust grandes nos 6 GB de memória padrão, ou com uma diferença que precise de mais que os 256 MB do
 sandbox dela, e as imagens em Intel ou AMD.

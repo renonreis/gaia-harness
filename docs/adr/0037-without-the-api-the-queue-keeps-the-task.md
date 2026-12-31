@@ -1,4 +1,4 @@
-# 36. Without the API, the queue keeps the task
+# 37. Without the API, the queue keeps the task
 
 **Status:** accepted, 2026-12-31
 

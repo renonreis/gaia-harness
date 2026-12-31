@@ -26,6 +26,7 @@ pub mod public;
 mod publish;
 pub mod queue;
 pub mod record;
+pub mod report;
 pub mod review;
 pub mod stage;
 pub mod stop;

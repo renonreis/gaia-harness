@@ -15,6 +15,7 @@ project folder:
 gaia run 12                    # takes issue 12 to a pull request; run it again to continue
 gaia queue                     # goes on with started tasks, then runs the new approved issues of the projects you listed
 gaia status                    # every task; with a number, the details of one
+gaia report                    # cost, time, stops and pull requests of each project in the last 30 days
 gaia answer 12 "keep the data" # answers a question that stopped the task
 gaia correct 12 "rename the flag to --quiet" --why "clearer for beginners" --apply
 gaia stop                      # stops everything at work on this computer and keeps what was written
@@ -91,6 +92,26 @@ It is read from outside about once a second, so a shorter peak may be missed. Wh
 computer: no issue, pull request or agent gets them. The [runbook](docs/runbook.md#see-what-a-task-used-of-this-computer) says how to
 read them.
 
+### What each project used in a period
+`gaia report --since 2026-12-01 --until 2026-12-31` shows, for each project, the cost, the time, why its tasks stopped and their pull
+requests. Without dates, it is the last 30 days. It works from any folder and only reads the record:
+
+```
+o/r: 9 step(s) of 3 task(s)
+  Charged to an API key, about: US$ 0.75.
+  Estimate at API prices, with a subscription: US$ 6.40. Without the cost of 1 step(s).
+  Agent: 52 min 7 s, and unknown in 1 step(s). Checks: 11 min 30 s
+  Stops:
+    - paused: 1
+    - question (contract): 2
+  Pull requests: 1
+    - https://github.com/o/r/pull/10 (merge: unknown)
+```
+
+A charge, an estimate and a cost of unknown origin are never added together, and what was not recorded is `unknown`, never zero. That is
+so for the merge of every pull request, because `gaia` does not record it yet. The
+[runbook](docs/runbook.md#see-what-each-project-used-in-a-period) says what counts and what each reason means.
+
 ## Documentation
 
 - **[Architecture](docs/architecture.md):** the parts, the flow, the security and the accepted risks.
@@ -134,6 +155,9 @@ back does not depend on `gaia`: it works even if the new version does not start.
 
 CI tests only on Linux for now, because the macOS machines of GitHub were often too slow. That is why `install` runs the
 tests on this computer; if they fail, the current version stays in use.
+
+Each `install` adds a line to `~/.local/state/gaia/installs.log` with how long it took, also when it fails. The
+[runbook](docs/runbook.md#compare-how-long-installations-take) says how to read it.
 
 ## Configuration
 [This page](docs/configuration.md) has every option, with its default and an example to copy.

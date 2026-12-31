@@ -16,6 +16,23 @@ gaia --version               # precisa de ~/.local/bin no PATH
 
 Se os testes falharem ou o binário não abrir, nada muda e a versão atual continua em uso.
 
+### Comparar o tempo das instalações
+Cada `scripts/version.sh install` acrescenta uma linha a `~/.local/state/gaia/installs.log`, ou ao `installs.log` da pasta
+de `GAIA_STATE`, se você a definir. É texto simples, e abre sem o `gaia`:
+
+```
+2026-12-30T18:02:11-0300 a1b2c3d4e5 tests=95 build=48 total=144 ok
+2026-12-31T09:40:37-0300 b2c3d4e5f6 tests=102 build=- total=103 failed
+```
+
+- **Na ordem:** quando terminou, o commit, o tempo dos testes, da compilação de release e de tudo, em segundos, e `ok` ou
+  `failed` (falhou).
+- **`-`** é uma etapa que não rodou, nunca zero. O tempo de uma etapa que falhou vai até a falha.
+- **Uma recusa antes dos testes,** como mudanças fora de commit, também é uma instalação que falhou.
+- **Compare com cuidado:** o `cargo` reaproveita o que já compilou, e isso encurta os tempos. Instalar de novo o mesmo
+  commit diz pouco sobre quanto aquela versão demora.
+- **"could not add this installation to":** só a linha se perdeu. A instalação termina como terminaria sem o registro.
+
 ## Voltar pra versão anterior
 ```bash
 scripts/version.sh rollback
@@ -28,6 +45,8 @@ Antes de voltar, termine ou cancele todas as tarefas que o `gaia status` não mo
 antiga não conhece todas as etapas e respostas de uma mais nova, e poderia enviar o que você não aceitou.
 
 Tire também o `cpus` e o `memory` do seu [`config.toml`](configuration.pt-BR.md): uma versão anterior a eles recusa o arquivo.
+
+As cópias do registro em `backups/` ficam depois da volta. Uma versão anterior a elas não faz novas nem apaga nenhuma.
 
 ## Está trabalhando ou travou?
 Enquanto o agente trabalha, o terminal mostra uma linha pra cada coisa que ele faz, no `gaia run`, no
@@ -153,6 +172,12 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
   e tudo é checado e revisado de novo. Nenhuma outra resposta é gravada, e **o pull request mostra o que
   você escreve no `--instead`**. Depois, `gaia run <issue>`. Sobre segurança, a resposta é só sim ou não. Com um não a
   tarefa espera, e um sim ainda é aceito depois.
+  - **Pra mudar uma imagem,** em um projeto com `visual_checks`: adicione `--images`, como em
+    `gaia answer <issue> no --instead "Adicione uma imagem" --images`. Sem isso, uma correção depois do CI não pode mudar
+    nenhuma imagem, diga o texto o que disser. Sem `--instead`, a opção é recusada. No terminal, o `gaia run` pergunta, e
+    uma resposta vazia deixa a pergunta toda pra depois.
+  - **Uma resposta gravada por uma versão anterior** não libera imagens. Se a rodada terminou por causa disso, peça a
+    imagem com `gaia correct ... --apply`.
 - **"the contract came out wrong twice":** nada foi escrito, e a mensagem diz o que estava errado. O `gaia run <issue>` dá a
   mesma resposta sem chamar o agente, também depois de uma interrupção.
   - **Ainda sem pull request:** deixe a issue mais clara e aprove de novo, ou recomece com `--restart`. Os dois dão duas
@@ -209,6 +234,40 @@ cada comando longo do agente.
 Se uma medição falha, a tarefa segue sem ela. Depois de voltar pra uma versão anterior, os números continuam no registro e não
 aparecem.
 
+## Ver o que cada projeto usou num período
+```bash
+gaia report                                         # os últimos 30 dias, com hoje
+gaia report --since 2026-12-01 --until 2026-12-31   # os dois dias incluídos
+```
+
+Ele funciona de qualquer pasta e mostra todo projeto do registro com uma etapa no período. Só com `--until`, o período são os 30 dias que
+terminam ali; só com `--since`, ele vai até hoje.
+
+- **O que conta** é cada etapa que começou nesses dias, no horário local deste computador. Uma etapa que passa da meia-noite conta inteira no
+  dia em que começou.
+- **Custo:** o que foi cobrado de uma chave de API, a estimativa com assinatura e o que não tem origem conhecida ficam em linhas diferentes,
+  nunca somados. `Without the cost of 1 step(s)` quer dizer que falta o valor dessa etapa.
+- **Tempo:** do agente e dos checks. `unknown in 1 step(s)` quer dizer que o tempo real pode ser maior. Um check cortado não deixa
+  tempo.
+- **As paradas (`Stops`)** vêm de como cada etapa terminou e das perguntas, com os nomes do `gaia status`:
+
+  | Motivo | O que aconteceu |
+  |---|---|
+  | `failed` | A última tentativa da tarefa não passou, e não houve outra |
+  | `limit`, `out of time`, `no space` | Um limite, o tempo ou o disco acabou |
+  | `paused` | O limite de uso foi atingido |
+  | `interrupted` | O `gaia stop`, ou o `gaia` morreu, também entre duas etapas, como na espera pelo CI; ou a fila deixou a tarefa como estava, porque algo em volta dela falhou |
+  | `refused`, `gave up` | O agente recusou, ou o token do modelo estava na mudança; o agente não tinha nada pra entregar |
+  | `error` | Algo falhou, como o Docker ou a rede |
+  | `waiting` | Só você podia resolver, como uma diferença grande demais pra revisar |
+  | `question (...)` | Ele perguntou sobre o contrato (`contract`), arquivos protegidos (`protected`) ou uma decisão que a revisão achou (`review` ou `security`). Perguntas feitas juntas contam uma vez, mesmo que você tenha respondido na hora |
+  | `unknown` | A etapa não tem resultado, ou o motivo é só um texto, como o CI que não passou. Desses textos, só o do estado atual da tarefa é conhecido: os anteriores não são contados |
+
+- **`Still at work`:** uma etapa que ainda não terminou. Não é uma parada, e o custo e o tempo dela ainda são `unknown`.
+- **Os pull requests** são os das tarefas com uma etapa no período, cada um uma vez, também com ajustes. Eles podem ter sido abertos antes:
+  a data não é registrada.
+- **`merge: unknown`:** o registro não tem o merge, e o comando não consulta o GitHub. Abra o link pra ver.
+
 ## Testar só o revisor
 Tudo o que ele lê fica em arquivos, e o resultado também. Serve pros mesmos tipos de projeto de uma tarefa:
 
@@ -263,6 +322,37 @@ O `gaia stop` funciona de qualquer pasta, diz onde cada issue parou e como conti
 - **"had not started its task", "before it was recorded" ou "starts over":** o `gaia run` não traz de volta. Rode o mesmo
   comando de novo, com outro `--output` se for uma revisão.
 - **"still at work" ou "an earlier version of gaia is at work":** encerre esse no terminal dele e rode `gaia stop` de novo.
+
+## Voltar pra uma cópia do registro
+O `gaia` copia o `~/.local/state/gaia/gaia.db`, o único histórico das tarefas, pra `backups/`, ao lado dele. Faz isso quando uma
+etapa começa ou enquanto a fila espera, se a última cópia tem 24 horas ou mais. Ficam as 7 mais recentes. A data em cada nome
+está em UTC. Sem o `gaia` em uso não há cópia nova, e todas ficam no mesmo disco: perder o disco perde tudo.
+
+Voltar perde o que veio depois da cópia: as tarefas mais novas somem do histórico, e as outras voltam pra etapa em que
+estavam. Primeiro rode `gaia stop`, e só continue se nada ainda estiver em andamento. Depois escolha uma cópia:
+
+```bash
+ls ~/.local/state/gaia/backups
+```
+
+Ponha o nome dela no lugar de `<copy>`. O registro atual fica guardado numa pasta nova, `before-restore-…`. Os arquivos `-wal` e
+`-shm` têm que ir junto, porque estragariam o restaurado:
+
+```bash
+cd ~/.local/state/gaia
+OLD=$(mktemp -d before-restore-XXXXXX)
+mv gaia.db* "$OLD"/              # falha se não existe mais registro, e tudo bem
+cp -n "backups/<copy>" gaia.db   # não escreve por cima de um registro que ainda está lá
+```
+
+O `gaia status` tem que mostrar as tarefas. Um teste roda esses comandos no Linux; no macOS eles **não foram testados** à mão. Pra desfazer,
+rode `gaia stop`, tire os arquivos `gaia.db*` do caminho e traga de volta os que estão em `before-restore-…`.
+
+- **Antes do `gaia run` ou do `gaia queue`:** procure no GitHub pull requests que a cópia não conhece. Tire o `ready` das
+  issues deles, ou o `gaia` pode refazer esse trabalho. Worktrees e branches posteriores à cópia também continuam lá.
+- **"the record could not be copied":** a tarefa continua, e o `gaia` tenta de novo na próxima etapa. A mensagem diz por quê, como
+  disco cheio ou uma pasta `backups` em que não dá pra escrever. As cópias anteriores ficam.
+- **Arquivos com outros nomes** em `backups/` nunca são apagados. Pra guardar uma cópia por mais tempo, copie com outro nome.
 
 ## Limpar um sandbox abandonado
 O `gaia` e os scripts limpam o que criam, e o próximo `gaia run` limpa o que uma queda deixou. Os passos abaixo são pros
