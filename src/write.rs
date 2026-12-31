@@ -48,6 +48,8 @@ impl Harness {
                     Err(e) => return Ok(vec![e]),
                 };
                 let diff = layer.get_diff("agent")?;
+                let next = format!("Nothing of this attempt was used. {}", self.edit_yourself(t)?);
+                keep::seen(&self.repo, &t.base_commit, &diff, &next)?;
                 // Before the sandbox is gone: after that, a crash would lose it. If it is refused, the worktree stays: this
                 // change never got there, and the person may have worked in it.
                 let clean = keep::save_change(&self.repo, &t.base_commit, layer, &diff)?;

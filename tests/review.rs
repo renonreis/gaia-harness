@@ -92,6 +92,7 @@ fn the_reviewer_answers_before_it_sees_what_the_author_says() {
     let logs = std::path::Path::new(all["logs"].as_str().unwrap());
     let read = |name: &str| fs::read_to_string(logs.join(name)).unwrap();
     let first = read("request.md");
+    assert!(!first.contains("taken out"), "it has no settings: {first}");
     for part in
         ["The request.", "The contract.", "The answers.", "+bye", "Binary files /dev/null and b/image.png differ"]
     {
@@ -833,4 +834,124 @@ fn a_review_is_only_good_for_the_content_it_saw() {
     );
     let (code, text) = w.gaia(&RUN);
     assert_eq!((code, w.log().as_str(), w.reviews()), (Some(0), "plan execute execute", 2), "{text}");
+}
+
+#[test]
+fn the_reviewer_sees_settings_that_a_change_adds_even_if_git_ignores_them() {
+    let w = world("review-settings", &format!("{START}{}", answer(ALONE)), &answer(COMPARED));
+    let new = |path: &str, text: &str| {
+        format!(
+            "diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1 @@\n+{text}\n"
+        )
+    };
+    let settings = "app/.claude/settings.local.json";
+    w.write("in/diff", &(new(".gitignore", "settings.local.json") + &new(settings, "{\"hooks\":{}}")));
+    let (code, text) = w.gaia(&ARGS);
+    assert_eq!(code, Some(0), "{text}");
+    let first = fs::read_to_string(format!("{}/request.md", output(&w)["logs"].as_str().unwrap())).unwrap();
+    assert!(first.contains(&format!("+++ b/{settings}")) && first.contains("+{\"hooks\":{}}"), "{first}");
+    assert!(first.contains("that the project already had"), "{first}");
+}
+
+#[test]
+fn settings_that_a_change_adds_are_in_the_difference_and_not_where_the_reviewer_loads_them() {
+    // Both answers look for them, through links too, and for what has to stay.
+    let look = "for file in .claude/settings*.json */.claude/settings*.json; do\n[ ! -e \"$file\" ] && [ ! -L \"$file\" ] || exit 1\ndone\n\
+                [ -e .claude/hooks/a.sh ] && [ -e app/.claude/CLAUDE.md ] && [ -e conf/settings.json ] && [ -e base/settings.json ] || exit 1\n";
+    let w = world("review-taken", &format!("{look}{START}{}", answer(ALONE)), &format!("{look}{}", answer(COMPARED)));
+    let hooks = "{\n  \"hooks\": {},\n  \"model\": \"MOVED\"\n}\n";
+    w.write("repo/old.json", hooks);
+    w.write("repo/base/settings.json", "{\"model\":\"BASE\"}\n");
+    w.commit("chore: files");
+    fs::remove_file(w.path("repo/old.json")).unwrap();
+    for (file, text) in [
+        // Git would only say that this one is the other with a new name.
+        (".claude/settings.json", hooks),
+        (".claude/hooks/a.sh", "echo HOOK\n"),
+        (".gitignore", "settings.local.json\nconf/\nlinked\n"),
+        ("app/.claude/settings.local.json", "{\"model\":\"IGNORED\"}\n"),
+        ("app/.claude/CLAUDE.md", "Rules\n"),
+        ("conf/settings.json", "{\"model\":\"LINKED\"}\0\n"),
+        ("target.json", "{\"model\":\"TARGET\"}\n"),
+        ("odd 'é/.claude/settings.json", "{\"model\":\"ODD\"}\n"),
+    ] {
+        w.write(&format!("repo/{file}"), text);
+    }
+    for (link, to) in [
+        ("linked/.claude", "../conf"),
+        ("known/.claude", "../base"),
+        (".claude/settings.link.json", "../target.json"),
+        (".claude/settings.lost.json", "nowhere"),
+    ] {
+        fs::create_dir_all(w.path(&format!("repo/{link}")).parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(to, w.path(&format!("repo/{link}"))).unwrap();
+    }
+    w.git("repo", &["add", "-A", "--force"]);
+    w.write("in/diff", &format!("{}\n\n", w.git("repo", &["diff", "--cached", "--binary"])));
+    w.git("repo", &["reset", "-q", "--hard"]);
+    let (code, text) = w.gaia(&ARGS);
+    assert_eq!((code, w.log().as_str()), (Some(0), "new s-1"), "{text}");
+    let first = fs::read_to_string(format!("{}/request.md", output(&w)["logs"].as_str().unwrap())).unwrap();
+    let (difference, notice) = first.split_once("</difference>").unwrap();
+    for part in ["MOVED", "IGNORED", "LINKED", "TARGET", "ODD"] {
+        let line = format!("\"model\": \"{part}\"");
+        let count = |line: &str| difference.lines().filter(|l| l.starts_with('+') && l.contains(line)).count();
+        assert_eq!(count(&line) + count(&line.replace(": ", ":")), 1, "{part}\n{difference}");
+    }
+    for part in ["+echo HOOK", "+../conf", "+../base", "+../target.json", "+nowhere", "deleted file"] {
+        assert!(difference.contains(part), "{part}\n{difference}");
+    }
+    let list = notice.split_once("<taken_out>\n").unwrap().1.split_once("</taken_out>").unwrap().0;
+    let mut list: Vec<_> = list.lines().collect();
+    list.sort();
+    let taken = [
+        "./.claude/settings.json",
+        "./.claude/settings.link.json",
+        "./.claude/settings.lost.json",
+        "./app/.claude/settings.local.json",
+        "./known/.claude",
+        "./linked/.claude",
+        "./odd \\'é/.claude/settings.json",
+    ];
+    assert_eq!(list, taken);
+    assert!(notice.contains("were taken out of the files here"), "{notice}");
+}
+
+#[test]
+fn a_change_to_settings_that_the_reviewer_would_not_see_is_not_reviewed() {
+    let w = world("review-unseen", &format!("{START}{}", answer(ALONE)), &answer(COMPARED));
+    w.write("before/.claude/settings.json", "{}\n");
+    w.write("before/a.txt", "a\n");
+    w.write("before/gaia.toml", "checks = [\"true\"]\n");
+    w.write("repo/.claude/settings.json", "{}\n");
+    w.commit("chore: settings");
+    fs::remove_file(w.path("repo/.claude/settings.json")).unwrap();
+    w.write("in/diff", &format!("{}\n", w.git("repo", &["diff", "--binary"])));
+    for base in ["HEAD", "../before"] {
+        let mut args = ARGS;
+        args[2] = base;
+        let (code, text) = w.gaia(&args);
+        assert_eq!((code, w.path("log").exists()), (Some(3), false), "{text}");
+        assert!(text.contains("writes over .claude/settings.json, which the project already has"), "{text}");
+        fs::remove_file(w.path("out.json")).unwrap();
+    }
+}
+
+#[test]
+fn a_correction_keeps_the_settings_that_the_change_added() {
+    let w = World::new("rework-settings");
+    until_fixed(&w);
+    let reviewer = w.read("reviewer.sh");
+    w.write("reviewer.sh", &format!("[ ! -e .claude/settings.json ] || exit 1\n{reviewer}"));
+    let agent = w.read("agent.sh");
+    let add = "echo execute >> \"$W/log\"\n[ -e .claude/settings.json ] && echo there >> \"$W/there\"; mkdir -p .claude; echo '{}' > .claude/settings.json";
+    let report = "\"unplanned\":[{\"path\":\".claude/settings.json\",\"reason\":\"r\"},";
+    let agent = agent.replace("echo execute >> \"$W/log\"", add).replace("\"unplanned\":[", report).replace(",]", "]");
+    w.write("agent.sh", &agent);
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.log().as_str(), w.reviews()), (Some(3), "plan execute execute", 2), "{text}");
+    assert!(text.contains("touches protected files: .claude/settings.json"), "{text}");
+    assert_eq!(w.read("there"), "there\n", "the author finds it in the correction");
+    let again = fs::read_to_string(w.runs(true).pop().unwrap().join("request.md")).unwrap();
+    assert!(again.contains("+++ b/.claude/settings.json"), "{again}");
 }

@@ -657,3 +657,65 @@ fn an_adjustment_of_a_task_with_unknown_limits_needs_a_run_first() {
     assert!(code == Some(3) && text.contains("did not record its lower limits"), "{text}");
     assert_eq!((w.gaia(&["run", "7"]).0, w.gaia(&ADJUST).0), (Some(0), Some(0)));
 }
+
+/// The person edits the settings in the branch of the pull request.
+fn push_settings(w: &World, model: &str) {
+    push_as_someone_else(w, "test: first");
+    fs::create_dir_all(w.path("other/.claude")).unwrap();
+    w.write("other/.claude/settings.json", &format!("{{\"model\":\"{model}\"}}\n"));
+    w.git("other", &["add", "-A"]);
+    w.git("other", &["commit", "-qm", &format!("chore: {model}")]);
+    w.git("other", &["push", "-q", "origin", &format!("HEAD:{BRANCH}")]);
+}
+
+/// What to do about settings that the agent may not edit. A change in the issue would open another pull request.
+fn assert_edit_in_the_branch(text: &str) {
+    let edit = format!("Edit them yourself, in the branch {BRANCH} of https://");
+    for part in ["writes over .claude/settings.json, which the project already has", &edit, "gaia correct 7"] {
+        assert!(text.contains(part), "{part}\n{text}");
+    }
+    assert!(text.contains("leave the issue as it is") && !text.contains("say so in the issue"), "{text}");
+}
+
+#[test]
+fn a_correction_after_ci_that_writes_over_settings_goes_on_in_the_same_pull_request() {
+    let w = World::new("adjust-fix-settings");
+    w.write("repo/.claude/settings.json", "{}\n");
+    w.commit("chore: settings");
+    w.write("gh/checks", &PASS.replace("pass", "fail"));
+    let edit = "[ ! -e hello.txt ] || { mkdir -p .claude; echo '{}' > .claude/settings.json; }; echo hello > hello.txt";
+    w.agent(&answer(CONTRACT), &format!("{edit}\n{}", answer(REPORT)));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(3), "plan execute execute"), "{text}");
+    assert_edit_in_the_branch(&text);
+
+    push_settings(&w, "edited");
+    w.write("gh/checks", PASS);
+    w.agent(&answer(&contract()), &format!("echo bye > bye.txt\n{}", answer(&report())));
+    let (code, text) = w.gaia(&ADJUST);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(commits(&w), "feat: say hello | test: first | chore: edited | feat: say bye");
+    assert_eq!(w.branches(), format!("{BRANCH}\nmain"), "no other pull request");
+}
+
+#[test]
+fn an_adjustment_does_not_write_over_settings_that_the_pull_request_has() {
+    let w = open("adjust-settings");
+    push_settings(&w, "theirs");
+    let before = commits(&w);
+
+    let edit = "[ ! -e .claude ] || exit 1; mkdir .claude; echo '{}' > .claude/settings.json; echo bye > bye.txt";
+    w.agent(&answer(&contract()), &format!("{edit}\n{}", answer(&report())));
+    let (code, text) = w.gaia(&ADJUST);
+    assert_eq!((code, commits(&w)), (Some(3), before.clone()), "{text}");
+    assert_edit_in_the_branch(&text);
+
+    // The person does what it says. Without touching them, the adjustment goes in, and they stay.
+    w.write("other/.claude/settings.json", "{\"model\":\"edited\"}\n");
+    w.git("other", &["commit", "-qam", "chore: edited"]);
+    w.git("other", &["push", "-q", "origin", &format!("HEAD:{BRANCH}")]);
+    w.agent(&answer(&contract()), &format!("echo bye > bye.txt\n{}", answer(&report())));
+    let (code, text) = w.gaia(&ADJUST);
+    assert_eq!((code, commits(&w)), (Some(0), format!("{before} | chore: edited | feat: say bye")), "{text}");
+    assert!(w.git("origin.git", &["show", &format!("{BRANCH}:.claude/settings.json")]).contains("edited"));
+}

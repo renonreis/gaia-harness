@@ -35,9 +35,26 @@ or is unavailable, the run ends. Only `agent-escape.sh` keeps the switch, becaus
 | Temporary files | In `/work/tmp`, on disk, for commands (`TMPDIR`) and for Claude Code (`CLAUDE_CODE_TMPDIR`). They count toward the disk limit and never go into the change. `/tmp` has 256 MB, in memory |
 | Limits | CPU, memory, processes, time, disk and size of the change |
 | Token or API key | Comes in through standard input, is removed from the logs and blocks the diff if it shows up there |
+| Settings and hooks of the project | `.claude/settings*.json` and `.claude/hooks/`, in any folder, do not go in. If a change adds settings, its review does not load them, and the agent that writes does, with their hooks, commands and variables overridden. `CLAUDE.md` goes in |
 | Checks | Another sandbox, with no token and no access to the model |
 
 `verify`, in `lib.sh`, reads what Docker applied and requires a 403 from the proxy. If anything is missing, nothing runs.
+
+**Why both:** a hook runs by itself, next to the token, before anyone reviewed it. Leaving the files out does not cover a
+change that adds them, which goes on top of the copy. So `agent`, in `lib.sh`, also gives Claude Code `--settings` that win
+over the ones in the project, also when it reads them again in the middle of a session. Turning off only the hooks is not
+enough: `apiKeyHelper` is a command too, and a variable such as `BASH_ENV` makes the shell run a file. `--setting-sources
+project` stays, because it is what loads `CLAUDE.md`. `test.sh` proves it with the real Claude Code, a fake token and no
+network, so it costs nothing.
+
+**The agent that writes still loads settings that a change adds,** such as when it corrects that change or goes on from
+unfinished work. Their hooks, commands and variables are overridden, and nothing else is: permissions, for example, still
+apply. The reviewer loads none of it. Before it starts, `gaia` puts these settings in the difference, whole, and takes the
+files out of its sandbox. When `.claude` is a link to a folder with settings, the link is what goes. The reviewer is told what
+was taken out, and the change keeps it all. Scripts in `.claude/hooks/` stay there to be read: without settings, nothing runs
+them.
+
+**A check that reads settings or hooks of the project does not find them** in the sandbox. Leave it to CI, or make it accept that they are missing.
 
 **Why crates.io is not on the proxy list:** it uses a shared CDN. The proxy sees the requested name, but not the
 `Host` inside TLS, so allowing that domain would allow other sites on the same CDN.
@@ -53,6 +70,8 @@ scripts.
 ## What it does not protect
 - The agent can read the model token or API key. With it, the agent can use the API through the allowed domain, including
   tools that reach the web from the model's servers.
+- Settings that a change adds apply to the agent that writes, except for their hooks, commands and variables.
+- The rest of `.claude/`, such as skills and agents, goes in, and so does what they tell the agent to do.
 - The container shares the kernel with the Docker VM.
 - The disk limit is a check that `gaia` makes every second, not a wall, and it is for accidents. A file hidden on purpose,
   such as one deleted while still open, does not count for its sandbox. Only the free space of the computer shows it, and

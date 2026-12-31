@@ -26,6 +26,26 @@ const REVISE: &str = "The person read what this change decides, and their answer
     Your answer is about the whole change, as if this were its first version: do not mention the questions.";
 const COMPARE: &str = include_str!("../stages/compare.md");
 
+/// The change in plain text, made in the sandbox: without binary contents, and with no file hidden by an attribute.
+/// Compared with the commit: the `add` before it already takes the deleted files out of the index.
+const DIFF: [&str; 6] = ["git", git::NO_ATTRIBUTES, "diff", "HEAD", "--no-ext-diff", "--no-textconv"];
+/// What makes Claude Code load settings, in any folder: the file or, when `.claude` is a link, the link.
+const LOADED: &str = r#"find . -path ./.git -prune -o -name .claude -exec sh -c '
+    for dir do for file in "$dir"/settings*.json; do
+        [ -e "$file" ] || [ -L "$file" ] || continue
+        if [ -L "$dir" ]; then printf "%s\0" "$dir"; break; fi
+        printf "%s\0" "$file"
+    done; done' _ {} +"#;
+/// The same, and the files of this project that the links lead to.
+const WITH_TARGETS: &str = r#"root=$(pwd -P)
+    for path do
+        printf '%s\0' "$path"
+        for file in "$path" "$path"/settings*.json; do
+            real=$(readlink -f "$file") && [ -f "$real" ] || continue
+            case $real in "$root"/.git/*) ;; "$root"/*) printf '%s\0' "${real#"$root"/}" ;; esac
+        done
+    done"#;
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Severity {
@@ -248,6 +268,54 @@ fn schema() -> String {
     .to_string()
 }
 
+/// Settings that the change put in the sandbox of the review.
+struct Settings {
+    /// Where they were, and what their links lead to. The rest of the difference leaves them out.
+    paths: Vec<String>,
+    /// Their part of the difference.
+    shown: String,
+    /// What the reviewer is told about it.
+    notice: String,
+}
+
+/// Takes them out of where Claude Code would load them: a change does not choose the settings of its own review. The
+/// change itself is not touched, and nothing is taken before it is in the difference.
+fn take_settings(layer: &Layer, sandbox: &str) -> Result<Settings> {
+    let run = |command: &[&str], input: &[u8]| {
+        let output = layer.run_in(sandbox, REPO, command, input)?;
+        if !output.status.success() {
+            return fail(format!("could not take out the settings: {}", cmd::tail(&output.stderr, 5)));
+        }
+        Ok(output.stdout)
+    };
+    // The names go from one command to the next as they are, even if they are not text.
+    let each = |command: &[&str], names: &[u8]| run(&[&["xargs", "-0", "-r"], command].concat(), names);
+    let names = |list: &[u8]| list.split(|b| *b == 0).filter(|n| !n.is_empty()).map(<[u8]>::to_vec).collect::<Vec<_>>();
+    let taken = run(&["sh", "-c", LOADED], b"")?;
+    let all = each(&["sh", "-c", WITH_TARGETS, "_"], &taken)?;
+    each(&["git", "--literal-pathspecs", "add", "--force", "--intent-to-add", "--"], &all)?;
+    // Whole, also when Git would call it binary or only say that another file was renamed.
+    let mut diff = DIFF.to_vec();
+    diff.insert(1, "--literal-pathspecs");
+    diff.extend(["--no-renames", "--text", "--"]);
+    let shown = String::from_utf8_lossy(&each(&diff, &all)?).replace('\0', "\u{fffd}");
+    each(&["rm", "-rf", "--"], &taken)?;
+    // Git would say that the change deletes them, and Claude Code tells the reviewer what Git says.
+    each(&["git", "--literal-pathspecs", "reset", "--quiet", "--"], &taken)?;
+    let list: String = names(&taken).iter().map(|n| cmd::name(&String::from_utf8_lossy(n)) + "\n").collect();
+    let notice = if list.is_empty() {
+        list
+    } else {
+        format!(
+            "\nThese were taken out of the files here, so that they do not apply to this review. Each one is a settings \
+             file, or a link named `.claude` to a folder that has one. The change still has them, so they are not \
+             missing. What a link leads to is still in its place.\n\n<taken_out>\n{list}</taken_out>\n"
+        )
+    };
+    let paths = names(&all).into_iter().filter_map(|n| String::from_utf8(n).ok()).collect();
+    Ok(Settings { paths, shown, notice })
+}
+
 /// Several uses of the agent as one, for the record. What one of them did not say is not known for all: a part of it
 /// would look like the whole.
 fn sum(uses: &[Usage]) -> Usage {
@@ -416,6 +484,16 @@ impl Harness {
         })
     }
 
+    /// How the person goes on when only they can edit a file. With a pull request open, a change in the issue would start
+    /// over.
+    pub(crate) fn edit_yourself(&self, t: &Task) -> Result<String> {
+        let how = match &t.pr {
+            None => "and say so in the issue".into(),
+            Some(pr) => format!("in the branch {} of {pr}, and leave the issue as it is", t.branch),
+        };
+        Ok(format!("Edit them yourself, {how}. Then {}", self.way_out(t)?))
+    }
+
     /// The code is written and checked, so it waits for the person instead of being thrown away. `why` is what happened.
     fn out_of_time(&self, t: &Task, rules: &Rules, why: &str) -> Result<Stop> {
         let (issue, times) = (t.issue, self.record.out_of_time(t.id, "review")?);
@@ -470,6 +548,8 @@ impl Harness {
         }
         let report = format!("{}\n\n{}", draft.report.title, draft.body);
         let change = t.change(&self.state)?.unwrap_or_default();
+        // One from a version that still showed them to the author.
+        keep::seen(&self.repo, &t.base_commit, &change, &self.edit_yourself(t)?)?;
         let (mut done, mut started) = (None, false);
         let ended = self.step(t, self.record.attempts(t.id, "review")? + 1, rules, |layer, step| {
             started = true;
@@ -511,13 +591,17 @@ impl Harness {
     ) -> Result<Review> {
         const NAME: &str = "review";
         self.prepare(layer, NAME, rules, change)?;
-        // The change in plain text, made there: without binary contents, and with no file hidden by an attribute.
-        // Compared with the commit: the `add` below already takes the deleted files out of the index.
-        const DIFF: [&str; 6] = ["git", git::NO_ATTRIBUTES, "diff", "HEAD", "--no-ext-diff", "--no-textconv"];
         let locks = guard::LOCKS.map(|name| format!("**/{name}"));
-        let others = locks.each_ref().map(|lock| format!(":(exclude,glob){lock}"));
+        let mut others = locks.each_ref().map(|lock| format!(":(exclude,glob){lock}")).to_vec();
         let locks = locks.map(|lock| format!(":(glob){lock}"));
         layer.must(NAME, REPO, &["git", "add", "--intent-to-add", "."], b"")?;
+        // The project's own are not here, so these come from the change. The reviewer sees them even if Git ignores them.
+        const ADDED: &str = r#"git ls-files -o -z -- "$@" | xargs -0 -r git add --force --intent-to-add --"#;
+        let settings = git::SETTINGS.map(|glob| format!(":(glob){glob}"));
+        let command: Vec<_> = ["sh", "-c", ADDED, "_"].into_iter().chain(settings.iter().map(String::as_str)).collect();
+        layer.must(NAME, REPO, &command, b"")?;
+        let settings = take_settings(layer, NAME)?;
+        others.extend(settings.paths.iter().map(|path| format!(":(exclude,literal){path}")));
         let show = |options: &[&str], paths: &[String]| {
             let paths = paths.iter().map(String::as_str);
             let command: Vec<_> = DIFF.into_iter().chain(options.iter().copied()).chain(paths).collect();
@@ -527,13 +611,16 @@ impl Harness {
             }
             Ok(String::from_utf8_lossy(&shown.stdout).into_owned())
         };
-        let shown = show(&["--", "."], &others)?;
+        let shown = show(&["--", "."], &others)? + &settings.shown;
         // The reviewer cannot ask Git, so it is told which ones changed. Git quotes the odd names.
         let locks = show(&["--no-renames", "--name-status", "--"], &locks)?;
         let locks = if locks.is_empty() { "none\n".into() } else { locks };
         let first = format!(
-            "{told}\n<difference>\n{shown}\n</difference>\n\nThe content of lock files and of binary files is not in the \
-             difference. The lock files that were added (A), modified (M) or deleted (D):\n\n<lock_files>\n{locks}</lock_files>\n"
+            "{told}\n<difference>\n{shown}\n</difference>\n\nSettings and hooks of Claude Code that the project already had, \
+             `.claude/settings*.json` and `.claude/hooks/` in any folder, are not in this sandbox. The ones that the change \
+             adds are in the difference.\n{}\nThe content of lock files and of binary files is not in the \
+             difference. The lock files that were added (A), modified (M) or deleted (D):\n\n<lock_files>\n{locks}</lock_files>\n",
+            settings.notice
         );
         let second = format!("{COMPARE}\n<author>\n{report}\n</author>\n");
         // Only now: preparing the sandbox took a part of it.
@@ -642,6 +729,7 @@ fn review(f: &Files, change: &[u8], told: &str, report: &str, uses: &mut Vec<Usa
     let h = task::open(task::Options::default(), repo, state)?;
     let t = Task { base_commit, ..Task::default() };
     let rules = h.rules(&t)?;
+    keep::seen(&h.repo, &t.base_commit, change, "Review that part yourself, and give a change without it")?;
     let layer = Layer::new(&h.state, &format!("review-{}", h.record.new_run()?), rules.stack)?;
     layer.host_disk()?;
     let preparing = Waiting::on(PREPARING);

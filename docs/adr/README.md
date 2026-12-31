@@ -38,6 +38,7 @@ changes, a new record replaces the old one and says so.
 | [31](0031-the-queue-remembers-the-usage-limit.md) | The queue remembers the usage limit |
 | [32](0032-the-review-only-reads.md) | The review only reads |
 | [33](0033-no-proof-that-a-new-test-fails.md) | No proof that a new test fails |
+| [34](0034-settings-and-hooks-stay-out-of-the-sandbox.md) | Settings and hooks stay out of the sandbox |
 
 **Format:** context, decision, alternatives and consequences, in up to one page. Only list alternatives that were
 really considered.
