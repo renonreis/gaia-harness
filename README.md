@@ -20,6 +20,7 @@ gaia answer 12 "keep the data" # answers a question that stopped the task
 gaia correct 12 "rename the flag to --quiet" --why "clearer for beginners" --apply
 gaia stop                      # stops everything at work on this computer and keeps what was written
 gaia cancel 12
+gaia clean                     # lists the logs that may be deleted; only with --yes are they deleted
 ```
 
 While the agent works, each thing it does is one line, with the time since the step began, such as
@@ -112,6 +113,15 @@ It is read from outside about once a second, so a shorter peak may be missed. Wh
 `at least` marks a number that may be higher. Steps from before `gaia` measured this are `unknown` too. The numbers stay on this
 computer: no issue, pull request or agent gets them. The [runbook](docs/runbook.md#see-what-a-task-used-of-this-computer) says how to
 read them.
+
+### How long the logs are kept
+- **At the end of each `gaia run`,** the logs of all but the 20 newest runs are compressed with the `gzip` of the system, without
+  losing anything. `gaia status <issue>` shows the same with them.
+- **Nothing deletes a log by itself.** `gaia clean` lists the ones that may go, in every project: more than 3 years after the end of
+  their run, and only of tasks that are done or cancelled. `gaia clean --yes` deletes them, with no way back.
+- **The record, the changes and the reviews stay.** What came from a deleted log appears as `unknown`.
+
+The [runbook](docs/runbook.md#old-logs) says how to read a compressed log.
 
 ### What each project used in a period
 `gaia report --since 2026-12-01 --until 2026-12-31` shows, for each project, the cost, the time, why its tasks stopped and their pull

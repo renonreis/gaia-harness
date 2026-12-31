@@ -88,7 +88,7 @@ flowchart TB
 | Report | `src/report.rs` | Cost, time, stops and pull requests of each project in a period, only from the record. It does not interpret the texts of the reasons: those, and the merge, are `unknown`. See [how to read it](runbook.md#see-what-each-project-used-in-a-period) |
 | Failed tests | `src/checks.rs` | Reads the names of the tests that failed from what a check printed |
 | Measures | `src/measure.rs` | CPU, memory and disk of each sandbox and proxy, of each check and of each long command of the agent. See [how it is measured](#what-a-step-uses-of-this-computer) |
-| Retention | `src/keep.rs` | Copies of the project and of the record, worktrees, and the locks of what is at work |
+| Retention | `src/keep.rs` | Copies of the project and of the record, worktrees, and the locks of what is at work. Compresses old logs, and deletes them only when the person asks. See [how long logs are kept](#how-long-logs-are-kept) |
 | Permissions | `src/private.rs` | Keeps the state folder only for its owner. See [Security](#security) |
 | GitHub login | `src/login.rs` | Gives the restricted token to `gh` and to the Git commands that reach GitHub, and to nothing else |
 | Sandbox driver | `src/layer.rs`, `src/agent.rs` | Calls the layer, limits the time and follows the agent |
@@ -310,6 +310,19 @@ against its limits. The disk of a sandbox is the number that the check of its li
 - **It is kept** every 5 seconds and at the end, as JSON in the column `measures` of the step, so a crash loses little. The number of the format of the record
   did not change: an earlier version ignores the column. `gaia review`, which has no task, writes `measures.json` next to its logs.
 - **It stays here.** Only `gaia status` shows it. It is not in what an agent gets, in a commit or in what goes to GitHub.
+
+## How long logs are kept
+A log is what an agent, a check or an installation printed: `events.jsonl`, `*.log`, `agent-errors.txt` and `measure-errors.txt`, in
+the folder of a run. See [ADR 39](adr/0039-how-long-logs-are-kept.md).
+
+- **Compressed:** at the end of each `gaia run`, those of all but the 20 newest runs of all projects, with the `gzip` of the system. The
+  original only goes after the compressed one was unpacked and compared with it. If that fails, the original stays, a line says why,
+  and the task is not affected.
+- **Read:** `src/keep.rs` gives a log to `gaia status` in either form.
+- **Deleted:** only by `gaia clean --yes`, more than 3 years after the end of the run, if its task is done or cancelled, and so is any
+  adjustment that continues it. `gaia clean` alone only lists.
+- **At work:** both need the lock of the task, so they skip what another `gaia` is working on.
+- **Never touched:** the record, the changes and the reviews. Tasks still read them.
 
 ## Copies of the record
 When a stage begins, and at each turn of a queue that waits, `gaia` copies the record to `backups/`, next to it, if the last copy is

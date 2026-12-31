@@ -1,6 +1,8 @@
 mod common;
 mod world;
 
+use gaia::keep;
+use gaia::record::{Record, Task};
 use std::fs;
 use world::{CONTRACT, PASS, REPORT, World, answer, review};
 
@@ -530,4 +532,49 @@ fn a_check_whose_sandbox_ended_first_is_cut_and_not_failed() {
         assert!(text.contains("exit code unknown\n    Failed tests: unknown\n"), "{text}");
         assert!(!text.contains("check.sh: failed"), "{text}");
     }
+}
+
+#[test]
+fn the_details_are_the_same_with_compressed_logs_and_unknown_after_they_are_deleted() {
+    let w = World::new("status-compressed");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(0), "{text}");
+    let events = [
+        turn("m1", 10_000, &[bash("a", "cargo test")]),
+        returned("a", 100),
+        turn("m2", 11_000, &[]),
+        "not json, 漢字".into(),
+        ENDED.into(),
+    ];
+    let runs: Vec<_> = fs::read_dir(w.path("state/runs")).unwrap().map(|e| e.unwrap().path()).collect();
+    for run in &runs {
+        fs::write(run.join("events.jsonl"), events.join("\n")).unwrap();
+    }
+    let status = || {
+        let (code, text) = w.gaia(&["status", "7"]);
+        assert_eq!(code, Some(0), "{text}");
+        text
+    };
+    let before = status();
+    assert!(before.contains("Command lines starting with cargo: 1x") && before.contains("Bash cargo test"), "{before}");
+
+    // With 20 newer runs, these are old.
+    let record = Record::open(&w.path("state")).unwrap();
+    let mut other = Task { repo: "o/other".into(), issue: 1, ..Task::default() };
+    record.add_task(&mut other).unwrap();
+    for i in 0..20 {
+        record.start_step(&other, 1, &format!("newer-{i}"), "m", "e").unwrap();
+    }
+    keep::old_logs(&w.path("state"), &record, "");
+    for run in &runs {
+        assert!(!run.join("events.jsonl").exists() && run.join("events.jsonl.gz").exists(), "{}", run.display());
+    }
+    assert_eq!(status(), before);
+
+    for run in &runs {
+        fs::remove_file(run.join("events.jsonl.gz")).unwrap();
+    }
+    let after = status();
+    assert_eq!(after.matches("- tools: unknown\n").count(), runs.len(), "{after}");
+    assert_eq!(after.matches("Context: unknown\n").count(), runs.len(), "{after}");
 }

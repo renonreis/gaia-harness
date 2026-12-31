@@ -50,6 +50,14 @@ its merge as `unknown` when you come back to the newer one, until GitHub confirm
 
 Take `cpus` and `memory` out of your [`config.toml`](configuration.md) too: a version from before them refuses the file.
 
+A version from before the [compressed logs](#old-logs) does not read them, and `gaia status <issue>` shows their tools and context as
+`unknown`. Nothing is lost. To have them back as they were:
+
+```bash
+find ~/.local/state/gaia/runs -name '*.gz' -exec gunzip {} +
+```
+
+
 A version from before the state folder was only for its owner needs to read the files of its images again. Otherwise its
 proxy does not start, and the task fails with `network or proxy did not start` or `proxy did not refuse a site outside the
 list`. After going back, run this (**not tested** with Docker):
@@ -102,6 +110,7 @@ gaia run <issue>         # continues, with more time if it had none; starts over
 
 The logs of each attempt are in `~/.local/state/gaia/runs/<run>`: `events.jsonl` has what the agent did, `change.diff`
 what it wrote, `check-*.log` the checks, `review.json` what the reviewer found, and `measure-errors.txt` why something could not be measured.
+The name of an [old log](#old-logs) ends in `.gz`.
 
 `gaia status` shows the kind of each stop, such as `time`, `gate` or `finding`: after the state in the list, and as `Kind` in the
 details, for the task and for each attempt that did not pass. The [table](architecture.md#the-kind-of-a-stop) says what each
@@ -392,6 +401,27 @@ Run each one in its own terminal. `gaia run`, `gaia correct --apply`, `gaia revi
 - **"had not started its task", "before it was recorded" or "starts over":** `gaia run` does not bring it back. Run the same
   command again, with a new `--output` for a review.
 - **"still at work" or "an earlier version of gaia is at work":** end that one in its terminal and run `gaia stop` again.
+
+## Old logs
+At the end of each `gaia run`, the logs of all but the 20 newest runs are compressed. The first time may take a while, if there are many.
+To read one without changing it:
+
+```bash
+gzip -dc ~/.local/state/gaia/runs/<run>/events.jsonl.gz | less
+```
+
+To delete the ones that are more than 3 years old, of tasks that are done or cancelled, in every project:
+
+```bash
+gaia clean          # only lists them
+gaia clean --yes    # deletes them, with no way back
+```
+
+The record, `change.diff` and `review.json` stay. `gaia status <issue>` then shows the tools and the context of those runs as `unknown`.
+
+- **"could not be compressed and stay as they are":** the message says why, such as no `gzip` or no free disk. The task is not affected,
+  and the next `gaia run` tries again.
+- **"its issue is being worked on, so its logs stay":** run it again when that `gaia` ends.
 
 ## Go back to a copy of the record
 `gaia` copies `~/.local/state/gaia/gaia.db`, the only history of the tasks, to `backups/`, next to it. It does so when a stage

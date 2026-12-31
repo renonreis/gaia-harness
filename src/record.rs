@@ -267,6 +267,15 @@ pub struct Counted {
     pub last: bool,
 }
 
+/// A run that ended long ago, of a task that is over.
+pub struct Finished {
+    pub run: String,
+    pub repo: String,
+    pub issue: u64,
+    /// In UTC.
+    pub ended: String,
+}
+
 /// A usage limit that stopped the agent, when it is known to come back.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Reached {
@@ -922,6 +931,20 @@ impl Record {
             "SELECT run, folder, base_commit FROM steps JOIN tasks ON tasks.id = steps.task ORDER BY steps.id DESC",
         )?;
         Ok(s.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Runs that ended more than these years ago, from the oldest, of tasks that are done or cancelled. A task that an
+    /// adjustment continues is only over when the adjustment is too.
+    pub fn finished_runs(&self, years: u32) -> Result<Vec<Finished>> {
+        let sql = "SELECT run, repo, issue, ended FROM steps JOIN tasks t ON t.id = steps.task
+                   WHERE ended < datetime('now', ?1) AND state IN ('done', 'cancelled')
+                   AND NOT EXISTS (SELECT 1 FROM tasks later WHERE later.repo = t.repo AND later.issue = t.issue
+                                   AND later.branch = t.branch AND later.id > t.id
+                                   AND later.state NOT IN ('done', 'cancelled'))
+                   ORDER BY steps.id";
+        let mut s = self.db.prepare(sql)?;
+        let run = |r: &Row| Ok(Finished { run: r.get(0)?, repo: r.get(1)?, issue: r.get(2)?, ended: r.get(3)? });
+        Ok(s.query_map([format!("-{years} years")], run)?.collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn history(&self, task: i64) -> Result<Vec<Step>> {

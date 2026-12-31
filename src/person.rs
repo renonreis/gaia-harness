@@ -1,6 +1,6 @@
 //! Everything addressed to the person: warnings, questions at the terminal and the status.
 use crate::config::{Personal, Project};
-use crate::progress::clean;
+use crate::progress::clean as printable;
 use crate::record::{Check, Question, Record, Task, Total};
 use crate::{Kind, Result, cmd, config, fail, git::Repo, github, keep, review, usage};
 use std::io::{self, BufRead, IsTerminal, Write};
@@ -229,6 +229,55 @@ pub fn cancel(issue: u64, force: bool) -> Result<()> {
     Ok(())
 }
 
+/// Shows the logs that may be deleted, of every project, and deletes them only with `yes`.
+pub fn clean(yes: bool) -> Result<()> {
+    let state = config::state_folder()?;
+    let _others = if yes { Some(keep::with_others(&state)?) } else { None };
+    let record = Record::open(&state)?;
+    let (mut runs, mut bytes, mut failed, mut busy) = (0, 0, 0, 0);
+    for old in record.finished_runs(keep::YEARS)? {
+        let folder = state.join("runs").join(&old.run);
+        let logs = keep::logs(&folder);
+        if logs.is_empty() {
+            continue;
+        }
+        let name = format!("{}#{}, run {}", old.repo, old.issue, old.run);
+        let deleted = if yes {
+            keep::delete_logs(&state, &record, &old.run)
+        } else {
+            let t = Task { repo: old.repo, issue: old.issue, ..Task::default() };
+            Ok(keep::is_free(&state, &t).then(|| logs.iter().map(|log| keep::size(log)).sum()))
+        };
+        match deleted {
+            Ok(Some(size)) => {
+                (runs, bytes) = (runs + 1, bytes + size);
+                say!("{name}: ended {} UTC, {:.1} MB in {}", old.ended, size as f64 / 1e6, folder.display());
+            }
+            Ok(None) => {
+                busy += 1;
+                say!("{name}: its issue is being worked on, so its logs stay");
+            }
+            Err(why) => {
+                failed += 1;
+                eprintln!("gaia: {name}: not all of its logs could be deleted: {why}");
+            }
+        }
+    }
+    let mb = bytes as f64 / 1e6;
+    match (runs, yes) {
+        (0, _) if failed + busy > 0 => say!("\nNo logs were deleted."),
+        (0, _) => say!("No logs to delete: none is of a finished task and more than {} years old.", keep::YEARS),
+        (_, true) => {
+            say!("\nDeleted the logs of {runs} run(s), {mb:.1} MB. The record, the changes and the reviews stay.")
+        }
+        (_, false) => {
+            say!("\nThe logs of {runs} run(s), {mb:.1} MB, may be deleted. Nothing was deleted.");
+            say!("To delete them, with no way back: gaia clean --yes");
+        }
+    }
+    if failed > 0 { fail(format!("the logs of {failed} run(s) could not be deleted")) } else { Ok(()) }
+}
+
 /// What the whole task consumed.
 pub fn total(record: &Record, task: i64) -> Result<()> {
     let Total { seconds, tokens, costs, unknown, unknown_tokens } = record.total(task)?;
@@ -255,13 +304,13 @@ fn check(record: &Record, c: &Check) -> Result<()> {
     };
     let code = c.exit_code.map_or("unknown".into(), |code| code.to_string());
     let (started, took) = (record.clock(c.started)?, usage::time(c.seconds));
-    say!("  Check {}: {result}, started {started}, duration {took}, exit code {code}", clean(&c.command));
+    say!("  Check {}: {result}, started {started}, duration {took}, exit code {code}", printable(&c.command));
     match &c.failed_tests {
         _ if c.passed => (),
         None => say!("    Failed tests: unknown"),
         Some(names) => {
             say!("    Failed tests:");
-            names.iter().for_each(|name| say!("    - {}", clean(name)));
+            names.iter().for_each(|name| say!("    - {}", printable(name)));
         }
     }
     Ok(())

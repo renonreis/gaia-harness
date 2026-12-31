@@ -235,6 +235,7 @@ impl Harness {
     fn end(&self, t: &Task, done: Result<bool>) -> Result<bool> {
         person::total(&self.record, t.id)?;
         keep::old_copies(&self.state, &self.record, &self.lock_name())?;
+        keep::old_logs(&self.state, &self.record, &self.lock_name());
         done
     }
 

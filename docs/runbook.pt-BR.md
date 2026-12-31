@@ -50,6 +50,14 @@ merge `unknown` quando você voltar pra mais nova, até o GitHub confirmar.
 
 Tire também o `cpus` e o `memory` do seu [`config.toml`](configuration.pt-BR.md): uma versão anterior a eles recusa o arquivo.
 
+Uma versão anterior aos [logs comprimidos](#logs-antigos) não os lê, e o `gaia status <issue>` mostra as ferramentas e o contexto deles
+como `unknown`. Nada se perde. Pra ter os logs de volta como eram:
+
+```bash
+find ~/.local/state/gaia/runs -name '*.gz' -exec gunzip {} +
+```
+
+
 Uma versão anterior à pasta de estado só do dono precisa voltar a ler os arquivos das imagens dela. Senão, o proxy dela não
 inicia, e a tarefa falha com `network or proxy did not start` ou `proxy did not refuse a site outside the list`. Depois de
 voltar, rode isto (**não testado** com Docker):
@@ -102,6 +110,7 @@ gaia run <issue>         # continua, com mais tempo se ele tinha acabado; recome
 
 Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `events.jsonl` tem o que o agente fez,
 `change.diff` o que ele escreveu, `check-*.log` os checks, `review.json` o que o revisor achou, e `measure-errors.txt` por que algo não pôde ser medido.
+O nome de um [log antigo](#logs-antigos) termina em `.gz`.
 
 O `gaia status` mostra o tipo de cada parada, como `time`, `gate` ou `finding`: depois do estado na lista, e como `Kind` nos
 detalhes, pra tarefa e pra cada tentativa que não passou. A [tabela](architecture.pt-BR.md#o-tipo-de-uma-parada) diz o que cada
@@ -393,6 +402,28 @@ O `gaia stop` funciona de qualquer pasta, diz onde cada issue parou e como conti
 - **"had not started its task", "before it was recorded" ou "starts over":** o `gaia run` não traz de volta. Rode o mesmo
   comando de novo, com outro `--output` se for uma revisão.
 - **"still at work" ou "an earlier version of gaia is at work":** encerre esse no terminal dele e rode `gaia stop` de novo.
+
+## Logs antigos
+No fim de cada `gaia run`, os logs de todas as execuções, menos as 20 mais recentes, são comprimidos. A primeira vez pode demorar, se
+houver muitos. Pra ler um sem mudar nada:
+
+```bash
+gzip -dc ~/.local/state/gaia/runs/<run>/events.jsonl.gz | less
+```
+
+Pra apagar os que têm mais de 3 anos, de tarefas concluídas ou canceladas, em todos os projetos:
+
+```bash
+gaia clean          # só lista
+gaia clean --yes    # apaga, sem volta
+```
+
+O registro, o `change.diff` e o `review.json` ficam. Depois disso, o `gaia status <issue>` mostra as ferramentas e o contexto dessas
+execuções como `unknown`.
+
+- **"could not be compressed and stay as they are":** a mensagem diz por quê, como falta do `gzip` ou de disco livre. A tarefa não é
+  afetada, e o próximo `gaia run` tenta de novo.
+- **"its issue is being worked on, so its logs stay":** rode de novo quando esse `gaia` terminar.
 
 ## Voltar pra uma cópia do registro
 O `gaia` copia o `~/.local/state/gaia/gaia.db`, o único histórico das tarefas, pra `backups/`, ao lado dele. Faz isso quando uma
