@@ -466,6 +466,9 @@ impl Harness {
         self.continuing.set(true);
         while t.stage != "done" {
             stop::check()?;
+            if let Err(why) = keep::back_up(&self.record) {
+                eprintln!("gaia: {why}");
+            }
             match (self.advance_one(t, &rules), &t.pr) {
                 (Err(Stop::Time(why)), pr) => {
                     let pr = pr.as_ref().map_or_else(|| KEPT.into(), |pr| format!("The pull request stays open: {pr}"));

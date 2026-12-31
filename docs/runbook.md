@@ -16,6 +16,23 @@ gaia --version               # needs ~/.local/bin in the PATH
 
 If the tests fail or the binary does not start, nothing changes and the current version stays in use.
 
+### Compare how long installations take
+Each `scripts/version.sh install` adds one line to `~/.local/state/gaia/installs.log`, or to `installs.log` in the folder
+of `GAIA_STATE`, if you set it. It is plain text, and opens without `gaia`:
+
+```
+2026-12-30T18:02:11-0300 a1b2c3d4e5 tests=95 build=48 total=144 ok
+2026-12-31T09:40:37-0300 b2c3d4e5f6 tests=102 build=- total=103 failed
+```
+
+- **In order:** when it ended, the commit, the time of the tests, of the release build and of everything, in seconds, and
+  `ok` or `failed`.
+- **`-`** is a step that did not run, never zero. The time of a step that failed goes up to the failure.
+- **A refusal before the tests,** such as uncommitted changes, is a failed installation too.
+- **Compare with care:** `cargo` reuses what it has already built, which makes the times shorter. Installing the same
+  commit again says little about how long that version takes.
+- **"could not add this installation to":** only the line was lost. The installation ends as it would without the log.
+
 ## Go back to the previous version
 ```bash
 scripts/version.sh rollback
@@ -28,6 +45,8 @@ Before going back, finish or cancel every task that `gaia status` does not show 
 does not know all the stages and answers of a newer one, and could send what you did not accept.
 
 Take `cpus` and `memory` out of your [`config.toml`](configuration.md) too: a version from before them refuses the file.
+
+The copies of the record in `backups/` stay after a rollback. A version from before them makes no more and deletes none.
 
 ## Is it working or stuck?
 While the agent works, the terminal shows a line for each thing it does, in `gaia run`, `gaia correct --apply` and
@@ -155,6 +174,12 @@ what it wrote, `check-*.log` the checks, `review.json` what the reviewer found, 
   `revise`, and it is checked and reviewed again. No other answer is recorded, and **the pull request shows what you
   write in `--instead`**. Then `gaia run <issue>`. About security, the answer is only yes or no. With a no the task waits,
   and a yes is still accepted later.
+  - **To change an image,** in a project with `visual_checks`: add `--images`, as in
+    `gaia answer <issue> no --instead "Add an image" --images`. Without it, a correction after CI cannot change any image,
+    whatever the text says. It is refused without `--instead`. At the terminal, `gaia run` asks it, and an empty answer
+    leaves the whole question for later.
+  - **An answer recorded by an earlier version** does not allow images. If the round ended because of that, ask for the
+    image with `gaia correct ... --apply`.
 - **"the contract came out wrong twice":** nothing was written, and the message says what was wrong. `gaia run <issue>` gives the
   same answer without calling the agent, also after an interruption.
   - **No pull request yet:** make the issue clearer and approve it again, or start over with `--restart`. Both give two new
@@ -211,6 +236,40 @@ each long command of the agent.
 If a measurement fails, the task goes on without it. After going back to an earlier version, the numbers stay in the record and are not
 shown.
 
+## See what each project used in a period
+```bash
+gaia report                                         # the last 30 days, today included
+gaia report --since 2026-12-01 --until 2026-12-31   # both days included
+```
+
+It works from any folder and shows every project of the record with a step in the period. With only `--until`, the period is the 30 days that end
+there; with only `--since`, it goes until today.
+
+- **What counts** is each step that started in these days, in the local time of this computer. A step that goes past midnight counts whole on
+  the day it started.
+- **Cost:** what was charged to an API key, the estimate with a subscription and what has no known origin are in different lines, never
+  added together. `Without the cost of 1 step(s)` means that the amount is missing that one.
+- **Time:** of the agent and of the checks. `unknown in 1 step(s)` means that the real time may be higher. A check that was cut
+  leaves no time.
+- **Stops** come from how each step ended and from the questions, with the names of `gaia status`:
+
+  | Reason | What happened |
+  |---|---|
+  | `failed` | The last attempt of the task did not pass, and there was no other one |
+  | `limit`, `out of time`, `no space` | A limit, the time or the disk ended |
+  | `paused` | The usage limit was reached |
+  | `interrupted` | `gaia stop`, or `gaia` died, also between two steps, such as while it waits for CI; or the queue left the task as it was, because something around it failed |
+  | `refused`, `gave up` | The agent refused, or the token of the model was in the change; the agent had nothing to hand in |
+  | `error` | Something failed, such as Docker or the network |
+  | `waiting` | Only you could solve it, such as a difference too large to review |
+  | `question (...)` | It asked you about the contract, protected files, or a decision that the review found (`review` or `security`). Questions asked together count once, even if you answered at once |
+  | `unknown` | The step has no result, or the reason is only a text, such as CI that did not pass. Of these texts, only the one of the current state of the task is known: earlier ones are not counted |
+
+- **`Still at work`:** a step that did not end yet. It is not a stop, and its cost and time are still `unknown`.
+- **Pull requests** are the ones of the tasks with a step in the period, each one once, also with adjustments. They may have been opened before
+  it: the date is not recorded.
+- **`merge: unknown`:** the record does not have the merge, and the command does not ask GitHub. Open the link to see it.
+
 ## Try the reviewer alone
 Everything it reads is in files, and so is the result. It works on the same kinds of project as a task:
 
@@ -244,7 +303,8 @@ record of the tasks. Its own files are in `~/.local/state/gaia/reviews`, also [w
 - **It waits** without issues, and while the last reading says that more than 70% of the 5 hour window or 85% of the weekly one is used. A reading counts for 5 hours or 7 days. Without one, a single task starts, unless a usage limit already came back before. With `GAIA_KEYCHAIN` or next to another queue, it does not start.
 - **"the usage limit was reached, until it comes back":** nothing starts or goes on before that time, also if you stop the queue and start it again. `gaia run <issue>` does not wait for it, and does not release the queue. When the 5 hour limit comes back, its old reading does not count anymore, but the weekly one still does. What an API key reached does not hold the queue.
 - **It stops** after two failures in a row, as without internet (no listed project can be read), and when the usage limit has no known time to come back. A question, a secret in the issue or an open pull request that needs you does not count as a failure.
-- **"its task was left as it was":** Docker, GitHub or the server of the project failed, and not the task, so the queue stopped. Solve what the message says and start the queue again: it goes on with that task. If it always stops there, give up on it with `gaia cancel <issue>`, in its folder.
+- **"its task was left as it was":** Docker, GitHub or the server of the project failed, or the agent could not reach the API, as without internet. It was not the task, so the queue stopped. Solve what the message says and start the queue again: it goes on with that task. If it always stops there, give up on it with `gaia cancel <issue>`, in its folder.
+- **"the agent could not reach the API":** it did not connect, the connection dropped or the wait ran out. In the queue, start it again when the connection is back. After `gaia run`, the task is `failed`: run it again. An error that the API answered, such as a 503, fails the task in both.
 - **"was skipped":** the message says why. Go on with a task that failed, or whose pause has no known end, with `gaia run <issue>`, in its folder. If no task began, approve it again: remove and add the label.
 
 ## Two at the same time
@@ -265,6 +325,37 @@ Run each one in its own terminal. `gaia run`, `gaia correct --apply`, `gaia revi
 - **"had not started its task", "before it was recorded" or "starts over":** `gaia run` does not bring it back. Run the same
   command again, with a new `--output` for a review.
 - **"still at work" or "an earlier version of gaia is at work":** end that one in its terminal and run `gaia stop` again.
+
+## Go back to a copy of the record
+`gaia` copies `~/.local/state/gaia/gaia.db`, the only history of the tasks, to `backups/`, next to it. It does so when a stage
+begins or while the queue waits, if the last copy is from 24 hours ago or more. The 7 newest stay. The date in each name is in
+UTC. Without `gaia` in use there is no new copy, and all of them are on the same disk: losing it loses everything.
+
+Going back loses what came after the copy: newer tasks leave the history, and the others return to the stage where they
+were. First run `gaia stop`, and go on only if nothing is still at work. Then choose a copy:
+
+```bash
+ls ~/.local/state/gaia/backups
+```
+
+Put its name in the place of `<copy>`. The current record is kept in a new folder, `before-restore-…`. Its `-wal` and `-shm`
+files have to go together, because they would damage the restored one:
+
+```bash
+cd ~/.local/state/gaia
+OLD=$(mktemp -d before-restore-XXXXXX)
+mv gaia.db* "$OLD"/              # fails if there is no record anymore, and that is fine
+cp -n "backups/<copy>" gaia.db   # does not write over a record that is still there
+```
+
+`gaia status` has to show the tasks. A test runs these commands on Linux; on macOS they were **not tested** by hand. To undo it, run
+`gaia stop`, move the `gaia.db*` files out of the way and bring back the ones in `before-restore-…`.
+
+- **Before `gaia run` or `gaia queue`:** look at GitHub for pull requests that the copy does not know. Take `ready` out of
+  their issues, or `gaia` may do that work again. Worktrees and branches from after the copy are still there too.
+- **"the record could not be copied":** the task goes on, and `gaia` tries again in the next stage. The message says why, such as a
+  full disk or a `backups` folder that cannot be written. The older copies stay.
+- **Files with other names** in `backups/` are never deleted. To keep a copy for longer, copy it with another name.
 
 ## Clean up an abandoned sandbox
 `gaia` and the scripts clean up after themselves, and the next `gaia run` cleans up what a crash left. The steps below are

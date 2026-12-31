@@ -42,6 +42,8 @@ struct Events {
     error: Option<String>,
     /// It reached a limit of its own, such as the times it may try to answer in the format.
     gave_up: bool,
+    /// It never got an answer of the API, or lost the connection in the middle of one.
+    unreachable: bool,
 }
 
 impl Events {
@@ -111,6 +113,7 @@ impl Events {
         if e["is_error"] == true || subtype != "success" {
             let text = e["result"].as_str().unwrap_or_default();
             self.gave_up = subtype.starts_with("error_max_");
+            self.unreachable = unreachable(e);
             self.error = Some(format!("{subtype} {}", cmd::tail(text.as_bytes(), 5)));
             if e["api_error_status"] == 429 && self.exhausted.is_none() {
                 self.exhausted = Some(None);
@@ -120,6 +123,21 @@ impl Events {
             (self.exhausted, self.usage.reached) = (None, None);
         }
     }
+}
+
+/// Whether Claude Code got no answer of the API, or only a part of one, in its last event. It is told by the kind of the
+/// error, not by its text, which may quote the API. What the API answered has a status or another kind.
+fn unreachable(e: &Value) -> bool {
+    let kind = &e["api_error"];
+    // A response that stops in the middle has no kind, so there it is this whole text and nothing else.
+    let idle = |text: &str| {
+        let ms = text.strip_prefix("API Error: stream idle: no bytes for ").and_then(|t| t.strip_suffix("ms"));
+        ms.is_some_and(|ms| ms.parse::<u64>().is_ok())
+    };
+    e["api_error_status"].is_null()
+        && (kind == "connection_failed"
+            || kind == "request_timeout"
+            || kind.is_null() && e["result"].as_str().is_some_and(idle))
 }
 
 fn plain(v: &mut Value) {
@@ -149,6 +167,11 @@ pub fn run(layer: &Layer, r: &Request, so_far: impl FnMut(&Usage) + Send) -> (Us
         }
         match (events.error.take(), events.answer.take()) {
             (Some(error), _) if events.gave_up => Err(Stop::GaveUp(format!("the agent failed: {error}"))),
+            // As with Docker or GitHub, it says nothing about the task.
+            (Some(error), _) if events.unreachable => Err(Stop::Around(format!(
+                "the agent could not reach the API: {}",
+                error.trim_start_matches("success ")
+            ))),
             (Some(error), _) => fail(format!("the agent failed: {error}")),
             (None, Some(answer)) => Ok(answer),
             (None, None) if events.ended => Err(Stop::GaveUp("the agent did not answer in the expected format".into())),
@@ -298,6 +321,34 @@ mod tests {
         assert_eq!(reached(&[rejected, failed]), Some((99, None)));
         assert_eq!(reached(&[&weekly, failed]), Some((99, Some("seven_day".into()))));
         assert_eq!((reached(&[failed]), reached(&[&weekly, finished])), (None, None));
+    }
+
+    #[test]
+    fn only_what_the_api_did_not_answer_is_a_lost_connection() {
+        let unreachable = |more: &str| {
+            let line = format!(r#"{{"type":"result","subtype":"success","is_error":true,"result":"API Error"{more}}}"#);
+            let e = read(&[&line]).0;
+            assert!(e.error.is_some(), "{line}");
+            e.unreachable
+        };
+        // As the version of Claude Code in the sandbox says it, also when it is the proxy that does not connect.
+        assert!(unreachable(r#","api_error":"connection_failed","api_error_status":null"#));
+        assert!(unreachable(r#","api_error":"request_timeout","api_error_status":null"#));
+        assert!(unreachable(r#","api_error_status":null,"result":"API Error: stream idle: no bytes for 10000ms""#));
+        // The API answered, or something else failed, and the text does not change that.
+        for more in [
+            "",
+            r#","api_error_status":503,"result":"API Error: 503 Unable to connect to API""#,
+            r#","api_error_status":503,"api_error":"connection_failed""#,
+            r#","api_error_status":null,"api_error":"unexpected_response""#,
+            r#","api_error_status":null,"result":"API Error: Unable to connect to API""#,
+            r#","api_error_status":null,"result":"API Error: x stream idle: no bytes for 10000ms""#,
+            r#","api_error_status":500,"result":"API Error: stream idle: no bytes for 10000ms""#,
+        ] {
+            assert!(!unreachable(more), "{more}");
+        }
+        let finished = r#"{"type":"result","subtype":"success","is_error":false,"structured_output":{}}"#;
+        assert!(!read(&[finished]).0.unreachable);
     }
 
     #[test]

@@ -214,6 +214,32 @@ fn it_holds_a_place_even_waiting_and_stops_with_its_task_keeping_the_work() {
     }
 }
 
+/// How many copies of the record there are.
+fn backups(w: &World) -> usize {
+    let names = fs::read_dir(w.path("state/backups")).into_iter().flatten().flatten().map(|f| f.file_name());
+    names.filter(|name| name.to_string_lossy().ends_with(".db") && name != "gaia-unfinished.db").count()
+}
+
+#[test]
+fn the_record_is_copied_while_the_queue_waits_and_a_failure_is_said_once() {
+    let w = world("queue-backup", READING);
+    ready(&w, "repo", "");
+    w.write("state/backups", "in the way");
+    let queue = start(&w);
+    let failure = "the record could not be copied";
+    until(&w, "said", failure);
+    // Some more turns of the queue, which also fail.
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(w.read("said").matches(failure).count(), 1);
+    fs::remove_file(w.path("state/backups")).unwrap();
+    let begin = Instant::now();
+    while backups(&w) == 0 && begin.elapsed().as_secs() < 60 {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    takes(&w, queue, NOTHING);
+    assert_eq!(backups(&w), 1);
+}
+
 #[test]
 fn what_an_api_key_reached_in_another_run_does_not_hold_the_queue() {
     let (key, own) = (World::paid_by("api_key"), World::paid_by("subscription"));
@@ -372,6 +398,70 @@ fn without_docker_or_the_server_what_was_interrupted_stays_for_the_next_start() 
     fs::rename(w.path("gone.git"), w.path("origin.git")).unwrap();
     let (taken, said) = takes(&w, start(&w), NOTHING);
     assert_eq!(taken, "+7 +8", "none of it counts as a cut: {said}");
+}
+
+/// Shell lines of an agent that ends as Claude Code does after this error, which has a status only if the API answered.
+fn api_error(kind: &str, status: &str, text: &str) -> String {
+    let error = format!(r#""api_error":{kind},"api_error_status":{status},"result":"API Error: {text}""#);
+    format!("echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,{error}}}'; exit 1\n")
+}
+
+#[test]
+fn without_the_api_the_task_stays_at_any_stage_and_each_start_tries_it_once() {
+    let w = world("queue-api", READING);
+    ready(&w, "repo", "7 01 a, 8 02 a");
+    let lost = api_error("\"connection_failed\"", "null", "Unable to connect to API (ECONNREFUSED)");
+    let slow = api_error("\"request_timeout\"", "null", "Request timed out.");
+    let why = "the agent could not reach the API: API Error: Unable to connect to API (ECONNREFUSED)";
+    let plan = format!("{READING}\n{}", answer(CONTRACT));
+
+    w.agent(&lost, "exit 1");
+    leaves(&w, "takes issue #7", why);
+    leaves(&w, "goes on with issue #7", why);
+    assert_eq!(w.log(), "plan plan", "one for each start");
+
+    w.agent(&plan, &format!("echo hello > hello.txt\n{slow}"));
+    leaves(&w, "goes on with issue #7", "the agent could not reach the API: API Error: Request timed out.");
+    w.agent("exit 1", &format!("grep -q hello hello.txt || exit 2\n{lost}"));
+    leaves(&w, "goes on with issue #7", why);
+    assert_eq!(w.log(), "plan plan plan execute execute");
+
+    // In the first answer of the reviewer, and then in the second one.
+    w.agent("exit 1", &format!("grep -q hello hello.txt || exit 2\n{}", answer(REPORT)));
+    w.reviewer(&lost);
+    leaves(&w, "goes on with issue #7", why);
+    w.reviewer(&format!("[ -z \"$GAIA_RESUME\" ] || {{ {lost}}}\n{}", world::review("[]")));
+    leaves(&w, "goes on with issue #7", why);
+    assert_eq!((w.log().as_str(), w.reviews()), ("plan plan plan execute execute execute", 2));
+
+    // The connection is back.
+    w.reviewer(&world::review("[]"));
+    agent(&w, READING);
+    let (taken, said) = takes(&w, start(&w), NOTHING);
+    assert_eq!(taken, "+7 8", "{said}");
+    assert_eq!(w.log(), "plan plan plan execute execute execute plan execute", "what was done is not done again");
+    assert!(w.read("told").contains("#7: the pull request is ready"), "{said}");
+}
+
+#[test]
+fn what_the_api_answered_or_an_agent_without_a_result_still_fails_the_task() {
+    let w = world("queue-api-answered", READING);
+    let lost = api_error("\"connection_failed\"", "null", "Unable to connect to API (ECONNREFUSED)");
+    w.agent(&lost, "exit 1");
+    ready(&w, "repo", "9 01 a");
+    assert_eq!(w.gaia(&["run", "9"]).0, Some(1));
+    assert!(w.gaia(&["status", "9"]).1.contains("State: failed"), "only the queue leaves it as it was");
+
+    let answered = api_error("null", "503", "503 Unable to connect to API");
+    let which = "$(grep '^it ' $W/state/runs/$GAIA_RUN/request.md)";
+    w.agent(&format!("{READING}\ncase {which} in *answers*) {answered} ;; esac\nexit 1"), "exit 1");
+    ready(&w, "repo", "9 01 a, 7 02 it answers, 8 03 a");
+    let (taken, said) = takes(&w, start(&w), "two tasks failed in a row");
+    assert!(taken == "7 8" && said.contains("#9 of o/r was skipped: its task is failed"), "{said}");
+    assert!(!said.contains("could not reach the API") && !said.contains("left as it was"), "{said}");
+    for n in ["7", "8"] {
+        assert!(w.gaia(&["status", n]).1.contains("State: failed"), "{n}: {said}");
+    }
 }
 
 #[test]
