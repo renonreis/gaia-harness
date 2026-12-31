@@ -85,8 +85,9 @@ flowchart TB
 | Instruções | `stages/` | O que o agente lê em cada etapa |
 | Conferência do contrato | `src/stage.rs` | Compara o que foi prometido com o que foi escrito |
 | Guardas | `src/guard.rs` | Textos, segredos, caminhos protegidos e risco |
-| Registro | `src/record.rs` | Um arquivo SQLite pra todos os projetos: tarefas, com os limites que a pessoa diminuiu e quantas vezes cada uma foi cortada, tentativas, custo e o que pagou por ele, o limite de uso que cada tentativa atingiu e quando ele volta, o que os sandboxes dela usaram deste computador, perguntas e correções |
+| Registro | `src/record.rs` | Um arquivo SQLite pra todos os projetos: tarefas, com os limites que a pessoa diminuiu e quantas vezes cada uma foi cortada, tentativas, custo e o que pagou por ele, o limite de uso que cada tentativa atingiu e quando ele volta, o que os sandboxes dela usaram deste computador, [cada check e cada espera pelo CI](#como-os-checks-e-o-ci-são-registrados), perguntas e correções |
 | Uso | `src/usage.rs` | Tempo, tokens, custo e ferramentas de cada etapa, pelo que o Claude Code informa. Cobrança e estimativa nunca são somadas. Dos eventos já registrados, também quanto o contexto cresceu depois de cada turno, que é exato, e uma estimativa do que cada comando trouxe pra ele |
+| Testes que falharam | `src/checks.rs` | Lê os nomes dos testes que falharam do que um check imprimiu |
 | Medidas | `src/measure.rs` | CPU, memória e disco de cada sandbox e proxy, de cada check e de cada comando longo do agente. Veja [como é medido](#o-que-uma-etapa-usa-deste-computador) |
 | Retenção | `src/keep.rs` | Cópias do projeto, worktrees e as travas do que está em andamento |
 | Login no GitHub | `src/login.rs` | Entrega o token restrito ao `gh` e aos comandos do Git que falam com o GitHub, e a mais ninguém |
@@ -210,6 +211,20 @@ o Git ignora também conta, mas não uma pasta ignorada inteira, como `target/`.
 
 **Planejado:** a publicação depois do merge. Também vai dar pra usar mais de um
 agente na mesma tarefa, mas só quando a pessoa pedir ou aceitar uma sugestão. O padrão continua sendo um.
+
+## Como os checks e o CI são registrados
+- **Um check** tem comando, resultado, início, duração e código de saída. Se não passou, os nomes dos testes que falharam são lidos da saída
+  dele. Só o código de saída decide o resultado: a leitura dos nomes vem depois, e não consegue mudá-lo.
+- **Um check cujo sandbox terminou antes** é registrado como cortado, com início e duração, e sem código de saída nem nomes: não tem
+  resultado.
+- **A saída é do projeto, então não é confiável.** Os nomes só valem se batem com o número que o executor de testes informa, num relatório
+  com começo e fim. Uma saída de 1 MB ou mais pode ter perdido o começo. Em qualquer outro caso, os nomes são `unknown`.
+- **Uma espera pelo CI** é registrada quando começa e recebe a duração quando termina, seja qual for o resultado. Uma que foi cortada fica
+  sem duração, que é `unknown`.
+- **Ficam em tabelas próprias,** `check_details` e `ci_waits`. Uma versão anterior escreve na tabela `checks` sem os nomes das colunas, então
+  essa não pode ganhar outra. O número do formato não mudou: uma versão anterior ainda lê e grava no registro, e ignora as tabelas
+  novas.
+- **Fica aqui.** Só o `gaia status <issue>` mostra.
 
 ## O que uma etapa usa deste computador
 Enquanto uma etapa trabalha, a operação `measure` pergunta ao Docker, pelo socket dele neste computador, o que cada sandbox daquela

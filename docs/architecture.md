@@ -83,8 +83,9 @@ flowchart TB
 | Instructions | `stages/` | What the agent reads in each stage |
 | Contract checks | `src/stage.rs` | Compares what was promised with what was written |
 | Guards | `src/guard.rs` | Texts, secrets, protected paths and risk |
-| Record | `src/record.rs` | One SQLite file for every project: tasks, with the limits that the person lowered and how many times each was cut, attempts, cost and what paid for it, the usage limit that each attempt reached and when it comes back, what its sandboxes used of this computer, questions and corrections |
+| Record | `src/record.rs` | One SQLite file for every project: tasks, with the limits that the person lowered and how many times each was cut, attempts, cost and what paid for it, the usage limit that each attempt reached and when it comes back, what its sandboxes used of this computer, [each check and each wait for CI](#how-the-checks-and-ci-are-recorded), questions and corrections |
 | Usage | `src/usage.rs` | Time, tokens, cost and tools of each stage, from what Claude Code reports. A charge and an estimate are never added together. From the events already recorded, also how much the context grew after each turn, which is exact, and an estimate of what each command brought into it |
+| Failed tests | `src/checks.rs` | Reads the names of the tests that failed from what a check printed |
 | Measures | `src/measure.rs` | CPU, memory and disk of each sandbox and proxy, of each check and of each long command of the agent. See [how it is measured](#what-a-step-uses-of-this-computer) |
 | Retention | `src/keep.rs` | Copies of the project, worktrees, and the locks of what is at work |
 | GitHub login | `src/login.rs` | Gives the restricted token to `gh` and to the Git commands that reach GitHub, and to nothing else |
@@ -213,6 +214,20 @@ ignores counts too, but not a folder that is ignored as a whole, such as `target
 
 **Planned:** publishing after the merge. More than one agent on the same task
 will also be possible, but only when the person asks for it or accepts a suggestion. The default stays at one.
+
+## How the checks and CI are recorded
+- **A check** has its command, result, start, duration and exit code. If it did not pass, the names of the tests that failed are read from its
+  output. Only the exit code decides the result: reading the names comes after it, and cannot change it.
+- **A check whose sandbox ended first** is recorded as cut, with its start and duration, and without an exit code or names: it has no
+  result.
+- **The output belongs to the project, so it is not trusted.** The names count only if they match the number that the runner gives, in a report with
+  its beginning and its end. An output of 1 MB or more may have lost its beginning. In any other case, the names are `unknown`.
+- **A wait for CI** is recorded when it starts and gets its duration when it ends, whatever the result. One that was cut stays without a
+  duration, which is `unknown`.
+- **They are in tables of their own,** `check_details` and `ci_waits`. An earlier version writes the table `checks` without the names of its columns, so
+  that one may not get another. The number of the format did not change: an earlier version still reads and writes the record, and ignores the
+  new tables.
+- **It stays here.** Only `gaia status <issue>` shows it.
 
 ## What a step uses of this computer
 While a step works, the operation `measure` asks Docker, through its socket on this computer, what each sandbox of that run

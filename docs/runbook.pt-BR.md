@@ -187,6 +187,26 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
   nelas.
 - **"could not clean up":** abra o Docker e rode de novo.
 
+## Ver como foram os checks e o CI
+```bash
+gaia status <issue>
+```
+
+Cada etapa que rodou checks tem uma linha pra cada um, em ordem, e `Failed tests` embaixo dos que não passaram. As esperas pelo CI vêm depois
+das etapas, uma linha cada: outro `gaia run` é outra espera. As horas são as do relógio deste computador.
+
+- **`Failed tests: unknown`:** não deu pra ler os nomes. O check pode não ser um teste, pode ter falhado antes dos testes, como na compilação, ou
+  usa um executor que não é `cargo test`, Vitest ou Playwright. Ele também pode ter sido cortado, ou impresso 1 MB ou mais. O fim da saída
+  está em `check-*.log`, nos [registros da tentativa](#uma-tarefa-parou).
+- **`exit code unknown`:** um sinal terminou o check, o check foi cortado, ou o código não foi registrado.
+- **`duration unknown` numa espera pelo CI:** o `gaia` morreu no meio dela, ou ainda está esperando.
+- **Tudo `unknown`:** a versão que rodou ainda não registrava isso.
+- **`cut` no lugar do resultado:** o sandbox terminou antes do check, como pelo `gaia stop` ou por um limite. Não diz nada sobre a mudança.
+  Se o próprio `gaia` foi morto ou forçado a terminar, aquele check não tem linha.
+
+Depois de [voltar pra uma versão anterior](#voltar-pra-versão-anterior), esses detalhes continuam no registro e não aparecem. O que aquela
+versão rodar fica `unknown` depois.
+
 ## Ver o que uma tarefa usou deste computador
 ```bash
 gaia status <issue>

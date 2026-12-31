@@ -71,6 +71,23 @@ It also shows where the tokens of each stage went, for tasks already recorded to
 An agent started by the agent is left out: it has a context of its own. What is not known, such as what came after the last turn
 of an interrupted stage, appears as `unknown`.
 
+### How the checks and CI went
+`gaia status <issue>` also shows each check of each step, and each wait for CI, with the time on the clock of this computer:
+
+```
+  Check cargo fmt --check: passed, started 2026-12-31 10:02:11, duration 1 s, exit code 0
+  Check cargo test --locked: failed, started 2026-12-31 10:02:12, duration 48 s, exit code 101
+    Failed tests:
+    - tests::says_hello
+
+Wait for CI: started 2026-12-31 10:09:40, duration 3 min 20 s
+```
+
+The names of the tests that failed are read from what `cargo test`, Vitest and Playwright print. If they cannot be read, or not all of
+them, `gaia` says `unknown`. So is anything else that was not recorded, such as in a task from before `gaia` recorded this, or the duration
+of a wait for CI that was cut. None of it changes the result of a check or goes to GitHub. The
+[runbook](docs/runbook.md#see-how-the-checks-and-ci-went) says how to read it.
+
 ### What it used of this computer
 `gaia status <issue>` also shows, for each step, the CPU time, the peak memory and the disk of every sandbox and of its proxy, and
 of all of them together. With them you can see if tasks fit side by side:

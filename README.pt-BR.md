@@ -72,6 +72,23 @@ Ele também mostra para onde foram os tokens de cada etapa, inclusive em tarefas
 Um agente iniciado pelo agente fica de fora: ele tem um contexto próprio. O que não dá pra saber, como o que veio depois do
 último turno de uma etapa interrompida, aparece como `unknown`.
 
+### Como foram os checks e o CI
+O `gaia status <issue>` também mostra cada check de cada etapa, e cada espera pelo CI, com a hora no relógio deste computador:
+
+```
+  Check cargo fmt --check: passed, started 2026-12-31 10:02:11, duration 1 s, exit code 0
+  Check cargo test --locked: failed, started 2026-12-31 10:02:12, duration 48 s, exit code 101
+    Failed tests:
+    - tests::says_hello
+
+Wait for CI: started 2026-12-31 10:09:40, duration 3 min 20 s
+```
+
+Os nomes dos testes que falharam são lidos do que o `cargo test`, o Vitest e o Playwright imprimem. Se não dá pra ler, ou não todos, o
+`gaia` diz `unknown`. O mesmo vale pra tudo que não foi registrado, como numa tarefa de antes de o `gaia` registrar isso, ou a duração de
+uma espera pelo CI que foi cortada. Nada disso muda o resultado de um check nem vai pro GitHub. O
+[runbook](docs/runbook.pt-BR.md#ver-como-foram-os-checks-e-o-ci) explica como ler.
+
 ### O que foi usado deste computador
 O `gaia status <issue>` também mostra, por etapa, o tempo de CPU, o pico de memória e o disco de cada sandbox e do proxy dele, e
 de todos juntos. Com eles dá pra ver se tarefas cabem lado a lado:

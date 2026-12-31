@@ -2,7 +2,7 @@ mod common;
 mod world;
 
 use std::fs;
-use world::{CONTRACT, World, answer};
+use world::{CONTRACT, PASS, REPORT, World, answer};
 
 #[test]
 fn without_tasks_the_commands_say_so_and_do_nothing() {
@@ -221,4 +221,148 @@ fn a_command_in_the_status_cannot_command_the_terminal() {
     assert!(!text.contains(|c: char| c != '\n' && (c.is_control() || "\u{202e}\u{200b}".contains(c))), "{text:?}");
     let long = text.lines().find(|l| l.contains("漢漢")).unwrap();
     assert!(long.ends_with('…') && long.chars().count() < 80, "{long}");
+}
+
+/// Whether a line starts and ends like this, with a time and a duration that were read in between.
+fn has(text: &str, start: &str, end: &str) -> bool {
+    text.lines().any(|line| {
+        let between = line.strip_prefix(start).and_then(|rest| rest.strip_suffix(end));
+        between.and_then(|b| b.split_once(", duration ")).is_some_and(|(time, took)| {
+            time.len() == 19 && time.starts_with("20") && time.matches(':').count() == 2 && took.ends_with(" s")
+        })
+    })
+}
+
+#[test]
+fn a_run_shows_when_each_check_ran_its_exit_code_and_the_tests_that_failed() {
+    let w = World::new("status-checks");
+    w.write("repo/gaia.toml", "checks = [\"sh check.sh\", \"sh lint.sh\"]\n");
+    let report = "running 1 test\ntest a::b ... FAILED\n\nfailures:\n\nfailures:\n    a::\\033[2Jb\\007\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n";
+    w.write(
+        "repo/check.sh",
+        &format!("[ \"$(cat hello.txt)\" = hello ] || {{ printf '{}'; exit 101; }}\n", report.replace('\n', "\\n")),
+    );
+    w.write("repo/lint.sh", "[ \"$(cat hello.txt)\" = hello ] || { echo 'not a test'; exit 3; }\n");
+    w.commit("test: checks");
+    let writes = format!("[ -e hello.txt ] && echo hello > hello.txt || echo no > hello.txt\n{}", answer(REPORT));
+    w.agent(&answer(CONTRACT), &writes);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(0), "{text}");
+    let (code, text) = w.gaia(&["status", "7"]);
+    assert_eq!(code, Some(0), "{text}");
+    let first = text.split_once("\nexecute 1: failed").unwrap().1.split_once("\nexecute 2: passed").unwrap();
+    assert!(has(first.0, "  Check sh check.sh: failed, started ", ", exit code 101"), "{text}");
+    assert!(first.0.contains("exit code 101\n    Failed tests:\n    - a::b\n  Check sh lint.sh"), "{text:?}");
+    assert!(has(first.0, "  Check sh lint.sh: failed, started ", ", exit code 3"), "{text}");
+    assert!(first.0.contains("exit code 3\n    Failed tests: unknown\n"), "{text}");
+    for check in ["check.sh", "lint.sh"] {
+        let start = format!("  Check sh {check}: passed, started ");
+        assert!(has(first.1, &start, ", exit code 0"), "{text}");
+    }
+    assert!(!first.1.contains("Failed tests"), "{text}");
+    // It stays on this computer.
+    assert!(!w.read("gh/body").contains("exit code"));
+}
+
+#[test]
+fn each_wait_for_ci_shows_how_long_it_took_however_it_ended() {
+    let failed = PASS.replace(r#""pass""#, r#""fail""#);
+    let pending = PASS.replace(r#""pass""#, r#""pending""#);
+    let waits = |w: &World| {
+        let (code, text) = w.gaia(&["status", "7"]);
+        assert_eq!(code, Some(0), "{text}");
+        assert!(
+            text.lines().filter(|l| l.starts_with("Wait for CI")).all(|l| !l.contains("started unknown")),
+            "{text}"
+        );
+        text.lines()
+            .filter_map(|l| l.strip_prefix("Wait for CI: ")?.rsplit_once(", duration "))
+            .map(|l| l.1.into())
+            .collect::<Vec<String>>()
+    };
+    // It fails, and passes after the correction.
+    let w = World::new("status-ci-fails");
+    w.write("gh/checks", &failed);
+    w.write("gh/checks-next", PASS);
+    let report =
+        REPORT.replace(r#""unplanned":[]"#, r#""unplanned":[{"path":"README.md","reason":"CI asked for it"}]"#);
+    w.agent(
+        &answer(CONTRACT),
+        &format!(
+            "if [ -e hello.txt ]; then echo >> README.md\n{}else echo hello > hello.txt\n{}fi\n",
+            answer(&report),
+            answer(REPORT)
+        ),
+    );
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute execute"), "{text}");
+    let both = waits(&w);
+    assert!(both.len() == 2 && both.iter().all(|t| t.ends_with(" s")), "{both:?}");
+
+    // It does not end in time, then gaia is killed, and then it passes.
+    let w = World::new("status-ci-time");
+    w.write("gh/checks", &pending);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(3), "{text}");
+    assert!(text.contains("CI did not finish in time"), "{text}");
+    let first = waits(&w);
+    assert!(first.len() == 1 && first[0].ends_with(" s"), "{first:?}");
+    w.program(
+        "gh",
+        &format!(
+            "[ \"$1 $2\" != 'pr checks' ] || touch '{}'\n. '{}'",
+            w.path("writing").display(),
+            common::project().join("tests/fake/gh").display()
+        ),
+    );
+    w.kill_while_writing(&["run", "7"]);
+    assert_eq!(waits(&w), [first[0].as_str(), "unknown"]);
+    w.write("gh/checks", PASS);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(0), "{text}");
+    let all = waits(&w);
+    assert!(all.len() == 3 && all[1] == "unknown" && all[2].ends_with(" s"), "{all:?}");
+}
+
+#[test]
+fn a_task_from_before_the_details_shows_them_as_unknown() {
+    let w = World::new("status-old");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(0), "{text}");
+    let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+    record.execute_batch("DROP TABLE check_details; DROP TABLE ci_waits").unwrap();
+    let (code, text) = w.gaia(&["status", "7"]);
+    assert_eq!(code, Some(0), "{text}");
+    let check = text.lines().find(|l| l.starts_with("  Check sh check.sh: passed, started unknown, duration "));
+    assert!(check.is_some_and(|l| l.ends_with(" s, exit code unknown")), "{text}");
+    assert!(text.contains("\nWait for CI: started unknown, duration unknown\n"), "{text}");
+    record.execute("UPDATE checks SET passed = 0", []).unwrap();
+    let (_, text) = w.gaia(&["status", "7"]);
+    assert!(text.contains("exit code unknown\n    Failed tests: unknown\n"), "{text}");
+}
+
+#[test]
+fn a_check_whose_sandbox_ended_first_is_cut_and_not_failed() {
+    // By a limit of disk, and by `gaia stop`.
+    for (name, lines) in [("limit", "echo 3 > \"$W/state/disk\"; sleep 60"), ("stop", "touch \"$W/writing\"; sleep 60")]
+    {
+        let w = World::new(&format!("status-cut-{name}"));
+        w.cut_checks("hello.txt", lines);
+        let mut run = w.start(&["run", "7"]);
+        if name == "stop" {
+            let start = std::time::Instant::now();
+            while !w.path("writing").exists() {
+                assert!(start.elapsed().as_secs() < 60, "the check did not start");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            let (code, text) = w.gaia(&["stop"]);
+            assert_eq!(code, Some(0), "{text}");
+        }
+        assert_eq!(run.wait().unwrap().code(), Some(3));
+        let (code, text) = w.gaia(&["status", "7"]);
+        assert_eq!(code, Some(0), "{text}");
+        assert!(has(&text, "  Check sh check.sh: cut, started ", ", exit code unknown"), "{text}");
+        assert!(text.contains("exit code unknown\n    Failed tests: unknown\n"), "{text}");
+        assert!(!text.contains("check.sh: failed"), "{text}");
+    }
 }

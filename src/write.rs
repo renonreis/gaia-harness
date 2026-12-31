@@ -1,12 +1,12 @@
 //! The second stage: the code, compared with the contract and checked in a clean sandbox.
 use crate::layer::Layer;
 use crate::progress::{PREPARING, Waiting};
-use crate::record::{Question, Task};
+use crate::record::{Check, Question, Task};
 use crate::stage::{self, Contract, Report};
 use crate::task::{Ask, Harness, REPO, Rules, Writes};
-use crate::{Result, Stop, cmd, guard, keep};
+use crate::{Result, Stop, checks, cmd, guard, keep};
 use std::fs;
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 impl Harness {
     /// Writes the code until the checks pass or the attempts run out.
@@ -159,9 +159,10 @@ impl Harness {
         self.repository(layer, "checks", REPO, &rules.releases)?;
         layer.must("checks", REPO, &["git", "apply", "--whitespace=nowarn", "-"], diff)?;
         drop(preparing);
-        let checks = rules.install.into_iter().chain(rules.project.checks.iter().map(String::as_str));
-        for (i, check) in checks.enumerate() {
+        let commands = rules.install.into_iter().chain(rules.project.checks.iter().map(String::as_str));
+        for (i, check) in commands.enumerate() {
             say!("run  {check}");
+            let started = SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs());
             let measured = layer.meter.check_starts("checks");
             let (start, running) = (Instant::now(), Waiting::on(&format!("Running {check}")));
             let output = layer.shell("checks", REPO, check)?;
@@ -169,12 +170,16 @@ impl Harness {
             drop(running);
             layer.meter.check_ended("checks", check, seconds, measured);
             say!("{} {check} ({seconds} s)", if passed { "ok  " } else { "FAIL" });
-            self.record.add_check(step, check, passed, seconds)?;
             let log = output.stdout;
+            // A check that ended because its sandbox did says nothing about the change.
+            let alive = if passed { Ok(()) } else { layer.must("checks", REPO, &["true"], b"") };
+            let cut = alive.is_err();
+            let failed_tests = if passed || cut { None } else { checks::failed_tests(&log) };
+            let (command, exit_code) = (check.to_string(), output.status.code().filter(|_| !cut));
+            self.record.add_check(step, &Check { command, passed, seconds, started, exit_code, failed_tests, cut })?;
             fs::write(layer.folder().join(format!("check-{}.log", i + 1)), &log)?;
+            alive?;
             if !passed {
-                // A check that ended because its sandbox did says nothing about the change.
-                layer.must("checks", REPO, &["true"], b"")?;
                 problems.push(format!("the check `{check}` failed:\n{}", cmd::tail(&log, 60)));
                 if rules.install == Some(check) {
                     break; // Without the packages, every other check would only repeat it.
