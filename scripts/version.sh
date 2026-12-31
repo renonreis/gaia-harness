@@ -9,6 +9,8 @@ set -euo pipefail
 ROOT=${GAIA_ROOT:-$HOME/.local/share/gaia}
 BIN=${GAIA_BIN:-$HOME/.local/bin}
 STACK=$ROOT/stack      # activated versions, in order; the last one is active
+LOG=${GAIA_STATE:-${HOME:-}/.local/state/gaia}/installs.log      # one line for each installation
+[[ $LOG == /* ]] || LOG=$PWD/$LOG      # `install` changes folder
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 active() { [ -s "$STACK" ] && tail -1 "$STACK" || true; }
@@ -40,15 +42,35 @@ save() {
   echo "active: $name"
 }
 
+# Adds the line of this installation, also when it failed or was interrupted. Runs in a subshell, so nothing that goes
+# wrong here changes how the installation ends.
+log_install() (
+  tests=- build=-
+  [ -z "$TESTS_FROM" ] || tests=$((${BUILD_FROM:-$SECONDS} - TESTS_FROM))
+  [ -z "$BUILD_FROM" ] || build=$((${BUILD_TO:-$SECONDS} - BUILD_FROM))
+  line="$(date +%Y-%m-%dT%H:%M:%S%z) $COMMIT tests=$tests build=$build total=$((SECONDS - INSTALL_FROM)) $RESULT"
+  # Something else in its place, such as a pipe, could hold the installation forever.
+  { mkdir -p "$(dirname "$LOG")" && { [ ! -e "$LOG" ] || [ -f "$LOG" ]; } && echo "$line" >> "$LOG"; } 2>/dev/null ||
+    echo "WARNING: could not add this installation to $LOG" >&2
+)
+
 install() {
+  INSTALL_FROM=$SECONDS TESTS_FROM="" BUILD_FROM="" BUILD_TO="" COMMIT=- RESULT=failed
+  trap 'log_install || true' EXIT
   cd "$(dirname "$0")/.."
+  COMMIT=$(git rev-parse --short=10 --verify HEAD 2>/dev/null) || COMMIT=-
   [ -z "$(git status --porcelain)" ] || die "there are uncommitted changes; a version must point to a commit"
   local want; want=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
   [[ $(cargo --version) == "cargo $want "* ]] || die "Rust $want is required (rustup); found $(cargo --version)"
   # CI does not test on macOS; this test is what protects this computer.
+  TESTS_FROM=$SECONDS
   cargo test --locked --quiet >&2 || die "the tests failed; nothing changed"
-  GAIA_COMMIT=$(git rev-parse --short=10 HEAD) cargo build --release --locked --quiet
+  BUILD_FROM=$SECONDS
+  COMMIT=$(git rev-parse --short=10 HEAD)      # again: it may have changed during the tests
+  GAIA_COMMIT=$COMMIT cargo build --release --locked --quiet
+  BUILD_TO=$SECONDS
   save "${CARGO_TARGET_DIR:-target}/release/gaia"
+  RESULT=ok
 }
 
 rollback() {

@@ -156,6 +156,9 @@ back does not depend on `gaia`: it works even if the new version does not start.
 CI tests only on Linux for now, because the macOS machines of GitHub were often too slow. That is why `install` runs the
 tests on this computer; if they fail, the current version stays in use.
 
+Each `install` adds a line to `~/.local/state/gaia/installs.log` with how long it took, also when it fails. The
+[runbook](docs/runbook.md#compare-how-long-installations-take) says how to read it.
+
 ## Configuration
 [This page](docs/configuration.md) has every option, with its default and an example to copy.
 

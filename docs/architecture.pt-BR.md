@@ -95,7 +95,7 @@ flowchart TB
 | Progresso | `src/progress.rs` | Mostra cada ferramenta que o agente usa, e o alvo dela, enquanto ele trabalha. Nos checks, preparos e esperas, diz a cada 30 segundos há quanto tempo duram, de uma thread que nunca os segura |
 | Camada do sandbox | `sandbox/lib.sh` | Dez operações: `create`, `limits`, `copy_in`, `run_in`, `get_diff`, `disk`, `host_disk`, `measure`, `fits`, `destroy`. O único arquivo que conhece o Docker |
 | Testes de fuga | `sandbox/test.sh`, `sandbox/agent-escape.sh` | Provam o isolamento, por script e com um agente de verdade |
-| Versões | `scripts/version.sh` | Instala, guarda e volta |
+| Versões | `scripts/version.sh` | Instala, guarda e volta. Acrescenta quanto tempo cada instalação levou a `~/.local/state/gaia/installs.log`, um arquivo de texto separado do registro, que nunca muda como a instalação termina. Veja [como ler](runbook.pt-BR.md#comparar-o-tempo-das-instalações) |
 | Regras de commit e PR | `scripts/rules.sh` | Usadas pelo `gaia`, pelo hook do Git e pelo CI |
 | CI | `.github/workflows/` | `ci.yml` testa o código e avisa quando um documento muda sem o par; `rules.yml` confere títulos, textos e commits |
 | CodeRabbit | `.coderabbit.yaml` | **Planejado:** um serviço externo que só comenta nos pull requests, depois que o mantenedor instalar o aplicativo dele. Veja o [ADR 35](adr/0035-coderabbit-only-comments.md) |

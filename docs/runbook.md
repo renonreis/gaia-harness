@@ -16,6 +16,23 @@ gaia --version               # needs ~/.local/bin in the PATH
 
 If the tests fail or the binary does not start, nothing changes and the current version stays in use.
 
+### Compare how long installations take
+Each `scripts/version.sh install` adds one line to `~/.local/state/gaia/installs.log`, or to `installs.log` in the folder
+of `GAIA_STATE`, if you set it. It is plain text, and opens without `gaia`:
+
+```
+2026-12-30T18:02:11-0300 a1b2c3d4e5 tests=95 build=48 total=144 ok
+2026-12-31T09:40:37-0300 b2c3d4e5f6 tests=102 build=- total=103 failed
+```
+
+- **In order:** when it ended, the commit, the time of the tests, of the release build and of everything, in seconds, and
+  `ok` or `failed`.
+- **`-`** is a step that did not run, never zero. The time of a step that failed goes up to the failure.
+- **A refusal before the tests,** such as uncommitted changes, is a failed installation too.
+- **Compare with care:** `cargo` reuses what it has already built, which makes the times shorter. Installing the same
+  commit again says little about how long that version takes.
+- **"could not add this installation to":** only the line was lost. The installation ends as it would without the log.
+
 ## Go back to the previous version
 ```bash
 scripts/version.sh rollback
