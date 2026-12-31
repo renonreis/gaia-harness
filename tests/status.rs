@@ -222,3 +222,33 @@ fn a_command_in_the_status_cannot_command_the_terminal() {
     let long = text.lines().find(|l| l.contains("漢漢")).unwrap();
     assert!(long.ends_with('…') && long.chars().count() < 80, "{long}");
 }
+
+#[test]
+fn a_step_that_ended_keeps_the_final_numbers_of_the_agent() {
+    let result = r#"{"type":"result","subtype":"success","is_error":false,"num_turns":9,"duration_ms":61000,"total_cost_usd":0.5,"usage":{"input_tokens":70,"output_tokens":800,"cache_creation_input_tokens":90,"cache_read_input_tokens":1000},"structured_output":"#;
+    let result = answer(CONTRACT).replace(&answer("").lines().nth(1).unwrap().replace('}', ""), result);
+    let events = [turn("m1", 100, &[]), turn("m1", 100, &[]), turn("m2", 200, &[])];
+    let events = events.map(|e| format!("echo '{e}'\n")).concat();
+    let shown = |name: &str, plan: &str| {
+        let w = World::new(name);
+        w.agent(plan, "exit 1");
+        assert_ne!(w.gaia(&["run", "7"]).0, Some(0));
+        let status = w.gaia(&["status", "7"]).1;
+        status
+            .split_once("\nplan 1: ")
+            .unwrap_or_else(|| panic!("{status}"))
+            .1
+            .split("\n\n")
+            .next()
+            .unwrap()
+            .to_string()
+    };
+    // Also when an answer is repeated after the result.
+    let text = shown("status-final", &format!("{events}{result}{events}"));
+    let expected = "Agent: 1 min 1 s. Checks: 0 s\n  Unknown if charged or an estimate, at API prices: US$ 0.50. Tokens: 70 in, 800 out; cache: 90 written, 1,000 read. Turns: 9\n";
+    assert!(text.starts_with("passed") && text.contains(expected), "{text}");
+    // Without one, only what the answers said, each one once.
+    let text = shown("status-no-result", &events);
+    let expected = "at API prices: unknown. Tokens: 6 in, unknown out; cache: 144 written, 150 read. Turns: 2\n";
+    assert!(text.starts_with("error") && text.contains(expected), "{text}");
+}

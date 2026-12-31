@@ -57,8 +57,12 @@ Todo `gaia run` termina com o tempo total, os tokens e o custo deles. Ele diz se
 menos (`Charged to an API key`), ou se é uma estimativa, com assinatura (`Estimate at API prices`). Os dois numa tarefa aparecem
 à parte, nunca somados. Uma etapa de antes de o `gaia` registrar isso é `Unknown`: ele não adivinha. O pull request não mostra custo.
 
-O `gaia status <issue>` mostra o mesmo por etapa, e também cada ferramenta, comando, ferramenta MCP, skill e busca na web:
+O `gaia status <issue>` mostra o mesmo por etapa, com os turnos dela, e também cada ferramenta, comando, ferramenta MCP, skill e busca na web:
 quantas vezes, por quanto tempo e quanto devolveu.
+
+Uma etapa interrompida, que falhou sem resultado ou que ficou sem tempo mostra o que se sabia até ali: o tempo que o `gaia` mediu, e os turnos e os
+tokens lidos, por cada resposta do modelo. O custo dela e os tokens que ela escreveu são `unknown`, porque o Claude Code só os
+informa no fim. Se o próprio `gaia` morreu, faltam os últimos segundos. Um total sem todos os custos ou todos os tokens avisa.
 
 Ele também mostra para onde foram os tokens de cada etapa, inclusive em tarefas já registradas, e sem chamar o agente:
 

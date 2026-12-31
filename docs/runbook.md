@@ -71,6 +71,9 @@ what it wrote, `check-*.log` the checks, `review.json` what the reviewer found, 
 - **`interrupted`:** you stopped it with `gaia stop`, or `gaia` died in the middle. `gaia run <issue>` cleans up what was
   left and continues. If the agent was writing, it starts from the last copy: `gaia stop` makes one at that moment, and
   after a crash, or when forced to end, it is up to about a minute old.
+- **"Not included" or "Not all the tokens are included", after the total:** some step did not say its cost or all its tokens, such as
+  one that was cut, so the task used more than the total shows. `gaia status <issue>` says which: what is missing is `unknown`. The
+  Console has the whole cost of an API key.
 - **"does not apply, so this attempt starts without it":** the copy of an attempt that was cut could not be used, so the
   work starts over. The copy stays in the folder that the message shows, and there is nothing for you to do.
 - **You merged the pull request while the task was waiting:** `gaia run <issue>` sees the merge and ends the task as done,
@@ -226,6 +229,7 @@ gaia review --base <commit or folder> --diff change.diff --request request.md --
 - **`--output`:** a new file. `review` has both answers, `blocking` the numbers of the findings that would stop the
   change, `uses` what each answer cost and how long it took, and `seconds` the whole time. If it fails, `error` says why.
   In `uses`, `paid_by` is `api_key` if the cost was charged, `subscription` if it is an estimate, or `null` if it is not known.
+  An answer that was cut, as when the time ends, has the time, turns and tokens read until then, and `null` in what is not known.
 
 It uses the subscription, or the [API key you ask for](#use-an-api-key-in-one-run), the limits and the place of a task: it runs next to one, but not next to two or to another review. It does not reach GitHub or open the
 record of the tasks. Its own files are in `~/.local/state/gaia/reviews`, also [what it used of this computer](#see-what-a-task-used-of-this-computer).

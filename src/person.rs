@@ -163,10 +163,15 @@ pub fn cancel(issue: u64, force: bool) -> Result<()> {
 
 /// What the whole task consumed.
 pub fn total(record: &Record, task: i64) -> Result<()> {
-    let Total { seconds, tokens, costs, unknown } = record.total(task)?;
+    let Total { seconds, tokens, costs, unknown, unknown_tokens } = record.total(task)?;
     say!("\nTotal: {} of agent and checks. {} {tokens}", usage::time(seconds), usage::costs(&costs));
     if unknown > 0 {
-        say!("Not included: {unknown} use(s) of the agent that did not say, such as an interrupted one.");
+        say!("Not included: {unknown} use(s) of the agent that did not say the cost, such as an interrupted one.");
+    }
+    if unknown_tokens > 0 {
+        say!(
+            "Not all the tokens are included: {unknown_tokens} step(s) did not say all of them, such as an interrupted one."
+        );
     }
     Ok(())
 }
@@ -211,7 +216,9 @@ pub fn status(issue: Option<u64>) -> Result<()> {
             let agent = step.seconds.0.map_or("unknown time".into(), usage::time);
             let part = if !adjusts { String::new() } else { format!(" (part {} of {})", i + 1, parts.len()) };
             say!("\n{}{part}\n  Agent: {agent}. Checks: {}", step.title, usage::time(step.seconds.1));
-            say!("  {} {}", usage::cost(step.paid_by, step.tokens.api_equivalent_usd), step.tokens);
+            let turns = step.turns.map_or("unknown".into(), usage::number);
+            let cost = usage::cost(step.paid_by, step.tokens.api_equivalent_usd);
+            say!("  {cost} {}. Turns: {turns}", step.tokens);
             let measures = step.measures.map_or("Sandboxes: unknown".into(), |m| m.to_string());
             measures.lines().for_each(|line| say!("  {line}"));
             let logs = state.join("runs").join(&step.run);
