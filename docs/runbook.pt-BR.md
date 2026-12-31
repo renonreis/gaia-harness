@@ -117,11 +117,22 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
   não é um tamanho. Corrija, ou tire a variável pra usar o seu `config.toml`.
 - **"the change writes over ..., which the project already has":** a tarefa precisou editar `.claude/settings*.json` ou algo
   em `.claude/hooks/`. Eles ficam fora do sandbox, então o agente não via o que ia apagar, e nada dessa tentativa foi
-  enviado. Faça essa edição você, num commit seu.
+  enviado. Renomear ou apagar um deles também conta. Se quem salvou a mudança foi uma versão anterior do `gaia`, a tarefa
+  espera antes de chamar o agente. Faça essa edição você, num commit seu.
   - **Ainda sem pull request:** diga na issue que já está feita. Mudar a issue pede a aprovação de novo, e aí o
     `gaia run <issue>` recomeça.
   - **Com um pull request aberto,** como em um ajuste ou depois de uma falha no CI: envie o commit pra branch dele, e não
     mude a issue. Depois peça o resto com `gaia correct ... --apply`, que parte dele.
+- **"the agent did not start: .claude/settings.json, which the change adds, names ...":** uma tentativa anterior escreveu
+  configurações que citam a variável do seu token ou da sua chave de API, e que poderiam tomar o lugar dele. A tarefa falha, e
+  rodar de novo dá a mesma resposta, sem usar o agente. O arquivo está no `change.diff` ou no `unfinished.diff`, nos registros
+  das tentativas.
+  - **Ainda sem pull request:** diga na issue que as configurações não podem citar essa variável e aprove de novo, ou
+    recomece com `gaia run <issue> --restart`.
+  - **Com um pull request aberto:** não mude a issue. Peça o que falta com `gaia correct ... --apply`, que aceita uma
+    tarefa que falhou assim e parte do pull request. Se as configurações ainda não foram enviadas, diga ali que elas não
+    podem citar essa variável. Se já estão no pull request, elas não param este pedido: ficam fora do sandbox, então edite
+    você, num commit na branch dele, se for preciso.
 - **Um check falha só no sandbox porque não acha `.claude/settings.json` ou um hook:** eles faltam de propósito. Faça o
   check aceitar isso, ou tire ele de `checks` no `gaia.toml` e deixe pro CI.
 - **Sobrou uma worktree:** ela fica até o pull request receber merge ou ser fechado, e o próximo `gaia run` a remove. Pra

@@ -312,8 +312,9 @@ fn take_settings(layer: &Layer, sandbox: &str) -> Result<Settings> {
     } else {
         format!(
             "\nThese were taken out of the files here, so that they do not apply to this review. Each one is a settings \
-             file, or a link named `.claude` to a folder that has one. The change still has them, so they are not \
-             missing. What a link leads to is still in its place.\n\n<taken_out>\n{list}</taken_out>\n"
+             file, or a link named `.claude` to a folder that has one. Being in this list does not mean that \
+             the change added it: what the change does is in the difference. They are missing only here, and what a link \
+             leads to is still in its place.\n\n<taken_out>\n{list}</taken_out>\n"
         )
     };
     let paths = names(&all).into_iter().filter_map(|n| String::from_utf8(n).ok()).collect();

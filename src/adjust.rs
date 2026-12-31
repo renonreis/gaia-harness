@@ -6,6 +6,10 @@ use crate::task::Harness;
 use crate::{Result, Stop, config, fail, github, guard, keep, stage, stop, task};
 use std::time::Duration;
 
+/// Why the layer did not start the agent, in the words of `sandbox/lib.sh`. The change of the task has these settings, so running
+/// it again never gets further. An adjustment starts from the pull request, whose settings stay out of the sandbox.
+const NAMES_SECRET: &str = "the agent did not start: .claude/settings.json, which the change adds, names ";
+
 /// What the person asked for, and what the tasks before it left decided.
 pub(crate) struct Adjustment {
     text: String,
@@ -69,7 +73,8 @@ impl Harness {
         if questions.iter().any(|q| q.answer.is_none()) && !questions.iter().any(Question::refused) {
             return wait(format!("issue #{issue} has an open question. Answer it first: gaia status {issue}"));
         }
-        if earlier.state != "waiting" && earlier.state != "done" {
+        let stuck = earlier.state == "failed" && earlier.reason.contains(NAMES_SECRET);
+        if earlier.state != "waiting" && earlier.state != "done" && !stuck {
             return wait(format!("issue #{issue} is still {}. Continue it first: gaia run {issue}", earlier.state));
         }
         if earlier.limits.is_none() {

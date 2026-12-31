@@ -117,11 +117,21 @@ what it wrote, `check-*.log` the checks, `review.json` what the reviewer found, 
   a size. Correct it, or unset it to use your `config.toml`.
 - **"the change writes over ..., which the project already has":** the task needed to edit `.claude/settings*.json` or
   something in `.claude/hooks/`. They stay out of the sandbox, so the agent could not see what it would erase, and nothing
-  of that attempt was sent. Make that edit yourself, in a commit of yours.
+  of that attempt was sent. Renaming or deleting one counts too. If an earlier version of `gaia` saved the change, the task
+  waits before the agent is called. Make that edit yourself, in a commit of yours.
   - **No pull request yet:** say in the issue that it is done. Changing the issue asks for the approval again, and then
     `gaia run <issue>` starts over.
   - **With a pull request open,** as in an adjustment or after a failure in CI: send the commit to its branch, and do not
     change the issue. Then ask for the rest with `gaia correct ... --apply`, which starts from it.
+- **"the agent did not start: .claude/settings.json, which the change adds, names ...":** an earlier attempt wrote settings
+  that name the variable of your token or API key, which could take its place. The task fails, and running it again gives the
+  same answer, without using the agent. The file is in `change.diff` or `unfinished.diff`, in the logs of the attempts.
+  - **No pull request yet:** say in the issue that the settings must not name that variable and approve it again, or start
+    over with `gaia run <issue> --restart`.
+  - **With a pull request open:** do not change the issue. Ask for what is missing with `gaia correct ... --apply`, which
+    accepts a task that failed this way and starts from the pull request. If the settings were not sent yet, say there that
+    they must not name that variable. If they are already in the pull request, they do not stop this one: they stay out of
+    the sandbox, so edit them yourself, in a commit to its branch, if they need it.
 - **A check fails only in the sandbox because it does not find `.claude/settings.json` or a hook:** they are not there on
   purpose. Make the check accept that, or take it out of `checks` in `gaia.toml` and leave it to CI.
 - **A worktree was left behind:** it stays until the pull request is merged or closed, and the next `gaia run` removes

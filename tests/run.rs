@@ -1354,6 +1354,38 @@ fn a_change_that_writes_over_settings_it_did_not_see_waits_for_the_person() {
     assert!(w.gaia(&["status", "7"]).1.contains("State: waiting"));
 }
 
+#[test]
+fn a_saved_change_that_edits_settings_of_the_project_waits_without_calling_the_agent() {
+    let w = with_settings("run-saved-settings");
+    // The first attempt does not pass, so its change is saved, and the usage limit stops the second one.
+    let limit =
+        r#"echo '{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"limit"}'"#;
+    w.agent(
+        &answer(CONTRACT),
+        &format!("if [ -e hello.txt ]; then {limit}; exit; fi\necho bye > hello.txt\n{}", answer(REPORT)),
+    );
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(3), "plan execute execute"), "{text}");
+    // As an earlier version, which showed these files to the agent, would have saved it.
+    let saved = w.runs(false).into_iter().map(|run| run.join("change.diff")).find(|file| file.exists()).unwrap();
+    for run in w.runs(false) {
+        let _ = fs::remove_file(run.join("unfinished.diff"));
+    }
+    for file in [".claude/settings.json", ".claude/hooks/start.sh"] {
+        w.write(&format!("repo/{file}"), "{}\n");
+        fs::write(&saved, w.git("repo", &["diff", "--binary"]) + "\n").unwrap();
+        w.git("repo", &["reset", "-q", "--hard"]);
+        let (code, text) = w.gaia(&["run", "7"]);
+        assert_eq!((code, w.log().as_str()), (Some(3), "plan execute execute"), "{text}");
+        let over = format!("writes over {file}, which the project already has");
+        for part in [&over, "Edit them yourself, and say so in the issue", "gaia run 7 --restart"] {
+            assert!(text.contains(part), "{part}\n{text}");
+        }
+        assert!(w.gaia(&["status", "7"]).1.contains("State: waiting"));
+    }
+    assert_eq!((w.branches().as_str(), w.sandboxes()), ("main", 0));
+}
+
 /// `sandbox/test.sh` proves with the real Claude Code that this is enough.
 #[test]
 fn what_starts_the_agent_turns_off_every_command_and_variable_of_the_settings() {

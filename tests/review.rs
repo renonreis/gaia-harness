@@ -862,6 +862,9 @@ fn settings_that_a_change_adds_are_in_the_difference_and_not_where_the_reviewer_
     let hooks = "{\n  \"hooks\": {},\n  \"model\": \"MOVED\"\n}\n";
     w.write("repo/old.json", hooks);
     w.write("repo/base/settings.json", "{\"model\":\"BASE\"}\n");
+    // The project already has this link, and the change does not touch it.
+    fs::create_dir_all(w.path("repo/before")).unwrap();
+    std::os::unix::fs::symlink("../base", w.path("repo/before/.claude")).unwrap();
     w.commit("chore: files");
     fs::remove_file(w.path("repo/old.json")).unwrap();
     for (file, text) in [
@@ -909,12 +912,16 @@ fn settings_that_a_change_adds_are_in_the_difference_and_not_where_the_reviewer_
         "./.claude/settings.link.json",
         "./.claude/settings.lost.json",
         "./app/.claude/settings.local.json",
+        "./before/.claude",
         "./known/.claude",
         "./linked/.claude",
         "./odd \\'é/.claude/settings.json",
     ];
     assert_eq!(list, taken);
     assert!(notice.contains("were taken out of the files here"), "{notice}");
+    assert!(!difference.contains("before/.claude"), "{difference}");
+    assert!(notice.contains("does not mean that the change added it"), "{notice}");
+    assert!(!notice.contains("The change still has them"), "{notice}");
 }
 
 #[test]
@@ -925,15 +932,24 @@ fn a_change_to_settings_that_the_reviewer_would_not_see_is_not_reviewed() {
     w.write("before/gaia.toml", "checks = [\"true\"]\n");
     w.write("repo/.claude/settings.json", "{}\n");
     w.commit("chore: settings");
+    let diff = |options: &[&str]| format!("{}\n", w.git("repo", &[&["diff", "--binary"], options].concat()));
     fs::remove_file(w.path("repo/.claude/settings.json")).unwrap();
-    w.write("in/diff", &format!("{}\n", w.git("repo", &["diff", "--binary"])));
-    for base in ["HEAD", "../before"] {
-        let mut args = ARGS;
-        args[2] = base;
-        let (code, text) = w.gaia(&args);
-        assert_eq!((code, w.path("log").exists()), (Some(3), false), "{text}");
-        assert!(text.contains("writes over .claude/settings.json, which the project already has"), "{text}");
-        fs::remove_file(w.path("out.json")).unwrap();
+    let deleted = diff(&[]);
+    w.git("repo", &["reset", "-q", "--hard"]);
+    w.git("repo", &["mv", ".claude/settings.json", "renamed.json"]);
+    let renamed = diff(&["--cached", "--find-renames"]);
+    assert!(renamed.contains("rename from .claude/settings.json"), "{renamed}");
+    w.git("repo", &["reset", "-q", "--hard"]);
+    for change in [deleted, renamed] {
+        w.write("in/diff", &change);
+        for base in ["HEAD", "../before"] {
+            let mut args = ARGS;
+            args[2] = base;
+            let (code, text) = w.gaia(&args);
+            assert_eq!((code, w.path("log").exists()), (Some(3), false), "{text}");
+            assert!(text.contains("writes over .claude/settings.json, which the project already has"), "{text}");
+            fs::remove_file(w.path("out.json")).unwrap();
+        }
     }
 }
 
