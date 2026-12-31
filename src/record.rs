@@ -166,6 +166,22 @@ pub struct Step {
     pub measures: Option<Measures>,
 }
 
+/// One attempt of a stage, with what a report of a period counts.
+pub struct Counted {
+    pub id: i64,
+    pub task: i64,
+    pub stage: String,
+    /// `None` while it did not end. If nobody is working on it, `gaia` died.
+    pub outcome: Option<String>,
+    pub seconds: Option<u64>,
+    /// Of the checks that ended.
+    pub checks: u64,
+    pub api_equivalent_usd: Option<f64>,
+    pub paid_by: Option<PaidBy>,
+    /// The task has no step after it.
+    pub last: bool,
+}
+
 /// A usage limit that stopped the agent, when it is known to come back.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Reached {
@@ -238,6 +254,16 @@ pub struct Subscription {
     pub came_back: bool,
     /// A task paused without a known time.
     pub unknown: bool,
+}
+
+fn question(r: &Row) -> rusqlite::Result<Question> {
+    Ok(Question {
+        id: r.get("id")?,
+        kind: r.get("kind")?,
+        question: r.get("question")?,
+        recommendation: r.get("recommendation")?,
+        answer: r.get("answer")?,
+    })
 }
 
 pub struct Record {
@@ -596,16 +622,7 @@ impl Record {
 
     pub fn questions(&self, task: i64) -> Result<Vec<Question>> {
         let mut s = self.db.prepare("SELECT * FROM questions WHERE task = ?1 ORDER BY id")?;
-        let all = s.query_map([task], |r| {
-            Ok(Question {
-                id: r.get("id")?,
-                kind: r.get("kind")?,
-                question: r.get("question")?,
-                recommendation: r.get("recommendation")?,
-                answer: r.get("answer")?,
-            })
-        })?;
-        Ok(all.collect::<rusqlite::Result<_>>()?)
+        Ok(s.query_map([task], question)?.collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn answer(&self, question: i64, answer: &str) -> Result<()> {
@@ -664,6 +681,54 @@ impl Record {
         );
         let total = |r: &Row| Ok(Total { seconds: r.get(0)?, tokens: tokens(r, 2)?, costs, unknown: r.get(1)? });
         Ok(self.db.query_row(&sql, [task], total)?)
+    }
+
+    /// First and last day of a report, in local time. Without a last day, it is today; without a first one, there are 30 days.
+    pub fn period(&self, since: Option<&str>, until: Option<&str>) -> Result<(String, String)> {
+        for day in since.iter().chain(&until) {
+            // SQLite turns February 30 into a day of March.
+            if !self.db.query_row("SELECT date(?1) IS ?1", [day], |r| r.get::<_, bool>(0))? {
+                return fail(format!("`{}` is not a date like 2026-12-31", crate::cmd::name(day)));
+            }
+        }
+        let sql = "SELECT coalesce(?1, date(until, '-29 days')), until
+                   FROM (SELECT coalesce(?2, date('now', 'localtime')) AS until)";
+        let (since, until) = self.db.query_row(sql, [since, until], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        if since > until {
+            return fail(format!("the period ends before it starts: from {since} to {until}"));
+        }
+        Ok((since, until))
+    }
+
+    /// Steps of every project that started in these days, the first and the last included, in local time.
+    pub fn counted(&self, since: &str, until: &str) -> Result<Vec<Counted>> {
+        let mut s = self.db.prepare(
+            "SELECT id, task, stage, outcome, seconds, (SELECT coalesce(sum(seconds), 0) FROM checks WHERE step = s.id),
+             api_equivalent_usd, paid_by, NOT EXISTS (SELECT 1 FROM steps WHERE task = s.task AND id > s.id)
+             FROM steps s WHERE date(started, 'localtime') BETWEEN ?1 AND ?2 ORDER BY id",
+        )?;
+        let step = |r: &Row| {
+            Ok(Counted {
+                id: r.get(0)?,
+                task: r.get(1)?,
+                stage: r.get(2)?,
+                outcome: r.get(3)?,
+                seconds: r.get(4)?,
+                checks: r.get(5)?,
+                api_equivalent_usd: r.get(6)?,
+                paid_by: paid_by(r, 7)?,
+                last: r.get(8)?,
+            })
+        };
+        Ok(s.query_map([since, until], step)?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Every question, with the step that it came after.
+    pub fn asked(&self) -> Result<Vec<(i64, Question)>> {
+        let sql = "SELECT *, (SELECT max(id) FROM steps WHERE task = q.task AND ended <= q.asked) AS step
+                   FROM questions q WHERE step IS NOT NULL ORDER BY id";
+        let mut s = self.db.prepare(sql)?;
+        Ok(s.query_map([], |r| Ok((r.get("step")?, question(r)?)))?.collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn corrections(&self, task: i64) -> Result<Vec<(String, String)>> {
