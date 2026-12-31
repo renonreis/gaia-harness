@@ -85,6 +85,7 @@ flowchart TB
 | Guards | `src/guard.rs` | Texts, secrets, protected paths and risk |
 | Record | `src/record.rs` | One SQLite file for every project: tasks, with the limits that the person lowered and how many times each was cut, attempts, cost and what paid for it, the usage limit that each attempt reached and when it comes back, what its sandboxes used of this computer, questions and corrections |
 | Usage | `src/usage.rs` | Time, tokens, cost and tools of each stage, from what Claude Code reports. A charge and an estimate are never added together. From the events already recorded, also how much the context grew after each turn, which is exact, and an estimate of what each command brought into it |
+| Report | `src/report.rs` | Cost, time, stops and pull requests of each project in a period, only from the record. It does not interpret the texts of the reasons: those, and the merge, are `unknown`. See [how to read it](runbook.md#see-what-each-project-used-in-a-period) |
 | Measures | `src/measure.rs` | CPU, memory and disk of each sandbox and proxy, of each check and of each long command of the agent. See [how it is measured](#what-a-step-uses-of-this-computer) |
 | Retention | `src/keep.rs` | Copies of the project, worktrees, and the locks of what is at work |
 | GitHub login | `src/login.rs` | Gives the restricted token to `gh` and to the Git commands that reach GitHub, and to nothing else |

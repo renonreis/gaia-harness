@@ -209,6 +209,40 @@ cada comando longo do agente.
 Se uma medição falha, a tarefa segue sem ela. Depois de voltar pra uma versão anterior, os números continuam no registro e não
 aparecem.
 
+## Ver o que cada projeto usou num período
+```bash
+gaia report                                         # os últimos 30 dias, com hoje
+gaia report --since 2026-12-01 --until 2026-12-31   # os dois dias incluídos
+```
+
+Ele funciona de qualquer pasta e mostra todo projeto do registro com uma etapa no período. Só com `--until`, o período são os 30 dias que
+terminam ali; só com `--since`, ele vai até hoje.
+
+- **O que conta** é cada etapa que começou nesses dias, no horário local deste computador. Uma etapa que passa da meia-noite conta inteira no
+  dia em que começou.
+- **Custo:** o que foi cobrado de uma chave de API, a estimativa com assinatura e o que não tem origem conhecida ficam em linhas diferentes,
+  nunca somados. `Without the cost of 1 step(s)` quer dizer que falta o valor dessa etapa.
+- **Tempo:** do agente e dos checks. `unknown in 1 step(s)` quer dizer que o tempo real pode ser maior. Um check cortado não deixa
+  tempo.
+- **As paradas (`Stops`)** vêm de como cada etapa terminou e das perguntas, com os nomes do `gaia status`:
+
+  | Motivo | O que aconteceu |
+  |---|---|
+  | `failed` | A última tentativa da tarefa não passou, e não houve outra |
+  | `limit`, `out of time`, `no space` | Um limite, o tempo ou o disco acabou |
+  | `paused` | O limite de uso foi atingido |
+  | `interrupted` | O `gaia stop`, ou o `gaia` morreu, também entre duas etapas, como na espera pelo CI; ou a fila deixou a tarefa como estava, porque algo em volta dela falhou |
+  | `refused`, `gave up` | O agente recusou, ou o token do modelo estava na mudança; o agente não tinha nada pra entregar |
+  | `error` | Algo falhou, como o Docker ou a rede |
+  | `waiting` | Só você podia resolver, como uma diferença grande demais pra revisar |
+  | `question (...)` | Ele perguntou sobre o contrato (`contract`), arquivos protegidos (`protected`) ou uma decisão que a revisão achou (`review` ou `security`). Perguntas feitas juntas contam uma vez, mesmo que você tenha respondido na hora |
+  | `unknown` | A etapa não tem resultado, ou o motivo é só um texto, como o CI que não passou. Desses textos, só o do estado atual da tarefa é conhecido: os anteriores não são contados |
+
+- **`Still at work`:** uma etapa que ainda não terminou. Não é uma parada, e o custo e o tempo dela ainda são `unknown`.
+- **Os pull requests** são os das tarefas com uma etapa no período, cada um uma vez, também com ajustes. Eles podem ter sido abertos antes:
+  a data não é registrada.
+- **`merge: unknown`:** o registro não tem o merge, e o comando não consulta o GitHub. Abra o link pra ver.
+
 ## Testar só o revisor
 Tudo o que ele lê fica em arquivos, e o resultado também. Serve pros mesmos tipos de projeto de uma tarefa:
 

@@ -208,6 +208,40 @@ each long command of the agent.
 If a measurement fails, the task goes on without it. After going back to an earlier version, the numbers stay in the record and are not
 shown.
 
+## See what each project used in a period
+```bash
+gaia report                                         # the last 30 days, today included
+gaia report --since 2026-12-01 --until 2026-12-31   # both days included
+```
+
+It works from any folder and shows every project of the record with a step in the period. With only `--until`, the period is the 30 days that end
+there; with only `--since`, it goes until today.
+
+- **What counts** is each step that started in these days, in the local time of this computer. A step that goes past midnight counts whole on
+  the day it started.
+- **Cost:** what was charged to an API key, the estimate with a subscription and what has no known origin are in different lines, never
+  added together. `Without the cost of 1 step(s)` means that the amount is missing that one.
+- **Time:** of the agent and of the checks. `unknown in 1 step(s)` means that the real time may be higher. A check that was cut
+  leaves no time.
+- **Stops** come from how each step ended and from the questions, with the names of `gaia status`:
+
+  | Reason | What happened |
+  |---|---|
+  | `failed` | The last attempt of the task did not pass, and there was no other one |
+  | `limit`, `out of time`, `no space` | A limit, the time or the disk ended |
+  | `paused` | The usage limit was reached |
+  | `interrupted` | `gaia stop`, or `gaia` died, also between two steps, such as while it waits for CI; or the queue left the task as it was, because something around it failed |
+  | `refused`, `gave up` | The agent refused, or the token of the model was in the change; the agent had nothing to hand in |
+  | `error` | Something failed, such as Docker or the network |
+  | `waiting` | Only you could solve it, such as a difference too large to review |
+  | `question (...)` | It asked you about the contract, protected files, or a decision that the review found (`review` or `security`). Questions asked together count once, even if you answered at once |
+  | `unknown` | The step has no result, or the reason is only a text, such as CI that did not pass. Of these texts, only the one of the current state of the task is known: earlier ones are not counted |
+
+- **`Still at work`:** a step that did not end yet. It is not a stop, and its cost and time are still `unknown`.
+- **Pull requests** are the ones of the tasks with a step in the period, each one once, also with adjustments. They may have been opened before
+  it: the date is not recorded.
+- **`merge: unknown`:** the record does not have the merge, and the command does not ask GitHub. Open the link to see it.
+
 ## Try the reviewer alone
 Everything it reads is in files, and so is the result. It works on the same kinds of project as a task:
 

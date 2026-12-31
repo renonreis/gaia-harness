@@ -1,6 +1,6 @@
 use clap::{Parser, Subcommand};
 use gaia::config::Limits;
-use gaia::{Stop, person, queue, review, stop, task};
+use gaia::{Stop, person, queue, report, review, stop, task};
 use std::process::ExitCode;
 
 /// Takes a task to a pull request with a coding agent inside a sandbox.
@@ -37,6 +37,15 @@ enum Command {
     Queue,
     /// Shows every task, or the details of one
     Status { issue: Option<u64> },
+    /// Shows cost, time, stops and pull requests of each project, for the steps that started in a period
+    Report {
+        /// First day, such as 2026-12-01, in local time. Without it, the period has 30 days
+        #[arg(long, value_name = "DATE")]
+        since: Option<String>,
+        /// Last day, included. Without it, today
+        #[arg(long, value_name = "DATE")]
+        until: Option<String>,
+    },
     /// Answers the first open question of a task
     Answer {
         issue: u64,
@@ -76,6 +85,7 @@ fn main() -> ExitCode {
         }
         Command::Queue => queue::run(),
         Command::Status { issue } => person::status(issue),
+        Command::Report { since, until } => report::show(since.as_deref(), until.as_deref()),
         Command::Answer { issue, answer, instead } => person::answer(issue, &answer, instead.as_deref()),
         Command::Correct { issue, correction, why, apply: true } => {
             task::adjust(task::Options { issue, ..Default::default() }, &correction, &why).map(|_| ())
