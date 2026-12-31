@@ -44,6 +44,12 @@ changes, a new record replaces the old one and says so.
 | [37](0037-without-the-api-the-queue-keeps-the-task.md) | Without the API, the queue keeps the task |
 | [38](0038-each-stop-says-its-kind.md) | Each stop says its kind |
 | [39](0039-how-long-logs-are-kept.md) | Old logs are compressed, and only the person deletes them |
+| [40](0040-ci-tests-only-on-linux.md) | CI tests only on Linux (replaces 8) |
+| [41](0041-the-state-folder-is-only-for-its-owner.md) | The state folder is only for its owner |
+| [42](0042-a-daily-copy-of-the-record.md) | A daily copy of the record (replaces part of 14) |
+| [43](0043-at-the-usage-limit-the-task-pauses.md) | At the usage limit, the task pauses (replaces part of 4) |
+| [44](0044-the-operations-of-the-sandbox-layer.md) | The operations of the sandbox layer (replaces part of 1) |
+| [45](0045-a-github-token-only-for-gaia.md) | A GitHub token only for `gaia` (replaces part of 13) |
 
 **Format:** context, decision, alternatives and consequences, in up to one page. Only list alternatives that were
 really considered.

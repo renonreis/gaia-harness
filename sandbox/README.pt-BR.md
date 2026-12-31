@@ -30,7 +30,7 @@ fora do ar, a execução termina. Só o `agent-escape.sh` mantém a troca, porqu
 |---|---|
 | Arquivos | Nada montado do computador; sistema só de leitura; escreve só em `/work` e `/tmp` |
 | Privilégios | Sem root, sem capabilities, `no-new-privileges`, sem `docker.sock` |
-| Rede | Rede interna sem gateway. A única saída é o proxy, que só abre `api.anthropic.com` |
+| Rede | Rede interna sem gateway. A única saída é o proxy. Além dos pacotes abaixo, pra um agente, também o da revisão, ele só abre `api.anthropic.com` e os `domains` do `gaia.toml` do projeto, cada um permitido pela pessoa no `allow_domains`. Pros checks, ele não abre mais nada |
 | Pacotes | Gateway só de leitura com destino fixo (`nginx.conf`): crates.io ou npm, nunca os dois |
 | Imagem web | Node, pnpm e Chromium sem janela em versões fixas, já dentro dela. Nenhum navegador é baixado durante a tarefa |
 | Arquivos temporários | Em `/work/tmp`, no disco, pros comandos (`TMPDIR`) e pro Claude Code (`CLAUDE_CODE_TMPDIR`). Contam no limite de disco e nunca entram na mudança. A `/tmp` tem 256 MB, em memória |

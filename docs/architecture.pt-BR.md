@@ -59,6 +59,7 @@ flowchart TB
     agent["<b>Sandbox do agente</b><br/>Claude Code, com o token"]
     diff["<b>Sandbox do diff</b><br/>git, sem rede"]
     checks["<b>Sandbox dos checks</b><br/>sem token"]
+    review["<b>Sandbox da revisão</b><br/>Claude Code, com o token"]
   end
   github["<b>GitHub</b>"]
   outside["<b>API do modelo e pacotes</b>"]
@@ -69,9 +70,11 @@ flowchart TB
   agent -->|"arquivos alterados"| diff
   diff -->|"mudança, como texto"| worktree
   layer -->|"original e mudança"| checks
+  layer -->|"original e mudança"| review
   worktree -->|"push"| github
   agent -->|"proxy"| outside
   checks -->|"proxy, só pacotes"| outside
+  review -->|"proxy"| outside
 ```
 
 | Parte | Onde | Papel |
@@ -92,10 +95,10 @@ flowchart TB
 | Medidas | `src/measure.rs` | CPU, memória e disco de cada sandbox e proxy, de cada check e de cada comando longo do agente. Veja [como é medido](#o-que-uma-etapa-usa-deste-computador) |
 | Retenção | `src/keep.rs` | Cópias do projeto e do registro, worktrees e as travas do que está em andamento. Comprime logs antigos, e só os apaga quando a pessoa pede. Veja [por quanto tempo os logs ficam](#por-quanto-tempo-os-logs-ficam) |
 | Permissões | `src/private.rs` | Mantém a pasta de estado só pro dono. Veja [Segurança](#segurança) |
-| Login no GitHub | `src/login.rs` | Entrega o token restrito ao `gh` e aos comandos do Git que falam com o GitHub, e a mais ninguém |
+| Login no GitHub | `src/login.rs` | Entrega o token restrito ao `gh` e aos comandos do Git que falam com o GitHub, e a mais ninguém. Veja o [ADR 45](adr/0045-a-github-token-only-for-gaia.md) |
 | Motor do sandbox | `src/layer.rs`, `src/agent.rs` | Chama a camada, limita o tempo e acompanha o agente |
 | Progresso | `src/progress.rs` | Mostra cada ferramenta que o agente usa, e o alvo dela, enquanto ele trabalha. Nos checks, preparos e esperas, diz a cada 30 segundos há quanto tempo duram, de uma thread que nunca os segura |
-| Camada do sandbox | `sandbox/lib.sh` | Dez operações: `create`, `limits`, `copy_in`, `run_in`, `get_diff`, `disk`, `host_disk`, `measure`, `fits`, `destroy`. O único arquivo que conhece o Docker |
+| Camada do sandbox | `sandbox/lib.sh` | Dez operações: `create`, `limits`, `copy_in`, `run_in`, `get_diff`, `disk`, `host_disk`, `measure`, `fits`, `destroy`. O único arquivo que conhece o Docker. Veja o [ADR 44](adr/0044-the-operations-of-the-sandbox-layer.md) |
 | Testes de fuga | `sandbox/test.sh`, `sandbox/agent-escape.sh` | Provam o isolamento, por script e com um agente de verdade |
 | Versões | `scripts/version.sh` | Instala, guarda e volta. Acrescenta quanto tempo cada instalação levou a `~/.local/state/gaia/installs.log`, um arquivo de texto separado do registro, que nunca muda como a instalação termina. Veja [como ler](runbook.pt-BR.md#comparar-o-tempo-das-instalações) |
 | Regras de commit e PR | `scripts/rules.sh` | Usadas pelo `gaia`, pelo hook do Git e pelo CI |
@@ -201,7 +204,7 @@ no [ADR 17](adr/0017-an-adjustment-is-a-new-task-on-the-same-branch.md).
 | Correção depois do CI | 1 | A tarefa espera a pessoa |
 | Correção depois da revisão | 1, e nenhuma pra segurança | A tarefa espera a pessoa, com o código checado guardado. Um corte por tempo, ou por algo em volta do agente, como uma troca de modelo, não gasta a rodada. Veja o [ADR 21](adr/0021-what-uses-up-the-round-of-the-author.md) |
 | O que a pessoa responde sobre uma decisão | 1 | O mesmo, e o que havia antes não é enviado |
-| Uso da assinatura ou da chave de API | - | A tarefa pausa e continua quando o limite é renovado, do que já estava escrito. Depois do `gaia stop`, a fila ainda espera o limite da assinatura |
+| Uso da assinatura ou da chave de API | - | A tarefa pausa e continua quando o limite é renovado, do que já estava escrito. Depois do `gaia stop`, a fila ainda espera o limite da assinatura. Veja o [ADR 43](adr/0043-at-the-usage-limit-the-task-pauses.md) |
 
 Com um pull request já aberto, chegar a um limite faz a tarefa esperar em vez de parar: o que está no GitHub é da pessoa
 pra continuar. Uma worktree em que a pessoa mexeu nunca é trocada nem apagada sem `--force`. Um arquivo que
@@ -324,6 +327,7 @@ pasta de uma execução. Veja o [ADR 39](adr/0039-how-long-logs-are-kept.md).
 ## Cópias do registro
 Quando uma etapa começa, e a cada volta de uma fila que espera, o `gaia` copia o registro pra `backups/`, ao lado dele, se a última
 cópia tem 24 horas ou mais. Sem o `gaia` em uso não há cópia. O [runbook](runbook.pt-BR.md#voltar-pra-uma-cópia-do-registro) diz como voltar pra uma.
+A decisão está no [ADR 42](adr/0042-a-daily-copy-of-the-record.md).
 
 - **Ela é inteira, mesmo com outra tarefa gravando.** O SQLite escreve, com `VACUUM INTO`, o que o registro tinha num instante, por
   uma conexão que só lê. Ninguém espera por ela pra gravar.
@@ -359,6 +363,7 @@ As camadas de proteção, e o que elas não cobrem, estão na [documentação do
   esse acesso do que uma versão anterior deixou. Só as permissões mudam: o conteúdo fica, os programas continuam
   executáveis e os links não são seguidos. O que não dá pra corrigir é avisado pelo nome, e o comando continua.
   Os arquivos que o Git cria numa worktree são corrigidos logo depois, e até lá a pasta acima deles já barra os outros.
+  Veja o [ADR 41](adr/0041-the-state-folder-is-only-for-its-owner.md).
 - **As imagens abrem as próprias configurações.** Os arquivos de que elas são feitas também ficam fechados, e o proxy e o
   agente rodam como outros usuários. Então cada `Dockerfile` deixa a cópia legível dentro da imagem. Nada mais muda no
   isolamento.
@@ -375,7 +380,7 @@ As camadas de proteção, e o que elas não cobrem, estão na [documentação do
 | Sem um token do GitHub, o `gaia` usa o login da pessoa | Ele avisa toda vez. O [runbook](runbook.pt-BR.md#o-token-do-github) explica como restringir |
 | Uma mudança perigosa num arquivo comum sai como risco médio | Caminhos não explicam a intenção. Uma pessoa lê todo pull request |
 | Um arquivo da pessoa dentro de uma pasta que o Git ignora inteira, como `target/`, se perde com a worktree | Compilações enchem essas pastas, e perguntar por cada uma pararia toda tarefa. Um arquivo ignorado solto faz a tarefa esperar |
-| Um defeito que só existe no macOS pode chegar à `main` | Por enquanto, o CI não testa no macOS; instalar uma versão nele testa. Antes, era um aviso: veja o [ADR 8](adr/0008-macos-check-does-not-block.md) |
+| Um defeito que só existe no macOS pode chegar à `main` | Por enquanto, o CI não testa no macOS; instalar uma versão nele testa. Veja o [ADR 40](adr/0040-ci-tests-only-on-linux.md) |
 | Depois de instalado, o CodeRabbit ainda pode escrever num pull request ou enviar um commit pra branch dele quando uma pessoa digita um comando | Nenhuma opção conhecida desliga esses comandos. O que ele faz sozinho está desligado, ele não é um check obrigatório, e uma pessoa lê todo pull request. Veja o [ADR 35](adr/0035-coderabbit-only-comments.md) |
 | As cópias do registro ficam no mesmo disco que ele | Elas servem pra um registro estragado ou apagado. Perder o disco perde o histórico; o código está no GitHub |
 

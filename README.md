@@ -139,8 +139,9 @@ o/r: 9 step(s) of 3 task(s)
     - https://github.com/o/r/pull/10 (merge: unknown)
 ```
 
-A charge, an estimate and a cost of unknown origin are never added together, and what was not recorded is `unknown`, never zero. That is
-so for the merge of every pull request, because `gaia` does not record it yet. The
+A charge, an estimate and a cost of unknown origin are never added together, and what was not recorded is `unknown`, never zero. The merge
+of every pull request appears as `unknown` too, but only because this report does not show it yet: `gaia` records it, and
+`gaia status <issue>` shows it. The
 [runbook](docs/runbook.md#see-what-each-project-used-in-a-period) says what counts and what each reason means.
 
 ## Documentation
