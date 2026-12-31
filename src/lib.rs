@@ -10,6 +10,7 @@ macro_rules! say {
 
 mod adjust;
 pub mod agent;
+pub mod checks;
 pub mod cmd;
 pub mod config;
 pub mod git;

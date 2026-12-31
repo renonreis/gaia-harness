@@ -79,6 +79,14 @@ const KIND: &str = "ALTER TABLE tasks ADD COLUMN kind TEXT; ALTER TABLE steps AD
 /// The number of the format stays here too: an earlier version neither reads nor changes it.
 const IMAGES: &str = "ALTER TABLE questions ADD COLUMN images INTEGER NOT NULL DEFAULT 0";
 
+/// What is known of a check besides its result, and each wait for CI. They are apart because an earlier version writes
+/// `checks` without the names of its columns, so it may not get another. The number of the format stays here too.
+const DETAILS: &str = "CREATE TABLE IF NOT EXISTS check_details (
+    step INTEGER NOT NULL REFERENCES steps, number INTEGER NOT NULL, started INTEGER, exit_code INTEGER, failed_tests TEXT,
+    cut INTEGER, PRIMARY KEY (step, number));
+  CREATE TABLE IF NOT EXISTS ci_waits (
+    id INTEGER PRIMARY KEY, task INTEGER NOT NULL REFERENCES tasks, started INTEGER NOT NULL, seconds INTEGER)";
+
 #[derive(Debug, Clone, Default)]
 pub struct Task {
     pub id: i64,
@@ -186,6 +194,30 @@ impl Question {
     }
 }
 
+/// A command of the project that had to pass. What a version did not record, or could not be read, is `None`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Check {
+    pub command: String,
+    pub passed: bool,
+    pub seconds: u64,
+    /// In seconds since 1970.
+    pub started: Option<u64>,
+    /// `None` also if a signal ended it.
+    pub exit_code: Option<i32>,
+    /// Only looked for when it did not pass.
+    pub failed_tests: Option<Vec<String>>,
+    /// Its sandbox ended before it did, so it has no result: `passed` is false, and says nothing about the change.
+    pub cut: bool,
+}
+
+/// One wait for CI, which may have been cut.
+#[derive(Debug, Default, PartialEq)]
+pub struct Wait {
+    /// In seconds since 1970.
+    pub started: Option<u64>,
+    pub seconds: Option<u64>,
+}
+
 /// One attempt of a stage, with what it consumed.
 pub struct Step {
     pub title: String,
@@ -200,6 +232,7 @@ pub struct Step {
     pub paid_by: Option<PaidBy>,
     /// `None` if it was not recorded, or cannot be read.
     pub measures: Option<Measures>,
+    pub checks: Vec<Check>,
 }
 
 /// One finding of a review. What it says is only in `review.json`, in the folder of the run.
@@ -394,7 +427,8 @@ impl Record {
                     && has(db, "tasks", "merge_watched")?
                     && has(db, "steps", "findings")?
                     && has(db, "tasks", "kind")?
-                    && has(db, "questions", "images")?,
+                    && has(db, "questions", "images")?
+                    && has(db, "ci_waits", "seconds")?,
             )
         };
         if version(&db)? != 2 || !whole(&db)? {
@@ -429,6 +463,9 @@ impl Record {
             }
             if !has(&change, "questions", "images")? {
                 change.execute_batch(IMAGES)?;
+            }
+            if !has(&change, "ci_waits", "seconds")? {
+                change.execute_batch(DETAILS)?;
             }
             change.commit()?;
         }
@@ -726,9 +763,66 @@ impl Record {
         Ok(self.db.query_row(sql, params![task, stage], |r| kind(r, "kind")).optional()?.flatten())
     }
 
-    pub fn add_check(&self, step: i64, command: &str, passed: bool, seconds: u64) -> Result<()> {
-        self.db.execute("INSERT INTO checks VALUES (?1, ?2, ?3, ?4)", params![step, command, passed, seconds])?;
+    pub fn add_check(&self, step: i64, c: &Check) -> Result<()> {
+        let failed = c.failed_tests.as_ref().map(serde_json::to_string).transpose()?;
+        let all = self.db.unchecked_transaction()?;
+        all.execute("INSERT INTO checks VALUES (?1, ?2, ?3, ?4)", params![step, c.command, c.passed, c.seconds])?;
+        // Its place among the ones of the step, because the table has no number of its own.
+        let sql = "INSERT INTO check_details (step, number, started, exit_code, failed_tests, cut)
+                   SELECT ?1, count(*), ?2, ?3, ?4, ?5 FROM checks WHERE step = ?1";
+        all.execute(sql, params![step, c.started, c.exit_code, failed, c.cut])?;
+        Ok(all.commit()?)
+    }
+
+    /// In the order in which they ran.
+    fn checks(&self, step: i64) -> Result<Vec<Check>> {
+        let sql = "SELECT command, passed, seconds, started, exit_code, failed_tests, cut
+                   FROM (SELECT *, row_number() OVER (ORDER BY rowid) AS number FROM checks WHERE step = ?1) c
+                   LEFT JOIN check_details d ON d.step = c.step AND d.number = c.number ORDER BY c.number";
+        let check = |r: &Row| {
+            // A detail that cannot be read is not known, and the result still is.
+            let failed: Option<String> = r.get(5).unwrap_or_default();
+            Ok(Check {
+                command: r.get(0)?,
+                passed: r.get(1)?,
+                seconds: r.get(2)?,
+                started: r.get(3).unwrap_or_default(),
+                exit_code: r.get(4).unwrap_or_default(),
+                failed_tests: failed.and_then(|text| serde_json::from_str(&text).ok()),
+                cut: r.get(6).unwrap_or_default(),
+            })
+        };
+        let mut s = self.db.prepare(sql)?;
+        Ok(s.query_map([step], check)?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Without its end until `end_ci_wait`, so that one that was cut does not look like a short one.
+    pub fn start_ci_wait(&self, task: i64) -> Result<i64> {
+        self.db.execute("INSERT INTO ci_waits (task, started) VALUES (?1, unixepoch())", [task])?;
+        Ok(self.db.last_insert_rowid())
+    }
+
+    pub fn end_ci_wait(&self, wait: i64, seconds: u64) -> Result<()> {
+        self.db.execute("UPDATE ci_waits SET seconds = ?2 WHERE id = ?1", params![wait, seconds])?;
         Ok(())
+    }
+
+    /// Every wait for CI of a task. One that a version before this did not record is there, without what is not known.
+    pub fn ci_waits(&self, t: &Task) -> Result<Vec<Wait>> {
+        let mut s = self.db.prepare("SELECT started, seconds FROM ci_waits WHERE task = ?1 ORDER BY id")?;
+        let wait = |r: &Row| Ok(Wait { started: r.get(0).unwrap_or_default(), seconds: r.get(1).unwrap_or_default() });
+        let mut all = s.query_map([t.id], wait)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let been = ["ci", "fix", "done"].contains(&t.stage.as_str()) || self.attempts(t.id, "fix")? > 0;
+        if all.is_empty() && been && t.pr.is_some() {
+            all.push(Wait::default());
+        }
+        Ok(all)
+    }
+
+    /// For the person: a time of the record as the clock of this computer shows it.
+    pub fn clock(&self, at: Option<u64>) -> Result<String> {
+        let sql = "SELECT coalesce(datetime(?1, 'unixepoch', 'localtime'), 'unknown')";
+        Ok(self.db.query_row(sql, [at], |r| r.get(0))?)
     }
 
     pub fn ask(&self, task: i64, kind: &str, question: &str, recommendation: &str) -> Result<()> {
@@ -831,18 +925,20 @@ impl Record {
         let mut s = self.db.prepare(
             "SELECT stage || ' ' || attempt || ': ' || coalesce(outcome, 'in progress') || ', ' || model || ' ' || effort,
              run, coalesce(detail, ''), seconds, (SELECT coalesce(sum(seconds), 0) FROM checks WHERE step = steps.id),
-             tokens_in, tokens_out, tokens_cache_written, tokens_cache_read, api_equivalent_usd, paid_by, measures, turns, kind
+             tokens_in, tokens_out, tokens_cache_written, tokens_cache_read, api_equivalent_usd, paid_by, measures, turns, kind, id
              FROM steps WHERE task = ?1 ORDER BY id",
         )?;
         let step = |r: &Row| {
             let seconds = (r.get(3)?, r.get(4)?);
             let (tokens, paid_by) = (tokens(r, 5)?, paid_by(r, 10)?);
             let measures = r.get::<_, Option<String>>(11)?.and_then(|text| serde_json::from_str(&text).ok());
+            let checks = Vec::new();
             let (title, run, detail, turns) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(12)?);
             let kind = kind(r, "kind")?;
-            Ok(Step { title, run, kind, detail, seconds, turns, tokens, paid_by, measures })
+            Ok((r.get("id")?, Step { title, run, kind, detail, seconds, turns, tokens, paid_by, measures, checks }))
         };
-        Ok(s.query_map([task], step)?.collect::<rusqlite::Result<_>>()?)
+        let steps = s.query_map([task], step)?.collect::<rusqlite::Result<Vec<(i64, Step)>>>()?;
+        steps.into_iter().map(|(id, step)| Ok(Step { checks: self.checks(id)?, ..step })).collect()
     }
 
     /// What the whole task used, with what it adjusts.
@@ -1047,7 +1143,7 @@ mod tests {
         let mut t = Task { repo: "o/r".into(), issue: 7, stage: "plan".into(), ..Task::default() };
         record.add_task(&mut t).unwrap();
         let old = record.start_step(&t, 1, "old", "m", "e").unwrap();
-        record.add_check(old, "true", true, 3).unwrap();
+        record.add_check(old, &Check { command: "true".into(), passed: true, seconds: 3, ..Check::default() }).unwrap();
         record.end_step(old, "passed", None, "kept").unwrap();
         // The only difference from the version before.
         record.db.execute_batch("ALTER TABLE steps DROP COLUMN measures").unwrap();

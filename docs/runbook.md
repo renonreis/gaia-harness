@@ -234,6 +234,26 @@ one means. What was recorded before the kinds has none.
   `.DS_Store`: keep nothing of yours in them.
 - **"could not clean up":** start Docker and run it again.
 
+## See how the checks and CI went
+```bash
+gaia status <issue>
+```
+
+Each step that ran checks has a line for each one, in order, and `Failed tests` under the ones that did not pass. The waits for CI come after the
+steps, one line each: another `gaia run` is another wait. The times are the ones of the clock of this computer.
+
+- **`Failed tests: unknown`:** the names could not be read. The check may not be a test, may have failed before the tests, such as in the build, or uses a
+  runner other than `cargo test`, Vitest and Playwright. It may also have been cut, or printed 1 MB or more. The end of the output is in
+  `check-*.log`, in the [logs of the attempt](#a-task-stopped).
+- **`exit code unknown`:** a signal ended the check, the check was cut, or it was not recorded.
+- **`duration unknown` in a wait for CI:** `gaia` died in the middle of it, or is still waiting.
+- **Everything `unknown`:** the version that ran it did not record this yet.
+- **`cut` in place of the result:** the sandbox ended before the check did, such as by `gaia stop` or by a limit. It says nothing about the
+  change. If `gaia` itself was killed or forced to end, that check has no line.
+
+After [going back to an earlier version](#go-back-to-the-previous-version), these details stay in the record and are not shown. What that version
+runs is `unknown` later.
+
 ## See what a task used of this computer
 ```bash
 gaia status <issue>

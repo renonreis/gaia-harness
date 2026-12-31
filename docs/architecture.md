@@ -83,9 +83,10 @@ flowchart TB
 | Instructions | `stages/` | What the agent reads in each stage |
 | Contract checks | `src/stage.rs` | Compares what was promised with what was written |
 | Guards | `src/guard.rs` | Texts, secrets, protected paths and risk |
-| Record | `src/record.rs` | One SQLite file for every project: tasks, with the limits that the person lowered and how many times each was cut, attempts, the [kind of each stop](#the-kind-of-a-stop), cost and what paid for it, the usage limit that each attempt reached and when it comes back, what its sandboxes used of this computer, questions, corrections, the merge of each pull request and what each review found (see [what was delivered](#what-was-delivered)). It also makes and checks a [copy of itself](#copies-of-the-record) |
+| Record | `src/record.rs` | One SQLite file for every project: tasks, with the limits that the person lowered and how many times each was cut, attempts, the [kind of each stop](#the-kind-of-a-stop), cost and what paid for it, the usage limit that each attempt reached and when it comes back, what its sandboxes used of this computer, [each check and each wait for CI](#how-the-checks-and-ci-are-recorded), questions, corrections, the merge of each pull request and what each review found (see [what was delivered](#what-was-delivered)). It also makes and checks a [copy of itself](#copies-of-the-record) |
 | Usage | `src/usage.rs` | Time, turns, tokens, cost and tools of each stage, from what Claude Code reports. For one that was cut, see [below](#what-a-cut-step-used). A charge and an estimate are never added together. From the events already recorded, also how much the context grew after each turn, which is exact, and an estimate of what each command brought into it |
 | Report | `src/report.rs` | Cost, time, stops and pull requests of each project in a period, only from the record. It does not interpret the texts of the reasons: those, and the merge, are `unknown`. See [how to read it](runbook.md#see-what-each-project-used-in-a-period) |
+| Failed tests | `src/checks.rs` | Reads the names of the tests that failed from what a check printed |
 | Measures | `src/measure.rs` | CPU, memory and disk of each sandbox and proxy, of each check and of each long command of the agent. See [how it is measured](#what-a-step-uses-of-this-computer) |
 | Retention | `src/keep.rs` | Copies of the project and of the record, worktrees, and the locks of what is at work |
 | GitHub login | `src/login.rs` | Gives the restricted token to `gh` and to the Git commands that reach GitHub, and to nothing else |
@@ -276,6 +277,20 @@ does that yet.
   `unknown` until GitHub confirms one. A review without a value in the column `findings` is not known either.
 - **The number of the format** did not change: an earlier version opens the record after a rollback, and ignores all of this.
   `gaia review`, which has no task, does not write it.
+
+## How the checks and CI are recorded
+- **A check** has its command, result, start, duration and exit code. If it did not pass, the names of the tests that failed are read from its
+  output. Only the exit code decides the result: reading the names comes after it, and cannot change it.
+- **A check whose sandbox ended first** is recorded as cut, with its start and duration, and without an exit code or names: it has no
+  result.
+- **The output belongs to the project, so it is not trusted.** The names count only if they match the number that the runner gives, in a report with
+  its beginning and its end. An output of 1 MB or more may have lost its beginning. In any other case, the names are `unknown`.
+- **A wait for CI** is recorded when it starts and gets its duration when it ends, whatever the result. One that was cut stays without a
+  duration, which is `unknown`.
+- **They are in tables of their own,** `check_details` and `ci_waits`. An earlier version writes the table `checks` without the names of its columns, so
+  that one may not get another. The number of the format did not change: an earlier version still reads and writes the record, and ignores the
+  new tables.
+- **It stays here.** Only `gaia status <issue>` shows it.
 
 ## What a step uses of this computer
 While a step works, the operation `measure` asks Docker, through its socket on this computer, what each sandbox of that run

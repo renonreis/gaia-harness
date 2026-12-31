@@ -1,6 +1,7 @@
 //! Everything addressed to the person: warnings, questions at the terminal and the status.
 use crate::config::{Personal, Project};
-use crate::record::{Question, Record, Task, Total};
+use crate::progress::clean;
+use crate::record::{Check, Question, Record, Task, Total};
 use crate::{Kind, Result, cmd, config, fail, git::Repo, github, keep, review, usage};
 use std::io::{self, BufRead, IsTerminal, Write};
 
@@ -243,6 +244,29 @@ pub fn total(record: &Record, task: i64) -> Result<()> {
     Ok(())
 }
 
+/// What the record has of a check. The names come from the project, so nothing in them may command the terminal.
+fn check(record: &Record, c: &Check) -> Result<()> {
+    let result = if c.cut {
+        "cut"
+    } else if c.passed {
+        "passed"
+    } else {
+        "failed"
+    };
+    let code = c.exit_code.map_or("unknown".into(), |code| code.to_string());
+    let (started, took) = (record.clock(c.started)?, usage::time(c.seconds));
+    say!("  Check {}: {result}, started {started}, duration {took}, exit code {code}", clean(&c.command));
+    match &c.failed_tests {
+        _ if c.passed => (),
+        None => say!("    Failed tests: unknown"),
+        Some(names) => {
+            say!("    Failed tests:");
+            names.iter().for_each(|name| say!("    - {}", clean(name)));
+        }
+    }
+    Ok(())
+}
+
 pub fn status(issue: Option<u64>) -> Result<()> {
     let state = config::state_folder()?;
     let record = Record::open(&state)?;
@@ -298,6 +322,7 @@ pub fn status(issue: Option<u64>) -> Result<()> {
             let turns = step.turns.map_or("unknown".into(), usage::number);
             let cost = usage::cost(step.paid_by, step.tokens.api_equivalent_usd);
             say!("  {cost} {}. Turns: {turns}", step.tokens);
+            step.checks.iter().try_for_each(|c| check(&record, c))?;
             let measures = step.measures.map_or("Sandboxes: unknown".into(), |m| m.to_string());
             measures.lines().for_each(|line| say!("  {line}"));
             let logs = state.join("runs").join(&step.run);
@@ -321,6 +346,13 @@ pub fn status(issue: Option<u64>) -> Result<()> {
             step.kind.iter().for_each(|kind| say!("  Kind: {}", kind.name()));
             step.detail.lines().for_each(|line| say!("  {line}"));
             say!("  Logs: {}", logs.display());
+        }
+        for (i, part) in parts.iter().enumerate() {
+            let of = if !adjusts { String::new() } else { format!(" (part {} of {})", i + 1, parts.len()) };
+            for wait in record.ci_waits(part)? {
+                let took = wait.seconds.map_or("unknown".into(), usage::time);
+                say!("\nWait for CI{of}: started {}, duration {took}", record.clock(wait.started)?);
+            }
         }
         total(&record, t.id)?;
         return Ok(());

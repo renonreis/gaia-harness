@@ -6,6 +6,7 @@ use crate::progress::Waiting;
 use crate::record::{Question, Task};
 use crate::task::{Harness, Rules};
 use crate::{Kind, Result, Stop, cmd, config, fail, github, guard, keep, person, public, stage, stop};
+use std::time::Instant;
 
 /// Looks in a row without any check before a project that allows it goes on: right after a push, they may be late.
 const LOOKS_WITHOUT_CHECKS: u32 = 7;
@@ -215,8 +216,16 @@ impl Harness {
         Ok(saved.tree != Some(self.repo.text(&["rev-parse", &format!("{sent}^{{tree}}")])?))
     }
 
-    /// Waits for CI. It does not count as time of the task: nothing of ours is running.
+    /// Waits for CI, and records for how long, however it ends. It does not count as time of the task: nothing
+    /// of ours is running.
     pub(crate) fn ci(&self, t: &mut Task, project: &Project) -> Result<()> {
+        let (wait, start) = (self.record.start_ci_wait(t.id)?, Instant::now());
+        let result = self.wait_for_ci(t, project);
+        let recorded = self.record.end_ci_wait(wait, start.elapsed().as_secs());
+        result.and(recorded)
+    }
+
+    fn wait_for_ci(&self, t: &mut Task, project: &Project) -> Result<()> {
         let visual = &project.visual_checks;
         let url = t.pr.clone().unwrap_or_default();
         say!("Waiting for CI");
