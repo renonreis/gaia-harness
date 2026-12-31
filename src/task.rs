@@ -4,6 +4,7 @@ use crate::adjust::Adjustment;
 use crate::config::{self, Effective, Limits, Personal, Project};
 use crate::git::{Release, Repo, applied};
 use crate::layer::{self, Layer};
+use crate::measure::Measures;
 use crate::progress::{PREPARING, Waiting};
 use crate::record::{Record, Task, Usage};
 use crate::stop::{Phase, Work};
@@ -601,6 +602,7 @@ impl Harness {
                 layer::no_time(limit)
             };
             self.record.save_usage(step, &Usage::nothing())?;
+            let _ = self.record.save_measures(step, &Measures::default());
             self.record.end_step(step, "out of time", &stop.to_string())?;
             return Err(stop);
         }
@@ -617,7 +619,10 @@ impl Harness {
         let step = self.record.start_step(t, attempt, &run, self.model(), self.effort())?;
         let (saver, id) = (Record::open(&self.state)?, t.id);
         let save = move |s| drop(saver.save_seconds(id, s));
-        let result = layer.watch(Duration::from_secs(before), limit, save, || {
+        let keeper = Record::open(&self.state)?;
+        // Numbers that could not be kept are not known, and that is all.
+        let measured = move |m: &Measures| drop(keeper.save_measures(step, m));
+        let result = layer.watch(Duration::from_secs(before), limit, save, measured, || {
             self.time.set((Instant::now(), Duration::from_secs(left)));
             fs::write(layer.folder().join("original.tar"), self.repo.archive(&t.base_commit)?)?;
             work(&layer, step)

@@ -122,6 +122,7 @@ pub fn run(layer: &Layer, r: &Request) -> (Usage, Result<Value>) {
     let mut events = Events::default();
     let earlier = layer.paid_by().len();
     let result = follow(layer, r, &mut events);
+    layer.meter.agent_ended();
     events.usage.paid_by = layer.paid_by().get(earlier).copied();
     let result = result.and_then(|()| {
         if let Some(resumes_at) = events.exhausted {
@@ -175,6 +176,7 @@ fn follow(layer: &Layer, r: &Request, events: &mut Events) -> Result<()> {
                 stop = events.read(&event, r.model);
                 if stop.is_ok() {
                     progress::show(&event, layer.started.elapsed());
+                    layer.meter.event(r.sandbox, &event);
                 } else {
                     layer.destroy(r.sandbox)?;
                 }

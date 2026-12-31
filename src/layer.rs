@@ -1,8 +1,10 @@
-//! The sandbox, seen from the program: create, limits, copy in, run in, take the diff out, check the disks and destroy.
+//! The sandbox, seen from the program: create, limits, copy in, run in, take the diff out, check the disks, measure and
+//! destroy.
 //!
 //! The work is done by `sandbox/lib.sh`, the layer that the escape tests prove. It goes inside the binary, so the
 //! installed command does not depend on this repository.
 use crate::config::Size;
+use crate::measure::{self, Ending, Measures, Meter};
 use crate::usage::PaidBy;
 use crate::{Result, Stop, agent, around, cmd, config, fail, keep, stop};
 use std::os::unix::process::CommandExt;
@@ -38,6 +40,8 @@ pub struct Layer {
     pub unsaved: AtomicBool,
     /// When the step began.
     pub(crate) started: Instant,
+    /// What its sandboxes use, while `watch` works.
+    pub meter: Meter,
 }
 
 impl Layer {
@@ -45,7 +49,8 @@ impl Layer {
     pub fn new(state: &Path, run: &str, stack: &'static str) -> Result<Self> {
         let script = script(state)?;
         let (state, run, unsaved) = (state.to_path_buf(), run.to_string(), AtomicBool::new(false));
-        let mut layer = Self { script, state, run, stack, reaper: None, unsaved, started: Instant::now() };
+        let (started, meter) = (Instant::now(), Meter::default());
+        let mut layer = Self { script, state, run, stack, reaper: None, unsaved, started, meter };
         fs::create_dir_all(layer.folder())?;
         // It waits for the end of its input, which the system closes when `gaia` dies for any reason. It is in its
         // own process group so that Ctrl-C does not reach it.
@@ -81,7 +86,12 @@ impl Layer {
 
     /// `domains`: `None` for no network at all; empty for the package gateway only.
     pub fn create(&self, name: &str, domains: Option<&str>) -> Result<()> {
-        around(cmd::ok(&mut self.command(&["create", name, domains.unwrap_or("no-network")]), b"")).map(|_| ())
+        let proxy = domains.map(|_| proxy(name));
+        let all = || [name].into_iter().chain(proxy.as_deref());
+        all().for_each(|one| self.meter.made(one));
+        around(cmd::ok(&mut self.command(&["create", name, domains.unwrap_or("no-network")]), b""))?;
+        all().for_each(|one| self.meter.ready(one));
+        Ok(())
     }
 
     pub fn copy_in(&self, name: &str, folder: &str, tar: &[u8]) -> Result<()> {
@@ -114,12 +124,20 @@ impl Layer {
     }
 
     fn diff(&self, name: &str, kind: &str) -> Result<Vec<u8>> {
-        self.limited(&["get_diff", name, &self.folder().join("original.tar").to_string_lossy(), kind])
+        let own = format!("{name}-{kind}");
+        self.meter.made(&own);
+        let diff = self.limited(&["get_diff", name, &self.folder().join("original.tar").to_string_lossy(), kind]);
+        self.meter.closed(Some(&own));
+        diff
     }
 
     /// Whether the sandboxes of this run are within their limit of disk.
     pub fn disk(&self) -> Result<()> {
-        self.limited(&["disk"]).map(|_| ())
+        let since = Instant::now();
+        let output = cmd::run(&mut self.command(&["disk"]), b"")?;
+        // Also when it is over the limit.
+        self.meter.disks(&String::from_utf8_lossy(&output.stdout), since);
+        within_limits("disk", output).map(|_| ())
     }
 
     /// For just before the agent is called: Docker may keep the sandboxes on another disk than the one of `host_disk`.
@@ -136,15 +154,8 @@ impl Layer {
         self.limited(&["host_disk"]).map(|_| ())
     }
 
-    /// An operation that ends with 3 when what it found is over a limit, and with 4 when it is what did not fit in one.
     fn limited(&self, args: &[&str]) -> Result<Vec<u8>> {
-        let output = cmd::run(&mut self.command(args), b"")?;
-        match output.status.code() {
-            Some(0) => Ok(output.stdout),
-            Some(3) => Err(Stop::Limit(cmd::tail(&output.stderr, 1))),
-            Some(4) => fail(cmd::tail(&output.stderr, 1)),
-            _ => fail(format!("{} failed ({}): {}", args[0], output.status, cmd::tail(&output.stderr, 15))),
-        }
+        within_limits(args[0], cmd::run(&mut self.command(args), b"")?)
     }
 
     /// CPUs and memory of a sandbox, as the layer sets them.
@@ -157,6 +168,8 @@ impl Layer {
     }
 
     pub fn destroy(&self, name: &str) -> Result<()> {
+        self.meter.closing(name);
+        self.meter.closed(Some(&proxy(name)));
         cmd::ok(&mut self.command(&["destroy", name]), b"").map(|_| ())
     }
 
@@ -189,19 +202,42 @@ impl Layer {
         Ok(cmd::run(&mut self.command(&["has_token", &file.to_string_lossy()]), b"")?.status.success())
     }
 
+    /// Has the sandboxes measured until the meter ends. Why it could not goes next to the logs.
+    fn measure(&self) {
+        let errors = keep::open(&self.folder().join("measure-errors.txt"));
+        let mut c = self.command(&["measure"]);
+        c.stderr(errors.map_or_else(|_| Stdio::null(), Stdio::from));
+        self.meter.start(c);
+    }
+
     /// Runs `work` while watching the disk and the time already spent on the task. Over a limit, everything in this
-    /// run is destroyed, which ends whatever was running. `save` receives the total time from time to time.
+    /// run is destroyed, which ends whatever was running. `save` receives the total time from time to time, and `measured`
+    /// what the sandboxes used until then.
     pub fn watch<T>(
         &self,
         before: Duration,
         limit: Duration,
         save: impl Fn(u64) + Send,
+        measured: impl Fn(&Measures) + Send,
         work: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
         let start = Instant::now();
         let (done, reached) = (AtomicBool::new(false), OnceLock::new());
         let (over, reason, patience) = (&done, &reached, config::disk_patience());
+        self.measure();
         let result = thread::scope(|s| {
+            // Apart, so that nothing about the numbers delays the limits.
+            s.spawn(move || {
+                let mut last = Instant::now();
+                while !over.load(Ordering::Relaxed) {
+                    thread::sleep(Duration::from_millis(100));
+                    if last.elapsed() >= measure::KEEP {
+                        measured(&self.meter.measures());
+                        last = Instant::now();
+                    }
+                }
+                measured(&self.meter.measures());
+            });
             s.spawn(move || {
                 let mut last = before.as_secs();
                 while !over.load(Ordering::Relaxed) {
@@ -214,6 +250,7 @@ impl Layer {
                         let _ = reason.set(no_time(limit));
                     }
                     if reason.get().is_some() && !saving {
+                        self.meter.closed(None);
                         // Again and again: a sandbox may have been in the middle of being created.
                         let _ = self.destroy_all();
                     }
@@ -254,6 +291,7 @@ impl Layer {
                 });
             }
             let _done = Done(over);
+            let _ending = Ending(&self.meter);
             work()
         });
         match reached.into_inner() {
@@ -261,6 +299,21 @@ impl Layer {
             Some(Stop::Asked) if !matches!(result, Err(Stop::Failed(_) | Stop::Around(_))) => result,
             reached => reached.map_or(result, Err),
         }
+    }
+}
+
+/// The name of what lets a sandbox reach the network.
+fn proxy(name: &str) -> String {
+    format!("{name}-proxy")
+}
+
+/// An operation that ends with 3 when what it found is over a limit, and with 4 when it is what did not fit in one.
+fn within_limits(name: &str, output: Output) -> Result<Vec<u8>> {
+    match output.status.code() {
+        Some(0) => Ok(output.stdout),
+        Some(3) => Err(Stop::Limit(cmd::tail(&output.stderr, 1))),
+        Some(4) => fail(cmd::tail(&output.stderr, 1)),
+        _ => fail(format!("{name} failed ({}): {}", output.status, cmd::tail(&output.stderr, 15))),
     }
 }
 

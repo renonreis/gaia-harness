@@ -2,6 +2,7 @@
 //! It answers twice in one session. What its answer is worth is decided here, not by its text.
 use crate::git::{self, Repo};
 use crate::layer::Layer;
+use crate::measure::{self, Measures};
 use crate::progress::{PREPARING, Waiting};
 use crate::publish::Draft;
 use crate::record::{Question, Task, Usage};
@@ -779,7 +780,13 @@ fn review(f: &Files, change: &[u8], told: &str, report: &str, uses: &mut Vec<Usa
         fs::write(&original, h.repo.archive(&t.base_commit)?)?;
         h.blind_review(&layer, &rules, change, &texts, uses)
     };
-    let result = layer.watch(Duration::ZERO, limit, |_| (), work);
+    // There is no task, so they stay next to the logs.
+    let file = layer.folder().join(measure::FILE);
+    let measured = |m: &Measures| {
+        let _ = serde_json::to_vec_pretty(m).map(|text| fs::write(&file, text));
+    };
+    let result = layer.watch(Duration::ZERO, limit, |_| (), measured, work);
+    say!("What it used of this computer: {}", file.display());
     layer.destroy_all()?;
     let _ = fs::remove_file(original);
     Ok((result?, layer.folder()))

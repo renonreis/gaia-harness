@@ -85,13 +85,14 @@ flowchart TB
 | Instruções | `stages/` | O que o agente lê em cada etapa |
 | Conferência do contrato | `src/stage.rs` | Compara o que foi prometido com o que foi escrito |
 | Guardas | `src/guard.rs` | Textos, segredos, caminhos protegidos e risco |
-| Registro | `src/record.rs` | Um arquivo SQLite pra todos os projetos: tarefas, com os limites que a pessoa diminuiu e quantas vezes cada uma foi cortada, tentativas, custo e o que pagou por ele, o limite de uso que cada tentativa atingiu e quando ele volta, perguntas e correções |
+| Registro | `src/record.rs` | Um arquivo SQLite pra todos os projetos: tarefas, com os limites que a pessoa diminuiu e quantas vezes cada uma foi cortada, tentativas, custo e o que pagou por ele, o limite de uso que cada tentativa atingiu e quando ele volta, o que os sandboxes dela usaram deste computador, perguntas e correções |
 | Uso | `src/usage.rs` | Tempo, tokens, custo e ferramentas de cada etapa, pelo que o Claude Code informa. Cobrança e estimativa nunca são somadas. Dos eventos já registrados, também quanto o contexto cresceu depois de cada turno, que é exato, e uma estimativa do que cada comando trouxe pra ele |
+| Medidas | `src/measure.rs` | CPU, memória e disco de cada sandbox e proxy, de cada check e de cada comando longo do agente. Veja [como é medido](#o-que-uma-etapa-usa-deste-computador) |
 | Retenção | `src/keep.rs` | Cópias do projeto, worktrees e as travas do que está em andamento |
 | Login no GitHub | `src/login.rs` | Entrega o token restrito ao `gh` e aos comandos do Git que falam com o GitHub, e a mais ninguém |
 | Motor do sandbox | `src/layer.rs`, `src/agent.rs` | Chama a camada, limita o tempo e acompanha o agente |
 | Progresso | `src/progress.rs` | Mostra cada ferramenta que o agente usa, e o alvo dela, enquanto ele trabalha. Nos checks, preparos e esperas, diz a cada 30 segundos há quanto tempo duram, de uma thread que nunca os segura |
-| Camada do sandbox | `sandbox/lib.sh` | Nove operações: `create`, `limits`, `copy_in`, `run_in`, `get_diff`, `disk`, `host_disk`, `fits`, `destroy`. O único arquivo que conhece o Docker |
+| Camada do sandbox | `sandbox/lib.sh` | Dez operações: `create`, `limits`, `copy_in`, `run_in`, `get_diff`, `disk`, `host_disk`, `measure`, `fits`, `destroy`. O único arquivo que conhece o Docker |
 | Testes de fuga | `sandbox/test.sh`, `sandbox/agent-escape.sh` | Provam o isolamento, por script e com um agente de verdade |
 | Versões | `scripts/version.sh` | Instala, guarda e volta |
 | Regras de commit e PR | `scripts/rules.sh` | Usadas pelo `gaia`, pelo hook do Git e pelo CI |
@@ -208,6 +209,24 @@ o Git ignora também conta, mas não uma pasta ignorada inteira, como `target/`.
 
 **Planejado:** a publicação depois do merge. Também vai dar pra usar mais de um
 agente na mesma tarefa, mas só quando a pessoa pedir ou aceitar uma sugestão. O padrão continua sendo um.
+
+## O que uma etapa usa deste computador
+Enquanto uma etapa trabalha, a operação `measure` pergunta ao Docker, pelo socket dele neste computador, o que cada sandbox daquela
+execução e o proxy dele usam, uma vez por segundo e também logo antes e depois de cada check. Nada roda dentro de um sandbox pra isso, então
+nada conta nos limites dele. O disco de um sandbox é o número que a conferência do limite já obtém.
+
+- **CPU** é tempo: 4 CPUs em uso por um segundo são 4 segundos. **Memória** é a maior leitura, sem os arquivos que o Linux só
+  mantém nela enquanto ninguém precisa do espaço. A da etapa inteira é o máximo que os sandboxes dela tiveram ao mesmo tempo.
+- **Um check** tem o sandbox só pra ele, então o que é medido enquanto roda é dele.
+- **Um comando do agente** recebe o pico do sandbox inteiro, só se levou 10 segundos ou mais e nenhum outro comando do agente rodou ao mesmo tempo.
+  O resto é `not measured`: não há ligação confiável. O que um comando deixou rodando em segundo plano também conta no pico dos
+  seguintes.
+- **Ela nunca decide nada.** As leituras vêm de um processo e de uma thread que ninguém espera. Quando uma é pedida num
+  certo momento, a espera é de até 1 segundo, e não se repete até o Docker responder. O que não foi lido é `unknown`. Depois de 5
+  segundos sem leitura, ou com um sandbox que nunca foi lido, os números dizem `at least`.
+- **Fica guardado** a cada 5 segundos e no fim, como JSON na coluna `measures` da etapa, então uma queda perde pouco. O número do formato do registro não
+  mudou: uma versão anterior ignora a coluna. O `gaia review`, que não tem tarefa, escreve `measures.json` junto aos registros dele.
+- **Fica aqui.** Só o `gaia status` mostra. Não está no que um agente recebe, num commit nem no que vai pro GitHub.
 
 ## Segurança
 As camadas de proteção, e o que elas não cobrem, estão na [documentação do sandbox](../sandbox/README.pt-BR.md).

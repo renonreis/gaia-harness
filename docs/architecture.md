@@ -83,13 +83,14 @@ flowchart TB
 | Instructions | `stages/` | What the agent reads in each stage |
 | Contract checks | `src/stage.rs` | Compares what was promised with what was written |
 | Guards | `src/guard.rs` | Texts, secrets, protected paths and risk |
-| Record | `src/record.rs` | One SQLite file for every project: tasks, with the limits that the person lowered and how many times each was cut, attempts, cost and what paid for it, the usage limit that each attempt reached and when it comes back, questions and corrections |
+| Record | `src/record.rs` | One SQLite file for every project: tasks, with the limits that the person lowered and how many times each was cut, attempts, cost and what paid for it, the usage limit that each attempt reached and when it comes back, what its sandboxes used of this computer, questions and corrections |
 | Usage | `src/usage.rs` | Time, tokens, cost and tools of each stage, from what Claude Code reports. A charge and an estimate are never added together. From the events already recorded, also how much the context grew after each turn, which is exact, and an estimate of what each command brought into it |
+| Measures | `src/measure.rs` | CPU, memory and disk of each sandbox and proxy, of each check and of each long command of the agent. See [how it is measured](#what-a-step-uses-of-this-computer) |
 | Retention | `src/keep.rs` | Copies of the project, worktrees, and the locks of what is at work |
 | GitHub login | `src/login.rs` | Gives the restricted token to `gh` and to the Git commands that reach GitHub, and to nothing else |
 | Sandbox driver | `src/layer.rs`, `src/agent.rs` | Calls the layer, limits the time and follows the agent |
 | Progress | `src/progress.rs` | Shows each tool that the agent uses, and its target, while it works. For checks, preparations and waits, says every 30 seconds how long they have taken, from a thread that never holds them |
-| Sandbox layer | `sandbox/lib.sh` | Nine operations: `create`, `limits`, `copy_in`, `run_in`, `get_diff`, `disk`, `host_disk`, `fits`, `destroy`. The only file that knows Docker |
+| Sandbox layer | `sandbox/lib.sh` | Ten operations: `create`, `limits`, `copy_in`, `run_in`, `get_diff`, `disk`, `host_disk`, `measure`, `fits`, `destroy`. The only file that knows Docker |
 | Escape tests | `sandbox/test.sh`, `sandbox/agent-escape.sh` | Prove the isolation, by script and with a real agent |
 | Versions | `scripts/version.sh` | Installs, saves and rolls back |
 | Commit and PR rules | `scripts/rules.sh` | Used by `gaia`, by the Git hook and by CI |
@@ -211,6 +212,24 @@ ignores counts too, but not a folder that is ignored as a whole, such as `target
 
 **Planned:** publishing after the merge. More than one agent on the same task
 will also be possible, but only when the person asks for it or accepts a suggestion. The default stays at one.
+
+## What a step uses of this computer
+While a step works, the operation `measure` asks Docker, through its socket on this computer, what each sandbox of that run
+and its proxy use, once a second and also right before and after each check. Nothing runs inside a sandbox for this, so nothing counts
+against its limits. The disk of a sandbox is the number that the check of its limit already gets.
+
+- **CPU** is time: 4 CPUs in use for one second are 4 seconds. **Memory** is the highest reading, without the files that Linux only
+  keeps in memory while nobody needs the space. The one of the whole step is the most that its sandboxes had at the same time.
+- **A check** has its sandbox for itself, so what is measured while it runs is its own.
+- **A command of the agent** gets the peak of its whole sandbox, only if it took 10 seconds or more and no other command of the agent ran at the same
+  time. The rest is `not measured`: there is no reliable link. What a command left running in the background also counts in the peak of
+  the next ones.
+- **It never decides anything.** The readings come from a process and a thread that nothing waits for. When one is asked for at
+  a certain moment, it is waited for up to 1 second, and not again until Docker answers. What was not read is `unknown`. After 5 seconds
+  without a reading, or with a sandbox that was never read, the numbers say `at least`.
+- **It is kept** every 5 seconds and at the end, as JSON in the column `measures` of the step, so a crash loses little. The number of the format of the record
+  did not change: an earlier version ignores the column. `gaia review`, which has no task, writes `measures.json` next to its logs.
+- **It stays here.** Only `gaia status` shows it. It is not in what an agent gets, in a commit or in what goes to GitHub.
 
 ## Security
 The layers of protection, and what they do not cover, are in the [sandbox documentation](../sandbox/README.md).

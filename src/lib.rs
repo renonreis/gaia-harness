@@ -18,6 +18,7 @@ pub mod guard;
 pub mod keep;
 pub mod layer;
 pub mod login;
+pub mod measure;
 pub mod person;
 mod plan;
 mod progress;

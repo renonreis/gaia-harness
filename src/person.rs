@@ -212,6 +212,8 @@ pub fn status(issue: Option<u64>) -> Result<()> {
             let part = if !adjusts { String::new() } else { format!(" (part {} of {})", i + 1, parts.len()) };
             say!("\n{}{part}\n  Agent: {agent}. Checks: {}", step.title, usage::time(step.seconds.1));
             say!("  {} {}", usage::cost(step.paid_by, step.tokens.api_equivalent_usd), step.tokens);
+            let measures = step.measures.map_or("Sandboxes: unknown".into(), |m| m.to_string());
+            measures.lines().for_each(|line| say!("  {line}"));
             let logs = state.join("runs").join(&step.run);
             match usage::tools(&logs.join("events.jsonl")) {
                 Some(tools) => tools.iter().for_each(|t| say!("  - {t}")),

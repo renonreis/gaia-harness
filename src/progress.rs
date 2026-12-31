@@ -109,7 +109,7 @@ pub(crate) fn action(part: &Value) -> String {
 }
 
 /// Without what commands the terminal, changes the direction of the text or cannot be seen.
-fn clean(text: &str) -> String {
+pub(crate) fn clean(text: &str) -> String {
     let invisible = |c: char| {
         matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
             | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')

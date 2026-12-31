@@ -158,10 +158,12 @@ impl Harness {
         let checks = rules.install.into_iter().chain(rules.project.checks.iter().map(String::as_str));
         for (i, check) in checks.enumerate() {
             say!("run  {check}");
+            let measured = layer.meter.check_starts("checks");
             let (start, running) = (Instant::now(), Waiting::on(&format!("Running {check}")));
             let output = layer.shell("checks", REPO, check)?;
             let (passed, seconds) = (output.status.success(), start.elapsed().as_secs());
             drop(running);
+            layer.meter.check_ended("checks", check, seconds, measured);
             say!("{} {check} ({seconds} s)", if passed { "ok  " } else { "FAIL" });
             self.record.add_check(step, check, passed, seconds)?;
             let log = output.stdout;

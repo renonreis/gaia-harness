@@ -66,7 +66,7 @@ gaia run <issue>         # continues, with more time if it had none; starts over
 ```
 
 The logs of each attempt are in `~/.local/state/gaia/runs/<run>`: `events.jsonl` has what the agent did, `change.diff`
-what it wrote, `check-*.log` the checks, and `review.json` what the reviewer found.
+what it wrote, `check-*.log` the checks, `review.json` what the reviewer found, and `measure-errors.txt` why something could not be measured.
 
 - **`interrupted`:** you stopped it with `gaia stop`, or `gaia` died in the middle. `gaia run <issue>` cleans up what was
   left and continues. If the agent was writing, it starts from the last copy: `gaia stop` makes one at that moment, and
@@ -176,6 +176,28 @@ what it wrote, `check-*.log` the checks, and `review.json` what the reviewer fou
   `.DS_Store`: keep nothing of yours in them.
 - **"could not clean up":** start Docker and run it again.
 
+## See what a task used of this computer
+```bash
+gaia status <issue>
+```
+
+Each step has a line for all its sandboxes together and one for each: `agent`, `agent-diff`, which makes the difference,
+`agent-copy`, which makes the copies of the work, `checks`, `review`, and the proxies. `4x` means that 4 had that name. Then come each check and
+each long command of the agent.
+
+- **To know if two tasks fit together,** add the highest `peak memory` of `Sandboxes, all together` of each one, and compare it with the
+  memory of Docker. This is what they used, not what they may use: `gaia` still only starts a second task if the limits of both fit.
+- **`unknown`:** nothing was read. It is not zero. A sandbox that lasted less than a second or two may not be seen, and neither is the memory of a
+  short check. If everything is `unknown` in a new step, look at `measure-errors.txt` in the logs of the attempt.
+- **`at least`:** a part was not read, and the end of the line says which: sandboxes `not measured`, or how long it was `without a reading`.
+- **`not measured`:** a command of the agent that took less than 10 seconds, or that ran at the same time as another one.
+- **"Docker has no socket on this computer":** the Docker in use is on another one, and only a local one is measured. The task is
+  not affected.
+- **A `gaia review`** has no task: the last lines say where its `measures.json` is, with the CPU in milliseconds and the rest in bytes.
+
+If a measurement fails, the task goes on without it. After going back to an earlier version, the numbers stay in the record and are not
+shown.
+
 ## Try the reviewer alone
 Everything it reads is in files, and so is the result. It works on the same kinds of project as a task:
 
@@ -196,7 +218,7 @@ gaia review --base <commit or folder> --diff change.diff --request request.md --
   In `uses`, `paid_by` is `api_key` if the cost was charged, `subscription` if it is an estimate, or `null` if it is not known.
 
 It uses the subscription, or the [API key you ask for](#use-an-api-key-in-one-run), the limits and the place of a task: it runs next to one, but not next to two or to another review. It does not reach GitHub or open the
-record of the tasks. Its own files are in `~/.local/state/gaia/reviews`.
+record of the tasks. Its own files are in `~/.local/state/gaia/reviews`, also [what it used of this computer](#see-what-a-task-used-of-this-computer).
 
 ## The queue
 `gaia queue` goes on with the started tasks and then runs the new issues with `ready`, from the one labeled first, in the `projects` of your [`config.toml`](configuration.md). It works until `gaia stop`, and does not start with the computer. Before a rollback, take `projects` out: the earlier version refuses it.

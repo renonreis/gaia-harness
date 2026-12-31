@@ -1,5 +1,5 @@
-# Sandbox layer. Callers only need nine operations:
-#   create, limits, copy_in, run_in, get_diff, disk, host_disk, fits and destroy.
+# Sandbox layer. Callers only need ten operations:
+#   create, limits, copy_in, run_in, get_diff, disk, host_disk, measure, fits and destroy.
 # Replacing Docker with another engine means rewriting this file.
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -134,19 +134,21 @@ host_disk() { enough "$(df -Pm "$HERE" | awk 'NR == 2 { print $4 }')"; }
 
 # disk: exits with 3 and the reason when a sandbox of this run uses too much, and with 1 when there is no answer. Docker
 # has no such limit for a volume, so the caller asks all the time. It is for accidents: see the README for what it does
-# not catch.
+# not catch. For each sandbox it also writes the name and the KB in use, which only the record needs.
 disk() {
-  local all s answer used left
+  local all s answer used kb left
   all=$(docker ps --filter "label=$PREFIX=$RUN" --format '{{.Names}}') || return 1
   for s in $(grep -v -- '-proxy$' <<< "$all"); do
     # When it cannot start a process, Docker says so on the standard output, where the numbers would be.
     answer=$(within 20 docker exec "$s" sh -c 'echo $(du -skx /work 2>/dev/null | cut -f1) $(stat -fc "%a %S" /work)' 2>&1)
     if [[ $answer =~ ^([0-9]+)\ ([0-9]+)\ ([0-9]+)$ ]]; then
-      used=$((BASH_REMATCH[1] / 1024)) left=$((BASH_REMATCH[2] * BASH_REMATCH[3] / 1048576))
+      kb=$((10#${BASH_REMATCH[1]})) used=$((BASH_REMATCH[1] / 1024)) left=$((BASH_REMATCH[2] * BASH_REMATCH[3] / 1048576))
     else
       used=$(volume_mb "$s") left=
       number "$used" || { ends_copy "$s" && continue; echo "the sandbox did not say how much disk it uses: $(tail -1 <<< "${answer:-no answer}")" >&2; return 1; }
+      kb=$((used * 1024))
     fi
+    echo "${s#"$N-"} $kb"
     [ "$used" -le "$DISK" ] || { ends_copy "$s" && continue; echo "the sandbox used more than $DISK MB of disk" >&2; return 3; }
     [ -z "$left" ] || enough "$left" || return   # Docker may be on another disk
   done
@@ -167,6 +169,72 @@ enough() {
   number "${1:-}" || { echo "the free disk of this computer could not be read" >&2; return 1; }
   [ "$1" -ge "$DISK_FREE" ] || { echo "$1 MB of disk is free, and gaia needs $DISK_FREE MB free on this computer" >&2; return 3; }
 }
+
+# measure: until its input ends, says once a second, and at once for each line that it gets, what every sandbox and proxy
+# of this run uses. One line for each: id, name, CPU time since it started in ns, memory in bytes and, only for a proxy, disk
+# in bytes; `-` is what Docker did not say. The one of a sandbox comes from `disk`. Then `.` and how many lines it had got.
+# It asks Docker from outside, so nothing runs in the sandbox, and it never decides anything: without it the task is the same.
+measure() {
+  local host; host=$(within 10 docker context inspect -f '{{.Endpoints.docker.Host}}' </dev/null)
+  [[ $host == unix://* ]] || { echo "Docker has no socket on this computer to be asked for what the sandboxes use: '$host'" >&2; return 1; }
+  exec perl -e "$READINGS" "${host#unix://}" "$PREFIX=$RUN" "$N-"
+}
+# Memory is without the files that Linux only keeps in it while nobody needs the space, as in `docker stats`.
+READINGS='
+  use strict; use IO::Socket::UNIX; use IO::Select; use JSON::PP; use Time::HiRes "time";
+  my ($socket, $label, $start) = @ARGV;
+  my ($input, $asked, $next, $said) = (IO::Select->new(\*STDIN), 0, 0, "");
+  $| = 1; $SIG{PIPE} = "IGNORE"; $SIG{ALRM} = sub { die "no answer in 3 s\n" };
+  sub whole {
+    my ($head, $body) = split /\r\n\r\n/, $_[0], 2;
+    return 0 unless defined $body;
+    return length $body >= $1 if $head =~ /^content-length: *(\d+)/mi;
+    return $head =~ /^transfer-encoding: *chunked/mi && $body =~ /(^|\n)0\r\n\r\n$/;
+  }
+  sub ask {
+    my $path = shift;
+    my $said_now = eval {
+      alarm 3;
+      my $docker = IO::Socket::UNIX->new(Peer => $socket) or die "$socket: $!\n";
+      print $docker "GET $path HTTP/1.1\r\nHost: docker\r\nConnection: close\r\n\r\n";
+      my $text = "";
+      while (sysread $docker, $text, 65536, length $text) { last if whole($text) }
+      my ($head, $body) = split /\r\n\r\n/, $text, 2;
+      die "Docker answered: " . ($head =~ /^([^\r\n]*)/)[0] . "\n" unless $head =~ m{^HTTP/1\.\d 200 };
+      if ($head =~ /^transfer-encoding: *chunked/mi) {
+        my ($rest, $all) = ($body, "");
+        while ($rest =~ /^([0-9a-f]+)[^\n]*\n/i and my $size = hex $1) {
+          $all .= substr $rest, $+[0], $size; $rest = substr $rest, $+[0] + $size + 2;
+        }
+        $body = $all;
+      }
+      decode_json($body);
+    };
+    my $why = $@; alarm 0;
+    # A sandbox that has just ended is not found. What repeats is said once.
+    print STDERR $said = $why if !defined $said_now && $why ne $said && $why !~ / 404 /;
+    return $said_now;
+  }
+  sub number { defined $_[0] && $_[0] =~ /^\d+(\.\d+)?(e\+?\d+)?$/i ? sprintf "%.0f", $_[0] : "-" }
+  my $filter = encode_json({label => [$label]}); $filter =~ s/([^\w.-])/sprintf "%%%02X", ord $1/ge;
+  while (1) {
+    my $wait = $next - time;
+    if ($input->can_read($wait > 0 ? $wait : 0)) { sysread(STDIN, my $lines, 4096) or exit; $asked += $lines =~ tr/\n//; }
+    $next = time + 1;
+    my ($now, $all) = ($asked, ask("/containers/json?filters=$filter"));
+    for my $one (ref $all eq "ARRAY" ? @$all : ()) {
+      my ($id, $name) = ($one->{Id}, map { m{^/\Q$start\E([\w.-]+)$} } @{$one->{Names} || []});
+      next unless defined $name;
+      my $uses = ask("/containers/$id/stats?stream=false&one-shot=true") || {};
+      my ($cpu, $memory) = ($uses->{cpu_stats}{cpu_usage}{total_usage}, $uses->{memory_stats}{usage});
+      my $files = $uses->{memory_stats}{stats} || {}; $files = $files->{inactive_file} // $files->{total_inactive_file} // 0;
+      $memory -= $files if $memory && $files < $memory;
+      # Of one that is ending, Docker says zero.
+      my $disk = $name =~ /-proxy$/ ? (ask("/containers/$id/json?size=1") || {})->{SizeRw} : undef;
+      print join(" ", $id, $name, number($cpu || undef), number($memory || undef), number($disk)), "\n";
+    }
+    print ". $now\n";
+  }'
 
 RESERVE=512   # MB of memory that two tasks and the other containers leave for Docker itself
 # fits [memory]: exits with 3 and what is missing if this task and the one at work, which started with that memory for its
