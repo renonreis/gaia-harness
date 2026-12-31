@@ -47,6 +47,7 @@ pub fn run() -> Result<()> {
                 Ok(next) => q.start(next)?,
                 Err(why) => {
                     q.say(format!("the queue waits: {why}. To end it: gaia stop"));
+                    q.back_up();
                     stop::wait(config::poll() * 3)?;
                 }
             }
@@ -58,6 +59,14 @@ impl Queue {
     fn say(&mut self, text: String) {
         if self.said.insert(text.clone()) {
             eprintln!("gaia: {text}");
+        }
+    }
+
+    /// While it waits, no stage begins, which is when a task does this.
+    fn back_up(&mut self) {
+        match keep::back_up(&self.record) {
+            Ok(()) => self.said.retain(|text| !text.starts_with(keep::NO_BACKUP)),
+            Err(why) => self.say(why.to_string()),
         }
     }
 

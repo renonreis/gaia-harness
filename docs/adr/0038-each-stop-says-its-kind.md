@@ -1,4 +1,4 @@
-# 36. Each stop says its kind
+# 38. Each stop says its kind
 
 **Status:** accepted, 2026-12-31
 

@@ -355,6 +355,49 @@ fn a_cost_that_only_one_answer_says_is_not_shown_as_the_whole() {
     );
 }
 
+/// The first answer of the reviewer says everything, and the second one is cut after a turn.
+fn cut_in_the_second_answer() -> (String, String) {
+    let usage = |output| {
+        format!(
+            r#"{{"input_tokens":5,"cache_creation_input_tokens":30,"cache_read_input_tokens":400,"output_tokens":{output}}}"#
+        )
+    };
+    let all = format!(r#""num_turns":4,"duration_ms":61000,"usage":{},"total_cost_usd":0.5"#, usage(9));
+    let turn = format!(r#"{{"type":"assistant","message":{{"id":"m9","usage":{},"content":[]}}}}"#, usage(1));
+    let first = answer(ALONE).replace(r#""total_cost_usd":0.5"#, &all);
+    (format!("{START}{first}"), format!("{START}echo '{turn}'\nsleep 2.2; touch \"$W/writing\"; sleep 90\n"))
+}
+
+#[test]
+fn a_review_that_was_cut_shows_what_both_answers_used_until_then() {
+    let w = World::new("stage-cut-used");
+    let (first, second) = cut_in_the_second_answer();
+    w.reviewer(&format!("if [ -z \"$GAIA_RESUME\" ]; then\n{first}else\n{second}fi"));
+    w.kill_while_writing(&RUN);
+    let status = w.gaia(&["status", "7"]).1;
+    let step = status.split_once("\nreview 1: ").unwrap_or_else(|| panic!("{status}")).1;
+    assert!(step.contains("\n  Agent: 1 min ") && !step.contains("Agent: 1 min 1 s"), "61 s and some more: {step}");
+    let expected = "at API prices: unknown. Tokens: 10 in, unknown out; cache: 60 written, 800 read. Turns: 5\n";
+    assert!(step.contains(expected), "{step}");
+}
+
+/// It takes the lowest limit there is, one minute: a review of a task only starts with six.
+#[test]
+fn a_review_without_time_gives_what_both_answers_used_until_then() {
+    let (first, second) = cut_in_the_second_answer();
+    let w = world("review-time-used", &first, &second);
+    w.write("config/config.toml", "limits.minutes = 1\n");
+    let (code, text) = w.gaia(&ARGS);
+    assert_ne!(code, Some(0), "{text}");
+    let all = output(&w);
+    assert!(all["error"].as_str().unwrap().contains("the limit of 1 minute(s) for this task was reached"), "{all}");
+    let (first, second) = (&all["uses"][0], &all["uses"][1]);
+    assert_eq!((&first["turns"], &first["tokens"]["output"]), (&4.into(), &9.into()), "{all}");
+    assert_eq!((&second["turns"], &second["tokens"]["input"]), (&1.into(), &5.into()), "{all}");
+    assert!(second["tokens"]["output"].is_null() && second["tokens"]["api_equivalent_usd"].is_null(), "{all}");
+    assert!((2..=61).contains(&second["seconds"].as_u64().unwrap()), "{all}");
+}
+
 #[test]
 fn a_review_that_failed_has_a_fixed_notice() {
     let w = World::new("stage-error");

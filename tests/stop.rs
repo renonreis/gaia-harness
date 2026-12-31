@@ -225,3 +225,77 @@ fn a_gaia_that_ends_by_itself_was_not_stopped() {
         assert!(!all.contains("was stopped") && !all.contains("again"), "{all}");
     }
 }
+
+/// Cuts the agent that writes, after these lines of it, with `gaia stop` or by killing `gaia`. Returns the status then, and
+/// after the next run, which finds what was cut.
+fn cut(name: &str, lines: &str, killed: bool) -> (World, [String; 2]) {
+    let w = World::new(name);
+    let execute = format!("{lines}\nsleep 2.2; touch \"$W/writing\"; echo x >> \"$W/ready\"; sleep 60");
+    w.agent(&answer(CONTRACT), &execute);
+    if killed {
+        w.kill_while_writing(&["run", "7"]);
+    } else {
+        let mut child = w.start(&["run", "7"]);
+        ready(&w, 1);
+        let (code, text) = stop(&w, "120000");
+        assert_eq!((code, child.wait().unwrap().code()), (Some(0), Some(3)), "{text}");
+    }
+    let then = w.gaia(&["status", "7"]).1;
+    w.agent("exit 1", &format!("echo hello > hello.txt\n{}", answer(REPORT)));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(0), "{text}");
+    let after = w.gaia(&["status", "7"]).1;
+    assert!(after.contains("\nexecute 1: interrupted"), "{after}");
+    (w, [then, after])
+}
+
+/// Of the first attempt to write: its time in seconds, and its line of cost and tokens.
+fn used(status: &str) -> (u64, String) {
+    let step = status.split_once("\nexecute 1: ").unwrap_or_else(|| panic!("{status}")).1;
+    let mut lines = step.lines().skip(1);
+    let time = lines.next().unwrap().trim().strip_prefix("Agent: ").and_then(|l| l.split_once(" s. Checks: "));
+    (time.unwrap_or_else(|| panic!("{status}")).0.parse().unwrap(), lines.next().unwrap().trim().to_string())
+}
+
+#[test]
+fn a_step_that_was_cut_shows_what_it_used_until_then() {
+    let turn = |id: &str, input: u64| {
+        let usage =
+            format!(r#""input_tokens":{input},"cache_creation_input_tokens":30,"cache_read_input_tokens":4000"#);
+        let message = format!(r#"{{"id":"{id}","usage":{{{usage},"output_tokens":1}},"content":[]}}"#);
+        format!("echo '{{\"type\":\"assistant\",\"message\":{message}}}'\n")
+    };
+    let reading =
+        r#"echo '{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.9}}}}'"#;
+    // The first answer comes in two events.
+    let lines = format!("{}{}{}{reading}", turn("m1", 5), turn("m1", 5), turn("m2", 7));
+    for (name, killed) in [("stop-used", false), ("stop-used-killed", true)] {
+        let (w, both) = cut(name, &lines, killed);
+        for status in both {
+            let (seconds, line) = used(&status);
+            assert!((1..60).contains(&seconds), "{status}");
+            let expected =
+                "at API prices: unknown. Tokens: 12 in, unknown out; cache: 60 written, 8,000 read. Turns: 2";
+            assert!(line.ends_with(expected), "{status}");
+            let total = status.split_once("\nTotal: ").unwrap().1;
+            assert!(total.contains("Not included: 1 use(s) of the agent that did not say the cost"), "{total}");
+            assert!(total.contains("Not all the tokens are included: "), "{total}");
+        }
+        // As before, only a gaia that is alive when the agent ends keeps the reading that the queue uses.
+        let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+        let sql = "SELECT five_hour IS NULL FROM steps WHERE stage = 'execute' ORDER BY id LIMIT 1";
+        assert_eq!(record.query_row(sql, [], |r| r.get::<_, bool>(0)).unwrap(), killed);
+    }
+}
+
+#[test]
+fn a_step_cut_before_the_first_answer_shows_unknown_and_never_zero() {
+    for (name, killed) in [("stop-silent", false), ("stop-silent-killed", true)] {
+        for status in cut(name, "", killed).1 {
+            let (seconds, line) = used(&status);
+            assert!((1..60).contains(&seconds), "the time is of gaia: {status}");
+            let expected = "at API prices: unknown. Tokens: unknown in, unknown out; cache: unknown written, unknown read. Turns: unknown";
+            assert!(line.ends_with(expected), "{status}");
+        }
+    }
+}

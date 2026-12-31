@@ -6,6 +6,7 @@ use crate::record::{Record, Task};
 use crate::stop::{Phase, Work};
 use crate::{Kind, Result, Stop, cmd, config, fail, github, stop};
 use std::fs::{self, File, TryLockError};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -13,6 +14,9 @@ use std::time::{Duration, Instant};
 
 /// Runs that keep their copy of the project.
 const COPIES: usize = 20;
+
+/// Copies of the record that stay.
+const BACKUPS: usize = 7;
 
 /// How many `gaia` may use the sandboxes at the same time.
 const PLACES: usize = 2;
@@ -428,6 +432,68 @@ pub fn old_copies(state: &Path, record: &Record, mine: &str) -> Result<u64> {
         }
     }
     Ok(deleted)
+}
+
+/// Copies the record to `backups/`, next to it, if the last copy is from 24 hours ago or more, and deletes the oldest ones.
+/// The error is only for the person to read: the work goes on without the copy.
+pub fn back_up(record: &Record) -> Result<()> {
+    let folder = record.path.parent().unwrap_or(Path::new("")).join("backups");
+    copy_record(record, &folder).map_err(|why| {
+        Stop::Failed(format!("{NO_BACKUP} to {}, and the work goes on without it: {why}", folder.display()))
+    })
+}
+
+/// How the error of `back_up` starts.
+pub const NO_BACKUP: &str = "the record could not be copied";
+
+fn copy_record(record: &Record, folder: &Path) -> Result<()> {
+    // Another gaia is doing this right now. The lock is not with the others, which say what is at work.
+    let Some(_only) = take(&folder.join("lock"), File::try_lock)? else { return Ok(()) };
+    let [day_ago, now, in_a_day] = record.copy_names()?;
+    let mut copies = backups(folder)?;
+    // One from much later was made with a wrong clock, and must not hold the next ones until then.
+    if copies.iter().any(|name| *name > day_ago && *name < in_a_day) {
+        return Ok(());
+    }
+    let new = folder.join("gaia-unfinished.db");
+    // What a gaia that died in the middle left, before the copy, and what a failure leaves, after it.
+    let clean = || [&new, &folder.join("gaia-unfinished.db-journal")].into_iter().try_for_each(|path| gone(path));
+    clean()?;
+    if let Err(why) = record.copy_to(&new).and_then(|()| Ok(fs::rename(&new, folder.join(&now))?)) {
+        let _ = clean();
+        return Err(why);
+    }
+    // Only now, with a good copy in its place on the disk, the old ones may go.
+    File::open(folder)?.sync_all()?;
+    copies.sort_unstable_by(|a, b| b.cmp(a));
+    copies.iter().skip(BACKUPS - 1).try_for_each(|name| gone(&folder.join(name)))
+}
+
+fn gone(file: &Path) -> Result<()> {
+    match fs::remove_file(file) {
+        Err(e) if e.kind() != ErrorKind::NotFound => fail(format!("{} could not be deleted: {e}", file.display())),
+        _ => Ok(()),
+    }
+}
+
+/// The copies that `gaia` made, by their exact names. Anything else there is of the person.
+fn backups(folder: &Path) -> Result<Vec<String>> {
+    let mut all = vec![];
+    for file in fs::read_dir(folder)? {
+        let file = file?;
+        let name = file.file_name().to_string_lossy().into_owned();
+        let date = name.strip_prefix("gaia-").and_then(|n| n.strip_suffix(".db")).unwrap_or_default().as_bytes();
+        let digits = |part: &[u8]| part.iter().all(u8::is_ascii_digit);
+        if date.len() == 15
+            && digits(&date[..8])
+            && date[8] == b'-'
+            && digits(&date[9..])
+            && file.file_type()?.is_file()
+        {
+            all.push(name);
+        }
+    }
+    Ok(all)
 }
 
 pub fn size(path: &Path) -> u64 {

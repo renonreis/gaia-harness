@@ -5,7 +5,7 @@ use crate::layer::Layer;
 use crate::measure::{self, Measures};
 use crate::progress::{PREPARING, Waiting};
 use crate::publish::Draft;
-use crate::record::{Question, Task, Usage};
+use crate::record::{Question, Record, Task, Usage};
 use crate::stage::{self, list, object};
 use crate::stop::{Phase, Work};
 use crate::task::{self, Harness, REPO, REVIEW_EXTRA, REVIEW_NEEDS, Rules};
@@ -332,7 +332,8 @@ pub(crate) struct Texts<'a> {
 }
 
 /// Several uses of the agent as one, for the record. What one of them did not say is not known for all: a part of it
-/// would look like the whole.
+/// would look like the whole. One that was cut is already a part, and its output and cost say so: what it did not get to say
+/// does not hide what the others said.
 fn sum(uses: &[Usage]) -> Usage {
     // One without a kind got no secret, so it paid for nothing.
     let paid_by = PaidBy::one(uses.iter().filter_map(|u| u.paid_by));
@@ -340,12 +341,18 @@ fn sum(uses: &[Usage]) -> Usage {
     let Some(mut all) = uses.next() else { return Usage::nothing() };
     let add = |a: &mut Option<u64>, b: Option<u64>| *a = a.zip(b).map(|(a, b)| a + b);
     for u in uses {
+        let add_known = |a: &mut Option<u64>, b: Option<u64>| {
+            if b.is_some() || !u.cut {
+                add(a, b);
+            }
+        };
         add(&mut all.seconds, u.seconds);
-        add(&mut all.turns, u.turns);
-        add(&mut all.tokens.input, u.tokens.input);
+        add_known(&mut all.turns, u.turns);
+        add_known(&mut all.tokens.input, u.tokens.input);
         add(&mut all.tokens.output, u.tokens.output);
-        add(&mut all.tokens.cache_written, u.tokens.cache_written);
-        add(&mut all.tokens.cache_read, u.tokens.cache_read);
+        add_known(&mut all.tokens.cache_written, u.tokens.cache_written);
+        add_known(&mut all.tokens.cache_read, u.tokens.cache_read);
+        all.cut |= u.cut;
         let (a, b) = (all.tokens.api_equivalent_usd, u.tokens.api_equivalent_usd);
         all.tokens.api_equivalent_usd = a.zip(b).map(|(a, b)| a + b);
         (all.claude, all.session) = (u.claude.or(all.claude), u.session.or(all.session));
@@ -577,7 +584,9 @@ impl Harness {
         let ended = self.step(t, self.record.attempts(t.id, "review")? + 1, rules, |layer, step| {
             started = true;
             let mut uses = Vec::new();
-            let result = self.blind_review(layer, rules, &change, &texts, &mut uses);
+            let keeper = Record::open(&self.state)?;
+            let mut so_far = move |usage: &Usage| drop(keeper.save_progress(step, usage));
+            let result = self.blind_review(layer, rules, &change, &texts, &mut uses, &mut so_far);
             self.record.save_usage(step, &sum(&uses))?;
             let kept = Kept { tree: draft.tree.clone(), change: t.change_run.clone(), review: result? };
             fs::write(layer.folder().join("review.json"), serde_json::to_vec_pretty(&kept)?)?;
@@ -617,7 +626,8 @@ impl Harness {
         })
     }
 
-    /// What each use of the agent cost goes to `uses`, also when the review fails.
+    /// What each use of the agent cost goes to `uses`, also when the review fails. `so_far` receives the sum of them from
+    /// time to time.
     pub(crate) fn blind_review(
         &self,
         layer: &Layer,
@@ -625,6 +635,7 @@ impl Harness {
         change: &[u8],
         &Texts { told, report, split }: &Texts,
         uses: &mut Vec<Usage>,
+        so_far: &mut (dyn FnMut(&Usage) + Send),
     ) -> Result<Review> {
         const NAME: &str = "review";
         self.prepare(layer, NAME, rules, change)?;
@@ -686,13 +697,18 @@ impl Harness {
                 tools: stage::REVIEW_TOOLS,
                 resume: session,
             };
-            let (mut usage, answer) = agent::run(layer, &request);
             // In a session that continues, the tokens are of this use alone, but the cost is of the whole session.
-            if let Some(total) = &mut usage.tokens.api_equivalent_usd {
-                *total -= uses.iter().filter_map(|u| u.tokens.api_equivalent_usd).sum::<f64>();
-            }
+            let before: f64 = uses.iter().filter_map(|u| u.tokens.api_equivalent_usd).sum();
+            let alone = |mut usage: Usage| {
+                usage.tokens.api_equivalent_usd = usage.tokens.api_equivalent_usd.map(|total| total - before);
+                usage
+            };
+            let (usage, answer) = agent::run(layer, &request, |usage| {
+                let all: Vec<_> = uses.iter().cloned().chain([alone(usage.clone())]).collect();
+                so_far(&sum(&all));
+            });
             let session = usage.session.clone();
-            uses.push(usage);
+            uses.push(alone(usage));
             Ok::<_, Stop>((stage::read::<Review>(answer?).or_else(fail)?, session))
         };
         let (alone, session) = ask(&first, None)?;
@@ -788,7 +804,7 @@ fn review(f: &Files, change: &[u8], told: &str, report: &str, uses: &mut Vec<Usa
     let work = || {
         h.time.set((Instant::now(), limit));
         fs::write(&original, h.repo.archive(&t.base_commit)?)?;
-        h.blind_review(&layer, &rules, change, &texts, uses)
+        h.blind_review(&layer, &rules, change, &texts, uses, &mut |_| ())
     };
     // There is no task, so they stay next to the logs.
     let file = layer.folder().join(measure::FILE);
@@ -813,6 +829,25 @@ mod tests {
         for uses in [[free.clone(), limited.clone()], [limited, free]] {
             assert_eq!(sum(&uses).reached.map(|r| r.resets_at), Some(9));
         }
+    }
+
+    #[test]
+    fn an_answer_that_was_cut_does_not_hide_what_the_other_one_said() {
+        let tokens = |input, output| crate::usage::Tokens { input, output, ..Default::default() };
+        let whole = Usage { seconds: Some(5), turns: Some(2), tokens: tokens(Some(10), Some(3)), ..Usage::default() };
+        let cut = |turns, input| Usage { turns, tokens: tokens(input, None), cut: true, ..whole.clone() };
+        let summed = |second| {
+            let all = sum(&[whole.clone(), second]);
+            (all.seconds, all.turns, all.tokens.input, all.tokens.output, all.cut)
+        };
+        assert_eq!(summed(cut(Some(1), Some(4))), (Some(10), Some(3), Some(14), None, true));
+        assert_eq!(summed(cut(None, None)), (Some(10), Some(2), Some(10), None, true));
+        let silent = Usage { cut: false, ..cut(None, None) };
+        assert_eq!(
+            summed(silent),
+            (Some(10), None, None, None, false),
+            "it ended, so a part would look like the whole"
+        );
     }
 
     fn review(findings: serde_json::Value, withdrawn: serde_json::Value) -> Review {
