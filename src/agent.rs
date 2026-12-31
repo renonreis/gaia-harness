@@ -2,7 +2,7 @@
 use crate::layer::Layer;
 use crate::record::{Reached, Usage};
 use crate::usage::{Answers, Tokens};
-use crate::{Kind, Result, Stop, cmd, fail, progress};
+use crate::{Kind, Result, Stop, cmd, fail, private, progress};
 use serde_json::Value;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -215,11 +215,11 @@ fn follow(layer: &Layer, r: &Request, events: &mut Events, so_far: impl FnMut(&U
     let folder = layer.folder();
     let write = |name: &str, text: &str| -> Result<PathBuf> {
         let path = folder.join(name);
-        fs::write(&path, text)?;
+        private::write(&path, text)?;
         Ok(path)
     };
     // One run may use the agent twice, in the same session. The events of both stay in one file.
-    let append = |name: &str| File::options().create(true).append(true).open(folder.join(name));
+    let append = |name: &str| private::options().append(true).open(folder.join(name));
     let request = write(if r.resume.is_some() { "request-2.md" } else { "request.md" }, r.text)?;
     let instructions = write("instructions.md", r.instructions)?;
     let schema = write("schema.json", r.schema)?;

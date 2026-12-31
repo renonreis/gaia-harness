@@ -4,7 +4,7 @@
 use crate::config::Size;
 use crate::layer::Layer;
 use crate::record::{Record, Task};
-use crate::{Kind, Result, Stop, config, fail, keep, task};
+use crate::{Kind, Result, Stop, config, fail, keep, private, task};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs::{self, TryLockError};
@@ -92,7 +92,7 @@ pub fn work() -> Work {
 }
 
 fn write(place: &Path, work: &Work) -> Result<()> {
-    Ok(fs::write(place, format!("{}\n{}", crate::version(), serde_json::to_string(work)?))?)
+    private::write(place, format!("{}\n{}", crate::version(), serde_json::to_string(work)?))
 }
 
 /// For who has just taken this place and is still at the door.

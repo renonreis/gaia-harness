@@ -4,7 +4,7 @@ use crate::progress::{PREPARING, Waiting};
 use crate::record::{Check, Question, Task};
 use crate::stage::{self, Contract, Report};
 use crate::task::{Ask, Harness, REPO, Rules, Writes};
-use crate::{Kind, Result, Stop, checks, cmd, guard, keep};
+use crate::{Kind, Result, Stop, checks, cmd, guard, keep, private};
 use std::fs;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -191,7 +191,7 @@ impl Harness {
             let failed_tests = if passed || cut { None } else { checks::failed_tests(&log) };
             let (command, exit_code) = (check.to_string(), output.status.code().filter(|_| !cut));
             self.record.add_check(step, &Check { command, passed, seconds, started, exit_code, failed_tests, cut })?;
-            fs::write(layer.folder().join(format!("check-{}.log", i + 1)), &log)?;
+            private::write(&layer.folder().join(format!("check-{}.log", i + 1)), &log)?;
             alive?;
             if !passed {
                 problems.push(format!("the check `{check}` failed:\n{}", cmd::tail(&log, 60)));

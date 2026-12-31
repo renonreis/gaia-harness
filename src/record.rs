@@ -4,7 +4,7 @@ use crate::config::Limits;
 use crate::github::{Merge, Ready};
 use crate::measure::Measures;
 use crate::usage::{PaidBy, Tokens};
-use crate::{Kind, Result, fail, person};
+use crate::{Kind, Result, fail, person, private};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -405,8 +405,11 @@ fn task(r: &Row) -> rusqlite::Result<Task> {
 
 impl Record {
     pub fn open(state: &Path) -> Result<Self> {
-        fs::create_dir_all(state)?;
+        private::folder(state)?;
         let path = state.join("gaia.db");
+        // The files that SQLite puts next to this one get its permissions. It is never opened here if it exists: closing it
+        // would release the locks that this process has on it. An error comes back below.
+        let _ = private::options().append(true).create_new(true).open(&path);
         let db = Connection::open(&path)?;
         // Someone else writing, from another project, is a reason to wait and not to fail.
         db.busy_timeout(Duration::from_secs(10))?;
@@ -1022,6 +1025,7 @@ impl Record {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn the_progress_of_a_step_leaves_alone_what_the_queue_decides_with() {

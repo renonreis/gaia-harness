@@ -204,3 +204,20 @@ fn each_step_keeps_the_kind_of_the_secret_that_was_handed_over() {
         assert_eq!(kept, kind, "{variables:?}");
     }
 }
+
+#[test]
+fn the_files_of_the_real_layer_are_only_for_the_owner() {
+    use std::os::unix::fs::MetadataExt;
+    let w = world("secret-private", &[("gaia-claude", TOKEN)]);
+    // Only this command: the next one would correct what this one left open.
+    let mut command = w.command(&["run", "7"]);
+    command.env_remove("GAIA_LAYER").env_remove("GAIA_FAKE_AGENT").env("USER", "me").env("GAIA_DISK_FREE", "0");
+    common::run(&mut command, "");
+    let run = w.runs(false).pop().unwrap();
+    for path in
+        [run.join("paid-by"), w.path("state/layer"), w.path("state/layer/lib.sh"), w.path("state/layer/squid.conf")]
+    {
+        let mode = fs::metadata(&path).unwrap().mode();
+        assert_eq!(mode & 0o077, 0, "{}", path.display());
+    }
+}

@@ -50,6 +50,18 @@ its merge as `unknown` when you come back to the newer one, until GitHub confirm
 
 Take `cpus` and `memory` out of your [`config.toml`](configuration.md) too: a version from before them refuses the file.
 
+A version from before the state folder was only for its owner needs to read the files of its images again. Otherwise its
+proxy does not start, and the task fails with `network or proxy did not start` or `proxy did not refuse a site outside the
+list`. After going back, run this (**not tested** with Docker):
+
+```bash
+chmod -R go+rX ~/.local/state/gaia/layer
+chmod -R go+rX ~/.local/state/gaia/reviews/layer   # only exists if you used `gaia review`
+```
+
+Other users still cannot reach them, because the folder above stays closed. The next command of a newer version closes them
+again.
+
 The copies of the record in `backups/` stay after a rollback. A version from before them makes no more and deletes none.
 
 ## Is it working or stuck?
@@ -233,6 +245,21 @@ one means. What was recorded before the kinds has none.
   Folders that Git ignores as a whole, such as `node_modules/`, do not count, and neither does
   `.DS_Store`: keep nothing of yours in them.
 - **"could not clean up":** start Docker and run it again.
+
+### It says that other users may still have access to a file
+`gaia` keeps `~/.local/state/gaia` only for you, and corrects it in every command. This file could not be corrected, usually
+because it belongs to another user, such as after a `sudo`. The task goes on. See whose it is with `ls -l`, and take it back:
+
+```bash
+sudo chown "$(id -un)" <file>
+gaia status      # corrects it, and the warning is gone
+```
+
+To check that nothing is open to others, this has to print nothing:
+
+```bash
+find ~/.local/state/gaia ! -type l \( -perm -040 -o -perm -020 -o -perm -010 -o -perm -004 -o -perm -002 -o -perm -001 \)
+```
 
 ## See how the checks and CI went
 ```bash

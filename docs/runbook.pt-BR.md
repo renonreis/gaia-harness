@@ -50,6 +50,18 @@ merge `unknown` quando você voltar pra mais nova, até o GitHub confirmar.
 
 Tire também o `cpus` e o `memory` do seu [`config.toml`](configuration.pt-BR.md): uma versão anterior a eles recusa o arquivo.
 
+Uma versão anterior à pasta de estado só do dono precisa voltar a ler os arquivos das imagens dela. Senão, o proxy dela não
+inicia, e a tarefa falha com `network or proxy did not start` ou `proxy did not refuse a site outside the list`. Depois de
+voltar, rode isto (**não testado** com Docker):
+
+```bash
+chmod -R go+rX ~/.local/state/gaia/layer
+chmod -R go+rX ~/.local/state/gaia/reviews/layer   # só existe se você usou o `gaia review`
+```
+
+Os outros usuários continuam sem alcançá-los, porque a pasta acima segue fechada. O próximo comando de uma versão mais nova
+os fecha de novo.
+
 As cópias do registro em `backups/` ficam depois da volta. Uma versão anterior a elas não faz novas nem apaga nenhuma.
 
 ## Está trabalhando ou travou?
@@ -234,6 +246,21 @@ um significa. O que foi registrado antes dos tipos não tem nenhum.
   Pastas que o Git ignora inteiras, como `node_modules/`, não contam, nem o `.DS_Store`: não guarde nada seu
   nelas.
 - **"could not clean up":** abra o Docker e rode de novo.
+
+### Ele avisa que outros usuários ainda podem ter acesso a um arquivo
+O `gaia` mantém `~/.local/state/gaia` só pra você e corrige isso em todo comando. Esse arquivo não pôde ser corrigido, em
+geral porque é de outro usuário, como depois de um `sudo`. A tarefa continua. Veja de quem ele é com `ls -l` e pegue de volta:
+
+```bash
+sudo chown "$(id -un)" <arquivo>
+gaia status      # corrige, e o aviso some
+```
+
+Pra conferir que nada está aberto a outros, isto não pode mostrar nada:
+
+```bash
+find ~/.local/state/gaia ! -type l \( -perm -040 -o -perm -020 -o -perm -010 -o -perm -004 -o -perm -002 -o -perm -001 \)
+```
 
 ## Ver como foram os checks e o CI
 ```bash

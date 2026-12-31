@@ -5,7 +5,7 @@ use crate::github::PullRequest;
 use crate::layer::{self, Done, Layer};
 use crate::record::{Record, Task};
 use crate::stop::{Phase, Work};
-use crate::{Kind, Result, Stop, cmd, config, fail, github, stop};
+use crate::{Kind, Result, Stop, cmd, config, fail, github, private, stop};
 use std::collections::BTreeSet;
 use std::fs::{self, File, TryLockError};
 use std::io::ErrorKind;
@@ -31,8 +31,8 @@ pub struct Place {
 }
 
 pub(crate) fn open(path: &Path) -> Result<File> {
-    fs::create_dir_all(path.parent().unwrap_or(path))?;
-    Ok(File::options().create(true).read(true).append(true).open(path)?)
+    private::folder(path.parent().unwrap_or(path))?;
+    Ok(private::options().read(true).append(true).open(path)?)
 }
 
 /// `None` if another process has it. Asked twice: `gaia status` has it for an instant, to look.
@@ -123,7 +123,7 @@ pub fn lock(state: &Path, name: &str) -> Result<Option<File>> {
     let mut said = false;
     loop {
         if let Some(file) = take(&path, File::try_lock)? {
-            fs::write(&path, "")?;
+            private::write(&path, "")?;
             return Ok(Some(file));
         }
         if fs::read_to_string(&path)? != CLEANING {
@@ -185,7 +185,7 @@ fn free(state: &Path, mine: &str, name: &str) -> Result<Option<Free>> {
     }
     let path = state.join("locks").join(name);
     let Some(file) = take(&path, File::try_lock)? else { return Ok(None) };
-    fs::write(path, CLEANING)?;
+    private::write(&path, CLEANING)?;
     Ok(Some(Free { _lock: Some(file) }))
 }
 
@@ -255,8 +255,13 @@ pub fn untouched(state: &Path, record: &Record, t: &Task) -> Result<()> {
 /// The worktree of the task with this change in it, and nothing else.
 pub fn prepare(state: &Path, record: &Record, t: &Task, diff: &[u8]) -> Result<(Repo, Vec<Changed>)> {
     untouched(state, record, t)?;
-    let w = Repo((&t.folder).into()).worktree(&worktree(state, t), &t.branch, &t.base_commit)?;
-    let files = w.apply(&t.base_commit, diff)?;
+    let path = worktree(state, t);
+    private::folder(path.parent().unwrap_or(&path))?;
+    let w = Repo((&t.folder).into()).worktree(&path, &t.branch, &t.base_commit)?;
+    let files = w.apply(&t.base_commit, diff);
+    // Git creates them as any other file, and the setting that would change it also counts for the project itself.
+    private::fix(&path);
+    let files = files?;
     record.save_tree(t.id, &w.tree()?)?;
     Ok((w, files))
 }
@@ -321,7 +326,7 @@ pub fn copy(repo: &Repo, base: &str, layer: &Layer) -> Result<()> {
     let copied = layer.get_copy("agent").and_then(|diff| save_copy(repo, base, layer, &diff));
     if let Err(why) = &copied {
         // It must not get in the way of the agent. The copy before this one is still good.
-        let _ = fs::write(layer.folder().join("unfinished-error.txt"), why.to_string());
+        let _ = private::write(&layer.folder().join("unfinished-error.txt"), why.to_string());
     }
     copied
 }
@@ -367,10 +372,10 @@ fn save(repo: &Repo, base: &str, layer: &Layer, diff: &[u8], names: &[(&str, &st
     }
     let place = layer.folder().join(SEARCHED);
     let good = || -> Result<bool> {
-        fs::create_dir_all(&place)?;
+        private::folder(&place)?;
         // In plain text: in the change itself, a file marked as binary would be encoded.
         for (name, text) in [("added", repo.added_by(base, diff, &place)?.as_bytes()), ("diff", diff)] {
-            fs::write(place.join(name), text)?;
+            private::write(&place.join(name), text)?;
             if layer.has_token(&place.join(name))? {
                 return Ok(false);
             }

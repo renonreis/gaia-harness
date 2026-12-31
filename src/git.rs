@@ -1,6 +1,6 @@
 //! Git on the host. The worktree receives what the agent wrote, so nothing in it is executed: hooks are off, and its
 //! files are only read through Git.
-use crate::{Result, Stop, around, cmd, config, fail, login};
+use crate::{Result, Stop, around, cmd, config, fail, login, private};
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -72,13 +72,14 @@ impl Repo {
     /// What `.gitignore` names stays out, and so does the history of the folder.
     pub fn of(folder: &Path, place: PathBuf) -> Result<(Self, String)> {
         let _ = std::fs::remove_dir_all(&place);
-        std::fs::create_dir_all(&place)?;
+        private::folder(&place)?;
         let files = format!("--work-tree={}", std::fs::canonicalize(folder)?.display());
         let r = Self(place);
         r.text(&["init", "--quiet", "--bare"])?;
         r.text(&["--git-dir=.", &files, "add", "-A"])?;
         let (tree, name, email) = (r.tree()?, "user.name=base", "user.email=base@localhost");
         let commit = r.text(&["-c", name, "-c", email, "commit-tree", &tree, "-m", "base"])?;
+        private::fix(&r.0);
         Ok((r, commit))
     }
 
@@ -416,7 +417,7 @@ impl Repo {
     /// short. The work is done in the folder `place`: this repository gets nothing.
     pub fn added_by(&self, commit: &str, diff: &[u8], place: &Path) -> Result<String> {
         let (index, objects) = (place.join("index"), place.join("objects"));
-        std::fs::create_dir_all(&objects)?;
+        private::folder(&objects)?;
         let ours = self.text(&["rev-parse", "--path-format=absolute", "--git-path", "objects"])?;
         let git = |args: &[&str]| {
             let mut c = self.git(args);

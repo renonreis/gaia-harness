@@ -91,6 +91,7 @@ flowchart TB
 | Testes que falharam | `src/checks.rs` | Lê os nomes dos testes que falharam do que um check imprimiu |
 | Medidas | `src/measure.rs` | CPU, memória e disco de cada sandbox e proxy, de cada check e de cada comando longo do agente. Veja [como é medido](#o-que-uma-etapa-usa-deste-computador) |
 | Retenção | `src/keep.rs` | Cópias do projeto e do registro, worktrees e as travas do que está em andamento |
+| Permissões | `src/private.rs` | Mantém a pasta de estado só pro dono. Veja [Segurança](#segurança) |
 | Login no GitHub | `src/login.rs` | Entrega o token restrito ao `gh` e aos comandos do Git que falam com o GitHub, e a mais ninguém |
 | Motor do sandbox | `src/layer.rs`, `src/agent.rs` | Chama a camada, limita o tempo e acompanha o agente |
 | Progresso | `src/progress.rs` | Mostra cada ferramenta que o agente usa, e o alvo dela, enquanto ele trabalha. Nos checks, preparos e esperas, diz a cada 30 segundos há quanto tempo duram, de uma thread que nunca os segura |
@@ -340,6 +341,14 @@ As camadas de proteção, e o que elas não cobrem, estão na [documentação do
   a partir do item do Keychain que a pessoa indica naquela execução. Veja o [ADR 27](adr/0027-api-key-only-when-asked.md).
   A camada escreve qual tipo entregou, nunca o segredo, onde o agente não alcança. O registro guarda isso em cada etapa. Veja
   o [ADR 28](adr/0028-each-step-says-what-paid-for-it.md).
+- **A pasta de estado é só do dono.** O registro, os logs, as worktrees e tudo o mais em `~/.local/state/gaia` são criados
+  sem acesso pros outros usuários deste computador. Todo comando que usa a pasta, inclusive o `gaia status`, primeiro tira
+  esse acesso do que uma versão anterior deixou. Só as permissões mudam: o conteúdo fica, os programas continuam
+  executáveis e os links não são seguidos. O que não dá pra corrigir é avisado pelo nome, e o comando continua.
+  Os arquivos que o Git cria numa worktree são corrigidos logo depois, e até lá a pasta acima deles já barra os outros.
+- **As imagens abrem as próprias configurações.** Os arquivos de que elas são feitas também ficam fechados, e o proxy e o
+  agente rodam como outros usuários. Então cada `Dockerfile` deixa a cópia legível dentro da imagem. Nada mais muda no
+  isolamento.
 
 ## Riscos aceitos
 
