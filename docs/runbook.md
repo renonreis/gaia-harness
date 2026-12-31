@@ -48,7 +48,10 @@ stay in the record and are not shown.
 The merges and the findings of the reviews stay in the record, and the older version ignores them. A task that it starts has
 its merge as `unknown` when you come back to the newer one, until GitHub confirms it.
 
-Take `cpus` and `memory` out of your [`config.toml`](configuration.md) too: a version from before them refuses the file.
+Take out the settings that the older version does not know, because it refuses the whole file:
+
+- **In your [`config.toml`](configuration.md):** `cpus`, `memory` and `projects`.
+- **In the `gaia.toml` of each project:** `allow_no_ci_checks`. The file is read from the base branch, so the change has to be there.
 
 A version from before the [compressed logs](#old-logs) does not read them, and `gaia status <issue>` shows their tools and context as
 `unknown`. Nothing is lost. To have them back as they were:
@@ -326,8 +329,9 @@ there; with only `--since`, it goes until today.
 - **Cost:** what was charged to an API key, the estimate with a subscription and what has no known origin are in different lines, never
   added together. `Without the cost of 1 step(s)` means that the amount is missing that one.
 - **Time:** of the agent and of the checks. `unknown in 1 step(s)` means that the real time may be higher. A check that was cut
-  leaves no time.
-- **Stops** come from how each step ended and from the questions, with the names of `gaia status`:
+  adds the time until then. Its step still appears as `unknown`, because if `gaia` itself died, the check at work left no time.
+- **Stops** come from how each step ended and from the questions. They are not the [kinds](architecture.md#the-kind-of-a-stop) that
+  `gaia status` shows, so the same stop may have [two names](#the-same-stop-in-gaia-status):
 
   | Reason | What happened |
   |---|---|
@@ -344,7 +348,26 @@ there; with only `--since`, it goes until today.
 - **`Still at work`:** a step that did not end yet. It is not a stop, and its cost and time are still `unknown`.
 - **Pull requests** are the ones of the tasks with a step in the period, each one once, also with adjustments. They may have been opened before
   it: the date is not recorded.
-- **`merge: unknown`:** this command does not show the merge yet, and it does not ask GitHub. Open the link to see it.
+- **`merge: unknown`:** this command does not show the merge yet, and it does not ask GitHub. `gaia status <issue>` shows the one that
+  `gaia` recorded, or open the link.
+
+### The same stop in `gaia status`
+`gaia status <issue>` has both names: how the step ended, in its first line, such as `execute 1: out of time`, and its `Kind`. The list of
+`gaia status` only has the kind of the task.
+
+| `gaia report` | Kind in `gaia status` |
+|---|---|
+| `out of time` | `time` |
+| `no space` | `disk` |
+| `limit` | `limit`, or `disk` if a sandbox used too much |
+| `paused` | `usage` |
+| `failed` | `gate`, or `finding` in a review |
+| `refused` | `refusal` |
+| `gave up`, `error` | `error` |
+| `interrupted` | `interrupted`, or `error` if the queue left the task as it was |
+| `waiting` | The one of what you have to solve, such as `limit` for a difference too large to review |
+| `question (...)` | `question` |
+| `unknown` | Often a known one, such as `ci` when CI did not pass: the report does not read the kinds |
 
 ## Try the reviewer alone
 Everything it reads is in files, and so is the result. It works on the same kinds of project as a task:

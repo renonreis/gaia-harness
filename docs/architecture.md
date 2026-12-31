@@ -57,6 +57,7 @@ flowchart TB
     agent["<b>Agent sandbox</b><br/>Claude Code, with the token"]
     diff["<b>Diff sandbox</b><br/>git, no network"]
     checks["<b>Checks sandbox</b><br/>no token"]
+    review["<b>Review sandbox</b><br/>Claude Code, with the token"]
   end
   github["<b>GitHub</b>"]
   outside["<b>Model API and packages</b>"]
@@ -67,9 +68,11 @@ flowchart TB
   agent -->|"changed files"| diff
   diff -->|"change, as text"| worktree
   layer -->|"original and change"| checks
+  layer -->|"original and change"| review
   worktree -->|"push"| github
   agent -->|"proxy"| outside
   checks -->|"proxy, packages only"| outside
+  review -->|"proxy"| outside
 ```
 
 | Part | Where | Role |
@@ -90,10 +93,10 @@ flowchart TB
 | Measures | `src/measure.rs` | CPU, memory and disk of each sandbox and proxy, of each check and of each long command of the agent. See [how it is measured](#what-a-step-uses-of-this-computer) |
 | Retention | `src/keep.rs` | Copies of the project and of the record, worktrees, and the locks of what is at work. Compresses old logs, and deletes them only when the person asks. See [how long logs are kept](#how-long-logs-are-kept) |
 | Permissions | `src/private.rs` | Keeps the state folder only for its owner. See [Security](#security) |
-| GitHub login | `src/login.rs` | Gives the restricted token to `gh` and to the Git commands that reach GitHub, and to nothing else |
+| GitHub login | `src/login.rs` | Gives the restricted token to `gh` and to the Git commands that reach GitHub, and to nothing else. See [ADR 45](adr/0045-a-github-token-only-for-gaia.md) |
 | Sandbox driver | `src/layer.rs`, `src/agent.rs` | Calls the layer, limits the time and follows the agent |
 | Progress | `src/progress.rs` | Shows each tool that the agent uses, and its target, while it works. For checks, preparations and waits, says every 30 seconds how long they have taken, from a thread that never holds them |
-| Sandbox layer | `sandbox/lib.sh` | Ten operations: `create`, `limits`, `copy_in`, `run_in`, `get_diff`, `disk`, `host_disk`, `measure`, `fits`, `destroy`. The only file that knows Docker |
+| Sandbox layer | `sandbox/lib.sh` | Ten operations: `create`, `limits`, `copy_in`, `run_in`, `get_diff`, `disk`, `host_disk`, `measure`, `fits`, `destroy`. The only file that knows Docker. See [ADR 44](adr/0044-the-operations-of-the-sandbox-layer.md) |
 | Escape tests | `sandbox/test.sh`, `sandbox/agent-escape.sh` | Prove the isolation, by script and with a real agent |
 | Versions | `scripts/version.sh` | Installs, saves and rolls back. Adds how long each installation took to `~/.local/state/gaia/installs.log`, a text file apart from the record, which never changes how the installation ends. See [how to read it](runbook.md#compare-how-long-installations-take) |
 | Commit and PR rules | `scripts/rules.sh` | Used by `gaia`, by the Git hook and by CI |
@@ -204,7 +207,7 @@ the pull request shares with its base. The reasons are in [ADR
 | Correction after CI | 1 | The task waits for the person |
 | Correction after the review | 1, and none for security | The task waits for the person, with the checked code kept. Being cut by time, or by something around the agent such as a change of the model, does not use it. See [ADR 21](adr/0021-what-uses-up-the-round-of-the-author.md) |
 | What the person answers about a decision | 1 | The same, and what was there before is not sent |
-| Usage of the subscription or API key | - | The task pauses and continues when the limit resets, from what was already written. After `gaia stop`, the queue still waits for the limit of the subscription |
+| Usage of the subscription or API key | - | The task pauses and continues when the limit resets, from what was already written. After `gaia stop`, the queue still waits for the limit of the subscription. See [ADR 43](adr/0043-at-the-usage-limit-the-task-pauses.md) |
 
 With a pull request already open, reaching a limit makes the task wait instead: what is on GitHub is for the person to
 continue. A worktree where the person changed something is never replaced or removed without `--force`. A file that Git
@@ -327,6 +330,7 @@ the folder of a run. See [ADR 39](adr/0039-how-long-logs-are-kept.md).
 ## Copies of the record
 When a stage begins, and at each turn of a queue that waits, `gaia` copies the record to `backups/`, next to it, if the last copy is
 from 24 hours ago or more. Without `gaia` in use there is no copy. The [runbook](runbook.md#go-back-to-a-copy-of-the-record) says how to go back to one.
+The decision is in [ADR 42](adr/0042-a-daily-copy-of-the-record.md).
 
 - **It is whole, even while another task writes.** SQLite writes, with `VACUUM INTO`, what the record had at one moment, from a
   connection that can only read. Nobody waits for it to write.
@@ -362,6 +366,7 @@ The layers of protection, and what they do not cover, are in the [sandbox docume
   `gaia status` included, first takes that access from what an earlier version left. It changes only permissions:
   the content stays, programs still run, and links are not followed. What cannot be corrected is named, and the command goes on.
   The files that Git creates in a worktree are corrected right after, and until then the folder above them already keeps others out.
+  See [ADR 41](adr/0041-the-state-folder-is-only-for-its-owner.md).
 - **The images open their own settings.** The files that they are built from are closed too, and the proxy and the agent run as other users.
   So each `Dockerfile` makes its copy readable inside the image. Nothing else about the isolation changes.
 
@@ -377,7 +382,7 @@ The layers of protection, and what they do not cover, are in the [sandbox docume
 | Without a GitHub token, `gaia` uses the person's login | It says so every time. The [runbook](runbook.md#the-github-token) explains how to restrict it |
 | A dangerous change in an ordinary file comes out as medium risk | Paths do not explain intent. A person reads every pull request |
 | A file of the person inside a folder that Git ignores as a whole, such as `target/`, is lost with the worktree | Builds fill these folders, and asking about each one would stop every task. A loose ignored file makes the task wait |
-| A macOS-only bug can reach `main` | CI does not test on macOS for now; installing a version there does. Before, it was a warning: see [ADR 8](adr/0008-macos-check-does-not-block.md) |
+| A macOS-only bug can reach `main` | CI does not test on macOS for now; installing a version there does. See [ADR 40](adr/0040-ci-tests-only-on-linux.md) |
 | Once installed, CodeRabbit may still write in a pull request or commit to its branch when a person types a command | No known option turns these commands off. What it does by itself is off, it is not a required check, and a person reads every pull request. See [ADR 35](adr/0035-coderabbit-only-comments.md) |
 | The copies of the record are on the same disk as it | They are for a damaged or deleted record. Losing the disk loses the history; the code is on GitHub |
 
