@@ -29,6 +29,13 @@ does not know all the stages and answers of a newer one, and could send what you
 
 Take `cpus` and `memory` out of your [`config.toml`](configuration.md) too: a version from before them refuses the file.
 
+A version from before the [compressed logs](#old-logs) does not read them, and `gaia status <issue>` shows their tools and context as
+`unknown`. Nothing is lost. To have them back as they were:
+
+```bash
+find ~/.local/state/gaia/runs -name '*.gz' -exec gunzip {} +
+```
+
 ## Is it working or stuck?
 While the agent works, the terminal shows a line for each thing it does, in `gaia run`, `gaia correct --apply` and
 `gaia review`:
@@ -67,6 +74,7 @@ gaia run <issue>         # continues, with more time if it had none; starts over
 
 The logs of each attempt are in `~/.local/state/gaia/runs/<run>`: `events.jsonl` has what the agent did, `change.diff`
 what it wrote, `check-*.log` the checks, `review.json` what the reviewer found, and `measure-errors.txt` why something could not be measured.
+The name of an [old log](#old-logs) ends in `.gz`.
 
 - **`interrupted`:** you stopped it with `gaia stop`, or `gaia` died in the middle. `gaia run <issue>` cleans up what was
   left and continues. If the agent was writing, it starts from the last copy: `gaia stop` makes one at that moment, and
@@ -261,6 +269,27 @@ Run each one in its own terminal. `gaia run`, `gaia correct --apply`, `gaia revi
 - **"had not started its task", "before it was recorded" or "starts over":** `gaia run` does not bring it back. Run the same
   command again, with a new `--output` for a review.
 - **"still at work" or "an earlier version of gaia is at work":** end that one in its terminal and run `gaia stop` again.
+
+## Old logs
+At the end of each `gaia run`, the logs of all but the 20 newest runs are compressed. The first time may take a while, if there are many.
+To read one without changing it:
+
+```bash
+gzip -dc ~/.local/state/gaia/runs/<run>/events.jsonl.gz | less
+```
+
+To delete the ones that are more than 3 years old, of tasks that are done or cancelled, in every project:
+
+```bash
+gaia clean          # only lists them
+gaia clean --yes    # deletes them, with no way back
+```
+
+The record, `change.diff` and `review.json` stay. `gaia status <issue>` then shows the tools and the context of those runs as `unknown`.
+
+- **"could not be compressed and stay as they are":** the message says why, such as no `gzip` or no free disk. The task is not affected,
+  and the next `gaia run` tries again.
+- **"its issue is being worked on, so its logs stay":** run it again when that `gaia` ends.
 
 ## Clean up an abandoned sandbox
 `gaia` and the scripts clean up after themselves, and the next `gaia run` cleans up what a crash left. The steps below are

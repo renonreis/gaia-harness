@@ -86,7 +86,7 @@ flowchart TB
 | Record | `src/record.rs` | One SQLite file for every project: tasks, with the limits that the person lowered and how many times each was cut, attempts, cost and what paid for it, the usage limit that each attempt reached and when it comes back, what its sandboxes used of this computer, questions and corrections |
 | Usage | `src/usage.rs` | Time, tokens, cost and tools of each stage, from what Claude Code reports. A charge and an estimate are never added together. From the events already recorded, also how much the context grew after each turn, which is exact, and an estimate of what each command brought into it |
 | Measures | `src/measure.rs` | CPU, memory and disk of each sandbox and proxy, of each check and of each long command of the agent. See [how it is measured](#what-a-step-uses-of-this-computer) |
-| Retention | `src/keep.rs` | Copies of the project, worktrees, and the locks of what is at work |
+| Retention | `src/keep.rs` | Copies of the project, worktrees, and the locks of what is at work. Compresses old logs, and deletes them only when the person asks. See [how long logs are kept](#how-long-logs-are-kept) |
 | GitHub login | `src/login.rs` | Gives the restricted token to `gh` and to the Git commands that reach GitHub, and to nothing else |
 | Sandbox driver | `src/layer.rs`, `src/agent.rs` | Calls the layer, limits the time and follows the agent |
 | Progress | `src/progress.rs` | Shows each tool that the agent uses, and its target, while it works. For checks, preparations and waits, says every 30 seconds how long they have taken, from a thread that never holds them |
@@ -231,6 +231,19 @@ against its limits. The disk of a sandbox is the number that the check of its li
 - **It is kept** every 5 seconds and at the end, as JSON in the column `measures` of the step, so a crash loses little. The number of the format of the record
   did not change: an earlier version ignores the column. `gaia review`, which has no task, writes `measures.json` next to its logs.
 - **It stays here.** Only `gaia status` shows it. It is not in what an agent gets, in a commit or in what goes to GitHub.
+
+## How long logs are kept
+A log is what an agent, a check or an installation printed: `events.jsonl`, `*.log`, `agent-errors.txt` and `measure-errors.txt`, in
+the folder of a run. See [ADR 36](adr/0036-how-long-logs-are-kept.md).
+
+- **Compressed:** at the end of each `gaia run`, those of all but the 20 newest runs of all projects, with the `gzip` of the system. The
+  original only goes after the compressed one was unpacked and compared with it. If that fails, the original stays, a line says why,
+  and the task is not affected.
+- **Read:** `src/keep.rs` gives a log to `gaia status` in either form.
+- **Deleted:** only by `gaia clean --yes`, more than 3 years after the end of the run, if its task is done or cancelled, and so is any
+  adjustment that continues it. `gaia clean` alone only lists.
+- **At work:** both need the lock of the task, so they skip what another `gaia` is working on.
+- **Never touched:** the record, the changes and the reviews. Tasks still read them.
 
 ## Security
 The layers of protection, and what they do not cover, are in the [sandbox documentation](../sandbox/README.md).

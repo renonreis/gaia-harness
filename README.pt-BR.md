@@ -19,6 +19,7 @@ gaia answer 12 "keep the data" # responde a uma pergunta que parou a tarefa
 gaia correct 12 "rename the flag to --quiet" --why "clearer for beginners" --apply
 gaia stop                      # para tudo o que está em andamento neste computador e guarda o que foi escrito
 gaia cancel 12
+gaia clean                     # lista os logs que podem ser apagados; só com --yes eles são apagados
 ```
 
 Enquanto o agente trabalha, cada coisa que ele faz é uma linha, com o tempo desde o começo da etapa, como
@@ -91,6 +92,15 @@ A leitura é feita por fora, mais ou menos uma vez por segundo, então um pico m
 `unknown`, nunca zero, e `at least` marca um número que pode ser maior. Etapas de antes de o `gaia` medir isso também são
 `unknown`. Os números ficam neste computador: nenhuma issue, pull request ou agente os recebe. O
 [runbook](docs/runbook.pt-BR.md#ver-o-que-uma-tarefa-usou-deste-computador) explica como ler.
+
+### Por quanto tempo os logs ficam
+- **No fim de cada `gaia run`,** os logs de todas as execuções, menos as 20 mais recentes, são comprimidos com o `gzip` do sistema,
+  sem perder nada. O `gaia status <issue>` mostra o mesmo com eles.
+- **Nada apaga um log sozinho.** O `gaia clean` lista os que podem sair, em todos os projetos: mais de 3 anos depois do fim da
+  execução, e só de tarefas concluídas ou canceladas. O `gaia clean --yes` apaga, sem volta.
+- **O registro, as mudanças e as revisões ficam.** O que vinha de um log apagado aparece como `unknown`.
+
+O [runbook](docs/runbook.pt-BR.md#logs-antigos) diz como ler um log comprimido.
 
 ## Documentação
 

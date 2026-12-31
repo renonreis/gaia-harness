@@ -1,7 +1,7 @@
 //! What a task consumed, in words. The numbers are the ones Claude Code reports. It gives no tokens per tool, so a tool
 //! shows how many times it was used, how long it took and how much it returned, and what each command brought into the
 //! context is an estimate that says so. What is not known is shown as unknown.
-use crate::{cmd, progress};
+use crate::{cmd, keep, progress};
 use serde_json::Value;
 use std::path::Path;
 
@@ -89,9 +89,9 @@ impl std::fmt::Display for Tool {
     }
 }
 
-/// `None` when the log of the agent cannot be read.
+/// `None` when the log of the agent was deleted or cannot be read.
 pub fn tools(events: &Path) -> Option<Vec<Tool>> {
-    let text = std::fs::read(events).ok()?;
+    let text = keep::read_log(events)?;
     let mut uses: Vec<(String, String, Option<u64>, Option<u64>)> = Vec::new(); // id, name, start or duration, size
     for line in String::from_utf8_lossy(&text).lines() {
         let Ok(event) = serde_json::from_str::<Value>(line) else { continue };
@@ -217,7 +217,7 @@ pub fn context(events: &Path) -> Context {
         command: usize,
         size: Option<u64>,
     }
-    let text = std::fs::read(events).unwrap_or_default();
+    let text = keep::read_log(events).unwrap_or_default();
     let mut all = Context::default();
     let mut uses: Vec<Use> = Vec::new();
     let mut same: Vec<(Value, Value)> = Vec::new(); // tool and whole input of each command

@@ -1,7 +1,9 @@
-//! What stays on this computer and for how long. The record and the logs stay; copies of the project and worktrees go.
+//! What stays on this computer and for how long. The record stays. Copies of the project and worktrees go, and old logs are
+//! compressed. Only the person deletes logs, with `gaia clean --yes`.
 use crate::config::Personal;
 use crate::git::{Changed, Repo};
 use crate::layer::{self, Done, Layer};
+use crate::progress::Waiting;
 use crate::record::{Record, Task};
 use crate::stop::{Phase, Work};
 use crate::{Result, Stop, cmd, config, fail, github, stop};
@@ -13,6 +15,12 @@ use std::time::{Duration, Instant};
 
 /// Runs that keep their copy of the project.
 const COPIES: usize = 20;
+
+/// Runs whose logs are not compressed.
+const PLAIN: usize = 20;
+
+/// Years after the end of a run until the person may delete its logs.
+pub const YEARS: u32 = 3;
 
 /// How many `gaia` may use the sandboxes at the same time.
 const PLACES: usize = 2;
@@ -402,7 +410,7 @@ pub fn finished_worktrees(record: &Record, mine: &str) -> Result<()> {
     Ok(())
 }
 
-/// Deletes the copy of the project from older runs, only when Git can make an identical one. Logs are not touched.
+/// Deletes the copy of the project from older runs, only when Git can make an identical one. Logs are not touched here.
 pub fn old_copies(state: &Path, record: &Record, mine: &str) -> Result<u64> {
     let mut deleted = 0;
     for (run, folder, commit) in record.runs()?.into_iter().skip(COPIES) {
@@ -422,6 +430,116 @@ pub fn old_copies(state: &Path, record: &Record, mine: &str) -> Result<u64> {
         }
     }
     Ok(deleted)
+}
+
+/// After the name of a log that is compressed.
+const PACKED: &str = ".gz";
+/// After the name of one that is still being written.
+const PART: &str = ".gz.part";
+
+/// What an agent, a check or an installation printed. Changes, reviews and requests are not logs: tasks still read them.
+fn is_log(name: &str) -> bool {
+    name == "events.jsonl" || name.ends_with(".log") || ["agent-errors.txt", "measure-errors.txt"].contains(&name)
+}
+
+fn with_end(log: &Path, end: &str) -> PathBuf {
+    let mut name = log.as_os_str().to_owned();
+    name.push(end);
+    name.into()
+}
+
+/// The logs in the folder of a run, compressed or not.
+pub fn logs(run: &Path) -> Vec<PathBuf> {
+    let files = fs::read_dir(run).into_iter().flatten().flatten();
+    let files = files.filter(|e| e.file_type().is_ok_and(|kind| kind.is_file()));
+    let known = |name: &str| is_log(name.strip_suffix(PART).or(name.strip_suffix(PACKED)).unwrap_or(name));
+    files.filter(|e| e.file_name().to_str().is_some_and(known)).map(|e| e.path()).collect()
+}
+
+/// The logs of a run that are not compressed. An empty one would only grow.
+fn plain_logs(run: &Path) -> Vec<PathBuf> {
+    let plain = |log: &PathBuf| log.file_name().and_then(|n| n.to_str()).is_some_and(is_log) && size(log) > 0;
+    logs(run).into_iter().filter(plain).collect()
+}
+
+/// What is in a log, compressed or not. `None` if it was deleted or cannot be read.
+pub fn read_log(log: &Path) -> Option<Vec<u8>> {
+    // In this order: a log only loses its original after the compressed one is there.
+    fs::read(log).ok().or_else(|| unpacked(&fs::read(with_end(log, PACKED)).ok()?).ok())
+}
+
+fn unpacked(packed: &[u8]) -> Result<Vec<u8>> {
+    cmd::ok(cmd::new("gzip").arg("-dc"), packed)
+}
+
+/// Puts a compressed log in the place of the original, only after seeing that nothing of it is lost.
+fn compress(log: &Path) -> Result<()> {
+    let text = fs::read(log)?;
+    let packed = cmd::ok(cmd::new("gzip").arg("-c"), &text)?;
+    if unpacked(&packed)? != text {
+        return fail("what gzip wrote is not the same as the log");
+    }
+    let part = with_end(log, PART);
+    let written = || -> Result<()> {
+        fs::write(&part, &packed)?;
+        File::open(&part)?.sync_all()?;
+        Ok(fs::rename(&part, with_end(log, PACKED))?)
+    }();
+    if written.is_err() {
+        let _ = fs::remove_file(part);
+    }
+    written?;
+    Ok(fs::remove_file(log)?)
+}
+
+/// Compresses the logs of older runs. One that cannot be compressed stays as it is, and no failure gets in the way of
+/// the task: it is only said.
+pub fn old_logs(state: &Path, record: &Record, mine: &str) {
+    let _waiting = Waiting::on("Compressing old logs");
+    let (mut stay, mut why) = (0, None);
+    let mut all = || -> Result<()> {
+        for (run, ..) in record.runs()?.into_iter().skip(PLAIN) {
+            let folder = state.join("runs").join(&run);
+            if plain_logs(&folder).is_empty() {
+                continue;
+            }
+            let Some(_free) = free_run(state, record, mine, &run)? else { continue };
+            for log in plain_logs(&folder) {
+                // `gaia stop` does not wait for this. The next run goes on with it.
+                if stop::asked() {
+                    return Ok(());
+                }
+                if let Err(e) = compress(&log) {
+                    stay += 1;
+                    why.get_or_insert(e);
+                }
+            }
+        }
+        Ok(())
+    };
+    if let Err(e) = all() {
+        eprintln!("gaia: old logs could not be compressed: {e}");
+    }
+    if let Some(why) = why {
+        eprintln!("gaia: {stay} old log(s) could not be compressed and stay as they are: {why}");
+    }
+}
+
+/// Deletes the logs of a run that the record says may go, and returns their size. `None` if its issue is being worked on,
+/// or if its task went on until now.
+pub fn delete_logs(state: &Path, record: &Record, run: &str) -> Result<Option<u64>> {
+    let Some(_free) = free_run(state, record, "", run)? else { return Ok(None) };
+    // Read again: until the lock, its task could change.
+    if !record.finished_runs(YEARS)?.iter().any(|old| old.run == run) {
+        return Ok(None);
+    }
+    let mut deleted = 0;
+    for log in logs(&state.join("runs").join(run)) {
+        let bytes = size(&log);
+        fs::remove_file(log)?;
+        deleted += bytes;
+    }
+    Ok(Some(deleted))
 }
 
 pub fn size(path: &Path) -> u64 {

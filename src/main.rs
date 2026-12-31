@@ -66,6 +66,12 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
+    /// Lists the logs of tasks that are done or cancelled whose runs ended more than 3 years ago, in every project
+    Clean {
+        /// Deletes them, with no way back. The record, the changes and the reviews stay
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 fn main() -> ExitCode {
@@ -84,6 +90,7 @@ fn main() -> ExitCode {
         Command::Review(files) => review::files(&files),
         Command::Stop => stop::all(),
         Command::Cancel { issue, force } => person::cancel(issue, force),
+        Command::Clean { yes } => person::clean(yes),
     };
     let Err(stop) = result else { return ExitCode::SUCCESS };
     eprintln!("gaia: {stop}");
