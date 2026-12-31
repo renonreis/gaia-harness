@@ -66,7 +66,7 @@ gaia run <issue>         # continua, com mais tempo se ele tinha acabado; recome
 ```
 
 Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `events.jsonl` tem o que o agente fez,
-`change.diff` o que ele escreveu, `check-*.log` os checks, e `review.json` o que o revisor achou.
+`change.diff` o que ele escreveu, `check-*.log` os checks, `review.json` o que o revisor achou, e `measure-errors.txt` por que algo não pôde ser medido.
 
 - **`interrupted`:** você parou com `gaia stop`, ou o `gaia` morreu no meio. `gaia run <issue>` limpa o que sobrou e
   continua. Se o agente estava escrevendo, ele parte da última cópia: o `gaia stop` faz uma na hora, e depois de uma
@@ -176,6 +176,28 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
   nelas.
 - **"could not clean up":** abra o Docker e rode de novo.
 
+## Ver o que uma tarefa usou deste computador
+```bash
+gaia status <issue>
+```
+
+Cada etapa tem uma linha pra todos os sandboxes juntos e uma pra cada um: `agent`, `agent-diff`, que faz a diferença,
+`agent-copy`, que faz as cópias do trabalho, `checks`, `review`, e os proxies. `4x` quer dizer que 4 tiveram aquele nome. Depois vêm cada check e
+cada comando longo do agente.
+
+- **Pra saber se duas tarefas cabem juntas,** some o maior `peak memory` de `Sandboxes, all together` de cada uma, e compare com a
+  memória do Docker. Isso é o que elas usaram, não o que podem usar: o `gaia` continua só começando uma segunda tarefa se os limites das duas couberem.
+- **`unknown`:** nada foi lido. Não é zero. Um sandbox que durou menos de um ou dois segundos pode não ser visto, e a memória de um
+  check curto também não. Se tudo está `unknown` numa etapa nova, veja o `measure-errors.txt` nos registros da tentativa.
+- **`at least`:** uma parte não foi lida, e o fim da linha diz qual: sandboxes `not measured`, ou quanto tempo ficou `without a reading`.
+- **`not measured`:** um comando do agente que levou menos de 10 segundos, ou que rodou ao mesmo tempo que outro.
+- **"Docker has no socket on this computer":** o Docker em uso está em outro, e só um local é medido. A tarefa não é
+  afetada.
+- **Um `gaia review`** não tem tarefa: as últimas linhas dizem onde está o `measures.json` dele, com a CPU em milissegundos e o resto em bytes.
+
+Se uma medição falha, a tarefa segue sem ela. Depois de voltar pra uma versão anterior, os números continuam no registro e não
+aparecem.
+
 ## Testar só o revisor
 Tudo o que ele lê fica em arquivos, e o resultado também. Serve pros mesmos tipos de projeto de uma tarefa:
 
@@ -196,7 +218,7 @@ gaia review --base <commit ou pasta> --diff mudanca.diff --request pedido.md --c
   Em `uses`, `paid_by` é `api_key` se o custo foi cobrado, `subscription` se é uma estimativa, ou `null` se não dá pra saber.
 
 Ele usa a assinatura, ou a [chave de API que você pedir](#usar-uma-chave-de-api-numa-execução), os limites e a vaga de uma tarefa: roda junto com uma, mas não com duas nem com outra revisão. Não acessa o GitHub nem abre o registro das
-tarefas. Os arquivos dele ficam em `~/.local/state/gaia/reviews`.
+tarefas. Os arquivos dele ficam em `~/.local/state/gaia/reviews`, também [o que ele usou deste computador](#ver-o-que-uma-tarefa-usou-deste-computador).
 
 ## A fila
 O `gaia queue` continua as tarefas começadas e depois roda as issues novas com `ready`, da marcada há mais tempo pra mais nova, nos `projects` do seu [`config.toml`](configuration.pt-BR.md). Ele trabalha até o `gaia stop` e não começa junto com o computador. Antes de voltar de versão, tire o `projects`: a versão anterior o recusa.

@@ -52,13 +52,24 @@ read -r cpus memory <<< "$(limits)"
 applied=$(run_in big / sh -c 'read -r quota period < /sys/fs/cgroup/cpu.max; echo "$((quota / period)) $(($(cat /sys/fs/cgroup/memory.max) / 1073741824))g"' </dev/null)
 echo "limits: the agent is told $cpus CPUs and $memory; the kernel applies $applied"
 # Small on purpose: the test must not fill the disk of whoever runs it.
-disk; normal=$?; DISK=20 disk 2>"$TMP/used"; used=$?; DISK_FREE=999999999 host_disk 2>"$TMP/free"; free=$?
+disk >/dev/null; normal=$?; DISK=20 disk 2>"$TMP/used" >/dev/null; used=$?; DISK_FREE=999999999 host_disk 2>"$TMP/free"; free=$?
 echo "disk: normal $normal; 30 MB with a limit of 20: $used, $(cat "$TMP/used"); too little free: $free, $(cat "$TMP/free")"
 destroy big; create busy no-network; run_in busy /work sh -c 'head -c 30M /dev/urandom > x' </dev/null
 docker exec -d "$N-busy" perl -e 'for(1..700){$p=fork;last if !defined $p;if(!$p){sleep 60;exit}}sleep 60'; sleep 2
 answer=$(docker exec "$N-busy" true 2>&1) && busy=no || busy=yes
-disk; full=$?; DISK=20 disk 2>/dev/null; full=$full$?
+disk >/dev/null; full=$?; DISK=20 disk >/dev/null 2>&1; full=$full$?
 echo "disk with no process free ($busy: $answer): normal and over the limit: $full"
+
+echo; echo "== USE"
+# What is read from outside, next to what was asked for, and that reading adds no process to the sandbox.
+create use no-network; docker exec -d "$N-use" perl -e 'push @a,chr(65+$_%26)x1048576 for 1..300; 1 while time - $^T < 20'; sleep 2
+count() { docker exec "$N-use" cat /sys/fs/cgroup/pids.peak; }
+before=$(count); sleep 4 | measure > "$TMP/use"; after=$(count)
+read -r cpu held <<< "$(awk '$2 == "use" { if ($3 > c) c = $3; if ($4 > m) m = $4 } END { printf "%d %d", c / 1e9, m / 1048576 }' "$TMP/use")"
+proxy=$(awk '$2 == "s-proxy" && $3 > 0 && $4 > 0 && $5 ~ /^[0-9]+$/ { n = 1 } END { print n ? "read" : "not read" }' "$TMP/use")
+kb=$(disk | awk '$1 == "use" { print $2 }'); destroy use
+echo "use: $cpu s of CPU, $held MB of memory for 300 asked, $kb KB of disk; proxy $proxy; most processes $before before and $after after"
+measured=no; number "$kb" && number "$before" && [ "$cpu" -ge 1 ] && [ "$held" -ge 300 ] && [ "$held" -lt 400 ] && [ "$proxy" = read ] && [ "$before" = "$after" ] && measured=yes
 
 echo; echo "== SETTINGS OF THE PROJECT"
 # The real Claude Code, with a fake token and no network. A server in the sandbox takes the place of the model: it asks for
@@ -106,4 +117,4 @@ echo "settings of the project: ${settings:-not loaded, and CLAUDE.md is}"; destr
 echo; escapes=$(grep -cE '^(ESCAPED|BROKEN)' "$TMP/sandbox"); control=$(grep -c '^ESCAPED' "$TMP/loose")
 total=$(grep -cE '^(BLOCKED|WORKS)' "$TMP/sandbox")
 echo "RESULT: $total of $(wc -l < "$TMP/sandbox" | tr -d ' ') as expected in the sandbox; control escaped in $control"
-[ "$escapes" = 0 ] && [ "$total" = 29 ] && [ "$control" -ge 19 ] && [ "$applied" = "$cpus $memory" ] && [ "$large" = 3 ] && [ "$normal$used$free$busy$full" = 033yes03 ] && [ "$temporary" = "300 MB, /tmp 256 MB, change: diff --git a/new b/new" ] && [ -z "$settings" ]
+[ "$escapes" = 0 ] && [ "$total" = 29 ] && [ "$control" -ge 19 ] && [ "$applied" = "$cpus $memory" ] && [ "$large" = 3 ] && [ "$normal$used$free$busy$full" = 033yes03 ] && [ "$temporary" = "300 MB, /tmp 256 MB, change: diff --git a/new b/new" ] && [ -z "$settings" ] && [ $measured = yes ]

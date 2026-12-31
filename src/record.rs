@@ -2,6 +2,7 @@
 //! Only this module knows the database, so replacing it means rewriting this file.
 use crate::config::Limits;
 use crate::github::Ready;
+use crate::measure::Measures;
 use crate::usage::{PaidBy, Tokens};
 use crate::{Result, fail, person};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
@@ -52,6 +53,9 @@ const REFUSED: &str = "CREATE TABLE IF NOT EXISTS refused (
 /// A usage limit that a step reached, as `Reached` in JSON. It stays after the task goes on or is stopped. The number of the
 /// format stays here too: an earlier version neither reads nor changes it.
 const REACHED: &str = "ALTER TABLE steps ADD COLUMN reached TEXT";
+
+/// What the sandboxes of a step used, as `Measures` in JSON. The number of the format stays here too, for the same reason.
+const MEASURES: &str = "ALTER TABLE steps ADD COLUMN measures TEXT";
 
 #[derive(Debug, Clone, Default)]
 pub struct Task {
@@ -158,6 +162,8 @@ pub struct Step {
     pub seconds: (Option<u64>, u64),
     pub tokens: Tokens,
     pub paid_by: Option<PaidBy>,
+    /// `None` if it was not recorded, or cannot be read.
+    pub measures: Option<Measures>,
 }
 
 /// A usage limit that stopped the agent, when it is known to come back.
@@ -288,7 +294,10 @@ impl Record {
         };
         let whole = |db: &Connection| {
             Ok::<_, rusqlite::Error>(
-                has(db, "steps", "paid_by")? && has(db, "tasks", "asks")? && has(db, "steps", "reached")?,
+                has(db, "steps", "paid_by")?
+                    && has(db, "tasks", "asks")?
+                    && has(db, "steps", "reached")?
+                    && has(db, "steps", "measures")?,
             )
         };
         if version(&db)? != 2 || !whole(&db)? {
@@ -308,6 +317,9 @@ impl Record {
             }
             if !has(&change, "steps", "reached")? {
                 change.execute_batch(REACHED)?;
+            }
+            if !has(&change, "steps", "measures")? {
+                change.execute_batch(MEASURES)?;
             }
             change.commit()?;
         }
@@ -418,6 +430,13 @@ impl Record {
                 reached
             ],
         )?;
+        Ok(())
+    }
+
+    /// What was known until now, in the place of what was known before.
+    pub fn save_measures(&self, step: i64, m: &Measures) -> Result<()> {
+        let sql = "UPDATE steps SET measures = ?2 WHERE id = ?1";
+        self.db.execute(sql, params![step, serde_json::to_string(m)?])?;
         Ok(())
     }
 
@@ -615,13 +634,14 @@ impl Record {
         let mut s = self.db.prepare(
             "SELECT stage || ' ' || attempt || ': ' || coalesce(outcome, 'in progress') || ', ' || model || ' ' || effort,
              run, coalesce(detail, ''), seconds, (SELECT coalesce(sum(seconds), 0) FROM checks WHERE step = steps.id),
-             tokens_in, tokens_out, tokens_cache_written, tokens_cache_read, api_equivalent_usd, paid_by
+             tokens_in, tokens_out, tokens_cache_written, tokens_cache_read, api_equivalent_usd, paid_by, measures
              FROM steps WHERE task = ?1 ORDER BY id",
         )?;
         let step = |r: &Row| {
             let seconds = (r.get(3)?, r.get(4)?);
             let (tokens, paid_by) = (tokens(r, 5)?, paid_by(r, 10)?);
-            Ok(Step { title: r.get(0)?, run: r.get(1)?, detail: r.get(2)?, seconds, tokens, paid_by })
+            let measures = r.get::<_, Option<String>>(11)?.and_then(|text| serde_json::from_str(&text).ok());
+            Ok(Step { title: r.get(0)?, run: r.get(1)?, detail: r.get(2)?, seconds, tokens, paid_by, measures })
         };
         Ok(s.query_map([task], step)?.collect::<rusqlite::Result<_>>()?)
     }
@@ -745,6 +765,38 @@ mod tests {
                    FROM steps JOIN tasks ON tasks.id = task";
         let row = record.db.query_row(row, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap();
         assert_eq!(row, ("kept".to_string(), 4, true, 2), "an earlier version refuses any other number");
+        drop(record);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_record_without_the_measures_gets_them_and_keeps_the_rest_and_the_format() {
+        let folder =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/record-measures-{}", std::process::id()));
+        let record = Record::open(&folder).unwrap();
+        let mut t = Task { repo: "o/r".into(), issue: 7, stage: "plan".into(), ..Task::default() };
+        record.add_task(&mut t).unwrap();
+        let old = record.start_step(&t, 1, "old", "m", "e").unwrap();
+        record.add_check(old, "true", true, 3).unwrap();
+        record.end_step(old, "passed", "kept").unwrap();
+        // The only difference from the version before.
+        record.db.execute_batch("ALTER TABLE steps DROP COLUMN measures").unwrap();
+        drop(record);
+        let record = Record::open(&folder).unwrap();
+        let new = record.start_step(&t, 2, "new", "m", "e").unwrap();
+        let measures = Measures { short: 4, ..Measures::default() };
+        record.save_measures(new, &measures).unwrap();
+        let version: i64 = record.db.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(version, 2, "an earlier version refuses any other number");
+        // An earlier version writes this one without names of columns, so it may not get another.
+        let columns = "SELECT count(*) FROM pragma_table_info('checks')";
+        assert_eq!(record.db.query_row(columns, [], |r| r.get::<_, i64>(0)).unwrap(), 4);
+        let all = record.history(t.id).unwrap();
+        assert_eq!((all[0].detail.as_str(), all[0].seconds.1), ("kept", 3));
+        assert_eq!((&all[0].measures, &all[1].measures), (&None, &Some(measures)));
+        // One that cannot be read is not known, and the rest still is.
+        record.db.execute("UPDATE steps SET measures = '{'", []).unwrap();
+        assert!(record.history(t.id).unwrap().iter().all(|s| s.measures.is_none()));
         drop(record);
         fs::remove_dir_all(folder).unwrap();
     }

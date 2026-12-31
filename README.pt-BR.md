@@ -72,6 +72,26 @@ Ele também mostra para onde foram os tokens de cada etapa, inclusive em tarefas
 Um agente iniciado pelo agente fica de fora: ele tem um contexto próprio. O que não dá pra saber, como o que veio depois do
 último turno de uma etapa interrompida, aparece como `unknown`.
 
+### O que foi usado deste computador
+O `gaia status <issue>` também mostra, por etapa, o tempo de CPU, o pico de memória e o disco de cada sandbox e do proxy dele, e
+de todos juntos. Com eles dá pra ver se tarefas cabem lado a lado:
+
+```
+Sandboxes, all together: CPU 3 min 20 s, peak memory 2,310 MB, disk 1,204 MB
+  - agent: CPU 2 min 5 s, peak memory 2,300 MB, disk 804 MB
+  - agent-proxy: CPU 0.4 s, peak memory 12 MB, disk 0 MB
+Each check:
+  - cargo test --locked: CPU 41.2 s, peak memory 1,480 MB, disk 400 MB
+Commands of the agent, with the peak memory of its whole sandbox while each one ran:
+  - 48 s, 2,300 MB: Bash cargo test --locked
+  - 37 of less than 10 s: not measured
+```
+
+A leitura é feita por fora, mais ou menos uma vez por segundo, então um pico mais curto pode escapar. O que não deu pra ler é
+`unknown`, nunca zero, e `at least` marca um número que pode ser maior. Etapas de antes de o `gaia` medir isso também são
+`unknown`. Os números ficam neste computador: nenhuma issue, pull request ou agente os recebe. O
+[runbook](docs/runbook.pt-BR.md#ver-o-que-uma-tarefa-usou-deste-computador) explica como ler.
+
 ## Documentação
 
 - **[Arquitetura](docs/architecture.pt-BR.md):** as partes, o fluxo, a segurança e os riscos aceitos.

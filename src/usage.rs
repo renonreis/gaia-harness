@@ -350,7 +350,7 @@ fn millis(date: &str) -> Option<u64> {
 }
 
 /// `19428` as `19,428`.
-fn number(n: u64) -> String {
+pub(crate) fn number(n: u64) -> String {
     let digits = n.to_string();
     let mut text = String::new();
     for (i, d) in digits.chars().enumerate() {

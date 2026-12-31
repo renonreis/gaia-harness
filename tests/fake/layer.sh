@@ -16,9 +16,27 @@ run_in() {
 # With 3, there is no space. With anything else, there is no answer.
 host_disk() { [ "$(cat "$GAIA_STATE/disk" 2>/dev/null)" != 3 ] || disk; }
 disk() {
+  local s; for s in "$D"-*; do [ ! -e "$s/disk" ] || echo "${s#"$D"-} $(cat "$s/disk")"; done
   [ ! -e "$GAIA_STATE/docker-full" ] || [ ! -e "$D-agent/work/repo/gaia.toml" ] || { echo "no disk of Docker is free on this computer" >&2; return 3; }
   [ ! -e "$GAIA_STATE/used" ] || { echo "the sandbox used more than 1 MB of disk" >&2; return 3; }
   [ ! -e "$GAIA_STATE/disk" ] || { echo "no disk left is free on this computer" >&2; return "$(cat "$GAIA_STATE/disk")"; }
+}
+# A sandbox uses what its own file `use` says, as `<CPU in ns> <memory>`, and has a proxy that always uses the same. Without
+# the file, nothing is known. In Perl because the Bash of macOS does not tell the end of the input from a wait that ended.
+measure() {
+  [ ! -e "$GAIA_STATE/measure-fails" ] || { echo 'no socket' >&2; return 1; }
+  [ ! -e "$GAIA_STATE/measure-hangs" ] || exec sleep 1000
+  exec perl -MIO::Select -e '$| = 1; my ($start, $asked, $in) = (shift, 0, IO::Select->new(\*STDIN));
+    while (1) {
+      if ($in->can_read(0.2)) { sysread(STDIN, my $lines, 99) or exit; $asked += $lines =~ tr/\n// }
+      my $now = $asked;
+      for my $folder (glob "$start*") {
+        open my $file, "<", "$folder/use" or next; chomp(my $use = <$file> // next);
+        my ($id, $name) = ((stat $folder)[1], substr $folder, length $start);
+        print "$id $name $use -\n"; print "$id-proxy $name-proxy 250000000 10485760 4096\n" if $name !~ /-/;
+      }
+      print ". $now\n";
+    }' "$D-"
 }
 fits() { echo "fits $MEMORY next to ${1:-the default}" >> "$GAIA_STATE/sizes"; [ ! -e "$GAIA_STATE/no-room" ] || { echo "9 MB are missing" >&2; return 3; }; }
 has_token() { [ ! -e "$GAIA_STATE/slow-search" ] || { touch "$GAIA_STATE/../writing"; sleep 5; }; grep -q MODEL-TOKEN "$1"; }
