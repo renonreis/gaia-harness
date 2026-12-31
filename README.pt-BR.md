@@ -55,8 +55,8 @@ dela, contados do zero. Uma issue com ajustes pode gastar mais no total do que u
 Sem `--apply`, a correção é só registrada, por exemplo depois de você mesmo mudar.
 
 ### O que foi usado
-Todo `gaia run` termina com o tempo total, os tokens e o custo deles. Ele diz se o custo foi cobrado de uma chave de API, mais ou
-menos (`Charged to an API key`), ou se é uma estimativa, com assinatura (`Estimate at API prices`). Os dois numa tarefa aparecem
+Todo `gaia run` termina com o tempo total, os tokens e o custo deles. Ele diz se você paga aproximadamente esse
+valor (`Charged to an API key`) ou se ele é só uma estimativa, com assinatura (`Estimate at API prices`). Os dois numa tarefa aparecem
 à parte, nunca somados. Uma etapa de antes de o `gaia` registrar isso é `Unknown`: ele não adivinha. O pull request não mostra custo.
 
 O `gaia status <issue>` mostra o mesmo por etapa, com os turnos dela, e também cada ferramenta, comando, ferramenta MCP, skill e busca na web:
@@ -140,8 +140,9 @@ o/r: 9 step(s) of 3 task(s)
     - https://github.com/o/r/pull/10 (merge: unknown)
 ```
 
-Cobrança, estimativa e custo de origem desconhecida nunca são somados, e o que não foi registrado é `unknown`, nunca zero. É o caso do
-merge de todo pull request, porque o `gaia` ainda não o registra. O
+Cobrança, estimativa e custo de origem desconhecida nunca são somados, e o que não foi registrado é `unknown`, nunca zero. O merge de
+todo pull request também aparece como `unknown`, mas só porque este relatório ainda não o mostra: o `gaia` o registra, e o
+`gaia status <issue>` o mostra. O
 [runbook](docs/runbook.pt-BR.md#ver-o-que-cada-projeto-usou-num-período) explica o que conta e o que cada motivo significa.
 
 ## Documentação

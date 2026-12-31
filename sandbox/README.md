@@ -29,7 +29,7 @@ or is unavailable, the run ends. Only `agent-escape.sh` keeps the switch, becaus
 |---|---|
 | Files | Nothing mounted from the host; read-only system; writes only to `/work` and `/tmp` |
 | Privileges | No root, no capabilities, `no-new-privileges`, no `docker.sock` |
-| Network | Internal network with no gateway. The only way out is the proxy, which only opens `api.anthropic.com` |
+| Network | Internal network with no gateway. The only way out is the proxy. Besides the packages below, for an agent, the one of the review too, it only opens `api.anthropic.com` and the `domains` of the project's `gaia.toml`, each one allowed by the person in `allow_domains`. For the checks, it opens nothing else |
 | Packages | Read-only gateway with a fixed destination (`nginx.conf`): crates.io or npm, never both |
 | Web image | Node, pnpm and headless Chromium pinned and already inside. No browser is downloaded during a task |
 | Temporary files | In `/work/tmp`, on disk, for commands (`TMPDIR`) and for Claude Code (`CLAUDE_CODE_TMPDIR`). They count toward the disk limit and never go into the change. `/tmp` has 256 MB, in memory |

@@ -1,4 +1,4 @@
-# 40. Keys with a known format stay out of the logs
+# 46. Keys with a known format stay out of the logs
 
 **Status:** accepted, 2026-12-31
 

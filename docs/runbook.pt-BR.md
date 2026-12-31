@@ -50,7 +50,10 @@ merge `unknown` quando você voltar pra mais nova, até o GitHub confirmar.
 
 Uma versão anterior aos [marcadores nos logs](#uma-tarefa-parou) volta a gravar chaves nos logs novos. O que já foi trocado não volta.
 
-Tire também o `cpus` e o `memory` do seu [`config.toml`](configuration.pt-BR.md): uma versão anterior a eles recusa o arquivo.
+Tire as opções que a versão antiga não conhece, porque ela recusa o arquivo inteiro:
+
+- **No seu [`config.toml`](configuration.pt-BR.md):** `cpus`, `memory` e `projects`.
+- **No `gaia.toml` de cada projeto:** `allow_no_ci_checks`. O arquivo é lido da branch base, então a mudança tem de estar nela.
 
 Uma versão anterior aos [logs comprimidos](#logs-antigos) não os lê, e o `gaia status <issue>` mostra as ferramentas e o contexto deles
 como `unknown`. Nada se perde. Pra ter os logs de volta como eram:
@@ -335,9 +338,10 @@ terminam ali; só com `--since`, ele vai até hoje.
   dia em que começou.
 - **Custo:** o que foi cobrado de uma chave de API, a estimativa com assinatura e o que não tem origem conhecida ficam em linhas diferentes,
   nunca somados. `Without the cost of 1 step(s)` quer dizer que falta o valor dessa etapa.
-- **Tempo:** do agente e dos checks. `unknown in 1 step(s)` quer dizer que o tempo real pode ser maior. Um check cortado não deixa
-  tempo.
-- **As paradas (`Stops`)** vêm de como cada etapa terminou e das perguntas, com os nomes do `gaia status`:
+- **Tempo:** do agente e dos checks. `unknown in 1 step(s)` quer dizer que o tempo real pode ser maior. Um check cortado soma
+  o tempo até ali. A etapa dele ainda aparece como `unknown`, porque, se o próprio `gaia` morreu, o check em andamento não deixou tempo.
+- **As paradas (`Stops`)** vêm de como cada etapa terminou e das perguntas. Elas não são os [tipos](architecture.pt-BR.md#o-tipo-de-uma-parada)
+  que o `gaia status` mostra, então a mesma parada pode ter [dois nomes](#a-mesma-parada-no-gaia-status):
 
   | Motivo | O que aconteceu |
   |---|---|
@@ -354,7 +358,26 @@ terminam ali; só com `--since`, ele vai até hoje.
 - **`Still at work`:** uma etapa que ainda não terminou. Não é uma parada, e o custo e o tempo dela ainda são `unknown`.
 - **Os pull requests** são os das tarefas com uma etapa no período, cada um uma vez, também com ajustes. Eles podem ter sido abertos antes:
   a data não é registrada.
-- **`merge: unknown`:** este comando ainda não mostra o merge, e não consulta o GitHub. Abra o link pra ver.
+- **`merge: unknown`:** este comando ainda não mostra o merge, e não consulta o GitHub. O `gaia status <issue>` mostra o que o `gaia`
+  registrou, ou abra o link.
+
+### A mesma parada no `gaia status`
+O `gaia status <issue>` tem os dois nomes: como a etapa terminou, na primeira linha dela, como `execute 1: out of time`, e o tipo, em
+`Kind`. A lista do `gaia status` só tem o tipo da tarefa.
+
+| `gaia report` | Tipo no `gaia status` |
+|---|---|
+| `out of time` | `time` |
+| `no space` | `disk` |
+| `limit` | `limit`, ou `disk` se um sandbox usou demais |
+| `paused` | `usage` |
+| `failed` | `gate`, ou `finding` numa revisão |
+| `refused` | `refusal` |
+| `gave up`, `error` | `error` |
+| `interrupted` | `interrupted`, ou `error` se a fila deixou a tarefa como estava |
+| `waiting` | O do que você tem de resolver, como `limit` pra uma diferença grande demais pra revisar |
+| `question (...)` | `question` |
+| `unknown` | Muitas vezes um conhecido, como `ci` quando o CI não passou: o relatório não lê os tipos |
 
 ## Testar só o revisor
 Tudo o que ele lê fica em arquivos, e o resultado também. Serve pros mesmos tipos de projeto de uma tarefa:
