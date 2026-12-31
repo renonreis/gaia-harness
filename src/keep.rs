@@ -2,12 +2,15 @@
 //! compressed. Only the person deletes logs, with `gaia clean --yes`.
 use crate::config::Personal;
 use crate::git::{Changed, Repo};
+use crate::github::PullRequest;
 use crate::layer::{self, Done, Layer};
 use crate::progress::Waiting;
 use crate::record::{Record, Task};
 use crate::stop::{Phase, Work};
-use crate::{Result, Stop, cmd, config, fail, github, stop};
+use crate::{Kind, Result, Stop, cmd, config, fail, github, private, stop};
+use std::collections::BTreeSet;
 use std::fs::{self, File, TryLockError};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -22,6 +25,9 @@ const PLAIN: usize = 20;
 /// Years after the end of a run until the person may delete its logs.
 pub const YEARS: u32 = 3;
 
+/// Copies of the record that stay.
+const BACKUPS: usize = 7;
+
 /// How many `gaia` may use the sandboxes at the same time.
 const PLACES: usize = 2;
 
@@ -33,8 +39,8 @@ pub struct Place {
 }
 
 pub(crate) fn open(path: &Path) -> Result<File> {
-    fs::create_dir_all(path.parent().unwrap_or(path))?;
-    Ok(File::options().create(true).read(true).append(true).open(path)?)
+    private::folder(path.parent().unwrap_or(path))?;
+    Ok(private::options().read(true).append(true).open(path)?)
 }
 
 /// `None` if another process has it. Asked twice: `gaia status` has it for an instant, to look.
@@ -125,7 +131,7 @@ pub fn lock(state: &Path, name: &str) -> Result<Option<File>> {
     let mut said = false;
     loop {
         if let Some(file) = take(&path, File::try_lock)? {
-            fs::write(&path, "")?;
+            private::write(&path, "")?;
             return Ok(Some(file));
         }
         if fs::read_to_string(&path)? != CLEANING {
@@ -187,7 +193,7 @@ fn free(state: &Path, mine: &str, name: &str) -> Result<Option<Free>> {
     }
     let path = state.join("locks").join(name);
     let Some(file) = take(&path, File::try_lock)? else { return Ok(None) };
-    fs::write(path, CLEANING)?;
+    private::write(&path, CLEANING)?;
     Ok(Some(Free { _lock: Some(file) }))
 }
 
@@ -203,12 +209,19 @@ pub fn worktree(state: &Path, t: &Task) -> PathBuf {
 
 /// Ends a task and removes its worktree and local branch. The change stays in the logs, and what was sent stays sent.
 /// If the person worked there, everything stays where it is.
-pub fn discard(state: &Path, record: &Record, t: &mut Task, state_name: &str, reason: &str) -> Result<()> {
+pub fn discard(
+    state: &Path,
+    record: &Record,
+    t: &mut Task,
+    state_name: &str,
+    kind: impl Into<Option<Kind>>,
+    reason: &str,
+) -> Result<()> {
     match untouched(state, record, t) {
         Ok(()) => Repo((&t.folder).into()).remove_worktree(&worktree(state, t), &t.branch)?,
         Err(why) => eprintln!("{why}"),
     }
-    (t.state, t.reason) = (state_name.into(), reason.into());
+    (t.state, t.kind, t.reason) = (state_name.into(), kind.into(), reason.into());
     record.save(t)
 }
 
@@ -236,19 +249,27 @@ pub fn untouched(state: &Path, record: &Record, t: &Task) -> Result<()> {
     if what.is_empty() {
         return Ok(());
     }
-    Err(Stop::Waiting(format!(
-        "{} has {}. Save them somewhere else, or lose them with: gaia cancel {} --force",
-        w.0.display(),
-        what.join(", and "),
-        t.issue
-    )))
+    Err(Stop::Waiting(
+        Kind::Other,
+        format!(
+            "{} has {}. Save them somewhere else, or lose them with: gaia cancel {} --force",
+            w.0.display(),
+            what.join(", and "),
+            t.issue
+        ),
+    ))
 }
 
 /// The worktree of the task with this change in it, and nothing else.
 pub fn prepare(state: &Path, record: &Record, t: &Task, diff: &[u8]) -> Result<(Repo, Vec<Changed>)> {
     untouched(state, record, t)?;
-    let w = Repo((&t.folder).into()).worktree(&worktree(state, t), &t.branch, &t.base_commit)?;
-    let files = w.apply(&t.base_commit, diff)?;
+    let path = worktree(state, t);
+    private::folder(path.parent().unwrap_or(&path))?;
+    let w = Repo((&t.folder).into()).worktree(&path, &t.branch, &t.base_commit)?;
+    let files = w.apply(&t.base_commit, diff);
+    // Git creates them as any other file, and the setting that would change it also counts for the project itself.
+    private::fix(&path);
+    let files = files?;
     record.save_tree(t.id, &w.tree()?)?;
     Ok((w, files))
 }
@@ -313,7 +334,7 @@ pub fn copy(repo: &Repo, base: &str, layer: &Layer) -> Result<()> {
     let copied = layer.get_copy("agent").and_then(|diff| save_copy(repo, base, layer, &diff));
     if let Err(why) = &copied {
         // It must not get in the way of the agent. The copy before this one is still good.
-        let _ = fs::write(layer.folder().join("unfinished-error.txt"), why.to_string());
+        let _ = private::write(&layer.folder().join("unfinished-error.txt"), why.to_string());
     }
     copied
 }
@@ -342,11 +363,14 @@ pub fn seen(repo: &Repo, base: &str, diff: &[u8], next: &str) -> Result<()> {
         return Ok(());
     }
     let names: Vec<_> = unseen.iter().map(|p| cmd::name(p)).collect();
-    Err(Stop::Waiting(format!(
-        "the change writes over {}, which the project already has. They stay out of every \
+    Err(Stop::Waiting(
+        Kind::Gate,
+        format!(
+            "the change writes over {}, which the project already has. They stay out of every \
          sandbox, so no agent saw what they say. {next}",
-        names.join(", ")
-    )))
+            names.join(", ")
+        ),
+    ))
 }
 
 /// Only what was searched gets to the folder of the run, whole and with these names.
@@ -356,10 +380,10 @@ fn save(repo: &Repo, base: &str, layer: &Layer, diff: &[u8], names: &[(&str, &st
     }
     let place = layer.folder().join(SEARCHED);
     let good = || -> Result<bool> {
-        fs::create_dir_all(&place)?;
+        private::folder(&place)?;
         // In plain text: in the change itself, a file marked as binary would be encoded.
         for (name, text) in [("added", repo.added_by(base, diff, &place)?.as_bytes()), ("diff", diff)] {
-            fs::write(place.join(name), text)?;
+            private::write(&place.join(name), text)?;
             if layer.has_token(&place.join(name))? {
                 return Ok(false);
             }
@@ -382,6 +406,54 @@ pub fn closed(url: &str, issue: u64) -> String {
     )
 }
 
+/// The pull request as it is now. A merge that is seen here goes to the record.
+pub fn view(record: &Record, repo: &Repo, url: &str) -> Result<PullRequest> {
+    let pr = github::view(repo, url)?;
+    pr.merge.iter().try_for_each(|merge| record.save_merge(url, merge))?;
+    Ok(pr)
+}
+
+/// How a merge leaves a task.
+pub fn end_merged(record: &Record, t: &mut Task) -> Result<()> {
+    (t.state, t.stage) = ("done".into(), "done".into());
+    (t.kind, t.reason) = (None, String::new());
+    record.save(t)
+}
+
+/// Asks GitHub about each pull request whose merge is not in the record, and ends the tasks of the merged ones. One that was
+/// given up on stays so. The task of this process, and one that another `gaia` is working on, only get the merge.
+/// Says what could not be seen, which does not get in the way of the others.
+pub fn merges(record: &Record, mine: &str) -> Result<Option<String>> {
+    let state = record.path.parent().unwrap_or(Path::new(""));
+    let unknown = |t: &Task| t.merge.as_ref().is_none_or(|m| m.commit.is_none());
+    let asked: BTreeSet<_> = record.tasks()?.into_iter().filter(unknown).filter_map(|t| t.pr).collect();
+    let mut unseen = vec![];
+    for url in asked {
+        stop::check()?;
+        match github::merged(&Repo(".".into()), &url) {
+            Ok(merge) => merge.iter().try_for_each(|merge| record.save_merge(&url, merge))?,
+            Err(why) => unseen.push((url, why)),
+        }
+    }
+    let ends = |t: &Task| t.merge.is_some() && !t.is_over();
+    for t in record.tasks()?.into_iter().filter(ends) {
+        let name = name(&t.repo, t.issue);
+        if name == mine {
+            continue;
+        }
+        let Some(_free) = free(state, mine, &name)? else { continue };
+        // Read again: until now, it could change.
+        let Some(mut t) = record.tasks()?.into_iter().find(|now| now.id == t.id && ends(now)) else { continue };
+        end_merged(record, &mut t)?;
+        let url = t.pr.unwrap_or_default();
+        say!("Issue #{} of {}: the pull request was merged, so the task is done. {url}", t.issue, t.repo);
+    }
+    Ok(unseen.first().map(|(url, why)| {
+        let many = unseen.len();
+        format!("could not see if {many} pull request(s) were merged, such as {url}: {why}")
+    }))
+}
+
 /// Removes the worktrees whose pull requests were merged or closed. A closed one leaves its task to the person. One that
 /// cannot be checked, because its project moved or GitHub refused, does not get in the way of the others.
 pub fn finished_worktrees(record: &Record, mine: &str) -> Result<()> {
@@ -397,7 +469,7 @@ pub fn finished_worktrees(record: &Record, mine: &str) -> Result<()> {
         let removed = github::pull_request(&repo, &t.branch).and_then(|pr| {
             let Some((url, pr)) = pr.filter(|(_, pr)| pr != "OPEN") else { return Ok(()) };
             if pr == "CLOSED" && t.state == "done" {
-                (t.state, t.reason) = ("waiting".into(), closed(&url, t.issue));
+                (t.state, t.kind, t.reason) = ("waiting".into(), Some(Kind::Other), closed(&url, t.issue));
                 record.save(&t)?;
             }
             untouched(&state, record, &t)?;
@@ -430,6 +502,68 @@ pub fn old_copies(state: &Path, record: &Record, mine: &str) -> Result<u64> {
         }
     }
     Ok(deleted)
+}
+
+/// Copies the record to `backups/`, next to it, if the last copy is from 24 hours ago or more, and deletes the oldest ones.
+/// The error is only for the person to read: the work goes on without the copy.
+pub fn back_up(record: &Record) -> Result<()> {
+    let folder = record.path.parent().unwrap_or(Path::new("")).join("backups");
+    copy_record(record, &folder).map_err(|why| {
+        Stop::Failed(format!("{NO_BACKUP} to {}, and the work goes on without it: {why}", folder.display()))
+    })
+}
+
+/// How the error of `back_up` starts.
+pub const NO_BACKUP: &str = "the record could not be copied";
+
+fn copy_record(record: &Record, folder: &Path) -> Result<()> {
+    // Another gaia is doing this right now. The lock is not with the others, which say what is at work.
+    let Some(_only) = take(&folder.join("lock"), File::try_lock)? else { return Ok(()) };
+    let [day_ago, now, in_a_day] = record.copy_names()?;
+    let mut copies = backups(folder)?;
+    // One from much later was made with a wrong clock, and must not hold the next ones until then.
+    if copies.iter().any(|name| *name > day_ago && *name < in_a_day) {
+        return Ok(());
+    }
+    let new = folder.join("gaia-unfinished.db");
+    // What a gaia that died in the middle left, before the copy, and what a failure leaves, after it.
+    let clean = || [&new, &folder.join("gaia-unfinished.db-journal")].into_iter().try_for_each(|path| gone(path));
+    clean()?;
+    if let Err(why) = record.copy_to(&new).and_then(|()| Ok(fs::rename(&new, folder.join(&now))?)) {
+        let _ = clean();
+        return Err(why);
+    }
+    // Only now, with a good copy in its place on the disk, the old ones may go.
+    File::open(folder)?.sync_all()?;
+    copies.sort_unstable_by(|a, b| b.cmp(a));
+    copies.iter().skip(BACKUPS - 1).try_for_each(|name| gone(&folder.join(name)))
+}
+
+fn gone(file: &Path) -> Result<()> {
+    match fs::remove_file(file) {
+        Err(e) if e.kind() != ErrorKind::NotFound => fail(format!("{} could not be deleted: {e}", file.display())),
+        _ => Ok(()),
+    }
+}
+
+/// The copies that `gaia` made, by their exact names. Anything else there is of the person.
+fn backups(folder: &Path) -> Result<Vec<String>> {
+    let mut all = vec![];
+    for file in fs::read_dir(folder)? {
+        let file = file?;
+        let name = file.file_name().to_string_lossy().into_owned();
+        let date = name.strip_prefix("gaia-").and_then(|n| n.strip_suffix(".db")).unwrap_or_default().as_bytes();
+        let digits = |part: &[u8]| part.iter().all(u8::is_ascii_digit);
+        if date.len() == 15
+            && digits(&date[..8])
+            && date[8] == b'-'
+            && digits(&date[9..])
+            && file.file_type()?.is_file()
+        {
+            all.push(name);
+        }
+    }
+    Ok(all)
 }
 
 /// After the name of a log that is compressed.
@@ -481,7 +615,7 @@ fn compress(log: &Path) -> Result<()> {
     }
     let part = with_end(log, PART);
     let written = || -> Result<()> {
-        fs::write(&part, &packed)?;
+        private::write(&part, &packed)?;
         File::open(&part)?.sync_all()?;
         Ok(fs::rename(&part, with_end(log, PACKED))?)
     }();

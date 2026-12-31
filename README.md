@@ -15,6 +15,7 @@ project folder:
 gaia run 12                    # takes issue 12 to a pull request; run it again to continue
 gaia queue                     # goes on with started tasks, then runs the new approved issues of the projects you listed
 gaia status                    # every task; with a number, the details of one
+gaia report                    # cost, time, stops and pull requests of each project in the last 30 days
 gaia answer 12 "keep the data" # answers a question that stopped the task
 gaia correct 12 "rename the flag to --quiet" --why "clearer for beginners" --apply
 gaia stop                      # stops everything at work on this computer and keeps what was written
@@ -57,8 +58,12 @@ Every `gaia run` ends with the total time, tokens and their cost. It says if you
 or if it is only an estimate, with a subscription (`Estimate at API prices`). Both in one task appear apart, never added
 together. A stage from before `gaia` recorded this is `Unknown`: it does not guess. The pull request shows no cost.
 
-`gaia status <issue>` shows the same for each stage, and each tool, command, MCP tool, skill and web search: how many times,
+`gaia status <issue>` shows the same for each stage, with its turns, and each tool, command, MCP tool, skill and web search: how many times,
 for how long, and how much it returned.
+
+A stage that was interrupted, failed without a result or ran out of time shows what was known until then: the time that `gaia` measured, and the turns
+and the tokens read, from each answer of the model. Its cost and the tokens it wrote are `unknown`, because Claude Code only says
+them at the end. If `gaia` itself died, the last seconds are missing. A total without all the costs or all the tokens says so.
 
 It also shows where the tokens of each stage went, for tasks already recorded too, and without calling the agent:
 
@@ -71,6 +76,23 @@ It also shows where the tokens of each stage went, for tasks already recorded to
 
 An agent started by the agent is left out: it has a context of its own. What is not known, such as what came after the last turn
 of an interrupted stage, appears as `unknown`.
+
+### How the checks and CI went
+`gaia status <issue>` also shows each check of each step, and each wait for CI, with the time on the clock of this computer:
+
+```
+  Check cargo fmt --check: passed, started 2026-12-31 10:02:11, duration 1 s, exit code 0
+  Check cargo test --locked: failed, started 2026-12-31 10:02:12, duration 48 s, exit code 101
+    Failed tests:
+    - tests::says_hello
+
+Wait for CI: started 2026-12-31 10:09:40, duration 3 min 20 s
+```
+
+The names of the tests that failed are read from what `cargo test`, Vitest and Playwright print. If they cannot be read, or not all of
+them, `gaia` says `unknown`. So is anything else that was not recorded, such as in a task from before `gaia` recorded this, or the duration
+of a wait for CI that was cut. None of it changes the result of a check or goes to GitHub. The
+[runbook](docs/runbook.md#see-how-the-checks-and-ci-went) says how to read it.
 
 ### What it used of this computer
 `gaia status <issue>` also shows, for each step, the CPU time, the peak memory and the disk of every sandbox and of its proxy, and
@@ -100,6 +122,26 @@ read them.
 - **The record, the changes and the reviews stay.** What came from a deleted log appears as `unknown`.
 
 The [runbook](docs/runbook.md#old-logs) says how to read a compressed log.
+
+### What each project used in a period
+`gaia report --since 2026-12-01 --until 2026-12-31` shows, for each project, the cost, the time, why its tasks stopped and their pull
+requests. Without dates, it is the last 30 days. It works from any folder and only reads the record:
+
+```
+o/r: 9 step(s) of 3 task(s)
+  Charged to an API key, about: US$ 0.75.
+  Estimate at API prices, with a subscription: US$ 6.40. Without the cost of 1 step(s).
+  Agent: 52 min 7 s, and unknown in 1 step(s). Checks: 11 min 30 s
+  Stops:
+    - paused: 1
+    - question (contract): 2
+  Pull requests: 1
+    - https://github.com/o/r/pull/10 (merge: unknown)
+```
+
+A charge, an estimate and a cost of unknown origin are never added together, and what was not recorded is `unknown`, never zero. That is
+so for the merge of every pull request, because `gaia` does not record it yet. The
+[runbook](docs/runbook.md#see-what-each-project-used-in-a-period) says what counts and what each reason means.
 
 ## Documentation
 
@@ -144,6 +186,9 @@ back does not depend on `gaia`: it works even if the new version does not start.
 
 CI tests only on Linux for now, because the macOS machines of GitHub were often too slow. That is why `install` runs the
 tests on this computer; if they fail, the current version stays in use.
+
+Each `install` adds a line to `~/.local/state/gaia/installs.log` with how long it took, also when it fails. The
+[runbook](docs/runbook.md#compare-how-long-installations-take) says how to read it.
 
 ## Configuration
 [This page](docs/configuration.md) has every option, with its default and an example to copy.

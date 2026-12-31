@@ -317,7 +317,7 @@ agent() {
     [ -n "${GAIA_KEYCHAIN:-}" ] || die "the Keychain item $KEYCHAIN does not hold a subscription token. An API key charges per use, so it is only used when GAIA_KEYCHAIN=<item> asks for it in that run"
     variable=ANTHROPIC_API_KEY paid_by=api_key
   fi
-  echo $paid_by >> "$STATE/paid-by" || die "could not write what pays for this use of the agent"
+  (umask 077; echo $paid_by >> "$STATE/paid-by") || die "could not write what pays for this use of the agent"
   { printf '%s\n' "$secret"; cat "$2"; } |
   within "${GAIA_TIMEOUT:-1800}" \
     docker exec -i -w /work/repo -e CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=$off -e CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK=$off \

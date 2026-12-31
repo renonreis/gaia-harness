@@ -2,7 +2,7 @@
 use crate::record::{Question, Task};
 use crate::stage::{self, Contract};
 use crate::task::{Ask, Harness, Rules};
-use crate::{Result, Stop, cmd, person};
+use crate::{Kind, Result, Stop, cmd, person};
 
 /// Wrong contracts in a row before the task waits for the person.
 const ATTEMPTS: usize = 2;
@@ -67,25 +67,32 @@ impl Harness {
     fn wrong_twice(&self, t: &Task, problems: &str) -> Result<Stop> {
         let why = format!("the contract came out wrong twice: {}", problems.replace('\n', "; "));
         let next = self.way_out(t)?;
-        Ok(Stop::Waiting(match &t.pr {
-            None => format!("{why}\nMake the issue clearer and approve it again, or {next}"),
-            Some(pr) => format!("{why}\nThe pull request stays open: {pr}\nTo go on, {next}"),
-        }))
+        Ok(Stop::Waiting(
+            Kind::Gate,
+            match &t.pr {
+                None => format!("{why}\nMake the issue clearer and approve it again, or {next}"),
+                Some(pr) => format!("{why}\nThe pull request stays open: {pr}\nTo go on, {next}"),
+            },
+        ))
     }
 
     /// Questions of one kind, all answered. If the person is at the terminal, asks now; otherwise, waits.
     pub(crate) fn ask(&self, t: &Task, kind: &str) -> Result<Vec<Question>> {
         for q in self.record.questions(t.id)?.iter().filter(|q| q.kind == kind && q.answer.is_none()) {
+            let visual = person::visual(&self.repo, &self.record, t)?;
             let asks = !self.options.unattended;
-            let Some(answer) = asks.then(|| person::ask(q, t.issue)).transpose()?.flatten() else {
-                return Err(Stop::Waiting(format!(
-                    "{}\n  Recommendation: {}\n{}",
-                    q.question,
-                    q.recommendation,
-                    person::how(q, t.issue)
-                )));
+            let Some((answer, images)) = asks.then(|| person::ask(q, t.issue, visual)).transpose()?.flatten() else {
+                return Err(Stop::Waiting(
+                    Kind::Question,
+                    format!(
+                        "{}\n  Recommendation: {}\n{}",
+                        q.question,
+                        q.recommendation,
+                        person::how(q, t.issue, visual)
+                    ),
+                ));
             };
-            self.record.answer(q.id, &answer)?;
+            self.record.answer(q.id, &answer, images)?;
         }
         Ok(self.record.questions(t.id)?.into_iter().filter(|q| q.kind == kind).collect())
     }

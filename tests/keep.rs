@@ -97,7 +97,7 @@ fn older(w: &World, runs: usize) -> Record {
 
 fn add_run(w: &World, record: &Record, t: &Task, run: &str) {
     let step = record.start_step(t, 1, run, "m", "e").unwrap();
-    record.end_step(step, "passed", "").unwrap();
+    record.end_step(step, "passed", None, "").unwrap();
     let folder = w.path("state/runs").join(run);
     fs::create_dir_all(&folder).unwrap();
     for file in LOGS.iter().chain(&NOT_LOGS) {

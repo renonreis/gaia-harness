@@ -89,3 +89,22 @@ fn a_record_of_the_previous_version_opens_and_its_steps_are_unknown() {
     let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
     assert_eq!(record.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
 }
+
+#[test]
+fn a_total_with_tokens_that_are_not_known_says_so_even_with_every_cost() {
+    let w = World::new("paid-tokens");
+    let usage = r#""usage":{"input_tokens":70,"output_tokens":800,"cache_creation_input_tokens":90,"cache_read_input_tokens":1000}"#;
+    let says = |text: String| text.replace("\"total_cost_usd\"", &format!("{usage},\"total_cost_usd\""));
+    let execute = |answer: String| format!("echo hello > hello.txt\n{answer}");
+    w.reviewer(&says(review("[]")));
+    w.agent(&says(answer(CONTRACT)), &execute(says(answer(REPORT))));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("Tokens: 280 in, 3,200 out") && !text.contains("ncluded: "), "{text}");
+
+    w.agent(&says(answer(CONTRACT)), &execute(answer(REPORT)));
+    let (code, text) = w.gaia(&["run", "8"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("Tokens: 210 in") && text.contains("Not all the tokens are included: 1 step(s)"), "{text}");
+    assert!(!text.contains("Not included: "), "{text}");
+}

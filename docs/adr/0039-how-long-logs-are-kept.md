@@ -1,4 +1,4 @@
-# 36. Old logs are compressed, and only the person deletes them
+# 39. Old logs are compressed, and only the person deletes them
 
 **Status:** accepted, 2026-12-31
 

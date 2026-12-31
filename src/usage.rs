@@ -3,6 +3,7 @@
 //! context is an estimate that says so. What is not known is shown as unknown.
 use crate::{cmd, keep, progress};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::path::Path;
 
 /// What paid for a use of the agent: the secret that the layer handed to it, and not what was asked for.
@@ -50,6 +51,45 @@ pub fn costs(all: &[(Option<PaidBy>, Option<f64>)]) -> String {
     let says = |(paid_by, usd): &&(Option<PaidBy>, Option<f64>)| paid_by.is_some() || usd.is_some_and(|v| v != 0.0);
     let shown: Vec<_> = all.iter().filter(says).map(|(paid_by, usd)| cost(*paid_by, *usd)).collect();
     if shown.is_empty() { cost(None, all.first().and_then(|c| c.1)) } else { shown.join(" ") }
+}
+
+/// What each answer of the model said that it read, by the name of the answer: the only numbers there are until the agent
+/// ends. Claude Code repeats an answer in several events, each with the usage of the whole. How much the answer wrote is
+/// not here, because these events may have less than all of it.
+#[derive(Debug, Default)]
+pub struct Answers {
+    read: HashMap<String, [Option<u64>; 3]>,
+    /// One came without a name, so it may be a repetition and nothing can be counted.
+    unnamed: bool,
+}
+
+impl Answers {
+    /// Only of the agent itself, as in the final numbers.
+    pub fn add(&mut self, event: &Value) {
+        let message = &event["message"];
+        // What Claude Code writes in the place of the model, such as an error, has a usage of zero.
+        if event["parent_tool_use_id"].is_string() || message["model"] == "<synthetic>" {
+            return;
+        }
+        let Some(id) = message["id"].as_str() else {
+            self.unnamed = true;
+            return;
+        };
+        let known = self.read.entry(id.into()).or_default();
+        for (known, field) in known.iter_mut().zip(IN_CONTEXT) {
+            *known = message["usage"][field].as_u64().or(*known);
+        }
+    }
+
+    /// The turns and the tokens until now. What any of the answers did not say is not known.
+    pub fn so_far(&self) -> (Option<u64>, Tokens) {
+        if self.unnamed || self.read.is_empty() {
+            return (None, Tokens::default());
+        }
+        let sum = |i: usize| self.read.values().try_fold(0u64, |sum, read| sum.checked_add(read[i]?));
+        let tokens = Tokens { input: sum(0), cache_read: sum(1), cache_written: sum(2), ..Tokens::default() };
+        (Some(self.read.len() as u64), tokens)
+    }
 }
 
 /// Tokens and cost, of one use of the agent or of several.
@@ -296,11 +336,11 @@ pub fn context(events: &Path) -> Context {
     all
 }
 
+const IN_CONTEXT: [&str; 3] = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"];
+
 /// Everything that the model read in one call, or nothing if a part of it is missing.
 fn in_context(usage: &Value) -> Option<u64> {
-    ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]
-        .iter()
-        .try_fold(0u64, |sum, field| sum.checked_add(usage[*field].as_u64()?))
+    IN_CONTEXT.iter().try_fold(0u64, |sum, field| sum.checked_add(usage[*field].as_u64()?))
 }
 
 /// Commands are grouped by their first program, although one line may run several. Skills go by their name.

@@ -7,7 +7,7 @@ use crate::record::{Record, Subscription, Task};
 use crate::stop::{Phase, Work};
 use crate::task::{self, Options};
 use crate::{Result, Stop, fail, keep, person, stop};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use std::{collections::BTreeSet, env, path::Path, path::PathBuf};
 
 /// With this many things waiting for the person, no new issue is taken.
@@ -25,6 +25,8 @@ struct Queue {
     unread: u8,
     /// Pull requests seen as merged, which does not change anymore.
     merged: BTreeSet<String>,
+    /// When it last looked for merges.
+    looked: Option<Instant>,
 }
 
 pub fn run() -> Result<()> {
@@ -39,14 +41,17 @@ pub fn run() -> Result<()> {
         let (state, since) = (config::state_folder()?, SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs());
         let Some(_only) = keep::lock(&state, "queue")? else { return fail("another queue is at work") };
         let (record, said, merged) = (Record::open(&state)?, BTreeSet::new(), BTreeSet::new());
-        let mut q = Queue { record, personal, said, blind: false, failures_in_a_row: 0, unread: 0, merged };
+        let mut q =
+            Queue { record, personal, said, blind: false, failures_in_a_row: 0, unread: 0, merged, looked: None };
         loop {
             stop::check()?;
+            q.look_for_merges()?;
             let next = if let Some(why) = q.held(since)? { Err(why.into()) } else { q.next()? };
             match next {
                 Ok(next) => q.start(next)?,
                 Err(why) => {
                     q.say(format!("the queue waits: {why}. To end it: gaia stop"));
+                    q.back_up();
                     stop::wait(config::poll() * 3)?;
                 }
             }
@@ -58,6 +63,25 @@ impl Queue {
     fn say(&mut self, text: String) {
         if self.said.insert(text.clone()) {
             eprintln!("gaia: {text}");
+        }
+    }
+
+    /// Also while it only waits, but not each time: it is one question to GitHub for each pull request.
+    fn look_for_merges(&mut self) -> Result<()> {
+        if self.looked.is_some_and(|at| at.elapsed() < config::poll() * 30) {
+            return Ok(());
+        }
+        let unseen = keep::merges(&self.record, "")?;
+        unseen.into_iter().for_each(|why| self.say(why));
+        self.looked = Some(Instant::now());
+        Ok(())
+    }
+
+    /// While it waits, no stage begins, which is when a task does this.
+    fn back_up(&mut self) {
+        match keep::back_up(&self.record) {
+            Ok(()) => self.said.retain(|text| !text.starts_with(keep::NO_BACKUP)),
+            Err(why) => self.say(why.to_string()),
         }
     }
 
@@ -115,7 +139,7 @@ impl Queue {
                 None => ["waiting", "failed", "stopped"].contains(&t.state.as_str()) || t.cut_twice(),
                 Some(url) if self.merged.contains(url) => false,
                 // The address is whole, so any folder is good, and the one of the task may have moved.
-                Some(url) => match github::view(&Repo(".".into()), url) {
+                Some(url) => match keep::view(&self.record, &Repo(".".into()), url) {
                     Ok(pr) if pr.state == "MERGED" => !self.merged.insert(url.clone()),
                     Ok(_) => true,
                     Err(why) => {
@@ -202,7 +226,7 @@ impl Queue {
         let changed = t.title != issue.title || t.request != issue.body;
         let again = changed && t.state != "stopped" && t.state != "cancelled";
         if let Some(url) = t.pr.as_ref().filter(|_| again) {
-            match github::view(&Repo(folder.clone()), url) {
+            match keep::view(&self.record, &Repo(folder.clone()), url) {
                 Ok(pr) if pr.state == "MERGED" => return Ok(None),
                 Ok(_) => (),
                 Err(why) => return Ok(Some(format!("{url} could not be read: {why}"))),
@@ -258,7 +282,7 @@ impl Queue {
         }
         let failed = if let Some(mut t) = task {
             if stuck {
-                (t.state, t.reason) = ("failed".into(), why);
+                (t.state, t.kind, t.reason) = ("failed".into(), result.as_ref().err().map(Stop::kind), why);
                 self.record.save(&t)?;
             }
             // Only known if the agent was called.
@@ -269,7 +293,7 @@ impl Queue {
         } else {
             self.record.refuse(&one, &why)?;
             // What waits is about this issue alone, such as a secret in its text, and says nothing about the next one.
-            if matches!(result, Err(Stop::Waiting(_))) {
+            if matches!(result, Err(Stop::Waiting(..))) {
                 return Ok(());
             }
             result.is_err()

@@ -1,6 +1,6 @@
 use clap::{Parser, Subcommand};
 use gaia::config::Limits;
-use gaia::{Stop, person, queue, review, stop, task};
+use gaia::{Stop, config, person, private, queue, report, review, stop, task};
 use std::process::ExitCode;
 
 /// Takes a task to a pull request with a coding agent inside a sandbox.
@@ -37,6 +37,15 @@ enum Command {
     Queue,
     /// Shows every task, or the details of one
     Status { issue: Option<u64> },
+    /// Shows cost, time, stops and pull requests of each project, for the steps that started in a period
+    Report {
+        /// First day, such as 2026-12-01, in local time. Without it, the period has 30 days
+        #[arg(long, value_name = "DATE")]
+        since: Option<String>,
+        /// Last day, included. Without it, today
+        #[arg(long, value_name = "DATE")]
+        until: Option<String>,
+    },
     /// Answers the first open question of a task
     Answer {
         issue: u64,
@@ -44,6 +53,9 @@ enum Command {
         /// With `no`, what you want in the place of a decision that the review found. It goes to the pull request
         #[arg(long, value_name = "WHAT")]
         instead: Option<String>,
+        /// With `--instead`, lets a correction after CI change images, in a project with `visual_checks`
+        #[arg(long, requires = "instead")]
+        images: bool,
     },
     /// Records something you had to correct in the result, and why. With --apply, has it done in the open pull request
     Correct {
@@ -75,14 +87,21 @@ enum Command {
 }
 
 fn main() -> ExitCode {
-    let result = match Cli::parse().command {
+    let command = Cli::parse().command;
+    if let Ok(state) = config::state_folder() {
+        private::state(&state);
+    }
+    let result = match command {
         Command::Run { issue, base, minutes, attempts, lines, restart } => {
             let limits = Limits { minutes, attempts, lines };
             task::run(task::Options { issue, base, limits, restart, extra_time: true, unattended: false }).map(|_| ())
         }
         Command::Queue => queue::run(),
         Command::Status { issue } => person::status(issue),
-        Command::Answer { issue, answer, instead } => person::answer(issue, &answer, instead.as_deref()),
+        Command::Report { since, until } => report::show(since.as_deref(), until.as_deref()),
+        Command::Answer { issue, answer, instead, images } => {
+            person::answer(issue, &answer, instead.as_deref(), images)
+        }
         Command::Correct { issue, correction, why, apply: true } => {
             task::adjust(task::Options { issue, ..Default::default() }, &correction, &why).map(|_| ())
         }
@@ -97,7 +116,7 @@ fn main() -> ExitCode {
     ExitCode::from(match stop {
         Stop::Failed(_) | Stop::Around(_) | Stop::GaveUp(_) => 1,
         // 2 is a wrong command line.
-        Stop::Waiting(_) | Stop::Refused(_) | Stop::Paused(_) | Stop::Asked => 3,
-        Stop::Limit(_) | Stop::NoSpace(_) | Stop::Time(_) => 4,
+        Stop::Waiting(..) | Stop::Refused(_) | Stop::Paused(_) | Stop::Asked => 3,
+        Stop::Limit(..) | Stop::NoSpace(_) | Stop::Time(_) => 4,
     })
 }
