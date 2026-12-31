@@ -48,11 +48,17 @@ basta: o `apiKeyHelper` também é um comando, e uma variável como `BASH_ENV` f
 `--setting-sources project` fica, porque é ele que carrega o `CLAUDE.md`. O `test.sh` prova isso com o Claude Code de verdade,
 um token falso e sem rede, então não custa nada.
 
+**Configurações que citam a variável do token param o agente.** Qualquer outra variável que elas citam mantém o valor que
+tinha. A que guarda o token ou a chave de API em uso ainda não tem nenhum, e passar o segredo ali o colocaria em um argumento.
+Por isso, se o `.claude/settings.json` de uma mudança a cita em qualquer lugar, o agente não começa, e o erro diz o arquivo e a
+variável.
+
 **O agente que escreve ainda carrega as configurações que uma mudança adiciona,** como quando corrige essa mudança ou
 continua um trabalho inacabado. Os hooks, comandos e variáveis delas são anulados, e mais nada: as permissões, por exemplo,
 ainda valem. O revisor não carrega nada disso. Antes de ele começar, o `gaia` põe essas configurações inteiras na diferença e
-tira os arquivos do sandbox dele. Quando `.claude` é um atalho pra uma pasta com configurações, o que sai é o atalho. O
-revisor é avisado do que foi retirado, e a mudança conserva tudo. Os scripts em `.claude/hooks/` ficam lá pra serem lidos:
+tira os arquivos do sandbox dele. Quando `.claude` é um atalho pra uma pasta com configurações, o que sai é o atalho, mesmo
+que o projeto já o tivesse. O revisor é avisado do que foi retirado, e de que isso pode não vir da mudança. O projeto e a
+mudança conservam tudo. Os scripts em `.claude/hooks/` ficam lá pra serem lidos:
 sem configurações, nada os executa.
 
 **Um check que lê configurações ou hooks do projeto não os encontra** no sandbox. Deixe ele pro CI, ou faça com que aceite que eles faltem.

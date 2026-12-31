@@ -245,4 +245,27 @@ fn settings_and_hooks_stay_out_of_what_goes_to_a_sandbox_and_nothing_else_does()
     assert_eq!(unseen(&(new("new.txt") + &new(out[0]))), [out[0]]);
     assert_eq!(unseen(&new("b/.claude/hooks")), [out[3]], "in the place of the folder");
     assert!(unseen(&(new("b/.claude/settings.json") + &new(".claude/hooks/b"))).is_empty(), "the project has none");
+
+    let moved = |how: &str, from: &str, to: &str| {
+        format!("diff --git a/{from} b/{to}\nsimilarity index 100%\n{how} from {from}\n{how} to {to}\n")
+    };
+    assert_eq!(unseen(&moved("rename", out[0], "new.json")), [out[0]], "the old name of a renamed file");
+    assert_eq!(unseen(&moved("rename", out[0], out[3])), [out[0], out[3]], "both names");
+    assert!(unseen(&moved("rename", "a.txt", "b.txt")).is_empty(), "another file");
+    assert!(unseen(&moved("copy", out[0], "new.json")).is_empty(), "a copy leaves the file as it is");
+}
+
+#[test]
+fn a_renamed_hook_with_a_name_that_git_quotes_is_recognized() {
+    let folder = Folder::new("git-quoted-hook");
+    let (repo, _) = start(&folder);
+    let (old, new) = (".claude/hooks/é \"a\".sh", "b.sh");
+    fs::create_dir_all(repo.0.join(".claude/hooks")).unwrap();
+    fs::write(repo.0.join(old), "one\ntwo\nthree\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-qm", "hook"]);
+    git(&repo, &["mv", old, new]);
+    let diff = git(&repo, &["diff", "--cached", "--binary", "--find-renames"]) + "\n";
+    assert!(diff.contains("rename from \""), "{diff}");
+    assert_eq!(repo.unseen("HEAD", diff.as_bytes()).unwrap(), [old]);
 }
