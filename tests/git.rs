@@ -201,3 +201,48 @@ fn a_clone_that_is_not_let_go_of_is_waited_for_once_and_does_not_change_the_wait
     let after = time(&repos[0]);
     assert!(!after.0 && after.1 >= 2000, "{after:?}");
 }
+
+#[test]
+fn settings_and_hooks_stay_out_of_what_goes_to_a_sandbox_and_nothing_else_does() {
+    use std::os::unix::ffi::OsStrExt;
+    let folder = Folder::new("git-settings");
+    let (repo, plain) = start(&folder);
+    assert_eq!(repo.archive(&plain).unwrap(), repo.whole_archive(&plain).unwrap(), "nothing to leave out");
+    let odd = std::ffi::OsStr::from_bytes(b".claude/hooks/\xff.sh");
+    let out =
+        [".claude/settings.json", ".claude/hooks/in/a.sh", "b/c/.claude/settings.local.json", "b/.claude/hooks/a"];
+    let stay = [".claude/skills/a.md", "CLAUDE.md", "b/.claude/CLAUDE.md", "b/settings.json", "hooks/a.sh"];
+    for file in out.iter().chain(&stay) {
+        fs::create_dir_all(repo.0.join(file).parent().unwrap()).unwrap();
+        fs::write(repo.0.join(file), "x\n").unwrap();
+    }
+    // A Mac refuses this name.
+    let _ = fs::write(repo.0.join(odd), "x\n");
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-qm", "settings"]);
+    git(&repo, &["update-ref", "refs/gaia/tags/v1.0.0", "HEAD"]);
+
+    let release = repo.releases("HEAD").unwrap().remove(0);
+    assert!(repo.pack(std::slice::from_ref(&release)).unwrap().starts_with(b"PACK"));
+    let released = git(&repo, &["ls-tree", "-r", "--name-only", &release.tree]);
+    let tar = folder.0.join("a.tar");
+    fs::write(&tar, repo.archive("HEAD").unwrap()).unwrap();
+    let copied = run(Command::new("tar").arg("-tf").arg(&tar), "");
+    let copied = String::from_utf8(copied.stdout).unwrap();
+    let copied: Vec<_> = copied.lines().filter(|l| !l.ends_with('/')).collect();
+    let mut expected = [&["a.txt"][..], &stay].concat();
+    expected.sort_unstable();
+    for mut found in [released.lines().collect::<Vec<_>>(), copied] {
+        found.sort_unstable();
+        assert_eq!(found, expected);
+    }
+    assert_eq!(git(&repo, &["status", "--porcelain"]), "", "the index of the person stays as it was");
+
+    let new = |path: &str| {
+        format!("diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1 @@\n+x\n")
+    };
+    let unseen = |diff: &str| repo.unseen("HEAD", diff.as_bytes()).unwrap();
+    assert_eq!(unseen(&(new("new.txt") + &new(out[0]))), [out[0]]);
+    assert_eq!(unseen(&new("b/.claude/hooks")), [out[3]], "in the place of the folder");
+    assert!(unseen(&(new("b/.claude/settings.json") + &new(".claude/hooks/b"))).is_empty(), "the project has none");
+}

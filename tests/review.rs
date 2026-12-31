@@ -834,3 +834,57 @@ fn a_review_is_only_good_for_the_content_it_saw() {
     let (code, text) = w.gaia(&RUN);
     assert_eq!((code, w.log().as_str(), w.reviews()), (Some(0), "plan execute execute", 2), "{text}");
 }
+
+#[test]
+fn the_reviewer_sees_settings_that_a_change_adds_even_if_git_ignores_them() {
+    let w = world("review-settings", &format!("{START}{}", answer(ALONE)), &answer(COMPARED));
+    let new = |path: &str, text: &str| {
+        format!(
+            "diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1 @@\n+{text}\n"
+        )
+    };
+    let settings = "app/.claude/settings.local.json";
+    w.write("in/diff", &(new(".gitignore", "settings.local.json") + &new(settings, "{\"hooks\":{}}")));
+    let (code, text) = w.gaia(&ARGS);
+    assert_eq!(code, Some(0), "{text}");
+    let first = fs::read_to_string(format!("{}/request.md", output(&w)["logs"].as_str().unwrap())).unwrap();
+    assert!(first.contains(&format!("+++ b/{settings}")) && first.contains("+{\"hooks\":{}}"), "{first}");
+    assert!(first.contains("that the project already had"), "{first}");
+}
+
+#[test]
+fn a_change_to_settings_that_the_reviewer_would_not_see_is_not_reviewed() {
+    let w = world("review-unseen", &format!("{START}{}", answer(ALONE)), &answer(COMPARED));
+    w.write("before/.claude/settings.json", "{}\n");
+    w.write("before/a.txt", "a\n");
+    w.write("before/gaia.toml", "checks = [\"true\"]\n");
+    w.write("repo/.claude/settings.json", "{}\n");
+    w.commit("chore: settings");
+    fs::remove_file(w.path("repo/.claude/settings.json")).unwrap();
+    w.write("in/diff", &format!("{}\n", w.git("repo", &["diff", "--binary"])));
+    for base in ["HEAD", "../before"] {
+        let mut args = ARGS;
+        args[2] = base;
+        let (code, text) = w.gaia(&args);
+        assert_eq!((code, w.path("log").exists()), (Some(3), false), "{text}");
+        assert!(text.contains("writes over .claude/settings.json, which the project already has"), "{text}");
+        fs::remove_file(w.path("out.json")).unwrap();
+    }
+}
+
+#[test]
+fn a_correction_keeps_the_settings_that_the_change_added() {
+    let w = World::new("rework-settings");
+    until_fixed(&w);
+    let agent = w.read("agent.sh");
+    let add = "echo execute >> \"$W/log\"\n[ -e .claude/settings.json ] && echo there >> \"$W/there\"; mkdir -p .claude; echo '{}' > .claude/settings.json";
+    let report = "\"unplanned\":[{\"path\":\".claude/settings.json\",\"reason\":\"r\"},";
+    let agent = agent.replace("echo execute >> \"$W/log\"", add).replace("\"unplanned\":[", report).replace(",]", "]");
+    w.write("agent.sh", &agent);
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.log().as_str(), w.reviews()), (Some(3), "plan execute execute", 2), "{text}");
+    assert!(text.contains("touches protected files: .claude/settings.json"), "{text}");
+    assert_eq!(w.read("there"), "there\n", "the author finds it in the correction");
+    let again = fs::read_to_string(w.runs(true).pop().unwrap().join("request.md")).unwrap();
+    assert!(again.contains("+++ b/.claude/settings.json"), "{again}");
+}

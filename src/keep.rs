@@ -327,6 +327,20 @@ pub fn save_change(repo: &Repo, base: &str, layer: &Layer, diff: &[u8]) -> Resul
     Ok(clean)
 }
 
+/// An error if the change writes over settings or hooks that the project has, and that no sandbox gets.
+pub fn seen(repo: &Repo, base: &str, diff: &[u8], next: &str) -> Result<()> {
+    let unseen = repo.unseen(base, diff)?;
+    if unseen.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<_> = unseen.iter().map(|p| cmd::name(p)).collect();
+    Err(Stop::Waiting(format!(
+        "the change writes over {}, which the project already has. They stay out of every \
+         sandbox, so no agent saw what they say. {next}",
+        names.join(", ")
+    )))
+}
+
 /// Only what was searched gets to the folder of the run, whole and with these names.
 fn save(repo: &Repo, base: &str, layer: &Layer, diff: &[u8], names: &[(&str, &str)]) -> Result<bool> {
     if diff.is_empty() {
@@ -399,9 +413,12 @@ pub fn old_copies(state: &Path, record: &Record, mine: &str) -> Result<u64> {
         let Some(_free) = free_run(state, record, mine, &run)? else { continue };
         let repo = Repo(folder.into());
         // Until the lock, another one could delete it.
-        if copy.is_file() && repo.has(&commit) && repo.archive(&commit)? == fs::read(&copy)? {
-            fs::remove_file(copy)?;
-            deleted += 1;
+        if copy.is_file() && repo.has(&commit) {
+            let old = fs::read(&copy)?;
+            if repo.archive(&commit)? == old || repo.whole_archive(&commit)? == old {
+                fs::remove_file(copy)?;
+                deleted += 1;
+            }
         }
     }
     Ok(deleted)

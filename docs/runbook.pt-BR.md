@@ -115,6 +115,15 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
   memória do Docker: um menor deixa um pouco pro próprio Docker e pros outros contêineres.
 - **"invalid CPUs" ou "invalid memory for a sandbox":** nada foi criado. `GAIA_CPUS` ou `GAIA_MEMORY` é zero, pequena demais ou
   não é um tamanho. Corrija, ou tire a variável pra usar o seu `config.toml`.
+- **"the change writes over ..., which the project already has":** a tarefa precisou editar `.claude/settings*.json` ou algo
+  em `.claude/hooks/`. Eles ficam fora do sandbox, então o agente não via o que ia apagar, e nada dessa tentativa foi
+  enviado. Faça essa edição você, num commit seu.
+  - **Ainda sem pull request:** diga na issue que já está feita. Mudar a issue pede a aprovação de novo, e aí o
+    `gaia run <issue>` recomeça.
+  - **Com um pull request aberto,** como em um ajuste ou depois de uma falha no CI: envie o commit pra branch dele, e não
+    mude a issue. Depois peça o resto com `gaia correct ... --apply`, que parte dele.
+- **Um check falha só no sandbox porque não acha `.claude/settings.json` ou um hook:** eles faltam de propósito. Faça o
+  check aceitar isso, ou tire ele de `checks` no `gaia.toml` e deixe pro CI.
 - **Sobrou uma worktree:** ela fica até o pull request receber merge ou ser fechado, e o próximo `gaia run` a remove. Pra
   remover agora, `gaia cancel <issue>`.
 - **"the review found ... serious problem(s)":** esse conteúdo não foi enviado. O `gaia status <issue>` mostra cada achado,

@@ -115,6 +115,15 @@ what it wrote, `check-*.log` the checks, and `review.json` what the reviewer fou
   the memory of Docker: a lower one leaves some for Docker itself and other containers.
 - **"invalid CPUs" or "invalid memory for a sandbox":** nothing was created. `GAIA_CPUS` or `GAIA_MEMORY` is zero, too small or not
   a size. Correct it, or unset it to use your `config.toml`.
+- **"the change writes over ..., which the project already has":** the task needed to edit `.claude/settings*.json` or
+  something in `.claude/hooks/`. They stay out of the sandbox, so the agent could not see what it would erase, and nothing
+  of that attempt was sent. Make that edit yourself, in a commit of yours.
+  - **No pull request yet:** say in the issue that it is done. Changing the issue asks for the approval again, and then
+    `gaia run <issue>` starts over.
+  - **With a pull request open,** as in an adjustment or after a failure in CI: send the commit to its branch, and do not
+    change the issue. Then ask for the rest with `gaia correct ... --apply`, which starts from it.
+- **A check fails only in the sandbox because it does not find `.claude/settings.json` or a hook:** they are not there on
+  purpose. Make the check accept that, or take it out of `checks` in `gaia.toml` and leave it to CI.
 - **A worktree was left behind:** it stays until the pull request is merged or closed, and the next `gaia run` removes
   it. To remove it now, `gaia cancel <issue>`.
 - **"the review found ... serious problem(s)":** this content was not sent. `gaia status <issue>` has each finding, with its

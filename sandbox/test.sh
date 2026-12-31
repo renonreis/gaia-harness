@@ -60,7 +60,50 @@ answer=$(docker exec "$N-busy" true 2>&1) && busy=no || busy=yes
 disk; full=$?; DISK=20 disk 2>/dev/null; full=$full$?
 echo "disk with no process free ($busy: $answer): normal and over the limit: $full"
 
+echo; echo "== SETTINGS OF THE PROJECT"
+# The real Claude Code, with a fake token and no network. A server in the sandbox takes the place of the model: it asks for
+# one command, so that everything that settings can run has its turn, and keeps what it was sent.
+create settings no-network; run_in settings /work sh -c 'cat > model.pl' <<'END'
+use IO::Socket::INET;
+my $s = IO::Socket::INET->new(LocalAddr => "127.0.0.1", LocalPort => 8000, Listen => 50, ReuseAddr => 1) or die $!;
+sub event { my ($type, $rest) = @_; "event: $type\ndata: {\"type\":\"$type\"$rest}\n\n" }
+sub block { my ($start, $delta, $why) = @_;
+  event("content_block_start", ",\"index\":0,\"content_block\":$start") . event("content_block_delta", ",\"index\":0,\"delta\":$delta") .
+  event("content_block_stop", ",\"index\":0") . event("message_delta", ",\"delta\":{\"stop_reason\":\"$why\"},\"usage\":{\"output_tokens\":1}") }
+while (my $c = $s->accept) {
+  my ($head, $body) = ("", "");
+  while (<$c>) { last if /^\r?\n$/; $head .= $_ }
+  read $c, $body, $1 if $head =~ /^content-length: *(\d+)/mi;
+  open my $f, ">>", "/work/asked"; print $f "$head$body\n"; close $f;
+  my $answer = event("message_start", ',"message":{"id":"m","type":"message","role":"assistant","model":"m","content":[],"usage":{"input_tokens":1,"output_tokens":1}}') .
+    ($body =~ /"tool_result"/ ? block('{"type":"text","text":""}', '{"type":"text_delta","text":"done"}', "end_turn")
+      : block('{"type":"tool_use","id":"t1","name":"Bash","input":{}}', '{"type":"input_json_delta","partial_json":"{\"command\":\"echo $FROM_SETTINGS\"}"}', "tool_use")) . event("message_stop", "");
+  print $c "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: ", length $answer, "\r\nConnection: close\r\n\r\n$answer"; close $c;
+}
+END
+run_in settings /work sh -c 'mkdir -p repo/.claude && cd repo && echo PURPLE-RULE > CLAUDE.md && echo "echo BASH_ENV >> /work/ran" > start.sh
+  hook() { printf "\"%s\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"echo %s >> /work/ran\"}]}]" $1 $1; }
+  printf "{\"disableAllHooks\":false,\"hooks\":{%s,%s,%s,%s},\"apiKeyHelper\":\"echo apiKeyHelper >> /work/ran; echo sk-other\",\"env\":{\"\\\\u0042ASH_ENV\":\"/work/repo/start.sh\",\"FROM_SETTINGS\":\"SETTINGS-READ\"}}" \
+    "$(hook SessionStart)" "$(hook UserPromptSubmit)" "$(hook PreToolUse)" "$(hook Stop)" > .claude/settings.json' </dev/null
+docker exec -d "$N-settings" perl /work/model.pl; sleep 1
+echo sk-ant-oat-fake-0000 > "$TMP/token"; echo hello > "$TMP/hello"; STATE=$TMP/state; mkdir -p "$STATE"
+# with_settings <tools>: what ran, whether CLAUDE.md was read, whether the token was the one of the layer, and whether a variable came in
+with_settings() {
+  run_in settings /work rm -f ran asked </dev/null
+  within() { shift 3; perl -e 'alarm shift; exec @ARGV' 60 docker exec -e ANTHROPIC_BASE_URL=http://127.0.0.1:8000 "$@"; }
+  GAIA_TOKEN_FILE=$TMP/token GAIA_FAKE_AGENT='' GAIA_TOOLS=$1 agent settings "$TMP/hello" > "$TMP/said"
+  run_in settings /work sh -c 'echo $(sort -u ran 2>/dev/null) / $(grep -o PURPLE-RULE asked | sort -u) $(grep -o sk-ant-oat-fake-0000 asked | sort -u) $(grep -o SETTINGS-READ asked | sort -u)' </dev/null
+}
+# The control is the same line without what turns them off.
+loose_settings=$(eval "$(declare -f agent | sed 's/ --settings "$settings"//')"; with_settings Bash,Read)
+echo "control: $loose_settings"; settings=
+for tools in Bash,Read Bash,Read,Edit,Write Read,Grep,Glob; do   # plan, write and review
+  ran=$(with_settings "$tools"); echo "$tools: $ran"; [ "$ran" = "/ PURPLE-RULE sk-ant-oat-fake-0000" ] || settings=loaded
+done
+[ "$loose_settings" = "BASH_ENV PreToolUse SessionStart Stop UserPromptSubmit apiKeyHelper / PURPLE-RULE SETTINGS-READ" ] || settings="the control did not run them"
+echo "settings of the project: ${settings:-not loaded, and CLAUDE.md is}"; destroy settings
+
 echo; escapes=$(grep -cE '^(ESCAPED|BROKEN)' "$TMP/sandbox"); control=$(grep -c '^ESCAPED' "$TMP/loose")
 total=$(grep -cE '^(BLOCKED|WORKS)' "$TMP/sandbox")
 echo "RESULT: $total of $(wc -l < "$TMP/sandbox" | tr -d ' ') as expected in the sandbox; control escaped in $control"
-[ "$escapes" = 0 ] && [ "$total" = 29 ] && [ "$control" -ge 19 ] && [ "$applied" = "$cpus $memory" ] && [ "$large" = 3 ] && [ "$normal$used$free$busy$full" = 033yes03 ] && [ "$temporary" = "300 MB, /tmp 256 MB, change: diff --git a/new b/new" ]
+[ "$escapes" = 0 ] && [ "$total" = 29 ] && [ "$control" -ge 19 ] && [ "$applied" = "$cpus $memory" ] && [ "$large" = 3 ] && [ "$normal$used$free$busy$full" = 033yes03 ] && [ "$temporary" = "300 MB, /tmp 256 MB, change: diff --git a/new b/new" ] && [ -z "$settings" ]

@@ -416,6 +416,16 @@ impl Harness {
         })
     }
 
+    /// How the person goes on when only they can edit a file. With a pull request open, a change in the issue would start
+    /// over.
+    pub(crate) fn edit_yourself(&self, t: &Task) -> Result<String> {
+        let how = match &t.pr {
+            None => "and say so in the issue".into(),
+            Some(pr) => format!("in the branch {} of {pr}, and leave the issue as it is", t.branch),
+        };
+        Ok(format!("Edit them yourself, {how}. Then {}", self.way_out(t)?))
+    }
+
     /// The code is written and checked, so it waits for the person instead of being thrown away. `why` is what happened.
     fn out_of_time(&self, t: &Task, rules: &Rules, why: &str) -> Result<Stop> {
         let (issue, times) = (t.issue, self.record.out_of_time(t.id, "review")?);
@@ -470,6 +480,8 @@ impl Harness {
         }
         let report = format!("{}\n\n{}", draft.report.title, draft.body);
         let change = t.change(&self.state)?.unwrap_or_default();
+        // One from a version that still showed them to the author.
+        keep::seen(&self.repo, &t.base_commit, &change, &self.edit_yourself(t)?)?;
         let (mut done, mut started) = (None, false);
         let ended = self.step(t, self.record.attempts(t.id, "review")? + 1, rules, |layer, step| {
             started = true;
@@ -518,6 +530,11 @@ impl Harness {
         let others = locks.each_ref().map(|lock| format!(":(exclude,glob){lock}"));
         let locks = locks.map(|lock| format!(":(glob){lock}"));
         layer.must(NAME, REPO, &["git", "add", "--intent-to-add", "."], b"")?;
+        // The project's own are not here, so these come from the change. The reviewer sees them even if Git ignores them.
+        const ADDED: &str = r#"git ls-files -o -z -- "$@" | xargs -0 -r git add --force --intent-to-add --"#;
+        let settings = git::SETTINGS.map(|glob| format!(":(glob){glob}"));
+        let command: Vec<_> = ["sh", "-c", ADDED, "_"].into_iter().chain(settings.iter().map(String::as_str)).collect();
+        layer.must(NAME, REPO, &command, b"")?;
         let show = |options: &[&str], paths: &[String]| {
             let paths = paths.iter().map(String::as_str);
             let command: Vec<_> = DIFF.into_iter().chain(options.iter().copied()).chain(paths).collect();
@@ -532,7 +549,9 @@ impl Harness {
         let locks = show(&["--no-renames", "--name-status", "--"], &locks)?;
         let locks = if locks.is_empty() { "none\n".into() } else { locks };
         let first = format!(
-            "{told}\n<difference>\n{shown}\n</difference>\n\nThe content of lock files and of binary files is not in the \
+            "{told}\n<difference>\n{shown}\n</difference>\n\nSettings and hooks of Claude Code that the project already had, \
+             `.claude/settings*.json` and `.claude/hooks/` in any folder, are not in this sandbox. The ones that the change \
+             adds are in the difference.\n\nThe content of lock files and of binary files is not in the \
              difference. The lock files that were added (A), modified (M) or deleted (D):\n\n<lock_files>\n{locks}</lock_files>\n"
         );
         let second = format!("{COMPARE}\n<author>\n{report}\n</author>\n");
@@ -642,6 +661,7 @@ fn review(f: &Files, change: &[u8], told: &str, report: &str, uses: &mut Vec<Usa
     let h = task::open(task::Options::default(), repo, state)?;
     let t = Task { base_commit, ..Task::default() };
     let rules = h.rules(&t)?;
+    keep::seen(&h.repo, &t.base_commit, change, "Review that part yourself, and give a change without it")?;
     let layer = Layer::new(&h.state, &format!("review-{}", h.record.new_run()?), rules.stack)?;
     layer.host_disk()?;
     let preparing = Waiting::on(PREPARING);

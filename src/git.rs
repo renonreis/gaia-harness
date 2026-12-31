@@ -27,7 +27,7 @@ pub struct Changed {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Release {
     pub tag: String,
-    /// The project as it was released.
+    /// The project as it was released, without its settings and hooks.
     pub tree: String,
     /// `git describe` does not see the others unless it is asked to.
     pub annotated: bool,
@@ -53,6 +53,14 @@ pub fn applied(output: &Output) -> bool {
 /// The tree with no files. Reading attributes from it turns off what `.gitattributes` could do on the host: run a
 /// filter from the person's configuration, or hide a file from the comparison.
 pub const NO_ATTRIBUTES: &str = "--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+/// What Claude Code runs or obeys by itself, in any folder. A sandbox holds the token, so none of it goes in.
+pub const SETTINGS: [&str; 3] = ["**/.claude/settings*.json", "**/.claude/hooks", "**/.claude/hooks/**"];
+
+/// The names in a list that Git ended with zeros.
+fn names(output: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(output).split('\0').filter(|p| !p.is_empty()).map(String::from).collect()
+}
 
 impl Repo {
     pub fn here() -> Result<Self> {
@@ -187,9 +195,51 @@ impl Repo {
         last.sort_by_key(|(after, ..)| std::cmp::Reverse(*after));
         let release = |(_, kind, tag): (u64, &str, &str)| {
             let tree = self.text(&["rev-parse", "--verify", &format!("refs/gaia/tags/{tag}^{{tree}}")])?;
+            let tree = self.without_settings(tree)?;
             Ok(Release { tag: tag.into(), tree, annotated: kind == "tag" })
         };
         last.into_iter().map(release).collect()
+    }
+
+    /// The settings and hooks that a commit has, and that no sandbox gets. A zero ends each name.
+    fn settings(&self, commit: &str) -> Result<Vec<u8>> {
+        let nothing = NO_ATTRIBUTES.trim_start_matches("--attr-source=");
+        let paths = SETTINGS.map(|glob| format!(":(glob){glob}"));
+        let args = ["diff-tree", "-r", "-z", "--name-only", "--no-renames", nothing, commit, "--"];
+        let args: Vec<_> = args.into_iter().chain(paths.iter().map(String::as_str)).collect();
+        cmd::ok(&mut self.git(&args), b"")
+    }
+
+    /// The same tree if it has none. The new one is only in the objects of Git.
+    fn without_settings(&self, tree: String) -> Result<String> {
+        let settings = self.settings(&tree)?;
+        if settings.is_empty() {
+            return Ok(tree);
+        }
+        let name = format!("gaia-index-{}", std::process::id());
+        let index = self.text(&["rev-parse", "--path-format=absolute", "--git-path", &name])?;
+        let git = |args: &[&str], input: &[u8]| cmd::ok(self.git(args).env("GIT_INDEX_FILE", &index), input);
+        let result = git(&["read-tree", &tree], b"")
+            .and_then(|_| git(&["update-index", "--force-remove", "-z", "--stdin"], &settings))
+            .and_then(|_| git(&["write-tree"], b""));
+        let _ = std::fs::remove_file(&index);
+        Ok(String::from_utf8_lossy(&result?).trim().into())
+    }
+
+    /// The settings and hooks of the commit that this change writes over. Who made it could not see them, so it would
+    /// take away what they say. One that the project does not have is a file like any other.
+    pub fn unseen(&self, commit: &str, diff: &[u8]) -> Result<Vec<String>> {
+        let mut settings = names(&self.settings(commit)?);
+        if !settings.is_empty() {
+            // Added and removed lines, and the path. A change that cannot be read is refused by who applies it.
+            let output = cmd::run(&mut self.git(&["apply", "--numstat", "-z", "-"]), diff)?;
+            let changed = names(&output.stdout);
+            let changed: Vec<_> = changed.iter().filter_map(|line| line.splitn(3, '\t').nth(2)).collect();
+            // A file may also take the place of a folder that has them.
+            let over = |old: &str, new: &str| old.strip_prefix(new).is_some_and(|r| r.is_empty() || r.starts_with('/'));
+            settings.retain(|old| changed.iter().any(|new| over(old, new)));
+        }
+        Ok(settings)
     }
 
     /// The files of these releases, as a pack: no commit, message or author goes with them.
@@ -219,8 +269,20 @@ impl Repo {
         Ok(output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned()))
     }
 
-    /// The project as it is in a commit. Files outside Git, where secrets usually live, do not go in.
+    /// The project as it is in a commit, for the sandboxes, without its settings and hooks. The change is compared with it,
+    /// so they do not look deleted. Files outside Git, where secrets usually live, do not go in.
     pub fn archive(&self, commit: &str) -> Result<Vec<u8>> {
+        if self.settings(commit)?.is_empty() {
+            return self.whole_archive(commit);
+        }
+        let others = SETTINGS.map(|glob| format!(":(exclude,glob){glob}"));
+        let args = ["archive", "--format=tar", commit, "--", "."];
+        let args: Vec<_> = args.into_iter().chain(others.iter().map(String::as_str)).collect();
+        cmd::ok(&mut self.git(&args), b"")
+    }
+
+    /// With everything, as in the copies from before settings and hooks were left out.
+    pub fn whole_archive(&self, commit: &str) -> Result<Vec<u8>> {
         cmd::ok(&mut self.git(&["archive", "--format=tar", commit]), b"")
     }
 

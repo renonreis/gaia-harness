@@ -212,6 +212,11 @@ The layers of protection, and what they do not cover, are in the [sandbox docume
 - **The agent is not trusted.** Whatever comes out of its sandbox is data: it is never executed on the host.
   The lines about what it does lose control, escape and invisible characters, and those that change the direction of the
   text. Only the first line of a command is shown, and only the name of a tool that `gaia` does not know.
+- **Settings and hooks of the project stay out of every sandbox.** `.claude/settings*.json` and `.claude/hooks/`, in any
+  folder, are left out of the copy of the project and of its last releases. The change is compared with that same copy, so
+  they never look deleted. Files that a change adds are kept, shown to the reviewer and sent only with permission, and
+  Claude Code starts with what they could run turned off. A change that writes over one that the project already has makes
+  the task wait: the agent did not see it. See [ADR 34](adr/0034-settings-and-hooks-stay-out-of-the-sandbox.md).
 - **The change is not trusted either.** It is applied by Git with hooks off, and the project's checks never run on the
   host. Git attributes are ignored too: they could run a filter from the person's configuration or hide a file from the
   comparison. The project's rules are read from the base branch, not from the change.

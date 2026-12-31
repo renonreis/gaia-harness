@@ -215,7 +215,8 @@ destroy_all() {
 # --- helpers ---
 
 within() { perl -e 'alarm shift; exec @ARGV' "$@"; }   # <seconds> <command...>
-pack() { COPYFILE_DISABLE=1 tar --no-xattrs -C "$1" --exclude ./target --exclude ./.git -cf - .; }
+# Without the settings and hooks of the project, as `gaia` does.
+pack() { COPYFILE_DISABLE=1 tar --no-xattrs -C "$1" --exclude ".claude/settings*.json" --exclude .claude/hooks --exclude ./target --exclude ./.git -cf - .; }
 access_summary() { docker logs "$N-$1-proxy" 2>/dev/null | awk '{print $2,$3,$4,$5}' | sort | uniq -c; }
 peak_mb() { echo $(( $(docker exec "$N-$1" cat /sys/fs/cgroup/memory.peak) / 1048576 )); }
 oom_kills() { docker exec "$N-$1" awk '$1=="oom_kill"{print $2}' /sys/fs/cgroup/memory.events; }
@@ -225,6 +226,10 @@ oom_kills() { docker exec "$N-$1" awk '$1=="oom_kill"{print $2}' /sys/fs/cgroup/
 # Which of the two goes in is one more line in `paid-by`, next to the logs, where the agent cannot write.
 # No WebSearch: it runs on the model's servers and would bypass the proxy.
 # Switching models is off, unless GAIA_MODEL_SWITCH=1: a refusal must end the run, not change who answers.
+# Settings and hooks of the project stay out of the sandbox, but a change put on top of it may add them, and only `project`
+# loads CLAUDE.md. `--settings` wins over them, also when they are read again in the middle of a session: no hook, no
+# command that gets a key, and every variable that they may set, such as BASH_ENV, keeps the value it had. Each text of
+# the file is taken as the name of one, so that nothing depends on how it is read. If this fails, the agent does not start.
 # agent <name> <request file> [instructions file] [JSON schema file]: writes the events to the output, with the
 # token removed. The caller chooses the tools: a stage that only reads does not get the ones that edit. GAIA_RESUME is
 # the session to continue, in the same sandbox.
@@ -247,13 +252,28 @@ agent() {
   within "${GAIA_TIMEOUT:-1800}" \
     docker exec -i -w /work/repo -e CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=$off -e CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK=$off \
       "$N-$1" sh -c '
+      settings=$(perl -MJSON::PP -e "$8") || exit
       IFS= read -r "$7"; export "$7"
       exec claude -p --model "$1" --effort "$2" --tools "$3" --output-format stream-json --verbose \
-        --dangerously-skip-permissions --setting-sources project --strict-mcp-config \
+        --dangerously-skip-permissions --setting-sources project --settings "$settings" --strict-mcp-config \
         ${4:+--append-system-prompt-file "$4"} ${5:+--json-schema "$5"} ${6:+--resume "$6"}' _ \
       "${GAIA_MODEL:-claude-opus-5-6}" "${GAIA_EFFORT:-medium}" "${GAIA_TOOLS:-Bash,Read,Edit,Write}" \
-      "$instructions" "${4:+$(cat "$4")}" "${GAIA_RESUME:-}" "$variable" 2>&1 | strip_token
+      "$instructions" "${4:+$(cat "$4")}" "${GAIA_RESUME:-}" "$variable" "$NO_COMMANDS" 2>&1 | strip_token
 }
+# Runs before the secret is read, so it cannot see it.
+NO_COMMANDS='
+  my %all = (disableAllHooks => JSON::PP::true, env => {});
+  $all{$_} = "" for qw(apiKeyHelper awsAuthRefresh awsCredentialExport gcpAuthRefresh otelHeadersHelper proxyAuthHelper);
+  my $file = ".claude/settings.json";
+  if (-e $file) {
+    open my $f, "<", $file or die "$file: $!\n";
+    my $text = do { local $/; <$f> };
+    while ($text =~ /("(?:[^"\\]|\\.)*")/gs) {
+      my $name = eval { JSON::PP->new->utf8->allow_nonref->decode($1) };
+      $all{env}{$name} = $ENV{$name} // "" if length $name && $name !~ /[=\0]/;
+    }
+  }
+  print encode_json(\%all)'
 token() {
   if [ -n "${GAIA_TOKEN_FILE:-}" ]; then cat "$GAIA_TOKEN_FILE"
   else security find-generic-password -a "$USER" -s "$KEYCHAIN" -w 2>/dev/null; fi | tr -d '[:space:]'

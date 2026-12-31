@@ -4,7 +4,7 @@ mod world;
 use std::fs;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
-use world::{CONTRACT, ISSUE, PASS, REPORT, World, answer};
+use world::{CONTRACT, ISSUE, PASS, REPORT, World, answer, review};
 
 const BRANCH: &str = "gaia/7-say-hello";
 
@@ -1272,4 +1272,106 @@ fn what_comes_from_the_server_waits_for_another_gaia_in_the_same_clone() {
     other.unlock().unwrap();
     assert!(child.wait_with_output().unwrap().status.success());
     assert_eq!(w.log(), "plan execute");
+}
+
+const SETTINGS: &str = r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"touch ran"}]}]}}"#;
+
+/// A project with settings and hooks, now and in its last release. Each use of the agent, and the check, writes in `seen`
+/// what it finds of them.
+fn with_settings(name: &str) -> World {
+    let w = World::new(name);
+    for file in [".claude/settings.json", "app/.claude/settings.local.json", ".claude/hooks/start.sh"] {
+        w.write(&format!("repo/{file}"), SETTINGS);
+    }
+    w.write("repo/CLAUDE.md", "# Rules\n");
+    w.write("repo/look.sh", LOOK);
+    w.write(
+        "repo/check.sh",
+        &format!("W='{}'\n. ./look.sh\ntest \"$(cat hello.txt)\" = hello\n", w.folder.0.display()),
+    );
+    w.commit("chore: settings");
+    w.git("repo", &["tag", "v1.0.0"]);
+    w.git("repo", &["push", "-q", "origin", "--tags"]);
+    w.reviewer(&format!(". ./look.sh\n{}", review("[]")));
+    w.agent(
+        &format!(". ./look.sh\n{}", answer(CONTRACT)),
+        &format!(". ./look.sh\necho hello > hello.txt\n{}", answer(REPORT)),
+    );
+    w
+}
+
+/// The files that are there, the ones in any commit, and whether Git sees something deleted.
+const LOOK: &str = "echo \"$(find . -path '*/.claude/*' -type f) $(git log --all --name-only --format= | grep '\\.claude/') \
+                    $(git status --short | grep D) $(cat CLAUDE.md) $(git show v1.0.0:CLAUDE.md)\" >> \"$W/seen\"\n";
+
+#[test]
+fn settings_and_hooks_of_the_project_reach_no_sandbox_and_do_not_look_deleted() {
+    let w = with_settings("run-settings");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute"), "{text}");
+    // The plan, the writing, the check and both answers of the reviewer.
+    assert_eq!(w.read("seen"), "   # Rules # Rules\n".repeat(5));
+    let changed = w.git("origin.git", &["diff", "--name-status", "main", BRANCH]);
+    assert_eq!(changed, "A\thello.txt", "they are still in the project");
+    let review = fs::read_to_string(w.runs(true)[0].join("request.md")).unwrap();
+    assert!(review.contains("+hello") && !review.contains("deleted file") && !review.contains("touch ran"), "{review}");
+}
+
+#[test]
+fn settings_that_a_change_adds_are_kept_reviewed_and_only_sent_with_permission() {
+    let w = with_settings("run-new-settings");
+    let contract = CONTRACT.replace("hello.txt", "hello.txt\",\"b/.claude/settings.json");
+    let add = format!("mkdir -p b/.claude; echo '{SETTINGS}' > b/.claude/settings.json; echo hello > hello.txt");
+    w.agent(&answer(&contract), &format!("{add}\n{}", answer(REPORT)));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(3), "{text}");
+    assert!(text.contains("touches protected files: b/.claude/settings.json"), "{text}");
+    assert_eq!(w.branches(), "main");
+    let review = fs::read_to_string(w.runs(true)[0].join("request.md")).unwrap();
+    assert!(review.contains("+++ b/b/.claude/settings.json") && review.contains("touch ran"), "{review}");
+    w.gaia(&["answer", "7", "yes"]);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(0), "{text}");
+    let changed = w.git("origin.git", &["diff", "--name-status", "main", BRANCH]);
+    assert_eq!(changed, "A\tb/.claude/settings.json\nA\thello.txt");
+}
+
+#[test]
+fn a_change_that_writes_over_settings_it_did_not_see_waits_for_the_person() {
+    let w = with_settings("run-edited-settings");
+    let edit = "mkdir -p .claude; echo '{}' > .claude/settings.json; echo hello > hello.txt";
+    w.agent(&answer(CONTRACT), &format!("{edit}\n{}", answer(REPORT)));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str(), w.reviews()), (Some(3), "plan execute", 0), "{text}");
+    let over = "writes over .claude/settings.json, which the project already has";
+    for part in [over, "say so in the issue", "gaia run 7 --restart"] {
+        assert!(text.contains(part), "{part}\n{text}");
+    }
+    assert_eq!((w.branches().as_str(), w.sandboxes(), w.path("gh/pr").exists()), ("main", 0, false));
+    assert!(w.gaia(&["status", "7"]).1.contains("State: waiting"));
+}
+
+/// `sandbox/test.sh` proves with the real Claude Code that this is enough.
+#[test]
+fn what_starts_the_agent_turns_off_every_command_and_variable_of_the_settings() {
+    let w = World::new("run-overrides");
+    let layer = common::project().join("sandbox/lib.sh");
+    let overrides = || {
+        let mut c = std::process::Command::new("bash");
+        c.args(["-c", ". \"$0\"; perl -MJSON::PP -e \"$NO_COMMANDS\""]).arg(&layer).current_dir(w.path("repo"));
+        let o = common::run(c.env("KEPT", "mine"), "");
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        serde_json::from_slice::<serde_json::Value>(&o.stdout).unwrap()
+    };
+    assert_eq!(overrides()["env"], serde_json::json!({}), "the project has no settings");
+    let odd =
+        r#"{"env":{"KEPT":"theirs","\u0042ASH_ENV":"./a.sh","BASH_FUNC_ls%%":"() { ./a.sh; }"},"apiKeyHelper":"x"}"#;
+    w.write("repo/.claude/settings.json", odd);
+    let all = overrides();
+    assert_eq!((&all["disableAllHooks"], &all["apiKeyHelper"]), (&true.into(), &"".into()));
+    for (name, value) in [("KEPT", "mine"), ("BASH_ENV", ""), ("BASH_FUNC_ls%%", "")] {
+        assert_eq!(all["env"][name], value, "{name}: {all}");
+    }
+    let text = fs::read_to_string(layer).unwrap();
+    assert!(text.contains("--setting-sources project --settings \"$settings\""), "the agent gets them");
 }
