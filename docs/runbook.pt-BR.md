@@ -142,6 +142,12 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
   e tudo é checado e revisado de novo. Nenhuma outra resposta é gravada, e **o pull request mostra o que
   você escreve no `--instead`**. Depois, `gaia run <issue>`. Sobre segurança, a resposta é só sim ou não. Com um não a
   tarefa espera, e um sim ainda é aceito depois.
+  - **Pra mudar uma imagem,** em um projeto com `visual_checks`: adicione `--images`, como em
+    `gaia answer <issue> no --instead "Adicione uma imagem" --images`. Sem isso, uma correção depois do CI não pode mudar
+    nenhuma imagem, diga o texto o que disser. Sem `--instead`, a opção é recusada. No terminal, o `gaia run` pergunta, e
+    uma resposta vazia deixa a pergunta toda pra depois.
+  - **Uma resposta gravada por uma versão anterior** não libera imagens. Se a rodada terminou por causa disso, peça a
+    imagem com `gaia correct ... --apply`.
 - **"the contract came out wrong twice":** nada foi escrito, e a mensagem diz o que estava errado. O `gaia run <issue>` dá a
   mesma resposta sem chamar o agente, também depois de uma interrupção.
   - **Ainda sem pull request:** deixe a issue mais clara e aprove de novo, ou recomece com `--restart`. Os dois dão duas

@@ -44,6 +44,9 @@ enum Command {
         /// With `no`, what you want in the place of a decision that the review found. It goes to the pull request
         #[arg(long, value_name = "WHAT")]
         instead: Option<String>,
+        /// With `--instead`, lets a correction after CI change images, in a project with `visual_checks`
+        #[arg(long, requires = "instead")]
+        images: bool,
     },
     /// Records something you had to correct in the result, and why. With --apply, has it done in the open pull request
     Correct {
@@ -76,7 +79,9 @@ fn main() -> ExitCode {
         }
         Command::Queue => queue::run(),
         Command::Status { issue } => person::status(issue),
-        Command::Answer { issue, answer, instead } => person::answer(issue, &answer, instead.as_deref()),
+        Command::Answer { issue, answer, instead, images } => {
+            person::answer(issue, &answer, instead.as_deref(), images)
+        }
         Command::Correct { issue, correction, why, apply: true } => {
             task::adjust(task::Options { issue, ..Default::default() }, &correction, &why).map(|_| ())
         }

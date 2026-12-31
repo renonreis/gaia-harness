@@ -57,6 +57,10 @@ const REACHED: &str = "ALTER TABLE steps ADD COLUMN reached TEXT";
 /// What the sandboxes of a step used, as `Measures` in JSON. The number of the format stays here too, for the same reason.
 const MEASURES: &str = "ALTER TABLE steps ADD COLUMN measures TEXT";
 
+/// Whether the person asked for a change to the images, with `--images`. An answer from before this column did not say so.
+/// The number of the format stays here too: an earlier version neither reads nor changes it.
+const IMAGES: &str = "ALTER TABLE questions ADD COLUMN images INTEGER NOT NULL DEFAULT 0";
+
 #[derive(Debug, Clone, Default)]
 pub struct Task {
     pub id: i64,
@@ -297,7 +301,8 @@ impl Record {
                 has(db, "steps", "paid_by")?
                     && has(db, "tasks", "asks")?
                     && has(db, "steps", "reached")?
-                    && has(db, "steps", "measures")?,
+                    && has(db, "steps", "measures")?
+                    && has(db, "questions", "images")?,
             )
         };
         if version(&db)? != 2 || !whole(&db)? {
@@ -320,6 +325,9 @@ impl Record {
             }
             if !has(&change, "steps", "measures")? {
                 change.execute_batch(MEASURES)?;
+            }
+            if !has(&change, "questions", "images")? {
+                change.execute_batch(IMAGES)?;
             }
             change.commit()?;
         }
@@ -608,10 +616,17 @@ impl Record {
         Ok(all.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn answer(&self, question: i64, answer: &str) -> Result<()> {
-        let sql = "UPDATE questions SET answer = ?2, answered = CURRENT_TIMESTAMP WHERE id = ?1";
-        self.db.execute(sql, params![question, answer])?;
+    /// `images`: the person asked for a change to the images, and said so apart from the text.
+    pub fn answer(&self, question: i64, answer: &str, images: bool) -> Result<()> {
+        let sql = "UPDATE questions SET answer = ?2, images = ?3, answered = CURRENT_TIMESTAMP WHERE id = ?1";
+        self.db.execute(sql, params![question, answer, images])?;
         Ok(())
+    }
+
+    /// Whether the person asked for a change to the images in any answer of this task.
+    pub fn images_asked(&self, task: i64) -> Result<bool> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM questions WHERE task = ?1 AND answer IS NOT NULL AND images = 1)";
+        Ok(self.db.query_row(sql, [task], |r| r.get(0))?)
     }
 
     pub fn correct(&self, task: i64, correction: &str, reason: &str) -> Result<()> {
@@ -797,6 +812,28 @@ mod tests {
         // One that cannot be read is not known, and the rest still is.
         record.db.execute("UPDATE steps SET measures = '{'", []).unwrap();
         assert!(record.history(t.id).unwrap().iter().all(|s| s.measures.is_none()));
+        drop(record);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn an_answer_from_before_the_images_were_asked_about_does_not_ask_for_them() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/record-images-{}", std::process::id()));
+        let record = Record::open(&folder).unwrap();
+        let mut t = Task { repo: "o/r".into(), issue: 7, stage: "plan".into(), ..Task::default() };
+        record.add_task(&mut t).unwrap();
+        record.ask(t.id, "review", "Keep it?", "Ask").unwrap();
+        record.answer(1, "no. Instead: Add an image", true).unwrap();
+        // The only difference from the version before.
+        record.db.execute_batch("ALTER TABLE questions DROP COLUMN images").unwrap();
+        drop(record);
+        let record = Record::open(&folder).unwrap();
+        assert_eq!(record.questions(t.id).unwrap()[0].answer.as_deref(), Some("no. Instead: Add an image"));
+        assert!(!record.images_asked(t.id).unwrap());
+        let version: i64 = record.db.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(version, 2, "an earlier version refuses any other number");
+        record.answer(1, "no. Instead: Add an image", true).unwrap();
+        assert!(record.images_asked(t.id).unwrap() && !record.images_asked(t.id + 1).unwrap());
         drop(record);
         fs::remove_dir_all(folder).unwrap();
     }
