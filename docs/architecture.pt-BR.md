@@ -118,7 +118,7 @@ flowchart TB
    errado volta pro agente, até o limite de tentativas.
 5. **Revisar.** Outro agente, em um sandbox novo, procura o que os checks não veem. Ele só lê e busca:
    não tem terminal, e os pacotes não são instalados. Veja o [ADR 32](adr/0032-the-review-only-reads.md). Ele vê a
-   mudança antes de ver o que o autor diz. A diferença que ele recebe tem no máximo 80.000 bytes, sem o conteúdo dos
+   mudança antes de ver o que o autor diz. A diferença que ele recebe tem no máximo 110.000 bytes, sem o conteúdo dos
    arquivos de lock e dos binários. Uma maior nunca é cortada: o revisor não é chamado, e a tarefa espera, com o código
    checado guardado, pra ser dividida. Um achado grave e provado volta pro autor uma vez por tarefa,
    e o que mudar é comparado, checado e revisado de novo, por um revisor que não sabe disso. Se ainda houver um, a tarefa
@@ -186,7 +186,7 @@ no [ADR 17](adr/0017-an-adjustment-is-a-new-task-on-the-same-branch.md).
 | CPUs e memória | 4 CPUs e 6 GB por sandbox, em projetos Rust e web, ou o que o `config.toml` diz | Um comando acima da memória é encerrado. Zero, um valor inválido ou mais CPUs ou memória do que o Docker tem é recusado antes de criar o sandbox. Uma segunda tarefa só começa se couber junto com a primeira, contada com a memória com que a primeira começou |
 | Memória da diferença | 256 MB, ao lado do sandbox do agente | A tarefa falha com o motivo, e o próximo `gaia run` parte da última cópia. Se era uma cópia, só ela se perde |
 | Tamanho da mudança | 20 MB | A tarefa para, antes de a mudança chegar neste computador |
-| Diferença que o revisor recebe | 80.000 bytes, sem o conteúdo dos arquivos de lock e dos binários | A tarefa espera, com o código checado guardado, e diz pra dividir. Rodar de novo mede outra vez, sem o agente. O `gaia review` tem o mesmo máximo |
+| Diferença que o revisor recebe | 110.000 bytes, sem o conteúdo dos arquivos de lock e dos binários | A tarefa espera, com o código checado guardado, e diz pra dividir. Rodar de novo mede outra vez, sem o agente. O `gaia review` tem o mesmo máximo |
 | O que o agente imprime | 100 MB | A tarefa para |
 | Correção depois do CI | 1 | A tarefa espera a pessoa |
 | Correção depois da revisão | 1, e nenhuma pra segurança | A tarefa espera a pessoa, com o código checado guardado. Um corte por tempo, ou por algo em volta do agente, como uma troca de modelo, não gasta a rodada. Veja o [ADR 21](adr/0021-what-uses-up-the-round-of-the-author.md) |

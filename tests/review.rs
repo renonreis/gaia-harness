@@ -966,30 +966,30 @@ fn too_large(text: &str) -> usize {
 /// two are over the maximum by themselves.
 fn writes_large(w: &World) {
     let files = r#"["hello.txt","big.txt","yarn.lock","image.bin"]"#;
-    let big = "head -c $(cat \"$W/size\") /dev/zero | tr '\\0' a > big.txt; head -c 90000 /dev/zero > image.bin\n\
-               head -c 90000 /dev/zero | tr '\\0' b > yarn.lock; echo hello > hello.txt\n";
+    let big = "head -c $(cat \"$W/size\") /dev/zero | tr '\\0' a > big.txt; head -c 120000 /dev/zero > image.bin\n\
+               head -c 120000 /dev/zero | tr '\\0' b > yarn.lock; echo hello > hello.txt\n";
     w.agent(&answer(&CONTRACT.replace(r#"["hello.txt"]"#, files)), &(big.to_string() + &answer(REPORT)));
 }
 
 #[test]
-fn a_difference_over_80000_bytes_waits_with_its_code_and_one_of_80000_is_reviewed() {
+fn a_difference_over_110000_bytes_waits_with_its_code_and_one_of_110000_is_reviewed() {
     let w = World::new("stage-large");
     writes_large(&w);
-    w.write("size", "80000");
+    w.write("size", "110000");
     let (code, text) = w.gaia(&RUN);
     assert_eq!(code, Some(3), "{text}");
-    let around = too_large(&text) - 80_000;
+    let around = too_large(&text) - 110_000;
     assert!(around < 2000, "neither the lock file nor the binary one counts: {text}");
 
-    w.write("size", &(80_001 - around).to_string());
+    w.write("size", &(110_001 - around).to_string());
     fs::remove_file(w.path("log")).unwrap();
     assert_eq!(w.gaia(&["run", "7", "--restart"]).0, Some(3));
     let kept = w.git("state/worktrees/o-r-7", &["status", "--porcelain"]);
     // Again and again, without any use of the agent.
     for _ in 0..2 {
         let (code, text) = w.gaia(&RUN);
-        assert_eq!((code, too_large(&text), w.log().as_str()), (Some(3), 80_001, "plan execute"), "{text}");
-        for part in ["at most 80000", "The checked code is kept. Split the task: leave one part", "gaia run 7\n"] {
+        assert_eq!((code, too_large(&text), w.log().as_str()), (Some(3), 110_001, "plan execute"), "{text}");
+        for part in ["at most 110000", "The checked code is kept. Split the task: leave one part", "gaia run 7\n"] {
             assert!(text.contains(part), "{part}\n{text}");
         }
         assert!(!text.contains("Not included"), "it is known that nothing was used: {text}");
@@ -999,14 +999,14 @@ fn a_difference_over_80000_bytes_waits_with_its_code_and_one_of_80000_is_reviewe
     }
     assert!(w.gaia(&["status", "7"]).1.contains("State: waiting (review)"));
 
-    w.write("size", &(80_000 - around).to_string());
+    w.write("size", &(110_000 - around).to_string());
     let (code, text) = w.gaia(&["run", "7", "--restart"]);
     assert_eq!((code, w.reviews()), (Some(0), 1), "{text}");
     // Only the reviewer has a second request.
     let mut runs = fs::read_dir(w.path("state/runs")).unwrap().map(|e| e.unwrap().path());
     let run = runs.find(|run| run.join("request-2.md").exists()).unwrap();
     let request = fs::read_to_string(run.join("request.md")).unwrap();
-    assert!(request.contains(&format!("+{}\n", "a".repeat(80_000 - around))), "whole");
+    assert!(request.contains(&format!("+{}\n", "a".repeat(110_000 - around))), "whole");
 }
 
 #[test]
@@ -1015,7 +1015,7 @@ fn a_large_difference_with_a_pull_request_open_is_split_in_adjustments() {
     assert_eq!(w.gaia(&RUN).0, Some(0));
     w.agent(
         &answer(&CONTRACT.replace("hello.txt", "bye.txt")),
-        &format!("head -c 90000 /dev/zero | tr '\\0' a > bye.txt\n{}", answer(REPORT)),
+        &format!("head -c 120000 /dev/zero | tr '\\0' a > bye.txt\n{}", answer(REPORT)),
     );
     let (code, text) = w.gaia(&["correct", "7", "Say bye", "--why", "polite", "--apply"]);
     assert_eq!((code, w.reviews()), (Some(3), 1), "{text}");
@@ -1036,11 +1036,11 @@ fn a_review_of_files_has_the_same_maximum() {
         let _ = fs::remove_file(w.path("out.json"));
         w.gaia(&ARGS)
     };
-    let around = too_large(&give(80_000).1) - 80_000;
-    let (code, text) = give(80_001 - around);
-    assert_eq!((code, too_large(&text), w.path("log").exists()), (Some(3), 80_001, false), "{text}");
+    let around = too_large(&give(110_000).1) - 110_000;
+    let (code, text) = give(110_001 - around);
+    assert_eq!((code, too_large(&text), w.path("log").exists()), (Some(3), 110_001, false), "{text}");
     let all = output(&w);
     assert!(all["error"].as_str().unwrap().contains("Split the task") && all["uses"] == serde_json::json!([]), "{all}");
-    let (code, text) = give(80_000 - around);
+    let (code, text) = give(110_000 - around);
     assert_eq!((code, w.log().as_str()), (Some(0), "new s-1"), "{text}");
 }
