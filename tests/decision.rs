@@ -236,7 +236,7 @@ fn a_task_that_an_earlier_version_left_ready_to_send_is_asked_too() {
 fn what_the_person_asks_for_after_the_time_ended_gets_more_at_once() {
     let w = world("decision-more-time", "echo x > fix.txt");
     answered(&w, &["Say it in fix.txt too"]);
-    w.used(1800);
+    w.used(2700);
     let (code, text) = w.gaia(&RUN);
     assert!(text.contains("Up to 15 minute(s) for this task\n== revise 1"), "{text}");
     assert_eq!((code, w.log().as_str()), (Some(0), "plan execute execute"), "{text}");
@@ -307,5 +307,28 @@ fn a_refusal_with_a_pull_request_open_does_not_ask_to_change_the_issue() {
         let (_, status) = w.gaia(&["status", "7"]);
         assert!(status.contains("refused the request") && !(text + &status).contains("Rewrite the issue"), "{status}");
         w.agent(refuses, "");
+    }
+}
+
+#[test]
+fn an_answer_about_the_contract_starts_the_count_of_wrong_ones_again() {
+    let wrong = answer(&CONTRACT.replace(r#""criteria":["it says hello"]"#, r#""criteria":[]"#));
+    let asks = CONTRACT.replace(r#""questions":[]"#, r#""questions":[{"question":"Blue?","recommendation":"Yes"}]"#);
+    let asks = answer(&asks.replace("Questions\\nNone.", "Questions\\nBlue?"));
+    for (name, wrong_after, code, log) in
+        [("one", "1|3", 0, "plan plan plan plan execute"), ("two", "1|3|4", 3, "plan plan plan plan")]
+    {
+        let w = World::new(&format!("decision-count-{name}"));
+        let good = answer(CONTRACT);
+        let plan =
+            format!("case $(grep -c plan \"$W/log\") in\n{wrong_after})\n{wrong};;\n2)\n{asks};;\n*)\n{good};;\nesac");
+        w.agent(&plan, &format!("echo hello > hello.txt\n{}", answer(REPORT)));
+        let (asked, text) = w.gaia(&RUN);
+        assert!(asked == Some(3) && text.contains("Blue?") && w.log() == "plan plan", "{text}");
+        assert_eq!(w.gaia(&["answer", "7", "Yes"]).0, Some(0));
+        for _ in 0..2 {
+            let (ended, text) = w.gaia(&RUN);
+            assert_eq!((ended, w.log().as_str()), (Some(code), log), "{name}: {text}");
+        }
     }
 }

@@ -4,14 +4,20 @@ use crate::stage::{self, Contract};
 use crate::task::{Ask, Harness, Rules};
 use crate::{Result, Stop, cmd, person};
 
+/// Wrong contracts in a row before the task waits for the person.
+const ATTEMPTS: usize = 2;
+
 impl Harness {
     /// Writes the contract. It ends without open questions, or waits for the person.
     pub(crate) fn plan(&self, t: &mut Task, rules: &Rules) -> Result<()> {
-        let mut feedback = String::new();
-        let mut attempt = 0;
         loop {
             let questions = self.ask(t, "contract")?;
-            attempt += 1;
+            // From the record, so that running it again gives no more attempts.
+            let wrong = self.record.wrong_contracts(t.id)?;
+            let feedback = wrong.last().cloned().unwrap_or_default();
+            if wrong.len() >= ATTEMPTS {
+                return Err(self.wrong_twice(t, &feedback)?);
+            }
             let text = stage::request(&t.title, &t.request, t.contract_text().as_deref(), &questions, &feedback);
             let ask = Ask {
                 text: text + &rules.adjusting(),
@@ -26,7 +32,7 @@ impl Harness {
                 writes: None,
             };
             let mut contract = None;
-            let problems = self.step(t, attempt, rules, |layer, step| {
+            let problems = self.step(t, wrong.len() as u64 + 1, rules, |layer, step| {
                 let answer = self.agent(layer, step, rules, None, ask)?;
                 Ok(match stage::read::<Contract>(answer) {
                     Err(e) => vec![e],
@@ -42,10 +48,6 @@ impl Harness {
                 })
             })?;
             let Some(c) = contract.filter(|_| problems.is_empty()) else {
-                if attempt == 2 {
-                    return Err(Stop::Limit(format!("the contract came out wrong twice: {}", problems.join("; "))));
-                }
-                feedback = problems.join("\n");
                 continue;
             };
             say!("\n{}\n", c.shown());
@@ -58,8 +60,17 @@ impl Harness {
                 t.stage = "execute".into();
                 return Ok(());
             }
-            (attempt, feedback) = (0, String::new());
         }
+    }
+
+    /// The task waits instead of stopping: one that stopped starts over, with new attempts.
+    fn wrong_twice(&self, t: &Task, problems: &str) -> Result<Stop> {
+        let why = format!("the contract came out wrong twice: {}", problems.replace('\n', "; "));
+        let next = self.way_out(t)?;
+        Ok(Stop::Waiting(match &t.pr {
+            None => format!("{why}\nMake the issue clearer and approve it again, or {next}"),
+            Some(pr) => format!("{why}\nThe pull request stays open: {pr}\nTo go on, {next}"),
+        }))
     }
 
     /// Questions of one kind, all answered. If the person is at the terminal, asks now; otherwise, waits.

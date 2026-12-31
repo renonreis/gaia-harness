@@ -104,7 +104,9 @@ flowchart TB
    vira pergunta, e a tarefa espera a resposta, quando contradiz a issue, muda a aparência ou o comportamento de outra
    coisa, ou é cara de desfazer. As outras ficam escritas no contrato. Os documentos que têm de mudar aparecem pelo
    nome. O agente conhece o limite de linhas alteradas. Quando estima que a tarefa não cabe, o contrato avisa e sugere
-   como dividir; é só um aviso, e a tarefa continua.
+   como dividir; é só um aviso, e a tarefa continua. Um contrato que sai errado volta pro agente uma vez. As tentativas
+   são contadas pelo registro, então rodar de novo não dá outras, e a resposta a uma pergunta do contrato reinicia a
+   contagem.
 3. **Escrever.** Num sandbox novo, já com os pacotes instalados se o projeto usa pnpm, o agente escreve
    o código, os testes e os documentos. Ele roda só os checks ligados à mudança, um comando pesado por vez, e não
    precisa mostrar que um teste novo pode falhar. Veja o [ADR 33](adr/0033-no-proof-that-a-new-test-fails.md). Os
@@ -116,7 +118,9 @@ flowchart TB
    errado volta pro agente, até o limite de tentativas.
 5. **Revisar.** Outro agente, em um sandbox novo, procura o que os checks não veem. Ele só lê e busca:
    não tem terminal, e os pacotes não são instalados. Veja o [ADR 32](adr/0032-the-review-only-reads.md). Ele vê a
-   mudança antes de ver o que o autor diz. Um achado grave e provado volta pro autor uma vez por tarefa,
+   mudança antes de ver o que o autor diz. A diferença que ele recebe tem no máximo 80.000 bytes, sem o conteúdo dos
+   arquivos de lock e dos binários. Uma maior nunca é cortada: o revisor não é chamado, e a tarefa espera, com o código
+   checado guardado, pra ser dividida. Um achado grave e provado volta pro autor uma vez por tarefa,
    e o que mudar é comparado, checado e revisado de novo, por um revisor que não sabe disso. Se ainda houver um, a tarefa
    espera a pessoa, antes de qualquer envio. Um de segurança espera na hora: o autor escreve os textos que ficam públicos.
    Se a correção não passar ou não tiver tempo, o código checado fica guardado. A revisão de uma tarefa
@@ -174,13 +178,15 @@ no [ADR 17](adr/0017-an-adjustment-is-a-new-task-on-the-same-branch.md).
 
 | Limite | Padrão | O que acontece ao chegar nele |
 |---|---|---|
-| Tempo do agente, dos checks e da revisão | 30 minutos | Os sandboxes são destruídos e a tarefa espera, com a última cópia do trabalho. Antes do pull request, cada `gaia run` da pessoa dá até 15 minutos a mais, ou até 10 só pra revisão se é ela que faltou. Uma revisão precisa de 6 minutos pra começar, também no tempo extra. Nada dá tempo sozinho. Veja o [ADR 19](adr/0019-a-review-may-go-over-the-limit-of-time.md) e o [ADR 25](adr/0025-without-time-or-disk-the-task-waits.md) |
+| Tempo do agente, dos checks e da revisão | 45 minutos | Os sandboxes são destruídos e a tarefa espera, com a última cópia do trabalho. Antes do pull request, cada `gaia run` da pessoa dá até 15 minutos a mais, ou até 10 só pra revisão se é ela que faltou. Uma revisão precisa de 6 minutos pra começar, também no tempo extra. Nada dá tempo sozinho. Veja o [ADR 19](adr/0019-a-review-may-go-over-the-limit-of-time.md) e o [ADR 25](adr/0025-without-time-or-disk-the-task-waits.md) |
 | Tentativas | 3 | A tarefa para e mostra o que continuava errado |
-| Linhas alteradas | 400, sem os arquivos de lock | A tarefa para |
+| Contratos errados | 2, contados pelo registro, desde a última resposta a uma pergunta do contrato | A tarefa espera, e rodar de novo não chama o agente. `--restart`, ou a issue alterada e aprovada de novo, dá novas tentativas. Com um pull request aberto, é outro ajuste que dá |
+| Linhas alteradas | 750, sem os arquivos de lock | A tarefa para |
 | Disco | 5 GB por sandbox, e 10 GB livres neste computador, ou 20 para começar uma segunda tarefa | Um sandbox acima do limite para a tarefa, menos o de uma cópia, em que só a cópia se perde. Com menos que isso livre neste computador, a tarefa espera, com a última cópia do trabalho, e não chama o agente antes de haver espaço. Sem resposta sobre um sandbox por 30 segundos, ela para, e rodar de novo continua da mesma etapa |
 | CPUs e memória | 4 CPUs e 6 GB por sandbox, em projetos Rust e web, ou o que o `config.toml` diz | Um comando acima da memória é encerrado. Zero, um valor inválido ou mais CPUs ou memória do que o Docker tem é recusado antes de criar o sandbox. Uma segunda tarefa só começa se couber junto com a primeira, contada com a memória com que a primeira começou |
 | Memória da diferença | 256 MB, ao lado do sandbox do agente | A tarefa falha com o motivo, e o próximo `gaia run` parte da última cópia. Se era uma cópia, só ela se perde |
 | Tamanho da mudança | 20 MB | A tarefa para, antes de a mudança chegar neste computador |
+| Diferença que o revisor recebe | 80.000 bytes, sem o conteúdo dos arquivos de lock e dos binários | A tarefa espera, com o código checado guardado, e diz pra dividir. Rodar de novo mede outra vez, sem o agente. O `gaia review` tem o mesmo máximo |
 | O que o agente imprime | 100 MB | A tarefa para |
 | Correção depois do CI | 1 | A tarefa espera a pessoa |
 | Correção depois da revisão | 1, e nenhuma pra segurança | A tarefa espera a pessoa, com o código checado guardado. Um corte por tempo, ou por algo em volta do agente, como uma troca de modelo, não gasta a rodada. Veja o [ADR 21](adr/0021-what-uses-up-the-round-of-the-author.md) |
@@ -194,7 +200,7 @@ o Git ignora também conta, mas não uma pasta ignorada inteira, como `target/`.
 | Estado | Significado |
 |---|---|
 | `running` ou `interrupted` | Em andamento, ou parada pelo `gaia stop`, com uma última cópia feita na hora, ou o `gaia` morreu no meio, com uma cópia de até cerca de um minuto antes. `gaia run` continua, e a fila também, a não ser que o `gaia` tenha morrido duas vezes nela |
-| `waiting` | Uma pergunta, uma permissão ou algo que só a pessoa resolve, como falta de tempo, de disco ou um pull request fechado sem merge |
+| `waiting` | Uma pergunta, uma permissão ou algo que só a pessoa resolve, como falta de tempo ou de disco, dois contratos errados, uma diferença grande demais pra revisar ou um pull request fechado sem merge |
 | `paused` | O limite de uso da assinatura ou da chave de API foi atingido |
 | `failed` | Algo em volta do agente falhou, como a rede. `gaia run` tenta a etapa de novo. Na fila, uma falha do Docker, do GitHub ou do servidor do projeto deixa a tarefa `interrupted` e para a fila |
 | `stopped` | Chegou a um limite. `gaia run` recomeça |

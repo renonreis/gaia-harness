@@ -204,7 +204,7 @@ fn what_cuts_the_checks_does_not_lose_what_the_agent_handed_in() {
             w.agent("touch \"$W/writing\"; sleep 60", "");
             w.kill_while_writing(&RUN);
             w.agent(&answer(CONTRACT), &format!("echo hello > hello.txt\n{}", answer(REPORT)));
-            w.used(1770);
+            w.used(2670);
         }
         match code {
             None => w.kill_while_writing(&RUN),
@@ -246,7 +246,7 @@ fn without_time_the_task_waits_and_the_person_gives_it_fifteen_minutes_from_the_
     let (code, text) = w.gaia(&["run", "7", "--minutes", "20"]);
     assert_eq!((code, w.log().as_str()), (Some(3), "plan execute"), "a lower limit does not give more: {text}");
     assert!(text.contains("There is time without the lower --minutes"), "{text}");
-    w.used(1800);
+    w.used(2700);
     let (code, text) = w.gaia(&["run", "7", "--minutes", "0"]);
     assert!(code == Some(3) && text.contains("with up to 15 more minutes: gaia run 7"), "{text}");
     // The first version uses them. With a pull request open, they are not for the fix of a failure in CI.
@@ -255,7 +255,7 @@ fn without_time_the_task_waits_and_the_person_gives_it_fifteen_minutes_from_the_
     let (code, text) = w.gaia(&RUN);
     assert_eq!((code, w.log().as_str(), w.reviews()), (Some(3), "plan execute execute", 1), "{text}");
     assert!(text.contains("Up to 15 minute(s) for this task") && text.contains("Going on from"), "{text}");
-    assert!(text.contains("the limit of 30 minute(s)") && text.contains("gaia correct 7"), "{text}");
+    assert!(text.contains("the limit of 45 minute(s)") && text.contains("gaia correct 7"), "{text}");
 }
 
 #[test]
@@ -284,4 +284,30 @@ fn a_difference_that_does_not_fit_in_its_memory_says_so_and_the_last_copy_is_use
     assert!(o.status.code() == Some(1) && text.contains("gaia: all of its 1 MB of memory\n"), "{text}");
     fs::remove_file(w.path("state/no-memory")).unwrap();
     finishes(&w, &goes_on(), "plan execute execute");
+}
+
+#[test]
+fn an_interruption_does_not_give_more_attempts_to_the_contract() {
+    let w = World::new("unfinished-plan");
+    let wrong = answer(&CONTRACT.replace(r#""criteria":["it says hello"]"#, r#""criteria":[]"#));
+    // The first one is wrong, and `gaia` dies during the second, which does not count.
+    w.agent(
+        &format!("[ -e \"$W/once\" ] && {{ touch \"$W/writing\"; sleep 60; }}\ntouch \"$W/once\"\n{wrong}"),
+        "exit 1",
+    );
+    w.kill_while_writing(&RUN);
+    w.agent(&wrong, "exit 1");
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.log().as_str()), (Some(3), "plan plan plan"), "only one was left: {text}");
+    assert!(
+        last_request(&w).contains("at least one criterion"),
+        "it is told what was wrong before the crash: {}",
+        last_request(&w)
+    );
+    // As if `gaia` had died right after the second wrong one, before the task was left waiting.
+    let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+    record.execute("UPDATE tasks SET state = 'running', reason = ''", []).unwrap();
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.log().as_str()), (Some(3), "plan plan plan"), "{text}");
+    assert!(text.contains("the contract came out wrong twice"), "{text}");
 }

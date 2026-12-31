@@ -62,7 +62,7 @@ ok   cargo test --locked (48 s)
 ## A task stopped
 ```bash
 gaia status <issue>      # why it stopped, what was asked, and the run of each attempt
-gaia run <issue>         # continues, with more time if it had none; starts over if it had reached another limit
+gaia run <issue>         # continues, with more time if it had none; starts over if it had reached a limit that stops it
 ```
 
 The logs of each attempt are in `~/.local/state/gaia/runs/<run>`: `events.jsonl` has what the agent did, `change.diff`
@@ -142,6 +142,18 @@ what it wrote, `check-*.log` the checks, and `review.json` what the reviewer fou
   `revise`, and it is checked and reviewed again. No other answer is recorded, and **the pull request shows what you
   write in `--instead`**. Then `gaia run <issue>`. About security, the answer is only yes or no. With a no the task waits,
   and a yes is still accepted later.
+- **"the contract came out wrong twice":** nothing was written, and the message says what was wrong. `gaia run <issue>` gives the
+  same answer without calling the agent, also after an interruption.
+  - **No pull request yet:** make the issue clearer and approve it again, or start over with `--restart`. Both give two new
+    attempts.
+  - **With a pull request open,** as in an adjustment: it stays as it was. Ask again with `gaia correct ... --apply`.
+- **"the difference has ... bytes and the reviewer gets at most 80000":** the code is written and checked, and it is kept, but
+  nobody reviewed it and nothing was sent. `gaia run <issue>` measures it again and gives the same answer, without using
+  the subscription. No option raises the maximum: split the task.
+  - **No pull request yet:** leave one part in the issue, approve it again and run it, which starts over. The other parts go in
+    other issues. What was written stays in `change.diff`.
+  - **With a pull request open,** as in an adjustment or after a failure in CI: it stays as it was. Ask for one part at a time
+    with `gaia correct ... --apply`.
 - **"the time ran out during the review":** the code is written and checked, and it is kept. `gaia run <issue>` continues from
   the review, with up to 10 more minutes only for it: nothing is written or checked again. If they also end, the task waits
   again, and nothing adds time by itself. Each time uses more tokens, so from the second one on the message
@@ -174,7 +186,8 @@ gaia review --base <commit or folder> --diff change.diff --request request.md --
 
 - **`--base`:** a commit, from inside its project, or a folder with the project **before** the change. The rules and the
   checks come from the `gaia.toml` that is there. In a folder, what `.gitignore` names is left out.
-- **`--diff`:** what `git diff --binary` writes. The end counts: a patch cut short is refused.
+- **`--diff`:** what `git diff --binary` writes. The end counts: a patch cut short is refused. So is one that would show the reviewer more
+  than 80,000 bytes, the same maximum of a task: split it.
 - **`--answers`:** what the person answered. Leave it out if there were no questions.
 - **`--report`:** what the author says. The reviewer gets it only after its first answer.
 - **Its time** is the limit of a task, and the reviewer is told how much is left. Here it starts even with less than 6 minutes.
