@@ -27,6 +27,7 @@ pub mod public;
 mod publish;
 pub mod queue;
 pub mod record;
+pub mod report;
 pub mod review;
 pub mod stage;
 pub mod stop;
@@ -39,15 +40,80 @@ pub fn version() -> String {
     format!("{} ({})", env!("CARGO_PKG_VERSION"), option_env!("GAIA_COMMIT").unwrap_or("dev"))
 }
 
+/// What a stop is about, to be counted. It goes to the record next to the text, and decides nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Time,
+    /// Of a sandbox, or of this computer.
+    Disk,
+    /// Any other limit, such as the changed lines.
+    Limit,
+    /// The usage limit of the subscription or of the API key.
+    Usage,
+    /// The checks of the project, or a rule of gaia, did not pass, also when there are no more attempts.
+    Gate,
+    Ci,
+    /// Of the review, serious and proved.
+    Finding,
+    /// It waits for an answer, or the answer does not let it go on.
+    Question,
+    /// The model refused, or its token is in the change.
+    Refusal,
+    /// By `gaia stop`, or `gaia` died.
+    Interrupted,
+    /// Something failed, in the agent or around it.
+    Error,
+    Other,
+}
+
+impl Kind {
+    pub const ALL: [Self; 12] = [
+        Self::Time,
+        Self::Disk,
+        Self::Limit,
+        Self::Usage,
+        Self::Gate,
+        Self::Ci,
+        Self::Finding,
+        Self::Question,
+        Self::Refusal,
+        Self::Interrupted,
+        Self::Error,
+        Self::Other,
+    ];
+
+    /// How it is in the record and in `gaia status`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Time => "time",
+            Self::Disk => "disk",
+            Self::Limit => "limit",
+            Self::Usage => "usage",
+            Self::Gate => "gate",
+            Self::Ci => "ci",
+            Self::Finding => "finding",
+            Self::Question => "question",
+            Self::Refusal => "refusal",
+            Self::Interrupted => "interrupted",
+            Self::Error => "error",
+            Self::Other => "other",
+        }
+    }
+
+    pub fn of(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.name() == name)
+    }
+}
+
 /// Why a task did not go on. Each reason leaves the task in a different state.
 #[derive(Debug)]
 pub enum Stop {
     /// A person has to answer or look at something.
-    Waiting(String),
+    Waiting(Kind, String),
     /// The same, because of what the agent did: it refused, or the token of the model is in the change.
     Refused(String),
-    /// A limit was reached.
-    Limit(String),
+    /// A limit was reached, or nothing else can be tried.
+    Limit(Kind, String),
     /// No free disk on this computer, which is not a limit of the agent.
     NoSpace(String),
     /// The limit of time, which the review treats apart: the code is already written and checked.
@@ -59,7 +125,8 @@ pub enum Stop {
     /// The agent worked until the end and has nothing to hand in. What fails around it is `Failed`.
     GaveUp(String),
     Failed(String),
-    /// The same, when it says nothing about the task: Docker, GitHub or the server of the project did not do what was asked.
+    /// The same, when it says nothing about the task: Docker, GitHub or the server of the project did not do what was asked,
+    /// or the agent could not reach the API.
     Around(String),
 }
 
@@ -77,13 +144,27 @@ pub(crate) fn around<T>(result: Result<T>) -> Result<T> {
     })
 }
 
+impl Stop {
+    pub fn kind(&self) -> Kind {
+        match self {
+            Self::Waiting(kind, _) | Self::Limit(kind, _) => *kind,
+            Self::Refused(_) => Kind::Refusal,
+            Self::NoSpace(_) => Kind::Disk,
+            Self::Time(_) => Kind::Time,
+            Self::Paused(_) => Kind::Usage,
+            Self::Asked => Kind::Interrupted,
+            Self::GaveUp(_) | Self::Failed(_) | Self::Around(_) => Kind::Error,
+        }
+    }
+}
+
 impl std::fmt::Display for Stop {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
-            Self::Waiting(text)
+            Self::Waiting(_, text)
             | Self::Refused(text)
             | Self::NoSpace(text)
-            | Self::Limit(text)
+            | Self::Limit(_, text)
             | Self::Time(text)
             | Self::GaveUp(text)
             | Self::Failed(text)

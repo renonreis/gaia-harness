@@ -322,6 +322,47 @@ fn a_killed_gaia_continues_from_the_stage_where_it_was() {
     }
 }
 
+/// How many copies of the record there are.
+fn backups(w: &World) -> usize {
+    let names = fs::read_dir(w.path("state/backups")).into_iter().flatten().flatten().map(|f| f.file_name());
+    names.filter(|name| name.to_string_lossy().ends_with(".db") && name != "gaia-unfinished.db").count()
+}
+
+#[test]
+fn a_copy_of_the_record_that_fails_is_said_and_the_task_ends_as_always() {
+    let w = World::new("run-backup-fails");
+    w.write("state/backups", "in the way");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("the record could not be copied") && text.contains("the work goes on without it"), "{text}");
+    assert_eq!((w.log().as_str(), w.read("state/backups").as_str()), ("plan execute", "in the way"));
+    fs::remove_file(w.path("state/backups")).unwrap();
+    // The next task has nothing in the way.
+    assert_eq!(w.gaia(&["run", "8"]).0, Some(0));
+    assert_eq!(backups(&w), 1, "one for all the stages");
+}
+
+#[test]
+fn a_step_without_time_shows_what_it_used_until_then() {
+    let w = World::new("run-time-used");
+    let usage =
+        r#"{"input_tokens":5,"cache_creation_input_tokens":30,"cache_read_input_tokens":4000,"output_tokens":1}"#;
+    let turn = format!(r#"echo '{{"type":"assistant","message":{{"id":"m1","usage":{usage},"content":[]}}}}'"#);
+    w.agent(&answer(CONTRACT), &format!("touch \"$W/writing\"\n{turn}\nsleep 60"));
+    w.kill_while_writing(&["run", "7"]);
+    // Enough to prepare the sandbox and get to the agent.
+    w.used(45 * 60 - 12);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(3), "plan execute execute"), "{text}");
+    let (_, status) = w.gaia(&["status", "7"]);
+    let step = status.split_once("\nexecute 1: out of time").unwrap_or_else(|| panic!("{status}")).1;
+    let step = step.split("\n\n").next().unwrap();
+    assert!(!step.contains("unknown time") && !step.contains("Agent: 0 s"), "{step}");
+    let expected = "at API prices: unknown. Tokens: 5 in, unknown out; cache: 30 written, 4,000 read. Turns: 1\n";
+    assert!(step.contains(expected), "{step}");
+    assert!(text.contains("Not all the tokens are included: "), "{text}");
+}
+
 #[test]
 fn a_failure_after_the_push_does_not_send_twice() {
     let w = World::new("run-push");
@@ -564,16 +605,25 @@ fn the_fix_of_a_failure_in_ci_changes_no_image() {
     w.write("repo/gaia.toml", "checks = [\"sh check.sh\"]\nvisual_checks = [\"Images\"]\n");
     w.commit("chore: name the visual check");
     // The first version may bring one, and the fix may not change it.
-    let contract = CONTRACT.replace(r#"["hello.txt"]"#, r#"["hello.txt","a.PNG","a.gif"]"#);
-    w.agent(
-        &answer(&contract),
-        &format!("echo x >> a.PNG; echo x >> a.gif; echo hello > hello.txt\n{}", answer(REPORT)),
-    );
+    let endings = "png apng jpg jpeg webp gif svg avif bmp ico tif tiff heic heif jxl";
+    // Two names, because some disks do not tell upper case from lower case.
+    let images: Vec<_> =
+        endings.split(' ').flat_map(|e| [format!("a.{e}"), format!("b.{}", e.to_uppercase())]).collect();
+    let contract =
+        CONTRACT.replace(r#"["hello.txt"]"#, &format!(r#"["hello.txt","a.txt","{}"]"#, images.join("\",\"")));
+    let write = format!("for f in a.txt {}; do echo x >> $f; done; echo hello > hello.txt\n", images.join(" "));
+    w.agent(&answer(&contract), &(write + &answer(REPORT)));
     w.write("gh/checks", &checks(&[("tests", "fail"), ("Images", "pass")]));
     let (code, text) = w.gaia(&["run", "7"]);
     assert_eq!((code, w.log().as_str()), (Some(3), "plan execute execute"), "{text}");
-    for name in ["a.PNG", "a.gif"] {
-        assert!(text.contains(&format!("`{name}` is an image: leave it as it was")), "{text}");
+    for name in &images {
+        assert!(text.contains(&format!("`{name}` is an image: leave it as it was")), "{name}: {text}");
+    }
+    assert!(!text.contains("`a.txt` is an image"), "{text}");
+    for document in [include_str!("../docs/architecture.md"), include_str!("../docs/architecture.pt-BR.md")] {
+        for ending in endings.split(' ') {
+            assert!(document.contains(&format!("`.{ending}`")), "the document has .{ending}");
+        }
     }
 }
 
@@ -1019,7 +1069,111 @@ fn a_cancelled_task_stays_cancelled_after_the_merge() {
     w.write("gh/issue.json", &ISSUE.replace("OPEN", "CLOSED"));
     let (code, text) = w.gaia(&["run", "7"]);
     assert_eq!(code, Some(3), "{text}");
+    let (_, status) = w.gaia(&["status", "7"]);
+    assert!(status.contains("State: cancelled") && status.contains(MERGE), "{status}");
+    // Neither does cancelling it again.
+    assert_eq!(w.gaia(&["cancel", "7"]).0, Some(0));
     assert!(w.gaia(&["status", "7"]).1.contains("State: cancelled"));
+}
+
+/// How `gaia status` shows the merge of the fake GitHub.
+const MERGE: &str = "\nMerge: 5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e at 2026-01-05T10:00:00Z\n";
+
+/// A task that waits because of CI, and another issue that does not start.
+fn waiting_in_ci(name: &str) -> World {
+    let w = World::new(name);
+    w.write("gh/checks", &PASS.replace("pass", "cancel"));
+    w.write("gh/issue-8.json", &ISSUE.replace("OPEN", "CLOSED"));
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(3));
+    w
+}
+
+#[test]
+fn running_another_task_ends_the_merged_one_and_keeps_the_commit_and_the_date() {
+    let w = waiting_in_ci("run-merge-other");
+    // Without a merge, nothing is recorded, and the state stays.
+    for state in ["OPEN", "CLOSED"] {
+        w.write("gh/state", state);
+        let (_, text) = w.gaia(&["run", "8"]);
+        let (_, status) = w.gaia(&["status", "7"]);
+        assert!(status.contains("State: waiting (ci)") && !status.contains("Merge:"), "{state}: {text}\n{status}");
+    }
+    w.write("gh/state", "MERGED");
+    let (_, text) = w.gaia(&["run", "8"]);
+    assert!(text.contains("Issue #7 of o/r: the pull request was merged, so the task is done. https:"), "{text}");
+    let (_, status) = w.gaia(&["status", "7"]);
+    assert!(status.contains("State: done (done)") && status.contains(MERGE), "{status}");
+    assert_eq!((w.worktrees(), w.log().as_str()), (0, "plan execute"));
+    // It is known now, so nobody asks again.
+    w.write("gh/state", "OPEN");
+    let (_, text) = w.gaia(&["run", "8"]);
+    assert!(!text.contains("Issue #7") && w.gaia(&["status", "7"]).1.contains(MERGE), "{text}");
+}
+
+#[test]
+fn a_merge_that_cannot_be_seen_is_said_and_ends_nothing() {
+    let w = waiting_in_ci("run-merge-unseen");
+    w.write("gh/state", "MERGED");
+    let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+    record.execute("UPDATE tasks SET pr = 'unreadable'", []).unwrap();
+    let (_, text) = w.gaia(&["run", "8"]);
+    assert!(text.contains("could not see if 1 pull request(s) were merged, such as unreadable: "), "{text}");
+    let (_, status) = w.gaia(&["status", "7"]);
+    assert!(status.contains("State: waiting (ci)") && !status.contains("Merge:"), "{status}");
+}
+
+#[test]
+fn a_merge_during_the_wait_for_ci_ends_the_task_without_the_agent() {
+    let w = World::new("run-merge-ci");
+    w.write("gh/checks", &PASS.replace("pass", "fail"));
+    // The person merges as soon as the pull request opens.
+    w.reviewer(&format!("echo MERGED > \"$W/gh/state\"\n{}", world::review("[]")));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute"), "{text}");
+    assert!(text.contains("Issue #7: the pull request was merged, so the task is done"), "{text}");
+    let (_, status) = w.gaia(&["status", "7"]);
+    assert!(status.contains("State: done (done)") && status.contains(MERGE), "{status}");
+}
+
+#[test]
+fn cancelling_after_the_merge_records_the_task_as_done_and_says_so() {
+    let w = waiting_in_ci("run-cancel-merged");
+    w.write("state/worktrees/o-r-7/mine.txt", "mine");
+    w.write("gh/state", "MERGED");
+    let (code, text) = w.gaia(&["cancel", "7"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("the pull request was merged, so the task is done, and not cancelled. https:"), "{text}");
+    assert!(text.contains("has changes that gaia did not make"), "{text}");
+    assert_eq!(w.read("state/worktrees/o-r-7/mine.txt"), "mine", "the work of the person stays");
+    let (_, status) = w.gaia(&["status", "7"]);
+    assert!(status.contains("State: done (done)") && status.contains(MERGE) && !status.contains("Reason"), "{status}");
+    // The merge is already known, so this does not need GitHub.
+    w.write("gh/offline", "");
+    let (code, text) = w.gaia(&["cancel", "7", "--force"]);
+    assert_eq!((code, w.worktrees()), (Some(0), 0), "{text}");
+    assert!(w.gaia(&["status", "7"]).1.contains("State: done (done)"));
+}
+
+#[test]
+fn cancelling_without_github_cancels_and_says_that_it_could_not_check() {
+    let w = waiting_in_ci("run-cancel-offline");
+    w.write("gh/state", "MERGED");
+    w.write("gh/offline", "");
+    let (code, text) = w.gaia(&["cancel", "7"]);
+    assert_eq!((code, w.worktrees()), (Some(0), 0), "{text}");
+    assert!(text.contains("could not check if https://github.com/o/r/pull/9 was merged: "), "{text}");
+    assert!(text.contains("Issue #7 cancelled."), "{text}");
+    let (_, status) = w.gaia(&["status", "7"]);
+    assert!(status.contains("State: cancelled") && !status.contains("Merge:"), "{status}");
+}
+
+#[test]
+fn cancelling_with_the_pull_request_open_cancels() {
+    let w = waiting_in_ci("run-cancel-open");
+    let (code, text) = w.gaia(&["cancel", "7"]);
+    assert!(code == Some(0) && text.contains("Issue #7 cancelled.") && !text.contains("could not check"), "{text}");
+    let (_, status) = w.gaia(&["status", "7"]);
+    assert!(status.contains("State: cancelled") && !status.contains("Merge:"), "{status}");
 }
 
 #[test]

@@ -2,7 +2,7 @@
 //!
 //! Preferences: the project wins. Safety: the most restrictive wins. A project may ask for a domain, but only the
 //! person allows it, and it may lower a limit but not raise it.
-use crate::{Result, Stop, fail};
+use crate::{Kind, Result, Stop, fail};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -189,9 +189,12 @@ pub fn domains(personal: &Personal, project: &Project) -> Result<String> {
             return fail(format!("invalid domain in gaia.toml: {d:?}"));
         }
         if !personal.allow_domains.contains(d) {
-            return Err(Stop::Waiting(format!(
-                "the project asks for access to {d}. To allow it, add it to `allow_domains` in your config.toml"
-            )));
+            return Err(Stop::Waiting(
+                Kind::Other,
+                format!(
+                    "the project asks for access to {d}. To allow it, add it to `allow_domains` in your config.toml"
+                ),
+            ));
         }
     }
     Ok([&[MODEL_DOMAIN.to_string()][..], &project.domains].concat().join(" "))
@@ -270,7 +273,7 @@ mod tests {
         let (none, asks) = (project(""), project("domains = [\"example.com\"]"));
         let allows = Personal { allow_domains: vec!["example.com".into()], ..Personal::default() };
         assert_eq!(domains(&allows, &none).unwrap(), MODEL_DOMAIN);
-        assert!(matches!(domains(&Personal::default(), &asks), Err(Stop::Waiting(_))));
+        assert!(matches!(domains(&Personal::default(), &asks), Err(Stop::Waiting(..))));
         assert_eq!(domains(&allows, &asks).unwrap(), "api.anthropic.com example.com");
         for wrong in ["*", ".com", "a.com b.com", "com"] {
             let asks = project(&format!("domains = [\"{wrong}\"]"));

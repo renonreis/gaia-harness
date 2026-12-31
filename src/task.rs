@@ -9,7 +9,7 @@ use crate::progress::{PREPARING, Waiting};
 use crate::record::{Record, Task, Usage};
 use crate::stop::{Phase, Work};
 use crate::usage::PaidBy;
-use crate::{Result, Stop, agent, cmd, fail, github, guard, keep, login, person, stage, stop};
+use crate::{Kind, Result, Stop, agent, cmd, fail, github, guard, keep, login, person, stage, stop};
 use std::cell::Cell;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -120,6 +120,9 @@ pub fn run(options: Options) -> Result<bool> {
 pub(crate) fn run_in_place(options: Options) -> Result<bool> {
     let h = start(options)?;
     let next = h.after_pull_request();
+    if let Some(why) = keep::merges(&h.record, &h.lock_name())? {
+        eprintln!("gaia: {why}");
+    }
     keep::finished_worktrees(&h.record, &h.lock_name())?;
     let t = match next? {
         Next::End(t) => return h.end(&t, Ok(true)),
@@ -195,7 +198,7 @@ pub(crate) fn recover(state: &Path, record: &Record, mine: &str) -> Result<()> {
         let layer = Layer::new(state, &run, "rust")?;
         layer.destroy_all().map_err(|e| Stop::Around(format!("could not clean up. Is Docker running? {e}")))?;
         record.save_paid_by(step, PaidBy::one(layer.paid_by()))?;
-        record.end_step(step, outcome, "")?;
+        record.end_step(step, outcome, (outcome == "interrupted").then_some(Kind::Interrupted), "")?;
     }
     Ok(())
 }
@@ -235,6 +238,10 @@ impl Harness {
         done
     }
 
+    pub(crate) fn view(&self, url: &str) -> Result<github::PullRequest> {
+        keep::view(&self.record, &self.repo, url)
+    }
+
     fn lock_name(&self) -> String {
         keep::name(&self.name, self.options.issue)
     }
@@ -250,10 +257,9 @@ impl Harness {
         let over = |t: &Task| self.options.restart || t.state == "cancelled" || t.state == "stopped";
         let Some(mut t) = latest.filter(|t| !over(t)) else { return Ok(Next::Pick) };
         let Some(url) = t.pr.clone() else { return Ok(Next::Pick) };
-        match github::view(&self.repo, &url)?.state.as_str() {
+        match self.view(&url)?.state.as_str() {
             "MERGED" => {
-                (t.state, t.stage, t.reason) = ("done".into(), "done".into(), String::new());
-                self.record.save(&t)?;
+                keep::end_merged(&self.record, &mut t)?;
                 say!("Issue #{}: the pull request was merged, so the task is done. {url}", t.issue);
                 Ok(match self.changed(&t)? {
                     Some(issue) => Next::Again(t, issue),
@@ -263,16 +269,17 @@ impl Harness {
             "CLOSED" => {
                 let why = keep::closed(&url, t.issue);
                 if t.state == "done" {
-                    (t.state, t.reason) = ("waiting".into(), why.clone());
+                    (t.state, t.kind, t.reason) = ("waiting".into(), Some(Kind::Other), why.clone());
                     self.record.save(&t)?;
                 }
                 match self.changed(&t)? {
                     Some(issue) => {
+                        t.kind = None;
                         t.reason =
                             format!("{url} was closed without a merge; the issue changed and was approved again");
                         Ok(Next::Again(t, issue))
                     }
-                    None => Err(Stop::Waiting(why)),
+                    None => Err(Stop::Waiting(Kind::Other, why)),
                 }
             }
             _ => Ok(Next::Pick),
@@ -317,7 +324,7 @@ impl Harness {
             if self.options.unattended
                 && let Some(why) = if same { goes_on(&self.record, &t)? } else { Some("the issue changed".into()) }
             {
-                return Err(Stop::Waiting(format!("issue #{number} was left alone: {why}")));
+                return Err(Stop::Waiting(Kind::Other, format!("issue #{number} was left alone: {why}")));
             }
             let why = match t.state.as_str() {
                 _ if self.options.restart => "starting over, as asked",
@@ -327,6 +334,9 @@ impl Harness {
                 _ => {
                     say!("Continuing issue #{number} from the stage: {}", t.stage);
                     t.cuts += u64::from(t.died());
+                    if t.state == "running" {
+                        t.kind = Some(Kind::Interrupted);
+                    }
                     // Counted once, even if this one is cut before the first stage.
                     if t.state == "running" || t.state == "paused" {
                         t.state = "interrupted".into();
@@ -340,7 +350,7 @@ impl Harness {
             };
             keep::untouched(&self.state, &self.record, &t)?;
             say!("Issue #{number}: {why}");
-            keep::discard(&self.state, &self.record, &mut t, "cancelled", why)?;
+            keep::discard(&self.state, &self.record, &mut t, "cancelled", Kind::Other, why)?;
         }
         let mut t = self.new_task(issue)?;
         self.record.add_task(&mut t)?;
@@ -379,14 +389,17 @@ impl Harness {
     /// Goes through the stages and records how it ended.
     fn finish(&self, t: &mut Task) -> Result<bool> {
         loop {
-            (t.state, t.reason, t.resumes_at, t.asks) = ("running".into(), String::new(), None, false);
+            (t.state, t.kind, t.reason) = ("running".into(), None, String::new());
+            (t.resumes_at, t.asks) = (None, false);
             stop::now(|| self.record.save(t), |w| w.phase = Phase::Working)?;
             // What is already on GitHub is for the person to continue, not something to start over.
             let result = self.advance(t).map_err(|stop| match (stop, &t.pr) {
-                (Stop::Limit(why), Some(pr)) => Stop::Waiting(format!("{why}\nThe pull request stays open: {pr}")),
+                (Stop::Limit(kind, why), Some(pr)) => {
+                    Stop::Waiting(kind, format!("{why}\nThe pull request stays open: {pr}"))
+                }
                 (Stop::NoSpace(why), pr) => {
                     let pr = pr.as_ref().map_or_else(String::new, |pr| format!("\nThe pull request stays open: {pr}"));
-                    Stop::Waiting(format!("{why}. {KEPT} Free some space and run it again{pr}"))
+                    Stop::Waiting(Kind::Disk, format!("{why}. {KEPT} Free some space and run it again{pr}"))
                 }
                 (stop, _) => stop,
             });
@@ -394,12 +407,13 @@ impl Harness {
                 (t.state, t.stage) = ("done".into(), "done".into());
                 self.record.save(t)?;
                 let pr = t.pr.clone().unwrap_or_default();
-                let text = format!("Issue #{}: the pull request is ready to review. {pr}", t.issue);
+                let how = if t.merge.is_some() { "was merged, so the task is done" } else { "is ready to review" };
+                let text = format!("Issue #{}: the pull request {how}. {pr}", t.issue);
                 say!("\n{text}");
                 person::notify(&self.personal, &text);
                 return Ok(true);
             };
-            t.reason = stop.to_string();
+            (t.kind, t.reason) = (Some(stop.kind()), stop.to_string());
             match &stop {
                 Stop::Paused(resumes_at) => {
                     (t.state, t.resumes_at) = ("paused".into(), *resumes_at);
@@ -428,16 +442,16 @@ impl Harness {
                     self.record.save(t)?;
                     return Err(stop);
                 }
-                Stop::Waiting(_) | Stop::Refused(_) | Stop::NoSpace(_) | Stop::Time(_) => {
+                Stop::Waiting(..) | Stop::Refused(_) | Stop::NoSpace(_) | Stop::Time(_) => {
                     let questions = self.record.questions(t.id)?;
                     t.asks = questions.iter().any(|q| q.answer.is_none() || q.refused());
                     t.state = "waiting".into();
                 }
-                Stop::Limit(_) => {
+                Stop::Limit(kind, _) => {
                     t.state = "stopped".into();
                     let reason = t.reason.clone();
                     // Why it stopped is still worth more than a worktree that could not be removed.
-                    if let Err(why) = keep::discard(&self.state, &self.record, t, "stopped", &reason) {
+                    if let Err(why) = keep::discard(&self.state, &self.record, t, "stopped", *kind, &reason) {
                         eprintln!("gaia: the worktree stays: {why}");
                     }
                 }
@@ -466,14 +480,20 @@ impl Harness {
         self.continuing.set(true);
         while t.stage != "done" {
             stop::check()?;
+            if let Err(why) = keep::back_up(&self.record) {
+                eprintln!("gaia: {why}");
+            }
             match (self.advance_one(t, &rules), &t.pr) {
                 (Err(Stop::Time(why)), pr) => {
                     let pr = pr.as_ref().map_or_else(|| KEPT.into(), |pr| format!("The pull request stays open: {pr}"));
-                    return Err(Stop::Waiting(format!("{why}\n{pr}\n{}", self.after_time(t, &rules)?)));
+                    return Err(Stop::Waiting(Kind::Time, format!("{why}\n{pr}\n{}", self.after_time(t, &rules)?)));
                 }
                 (Err(Stop::Refused(why)), Some(pr)) => {
                     let (why, next) = (why.trim_end_matches(agent::REWRITE), self.way_out(t)?);
-                    return Err(Stop::Waiting(format!("{why}\nThe pull request stays open: {pr}\nTo go on, {next}")));
+                    return Err(Stop::Waiting(
+                        Kind::Refusal,
+                        format!("{why}\nThe pull request stays open: {pr}\nTo go on, {next}"),
+                    ));
                 }
                 (result, _) => result?,
             }
@@ -603,14 +623,14 @@ impl Harness {
             };
             self.record.save_usage(step, &Usage::nothing())?;
             let _ = self.record.save_measures(step, &Measures::default());
-            self.record.end_step(step, "out of time", &stop.to_string())?;
+            self.record.end_step(step, "out of time", Some(stop.kind()), &stop.to_string())?;
             return Err(stop);
         }
         let layer = Layer::new(&self.state, &run, rules.stack)?;
         say!("== {} {attempt} (run {run})", t.stage);
         // Before anything is created. The task waits: what was already done is still good when there is space again.
         layer.host_disk().map_err(|e| match e {
-            Stop::Limit(why) => Stop::Waiting(format!("{why}. Free some space and run it again")),
+            Stop::Limit(kind, why) => Stop::Waiting(kind, format!("{why}. Free some space and run it again")),
             e => e,
         })?;
         let preparing = Waiting::on(PREPARING);
@@ -630,18 +650,25 @@ impl Harness {
         layer.destroy_all()?;
         let (outcome, detail) = match &result {
             Ok(problems) if problems.is_empty() => ("passed", String::new()),
+            // It worked, and what it found stops the change.
+            Ok(problems) if t.stage == "review" => ("findings", problems.join("\n")),
             Ok(problems) => ("failed", problems.join("\n")),
-            Err(Stop::Limit(e)) => ("limit", e.clone()),
+            Err(Stop::Limit(_, e)) => ("limit", e.clone()),
             Err(Stop::NoSpace(e)) => ("no space", e.clone()),
             Err(Stop::Refused(e)) => ("refused", e.trim_end_matches(agent::REWRITE).into()),
             Err(Stop::Time(e)) => ("out of time", e.clone()),
             Err(Stop::Paused(_)) => ("paused", String::new()),
             Err(e @ Stop::Asked) => ("interrupted", e.to_string()),
-            Err(Stop::Waiting(e)) => ("waiting", e.clone()),
+            Err(Stop::Waiting(_, e)) => ("waiting", e.clone()),
             Err(Stop::GaveUp(e)) => ("gave up", e.clone()),
             Err(Stop::Failed(e) | Stop::Around(e)) => ("error", e.clone()),
         };
-        self.record.end_step(step, outcome, &cmd::tail(detail.as_bytes(), 30))?;
+        let kind = match &result {
+            Err(stop) => Some(stop.kind()),
+            Ok(problems) if problems.is_empty() => None,
+            Ok(_) => Some(if t.stage == "review" { Kind::Finding } else { Kind::Gate }),
+        };
+        self.record.end_step(step, outcome, kind, &cmd::tail(detail.as_bytes(), 30))?;
         result
     }
 
@@ -752,10 +779,13 @@ impl Harness {
             tools: ask.tools,
             resume: None,
         };
+        let keeper = Record::open(&self.state)?;
+        // As with the measures, numbers that could not be kept are not known, and that is all.
+        let so_far = move |usage: &Usage| drop(keeper.save_progress(step, usage));
         let (usage, answer) = match &ask.writes {
-            None => agent::run(layer, &request),
+            None => agent::run(layer, &request, so_far),
             Some(Writes { base, .. }) => {
-                let result = keep::while_copying(&self.repo, base, layer, || agent::run(layer, &request));
+                let result = keep::while_copying(&self.repo, base, layer, || agent::run(layer, &request, so_far));
                 if result.1.is_err() && layer.unsaved.load(std::sync::atomic::Ordering::Relaxed) {
                     let _ = keep::copy(&self.repo, base, layer);
                 }
@@ -791,7 +821,8 @@ fn more_time(minutes: u64, asked: Option<u64>, from: u64, had_none: bool, most: 
 
 fn no_secret(issue: &github::Issue) -> Result<()> {
     let text = format!("{}\n{}", issue.title, issue.body);
-    guard::rule("secrets", &text).map_err(|e| Stop::Waiting(format!("the issue seems to have a secret: {e}")))
+    guard::rule("secrets", &text)
+        .map_err(|e| Stop::Waiting(Kind::Gate, format!("the issue seems to have a secret: {e}")))
 }
 
 fn branch(issue: u64, title: &str, earlier: usize) -> String {

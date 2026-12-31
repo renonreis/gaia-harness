@@ -2,7 +2,7 @@ mod common;
 mod world;
 
 use std::fs;
-use world::{CONTRACT, PASS, REPORT, World, answer};
+use world::{CONTRACT, PASS, REPORT, World, answer, review};
 
 #[test]
 fn without_tasks_the_commands_say_so_and_do_nothing() {
@@ -37,6 +37,43 @@ fn outside_a_project_the_error_is_clear() {
     let output = w.command(&["status", "7"]).current_dir("/").output().unwrap();
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&output.stderr).contains("git rev-parse failed"));
+}
+
+/// Takes out of the record what this version added, as the version before it would have left it.
+fn as_the_version_before(w: &World) {
+    let db = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+    let old = "ALTER TABLE tasks DROP COLUMN merge_commit; ALTER TABLE tasks DROP COLUMN merged_at;
+               ALTER TABLE tasks DROP COLUMN merge_watched; ALTER TABLE steps DROP COLUMN findings; DROP TABLE findings";
+    db.execute_batch(old).unwrap();
+}
+
+#[test]
+fn a_task_from_the_version_before_shows_what_is_not_known_until_github_says_it() {
+    let w = World::new("status-before");
+    let detail = r#"[{"file":"hello.txt","line":1,"severity":"fix","problem":"A detail","case":"Read it","proof":"read","evidence":"hello.txt:1","security":false}]"#;
+    w.reviewer(&world::review(detail));
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(0));
+    let (_, status) = w.gaia(&["status", "7"]);
+    assert!(!status.contains("Merge:") && !status.contains("each finding: unknown"), "{status}");
+    as_the_version_before(&w);
+    let unknown = "\n  What was done with each finding: unknown\n";
+    w.write("gh/offline", "");
+    let (code, status) = w.gaia(&["status", "7"]);
+    assert_eq!(code, Some(0), "it does not need GitHub: {status}");
+    assert!(status.contains("State: done (done)") && status.contains("\nMerge: unknown\n"), "{status}");
+    assert!(status.contains("minor, read in the code. hello.txt:1: A detail") && status.contains(unknown), "{status}");
+
+    // An open one says nothing about a merge.
+    fs::remove_file(w.path("gh/offline")).unwrap();
+    w.write("gh/issue-8.json", &world::ISSUE.replace("OPEN", "CLOSED"));
+    w.gaia(&["run", "8"]);
+    assert!(w.gaia(&["status", "7"]).1.contains("\nMerge: unknown\n"));
+    w.write("gh/state", "MERGED");
+    w.gaia(&["run", "8"]);
+    let (_, status) = w.gaia(&["status", "7"]);
+    let merge = "\nMerge: 5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e at 2026-01-05T10:00:00Z\n";
+    assert!(status.contains("State: done (done)") && status.contains(merge), "{status}");
+    assert!(status.contains(unknown), "nobody guesses what was done with it: {status}");
 }
 
 /// One call of the model, with its context in three parts, and what it asks for.
@@ -221,6 +258,134 @@ fn a_command_in_the_status_cannot_command_the_terminal() {
     assert!(!text.contains(|c: char| c != '\n' && (c.is_control() || "\u{202e}\u{200b}".contains(c))), "{text:?}");
     let long = text.lines().find(|l| l.contains("漢漢")).unwrap();
     assert!(long.ends_with('…') && long.chars().count() < 80, "{long}");
+}
+
+/// The state and the kind of the task, and the outcome and the kind of its last attempt, as they are in the record.
+fn recorded(w: &World) -> [String; 4] {
+    let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+    let sql = "SELECT state, coalesce(tasks.kind, ''), coalesce(outcome, ''), coalesce(steps.kind, '')
+               FROM tasks LEFT JOIN steps ON steps.task = tasks.id ORDER BY tasks.id DESC, steps.id DESC LIMIT 1";
+    record.query_row(sql, [], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?])).unwrap()
+}
+
+/// The line of the only task, in the list of all of them.
+fn listed(w: &World) -> String {
+    let (_, text) = w.gaia(&["status"]);
+    text.lines().find(|line| line.starts_with("#7 ")).unwrap_or_else(|| panic!("{text}")).to_string()
+}
+
+#[test]
+fn each_kind_of_stop_is_recorded_and_shown_in_the_task_and_in_the_attempt() {
+    let says = |line: &str| format!("echo '{line}'; exit");
+    let writes = |lines: &str| format!("{lines}\n{}", answer(REPORT));
+    let (plan, write) = (answer(CONTRACT), writes("echo hello > hello.txt"));
+    let asks =
+        answer(&CONTRACT.replace(r#""questions":[]"#, r#""questions":[{"question":"Go?","recommendation":"No"}]"#));
+    let used_up = says(r#"{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"x"}"#);
+    let refuses = says(r#"{"type":"system","subtype":"model_refusal_no_fallback"}"#);
+    let changes = says(r#"{"type":"assistant","message":{"model":"claude-other"}}"#);
+    let over = "touch \"$W/state/used\"; sleep 60";
+    let run = |more: &[&'static str]| [&["run", "7"], more].concat();
+    // The name of the case, the arguments, both agents, and what is recorded about the task and its last attempt.
+    for (name, args, plan, write, expected) in [
+        ("time", run(&["--minutes", "0"]), &*plan, &*write, ["waiting", "time", "out of time", "time"]),
+        ("disk", run(&[]), over, &write, ["stopped", "disk", "limit", "disk"]),
+        ("no-space", run(&[]), &plan, &write, ["waiting", "disk", "no space", "disk"]),
+        (
+            "limit",
+            run(&["--lines", "49"]),
+            &plan,
+            &writes("seq 50 > hello.txt"),
+            ["stopped", "limit", "limit", "limit"],
+        ),
+        ("usage", run(&[]), &used_up, &write, ["paused", "usage", "paused", "usage"]),
+        (
+            "gate",
+            run(&["--attempts", "1"]),
+            &plan,
+            &writes("echo bye > hello.txt"),
+            ["stopped", "gate", "failed", "gate"],
+        ),
+        // CI is not an attempt of the agent: the last one, which was the review, passed.
+        ("ci", run(&[]), &plan, &write, ["waiting", "ci", "passed", ""]),
+        ("finding", run(&[]), &plan, &write, ["waiting", "finding", "findings", "finding"]),
+        ("question", run(&[]), &asks, &write, ["waiting", "question", "passed", ""]),
+        ("refusal", run(&[]), &refuses, &write, ["waiting", "refusal", "refused", "refusal"]),
+        ("error", run(&[]), "exit 1", &write, ["failed", "error", "error", "error"]),
+        ("other", run(&[]), &changes, &write, ["waiting", "other", "waiting", "other"]),
+    ] {
+        let w = World::new(&format!("kind-{name}"));
+        w.agent(plan, write);
+        match name {
+            "no-space" => w.write("state/docker-full", ""),
+            "ci" => w.write("gh/checks", &PASS.replace("pass", "cancel")),
+            // About security, so that it does not go back to the author.
+            "finding" => w.reviewer(&review(
+                r#"[{"file":"hello.txt","line":1,"severity":"blocks","problem":"It leaks","case":"Read it","proof":"read","evidence":"hello.txt:1","security":true}]"#,
+            )),
+            _ => (),
+        }
+        let (code, text) = w.gaia(&args);
+        assert!(code.is_some_and(|code| code != 0), "{name}: {text}");
+        assert_eq!(recorded(&w), expected, "{name}: {text}");
+        let [state, kind, outcome, of_attempt] = expected;
+        let line = listed(&w);
+        assert_eq!(line.split_whitespace().skip(1).take(2).collect::<Vec<_>>(), [state, kind], "{name}: {line}");
+        let (_, status) = w.gaia(&["status", "7"]);
+        assert!(status.contains(&format!("\nKind: {kind}\nReason: ")), "{name}: {status}");
+        let last = status.rsplit("\n\n").find(|part| part.contains("\n  Agent: ")).unwrap();
+        assert!(last.contains(&format!(" 1: {outcome}, ")), "{name}: {status}");
+        let shown = last.lines().find_map(|line| line.strip_prefix("  Kind: ")).unwrap_or_default();
+        assert_eq!(shown, of_attempt, "{name}: {status}");
+    }
+}
+
+#[test]
+fn a_task_whose_gaia_died_is_interrupted_and_one_that_ended_has_no_kind() {
+    let w = World::new("kind-died");
+    w.agent("touch \"$W/writing\"; sleep 60", "");
+    w.kill_while_writing(&["run", "7"]);
+    let line = listed(&w);
+    assert!(line.contains(" interrupted  interrupted plan "), "{line}");
+    assert!(w.gaia(&["status", "7"]).1.contains("\nKind: interrupted\n"));
+    w.agent(&answer(CONTRACT), &format!("echo hello > hello.txt\n{}", answer(REPORT)));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(recorded(&w), ["done", "", "passed", ""]);
+    let (_, status) = w.gaia(&["status", "7"]);
+    assert_eq!(status.matches("Kind: ").count(), 1, "only the attempt that was cut: {status}");
+    let cut = status.split("\nplan 1: ").nth(1).unwrap();
+    assert!(cut.starts_with("interrupted, ") && cut.contains("\n  Kind: interrupted\n"), "{status}");
+}
+
+#[test]
+fn a_step_that_ended_keeps_the_final_numbers_of_the_agent() {
+    let result = r#"{"type":"result","subtype":"success","is_error":false,"num_turns":9,"duration_ms":61000,"total_cost_usd":0.5,"usage":{"input_tokens":70,"output_tokens":800,"cache_creation_input_tokens":90,"cache_read_input_tokens":1000},"structured_output":"#;
+    let result = answer(CONTRACT).replace(&answer("").lines().nth(1).unwrap().replace('}', ""), result);
+    let events = [turn("m1", 100, &[]), turn("m1", 100, &[]), turn("m2", 200, &[])];
+    let events = events.map(|e| format!("echo '{e}'\n")).concat();
+    let shown = |name: &str, plan: &str| {
+        let w = World::new(name);
+        w.agent(plan, "exit 1");
+        assert_ne!(w.gaia(&["run", "7"]).0, Some(0));
+        let status = w.gaia(&["status", "7"]).1;
+        status
+            .split_once("\nplan 1: ")
+            .unwrap_or_else(|| panic!("{status}"))
+            .1
+            .split("\n\n")
+            .next()
+            .unwrap()
+            .to_string()
+    };
+    // Also when an answer is repeated after the result.
+    let text = shown("status-final", &format!("{events}{result}{events}"));
+    let expected = "Agent: 1 min 1 s. Checks: 0 s\n  Unknown if charged or an estimate, at API prices: US$ 0.50. Tokens: 70 in, 800 out; cache: 90 written, 1,000 read. Turns: 9\n";
+    assert!(text.starts_with("passed") && text.contains(expected), "{text}");
+    // Without one, only what the answers said, each one once.
+    let text = shown("status-no-result", &events);
+    let expected = "at API prices: unknown. Tokens: 6 in, unknown out; cache: 144 written, 150 read. Turns: 2\n";
+    assert!(text.starts_with("error") && text.contains(expected), "{text}");
 }
 
 /// Whether a line starts and ends like this, with a time and a duration that were read in between.
