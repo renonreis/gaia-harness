@@ -309,7 +309,7 @@ fn what_started_goes_on_before_new_issues_and_without_more_time() {
     }
     sql(&w, "UPDATE tasks SET state = 'paused', updated = 0, resumes_at = nullif(issue, 7) WHERE issue IN (2, 7)");
     sql(&w, "UPDATE tasks SET limits = NULL WHERE issue = 6");
-    sql(&w, "UPDATE tasks SET seconds = 1800 WHERE issue IN (3, 5)");
+    sql(&w, "UPDATE tasks SET seconds = 2700 WHERE issue IN (3, 5)");
     assert_eq!(w.gaia(&["answer", "3", "Yes"]).0, Some(0));
     agent(&w, READING);
     let (taken, said) = takes(&w, start(&w), NOTHING);
@@ -418,7 +418,7 @@ fn a_task_cut_twice_waits_for_the_person_who_may_still_go_on() {
 
 #[test]
 fn the_queue_keeps_a_limit_that_the_person_lowered() {
-    // Without the lower limit, each of these would go on: three attempts, 30 minutes and 400 lines.
+    // Without the lower limit, each of these would go on: three attempts, 45 minutes and 750 lines.
     let bye = format!("echo bye > hello.txt\n{}", answer(REPORT));
     let long = format!("printf 'hello\\n\\n\\n' > hello.txt\n{}", answer(REPORT));
     for (limit, value, writes, log, why) in [
@@ -534,4 +534,17 @@ fn a_limit_that_an_api_key_reached_does_not_hold_the_queue_after_a_stop() {
     assert_eq!((w.gaia(&["stop"]).0, other.wait().unwrap().code()), (Some(0), Some(3)));
     let (taken, said) = takes(&w, start(&w), "The queue goes on with issue #8");
     assert!(taken == "+8" && !said.contains("the usage limit was reached"), "{said}");
+}
+
+#[test]
+fn the_queue_leaves_a_task_with_two_wrong_contracts_to_the_person() {
+    let w = world("queue-wrong-twice", READING);
+    ready(&w, "repo", "7 01 a");
+    let wrong = CONTRACT.replace(r#""criteria":["it says hello"]"#, r#""criteria":[]"#);
+    w.agent(&format!("{READING}\n{}", answer(&wrong)), "exit 1");
+    for taken in ["7", ""] {
+        let (took, said) = takes(&w, start(&w), NOTHING);
+        assert_eq!((took.as_str(), w.log().as_str()), (taken, "plan plan"), "{said}");
+        assert!(said.contains("#7 of o/r was skipped: its task is waiting"), "{said}");
+    }
 }

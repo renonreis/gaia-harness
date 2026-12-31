@@ -103,6 +103,8 @@ flowchart TB
    something else looks or behaves, or is expensive to undo. The others are written in the contract. The documents that
    have to change are shown by name. The agent knows the limit of changed lines. When it estimates that the task
    does not fit, the contract says so and suggests how to split it; this is only a warning, and the task goes on.
+   A contract that comes out wrong goes back to the agent once. The attempts are counted from the record, so running it
+   again gives no more of them, and an answer to a question of the contract starts the count again.
 3. **Write.** In a new sandbox, with the packages of a pnpm project already installed, the agent writes the code, the
    tests and the documents. It runs only the checks related to the change, one heavy command at a time, and is not asked
    to show that a new test can fail. See [ADR 33](adr/0033-no-proof-that-a-new-test-fails.md). The changed files go to a
@@ -114,7 +116,9 @@ flowchart TB
    wrong. What is wrong goes back to the agent, up to the limit of attempts.
 5. **Review.** Another agent, in a new sandbox, looks for what the checks do not see. It only reads and
    searches: it has no terminal, and the packages are not installed. See [ADR 32](adr/0032-the-review-only-reads.md). It
-   sees the change before it sees what the author says. A serious finding with proof goes back to the author once
+   sees the change before it sees what the author says. The difference it gets has at most 80,000 bytes, without the
+   content of lock files and of binary files. A larger one is never cut: the reviewer is not called, and the task waits
+   with the checked code kept, to be split. A serious finding with proof goes back to the author once
    for each task, and what changes is compared, checked and reviewed again, by a reviewer that does not know about it. If
    one is still there, the task waits for the person, before anything is sent. One about security waits at once: the
    author writes the texts that become public. If the correction does not pass or has no time, the checked code is kept. The
@@ -177,13 +181,15 @@ the pull request shares with its base. The reasons are in [ADR
 
 | Limit | Default | When it is reached |
 |---|---|---|
-| Time of agent, checks and review | 30 minutes | The sandboxes are destroyed and the task waits, with the last copy of the work. Before the pull request, each `gaia run` of the person gives up to 15 more minutes, or up to 10 only for the review if that is what was missing. A review needs 6 minutes to start, also in the extra time. Nothing gives time by itself. See [ADR 19](adr/0019-a-review-may-go-over-the-limit-of-time.md) and [ADR 25](adr/0025-without-time-or-disk-the-task-waits.md) |
+| Time of agent, checks and review | 45 minutes | The sandboxes are destroyed and the task waits, with the last copy of the work. Before the pull request, each `gaia run` of the person gives up to 15 more minutes, or up to 10 only for the review if that is what was missing. A review needs 6 minutes to start, also in the extra time. Nothing gives time by itself. See [ADR 19](adr/0019-a-review-may-go-over-the-limit-of-time.md) and [ADR 25](adr/0025-without-time-or-disk-the-task-waits.md) |
 | Attempts | 3 | The task stops, with what was still wrong |
-| Changed lines | 400, without lock files | The task stops |
+| Wrong contracts | 2, counted from the record, since the last answer to a question of the contract | The task waits, and running it again does not call the agent. `--restart`, or the issue changed and approved again, gives new attempts. With a pull request open, another adjustment does |
+| Changed lines | 750, without lock files | The task stops |
 | Disk | 5 GB for each sandbox, and 10 GB free on this computer, or 20 to start a second task | A sandbox over the limit stops the task, except the one of a copy, which only loses the copy. With less than that free on this computer, the task waits, with the last copy of the work, and does not call the agent before there is space. With no answer about a sandbox for 30 seconds, it stops, and running it again continues from the same stage |
 | CPUs and memory | 4 CPUs and 6 GB for each sandbox, in Rust and web projects, or what `config.toml` says | A command over the memory is killed. Zero, an invalid value or more CPUs or memory than Docker has is refused before the sandbox is created. A second task only starts if it fits next to the first, counted with the memory that the first started with |
 | Memory for the difference | 256 MB, next to the sandbox of the agent | The task fails with the reason, and the next `gaia run` goes on from the last copy. If it was a copy, only the copy is lost |
 | Size of the change | 20 MB | The task stops, before the change reaches this computer |
+| Difference that the reviewer gets | 80,000 bytes, without the content of lock files and of binary files | The task waits, with the checked code kept, and says to split it. Running it again measures it again, without the agent. `gaia review` has the same maximum |
 | What the agent prints | 100 MB | The task stops |
 | Correction after CI | 1 | The task waits for the person |
 | Correction after the review | 1, and none for security | The task waits for the person, with the checked code kept. Being cut by time, or by something around the agent such as a change of the model, does not use it. See [ADR 21](adr/0021-what-uses-up-the-round-of-the-author.md) |
@@ -197,7 +203,7 @@ ignores counts too, but not a folder that is ignored as a whole, such as `target
 | State | Meaning |
 |---|---|
 | `running` or `interrupted` | In progress, or stopped by `gaia stop`, with a last copy made then, or `gaia` died in the middle, with a copy up to about a minute old. `gaia run` continues, and so does the queue, unless `gaia` died twice in it |
-| `waiting` | A question, a permission or something only the person can solve, such as no time, no disk or a pull request closed without a merge |
+| `waiting` | A question, a permission or something only the person can solve, such as no time, no disk, two wrong contracts, a difference too large to review or a pull request closed without a merge |
 | `paused` | The usage limit of the subscription or API key was reached |
 | `failed` | Something around the agent failed, such as the network. `gaia run` tries the stage again. In the queue, a failure of Docker, GitHub or the server of the project leaves the task `interrupted` and stops the queue |
 | `stopped` | A limit was reached. `gaia run` starts over |

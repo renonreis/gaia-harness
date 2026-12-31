@@ -458,6 +458,17 @@ impl Record {
         Ok(self.db.query_row(sql, params![task, stage], |r| r.get(0))?)
     }
 
+    /// What was wrong with each contract since the last good one: the answer to its questions starts the count again. A crash
+    /// or a pause does not count, as in `attempts`.
+    pub fn wrong_contracts(&self, task: i64) -> Result<Vec<String>> {
+        let sql = "SELECT coalesce(detail, '') FROM steps WHERE task = ?1 AND stage = 'plan' AND outcome = 'failed'
+                   AND id > (SELECT coalesce(max(id), 0) FROM steps
+                             WHERE task = ?1 AND stage = 'plan' AND outcome = 'passed')
+                   ORDER BY id";
+        let mut s = self.db.prepare(sql)?;
+        Ok(s.query_map([task], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Runs of this stage that were cut before their end, by something that is not the agent, the last one first. Only an attempt that got to its end
     /// leaves the ones before it behind, or the one whose change is already saved, even if `gaia` died right after.
     pub fn cut(&self, t: &Task) -> Result<Vec<String>> {

@@ -719,3 +719,20 @@ fn an_adjustment_does_not_write_over_settings_that_the_pull_request_has() {
     assert_eq!((code, commits(&w)), (Some(0), format!("{before} | chore: edited | feat: say bye")), "{text}");
     assert!(w.git("origin.git", &["show", &format!("{BRANCH}:.claude/settings.json")]).contains("edited"));
 }
+
+#[test]
+fn two_wrong_contracts_of_an_adjustment_wait_until_another_one_is_asked_for() {
+    let w = open("adjust-wrong-twice");
+    w.agent(&answer(&contract().replace(r#""criteria":["it says bye"]"#, r#""criteria":[]"#)), "exit 1");
+    for args in [&ADJUST[..], &["run", "7"], &["run", "7"]] {
+        let (code, text) = w.gaia(args);
+        assert_eq!((code, w.log().as_str()), (Some(3), "plan execute plan plan"), "{text}");
+        for part in ["came out wrong twice", "stays open: https://github.com/o/r/pull/9\nTo go on, ask for the adj"] {
+            assert!(text.contains(part), "{part}\n{text}");
+        }
+        assert!(!text.contains("--restart") && !text.contains("approve it again"), "{text}");
+    }
+    w.agent(&answer(&contract()), &format!("echo bye > bye.txt\n{}", answer(&report())));
+    let (code, text) = w.gaia(&ADJUST);
+    assert_eq!((code, commits(&w).as_str()), (Some(0), "feat: say hello | feat: say bye"), "{text}");
+}

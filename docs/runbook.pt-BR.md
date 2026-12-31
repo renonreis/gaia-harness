@@ -62,7 +62,7 @@ ok   cargo test --locked (48 s)
 ## Uma tarefa parou
 ```bash
 gaia status <issue>      # por que parou, o que foi perguntado e a execução de cada tentativa
-gaia run <issue>         # continua, com mais tempo se ele tinha acabado; recomeça se tinha chegado a outro limite
+gaia run <issue>         # continua, com mais tempo se ele tinha acabado; recomeça se tinha chegado a um limite que a encerra
 ```
 
 Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `events.jsonl` tem o que o agente fez,
@@ -142,6 +142,18 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
   e tudo é checado e revisado de novo. Nenhuma outra resposta é gravada, e **o pull request mostra o que
   você escreve no `--instead`**. Depois, `gaia run <issue>`. Sobre segurança, a resposta é só sim ou não. Com um não a
   tarefa espera, e um sim ainda é aceito depois.
+- **"the contract came out wrong twice":** nada foi escrito, e a mensagem diz o que estava errado. O `gaia run <issue>` dá a
+  mesma resposta sem chamar o agente, também depois de uma interrupção.
+  - **Ainda sem pull request:** deixe a issue mais clara e aprove de novo, ou recomece com `--restart`. Os dois dão duas
+    tentativas novas.
+  - **Com um pull request aberto,** como em um ajuste: ele fica como estava. Peça de novo com `gaia correct ... --apply`.
+- **"the difference has ... bytes and the reviewer gets at most 80000":** o código está escrito e checado, e fica guardado, mas
+  ninguém o revisou e nada foi enviado. O `gaia run <issue>` mede de novo e dá a mesma resposta, sem gastar a assinatura.
+  Nenhuma opção aumenta o máximo: divida a tarefa.
+  - **Ainda sem pull request:** deixe uma parte na issue, aprove de novo e rode, o que recomeça. As outras partes vão em outras
+    issues. O que foi escrito fica no `change.diff`.
+  - **Com um pull request aberto,** como em um ajuste ou depois de uma falha no CI: ele fica como estava. Peça uma parte por vez
+    com `gaia correct ... --apply`.
 - **"the time ran out during the review":** o código está escrito e checado, e fica guardado. O `gaia run <issue>` continua da
   revisão, com até 10 minutos a mais só pra ela: nada é escrito nem checado de novo. Se eles também acabarem, a tarefa volta
   a esperar, e nada soma tempo sozinho. Cada vez gasta mais tokens, então a partir da segunda a mensagem também diz
@@ -174,7 +186,8 @@ gaia review --base <commit ou pasta> --diff mudanca.diff --request pedido.md --c
 
 - **`--base`:** um commit, de dentro do projeto dele, ou uma pasta com o projeto **antes** da mudança. As regras e os
   checks vêm do `gaia.toml` que está ali. Numa pasta, o que o `.gitignore` cita fica de fora.
-- **`--diff`:** o que o `git diff --binary` escreve. O fim conta: um patch cortado é recusado.
+- **`--diff`:** o que o `git diff --binary` escreve. O fim conta: um patch cortado é recusado. Um que mostraria mais de 80.000 bytes ao
+  revisor também, o mesmo máximo de uma tarefa: divida.
 - **`--answers`:** o que a pessoa respondeu. Deixe de fora se não houve pergunta.
 - **`--report`:** o que o autor diz. O revisor só recebe depois da primeira resposta.
 - **O tempo dele** é o limite de uma tarefa, e o revisor recebe quanto falta. Aqui ele começa mesmo com menos de 6 minutos.

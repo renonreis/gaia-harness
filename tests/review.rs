@@ -98,7 +98,7 @@ fn the_reviewer_answers_before_it_sees_what_the_author_says() {
     {
         assert!(first.contains(part), "{part}\n{first}");
     }
-    assert!(read("instructions.md").contains("You have 29 minutes for the whole review"), "it is told here too");
+    assert!(read("instructions.md").contains("You have 44 minutes for the whole review"), "it is told here too");
     assert!(!first.contains("The author says") && !first.contains("generated"), "{first}");
     assert!(first.contains("<lock_files>\nA\tapp/pnpm-lock.yaml\n</lock_files>"), "only which ones changed: {first}");
     assert!(read("request-2.md").contains("The author says it says hello."));
@@ -375,7 +375,7 @@ fn almost_out_of_time(w: &World, args: &[&str]) {
     w.reviewer("touch \"$W/writing\"; sleep 60");
     w.kill_while_writing(args);
     fs::remove_file(w.path("writing")).unwrap();
-    w.used(1799);
+    w.used(2699);
 }
 
 #[test]
@@ -395,7 +395,7 @@ fn without_time_to_review_the_code_waits_and_only_the_review_gets_more() {
     assert!(w.gaia(&["status", "7"]).1.contains("review 1: out of time"));
 
     // The review ends, but what it got is not for writing the fix of a failure in CI, however often it is asked for.
-    w.used(1800);
+    w.used(2700);
     w.reviewer(&review("[]"));
     w.write("gh/checks", &PASS.replace("pass", "fail"));
     for more in [true, false] {
@@ -403,7 +403,7 @@ fn without_time_to_review_the_code_waits_and_only_the_review_gets_more() {
         assert_eq!((code, w.log().as_str()), (Some(3), "plan execute"), "the agent is not even called: {text}");
         assert_eq!(text.contains("Up to 10 minute(s) for this review"), more, "{text}");
         let way = "To go on, ask for the fix of what failed in CI, from what the pull request has now: gaia correct 7";
-        assert!(text.contains("the limit of 30 minute(s) for this task was reached\n") && text.contains(way), "{text}");
+        assert!(text.contains("the limit of 45 minute(s) for this task was reached\n") && text.contains(way), "{text}");
         assert!(text.contains("Not included: 1 use(s)"), "only the one that was cut short: {text}");
     }
 }
@@ -413,12 +413,12 @@ fn a_review_starts_only_with_six_minutes_left() {
     let w = World::new("stage-six");
     almost_out_of_time(&w, &RUN);
     w.reviewer(&review("[]"));
-    w.used(1441);
+    w.used(2341);
     let created = w.read("state/created");
     let (code, text) = w.gaia(&RUN);
     assert_eq!((code, w.branches().as_str(), w.reviews()), (Some(3), "main", 1), "{text}");
     assert!(
-        text.contains("the review did not start: it needs 6 minutes, and 5 were left of the limit of 30"),
+        text.contains("the review did not start: it needs 6 minutes, and 5 were left of the limit of 45"),
         "{text}"
     );
     assert!(text.contains("1 time(s) so far. The checked code is kept.\nReview it with up to 10 more"), "{text}");
@@ -436,7 +436,7 @@ fn a_review_starts_only_with_six_minutes_left() {
     let w = World::new("stage-six-left");
     almost_out_of_time(&w, &RUN);
     w.reviewer(&review("[]"));
-    w.used(1440);
+    w.used(2340);
     let (code, text) = w.gaia(&RUN);
     assert_eq!((code, w.log().as_str(), w.reviews()), (Some(0), "plan execute", 2), "{text}");
     assert!(!text.contains("Up to"), "in the time of the task: {text}");
@@ -459,7 +459,7 @@ fn the_reviewer_is_told_the_minutes_left_after_the_sandbox_is_ready() {
     almost_out_of_time(&w, &RUN);
     w.reviewer(&review("[]"));
     // One second more than 7 minutes, and preparing the sandbox takes longer than that.
-    w.used(1379);
+    w.used(2279);
     w.write("state/slow-start", "");
     let (code, text) = w.gaia(&RUN);
     assert_eq!(code, Some(0), "{text}");
@@ -511,7 +511,7 @@ fn a_task_that_only_stopped_at_a_lower_limit_is_run_again() {
 fn a_pause_does_not_give_the_review_another_ten_minutes() {
     let w = World::new("stage-window");
     almost_out_of_time(&w, &RUN);
-    w.used(1800);
+    w.used(2700);
     let paused = r#"echo "{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"status\":\"rejected\",\"resetsAt\":$(($(date +%s) + 5))}}""#;
     w.reviewer(&format!(
         "[ ! -e \"$W/paused\" ] || {{ touch \"$W/writing\"; sleep 15; exit; }}\ntouch \"$W/paused\"\n{paused}"
@@ -523,12 +523,12 @@ fn a_pause_does_not_give_the_review_another_ten_minutes() {
         assert!(start.elapsed().as_secs() < 30, "it did not pause");
     }
     // The subscription comes back when the ten minutes, counted from the start of this run, have one second left.
-    w.used(2399);
+    w.used(3299);
     let output = child.wait_with_output().unwrap();
     let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
     assert_eq!(output.status.code(), Some(3), "{text}");
     assert!(text.contains("The usage limit was reached.") && text.contains("1 time(s) so far"), "{text}");
-    assert!(w.gaia(&["status", "7"]).1.contains("the limit of 40 minute(s)"), "{text}");
+    assert!(w.gaia(&["status", "7"]).1.contains("the limit of 55 minute(s)"), "{text}");
 }
 
 #[test]
@@ -559,7 +559,7 @@ fn the_fix_of_a_failure_in_ci_without_time_to_review_waits_too() {
     writes_and_fixes(&w, "hello");
     w.reviewer(&format!("[ ! -e fix.txt ] || {{ touch \"$W/writing\"; sleep 60; }}\n{}", review("[]")));
     w.kill_while_writing(&RUN);
-    w.used(1799);
+    w.used(2699);
     for (times, args) in [(1, &RUN[..]), (2, &["run", "7", "--minutes", "0"])] {
         let (code, text) = w.gaia(args);
         assert_eq!(code, Some(3), "{text}");
@@ -741,7 +741,7 @@ fn without_time_for_the_correction_the_next_run_gives_it_fifteen_minutes() {
     let w = World::new("rework-more-time");
     writes_and_fixes(&w, "hello");
     almost_out_of_time(&w, &RUN);
-    w.used(1800);
+    w.used(2700);
     until_fixed(&w);
     let (code, text) = w.gaia(&RUN);
     assert_eq!((code, w.log().as_str()), (Some(3), "plan execute"), "{text}");
@@ -954,4 +954,93 @@ fn a_correction_keeps_the_settings_that_the_change_added() {
     assert_eq!(w.read("there"), "there\n", "the author finds it in the correction");
     let again = fs::read_to_string(w.runs(true).pop().unwrap().join("request.md")).unwrap();
     assert!(again.contains("+++ b/.claude/settings.json"), "{again}");
+}
+
+/// How many bytes of the difference the message says that there are.
+fn too_large(text: &str) -> usize {
+    let after = text.split("the difference has ").nth(1).unwrap_or_else(|| panic!("{text}"));
+    after.split(' ').next().unwrap().parse().unwrap()
+}
+
+/// Lines of an agent that also writes a file with as many bytes as `size` says, a lock file and a binary one. The last
+/// two are over the maximum by themselves.
+fn writes_large(w: &World) {
+    let files = r#"["hello.txt","big.txt","yarn.lock","image.bin"]"#;
+    let big = "head -c $(cat \"$W/size\") /dev/zero | tr '\\0' a > big.txt; head -c 90000 /dev/zero > image.bin\n\
+               head -c 90000 /dev/zero | tr '\\0' b > yarn.lock; echo hello > hello.txt\n";
+    w.agent(&answer(&CONTRACT.replace(r#"["hello.txt"]"#, files)), &(big.to_string() + &answer(REPORT)));
+}
+
+#[test]
+fn a_difference_over_80000_bytes_waits_with_its_code_and_one_of_80000_is_reviewed() {
+    let w = World::new("stage-large");
+    writes_large(&w);
+    w.write("size", "80000");
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!(code, Some(3), "{text}");
+    let around = too_large(&text) - 80_000;
+    assert!(around < 2000, "neither the lock file nor the binary one counts: {text}");
+
+    w.write("size", &(80_001 - around).to_string());
+    fs::remove_file(w.path("log")).unwrap();
+    assert_eq!(w.gaia(&["run", "7", "--restart"]).0, Some(3));
+    let kept = w.git("state/worktrees/o-r-7", &["status", "--porcelain"]);
+    // Again and again, without any use of the agent.
+    for _ in 0..2 {
+        let (code, text) = w.gaia(&RUN);
+        assert_eq!((code, too_large(&text), w.log().as_str()), (Some(3), 80_001, "plan execute"), "{text}");
+        for part in ["at most 80000", "The checked code is kept. Split the task: leave one part", "gaia run 7\n"] {
+            assert!(text.contains(part), "{part}\n{text}");
+        }
+        assert!(!text.contains("Not included"), "it is known that nothing was used: {text}");
+        assert_eq!((w.path("reviews").exists(), w.branches().as_str(), w.sandboxes()), (false, "main", 0), "{text}");
+        assert_eq!(w.git("state/worktrees/o-r-7", &["status", "--porcelain"]), kept);
+        assert_eq!(w.read("state/worktrees/o-r-7/hello.txt"), "hello\n");
+    }
+    assert!(w.gaia(&["status", "7"]).1.contains("State: waiting (review)"));
+
+    w.write("size", &(80_000 - around).to_string());
+    let (code, text) = w.gaia(&["run", "7", "--restart"]);
+    assert_eq!((code, w.reviews()), (Some(0), 1), "{text}");
+    // Only the reviewer has a second request.
+    let mut runs = fs::read_dir(w.path("state/runs")).unwrap().map(|e| e.unwrap().path());
+    let run = runs.find(|run| run.join("request-2.md").exists()).unwrap();
+    let request = fs::read_to_string(run.join("request.md")).unwrap();
+    assert!(request.contains(&format!("+{}\n", "a".repeat(80_000 - around))), "whole");
+}
+
+#[test]
+fn a_large_difference_with_a_pull_request_open_is_split_in_adjustments() {
+    let w = World::new("stage-large-adjust");
+    assert_eq!(w.gaia(&RUN).0, Some(0));
+    w.agent(
+        &answer(&CONTRACT.replace("hello.txt", "bye.txt")),
+        &format!("head -c 90000 /dev/zero | tr '\\0' a > bye.txt\n{}", answer(REPORT)),
+    );
+    let (code, text) = w.gaia(&["correct", "7", "Say bye", "--why", "polite", "--apply"]);
+    assert_eq!((code, w.reviews()), (Some(3), 1), "{text}");
+    for part in ["stays open, without it: https://github.com/o/r/pull/9\nSplit the task", "gaia correct 7"] {
+        assert!(text.contains(part), "{part}\n{text}");
+    }
+    assert!(!text.contains("start over"), "{text}");
+}
+
+#[test]
+fn a_review_of_files_has_the_same_maximum() {
+    let w = world("review-large", &format!("{START}{}", answer(ALONE)), &answer(COMPARED));
+    let give = |size: usize| {
+        w.write("repo/big.txt", &format!("{}\n", "a".repeat(size)));
+        w.git("repo", &["add", "-A"]);
+        w.write("in/diff", &format!("{}\n\n", w.git("repo", &["diff", "--cached", "--binary"])));
+        w.git("repo", &["reset", "-q", "--hard"]);
+        let _ = fs::remove_file(w.path("out.json"));
+        w.gaia(&ARGS)
+    };
+    let around = too_large(&give(80_000).1) - 80_000;
+    let (code, text) = give(80_001 - around);
+    assert_eq!((code, too_large(&text), w.path("log").exists()), (Some(3), 80_001, false), "{text}");
+    let all = output(&w);
+    assert!(all["error"].as_str().unwrap().contains("Split the task") && all["uses"] == serde_json::json!([]), "{all}");
+    let (code, text) = give(80_000 - around);
+    assert_eq!((code, w.log().as_str()), (Some(0), "new s-1"), "{text}");
 }

@@ -173,9 +173,9 @@ pub struct Effective {
 pub fn limits(personal: Limits, project: Limits, command: Limits) -> Effective {
     // The person may raise their own defaults; the project and the command line can only lower them.
     let owner = Limits {
-        minutes: personal.minutes.or(Some(30)),
+        minutes: personal.minutes.or(Some(45)),
         attempts: personal.attempts.or(Some(3)),
-        lines: personal.lines.or(Some(400)),
+        lines: personal.lines.or(Some(750)),
     };
     let l = owner.lower(project).lower(command);
     Effective { minutes: l.minutes.unwrap_or(0), attempts: l.attempts.unwrap_or(0), lines: l.lines.unwrap_or(0) }
@@ -251,10 +251,15 @@ mod tests {
     }
 
     #[test]
+    fn without_configuration_the_default_limits_apply() {
+        let none = Limits::default();
+        assert_eq!(limits(none, none, none), Effective { minutes: 45, attempts: 3, lines: 750 });
+    }
+
+    #[test]
     fn only_the_person_can_raise_a_limit() {
         let none = Limits::default();
-        assert_eq!(limits(none, none, none), Effective { minutes: 30, attempts: 3, lines: 400 });
-        assert_eq!(limits(none, minutes(90), minutes(90)).minutes, 30);
+        assert_eq!(limits(none, minutes(90), minutes(90)).minutes, 45);
         assert_eq!(limits(minutes(60), none, none).minutes, 60);
         assert_eq!(limits(minutes(60), minutes(20), minutes(10)).minutes, 10);
     }

@@ -131,7 +131,7 @@ fn who_plans_is_told_to_warn_only_about_a_task_that_does_not_fit() {
     for part in [
         "**If it fits,** write nothing about the size.",
         "**If it does not seem to fit,** add one line right below the risk, with the limit and how to split",
-        "may not fit in the limit of 400 lines. To split it: <parts>. This contract still covers the whole request.",
+        "may not fit in the limit of 750 lines. To split it: <parts>. This contract still covers the whole request.",
         "It is never a question and never changes the risk. Plan everything that was asked",
     ] {
         assert!(size.contains(part), "{part}\n{size}");
@@ -141,7 +141,7 @@ fn who_plans_is_told_to_warn_only_about_a_task_that_does_not_fit() {
 #[test]
 fn a_contract_that_warns_about_the_size_goes_on_to_the_pull_request() {
     let w = World::new("run-warned");
-    let warning = "**Size:** this may not fit in the limit of 400 lines. To split it: hello first, then the rest.";
+    let warning = "**Size:** this may not fit in the limit of 750 lines. To split it: hello first, then the rest.";
     let warned = CONTRACT.replace("# Say hello", &format!("# Say hello\\n\\n**Risk:** low.\\n{warning}"));
     assert_ne!(warned, CONTRACT);
     w.agent(&answer(&warned), &format!("echo hello > hello.txt\n{}", answer(REPORT)));
@@ -171,11 +171,11 @@ fn the_time_limit_ends_an_agent_that_does_not_stop() {
     let w = World::new("run-time");
     w.agent("touch \"$W/writing\"; sleep 60", "");
     w.kill_while_writing(&["run", "7"]);
-    w.used(1799);
+    w.used(2699);
     let start = Instant::now();
     let (code, text) = w.gaia(&["run", "7"]);
     assert_eq!(code, Some(3), "{text}");
-    assert!(text.contains("the limit of 30 minute(s) for this task was reached"), "{text}");
+    assert!(text.contains("the limit of 45 minute(s) for this task was reached"), "{text}");
     assert!(text.contains("with up to 15 more minutes: gaia run 7\n") && !text.contains("Up to"), "{text}");
     assert!(start.elapsed() < Duration::from_secs(20), "{:?}", start.elapsed());
     assert_eq!((w.sandboxes(), w.worktrees()), (0, 0));
@@ -1377,4 +1377,33 @@ fn what_starts_the_agent_turns_off_every_command_and_variable_of_the_settings() 
     }
     let text = fs::read_to_string(layer).unwrap();
     assert!(text.contains("--setting-sources project --settings \"$settings\""), "the agent gets them");
+}
+
+/// A contract without what each one needs.
+fn wrong_contract() -> String {
+    answer(&CONTRACT.replace(r#""criteria":["it says hello"]"#, r#""criteria":[]"#))
+}
+
+#[test]
+fn after_two_wrong_contracts_running_it_again_does_not_call_the_agent() {
+    let w = World::new("run-wrong-twice");
+    w.agent(&wrong_contract(), "exit 1");
+    for _ in 0..3 {
+        let (code, text) = w.gaia(&["run", "7"]);
+        assert_eq!((code, w.log().as_str()), (Some(3), "plan plan"), "{text}");
+        assert!(text.contains("the contract came out wrong twice: "), "{text}");
+        assert!(text.contains("approve it again, or start over with: gaia run 7 --restart"), "{text}");
+    }
+    let (_, status) = w.gaia(&["status", "7"]);
+    assert!(status.contains("State: waiting (plan)") && status.contains("plan 2: failed"), "{status}");
+    assert!(!status.contains("plan 3"), "{status}");
+
+    // What the message says gives new attempts: another text, approved, or --restart.
+    let issue = ISSUE.replace("Say hello in hello.txt.", "Say hello in hello.txt, once.");
+    w.write("gh/issue.json", &issue);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(3), "plan plan plan plan"), "{text}");
+    w.agent(&answer(CONTRACT), &format!("echo hello > hello.txt\n{}", answer(REPORT)));
+    let (code, text) = w.gaia(&["run", "7", "--restart"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan plan plan plan plan execute"), "{text}");
 }

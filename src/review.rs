@@ -26,6 +26,9 @@ const REVISE: &str = "The person read what this change decides, and their answer
     Your answer is about the whole change, as if this were its first version: do not mention the questions.";
 const COMPARE: &str = include_str!("../stages/compare.md");
 
+/// Of the difference as the reviewer gets it. A larger one is refused whole: a part of it is never reviewed alone.
+const MAX_REVIEW_DIFF_BYTES: usize = 80_000;
+
 /// The change in plain text, made in the sandbox: without binary contents, and with no file hidden by an attribute.
 /// Compared with the commit: the `add` before it already takes the deleted files out of the index.
 const DIFF: [&str; 6] = ["git", git::NO_ATTRIBUTES, "diff", "HEAD", "--no-ext-diff", "--no-textconv"];
@@ -316,13 +319,23 @@ fn take_settings(layer: &Layer, sandbox: &str) -> Result<Settings> {
     Ok(Settings { paths, shown, notice })
 }
 
+/// The texts that go with the change to the reviewer.
+pub(crate) struct Texts<'a> {
+    /// What was asked for and agreed on.
+    told: &'a str,
+    /// What the author says.
+    report: &'a str,
+    /// What the person does if the difference is too large.
+    split: &'a str,
+}
+
 /// Several uses of the agent as one, for the record. What one of them did not say is not known for all: a part of it
 /// would look like the whole.
 fn sum(uses: &[Usage]) -> Usage {
     // One without a kind got no secret, so it paid for nothing.
     let paid_by = PaidBy::one(uses.iter().filter_map(|u| u.paid_by));
     let mut uses = uses.iter().cloned();
-    let mut all = uses.next().unwrap_or_default();
+    let Some(mut all) = uses.next() else { return Usage::nothing() };
     let add = |a: &mut Option<u64>, b: Option<u64>| *a = a.zip(b).map(|(a, b)| a + b);
     for u in uses {
         add(&mut all.seconds, u.seconds);
@@ -550,11 +563,13 @@ impl Harness {
         let change = t.change(&self.state)?.unwrap_or_default();
         // One from a version that still showed them to the author.
         keep::seen(&self.repo, &t.base_commit, &change, &self.edit_yourself(t)?)?;
+        let split = self.split(t)?;
+        let texts = Texts { told: &told, report: &report, split: &split };
         let (mut done, mut started) = (None, false);
         let ended = self.step(t, self.record.attempts(t.id, "review")? + 1, rules, |layer, step| {
             started = true;
             let mut uses = Vec::new();
-            let result = self.blind_review(layer, rules, &change, &told, &report, &mut uses);
+            let result = self.blind_review(layer, rules, &change, &texts, &mut uses);
             self.record.save_usage(step, &sum(&uses))?;
             let kept = Kept { tree: draft.tree.clone(), change: t.change_run.clone(), review: result? };
             fs::write(layer.folder().join("review.json"), serde_json::to_vec_pretty(&kept)?)?;
@@ -578,15 +593,29 @@ impl Harness {
         done.map_or_else(|| fail("the review did not end"), Ok)
     }
 
-    /// `told` is what was asked for and agreed on; `report` is what the author says. What each use of the agent cost
-    /// goes to `uses`, also when the review fails.
+    /// How the person goes on when the difference is too large to review. The same issue would give the same one again.
+    fn split(&self, t: &Task) -> Result<String> {
+        Ok(match &t.pr {
+            None => format!(
+                "The checked code is kept. Split the task: leave one part in the issue, approve it again and start over with: \
+                 gaia run {}\nThe other parts go in other issues",
+                t.issue
+            ),
+            Some(pr) => format!(
+                "The checked code is kept, and the pull request stays open, without it: {pr}\nSplit the task: for one part \
+                 at a time, {}",
+                self.way_out(t)?
+            ),
+        })
+    }
+
+    /// What each use of the agent cost goes to `uses`, also when the review fails.
     pub(crate) fn blind_review(
         &self,
         layer: &Layer,
         rules: &Rules,
         change: &[u8],
-        told: &str,
-        report: &str,
+        &Texts { told, report, split }: &Texts,
         uses: &mut Vec<Usage>,
     ) -> Result<Review> {
         const NAME: &str = "review";
@@ -612,6 +641,13 @@ impl Harness {
             Ok(String::from_utf8_lossy(&shown.stdout).into_owned())
         };
         let shown = show(&["--", "."], &others)? + &settings.shown;
+        if shown.len() > MAX_REVIEW_DIFF_BYTES {
+            return Err(Stop::Waiting(format!(
+                "the difference has {} bytes and the reviewer gets at most {MAX_REVIEW_DIFF_BYTES}, so it was not \
+                 reviewed. {split}",
+                shown.len()
+            )));
+        }
         // The reviewer cannot ask Git, so it is told which ones changed. Git quotes the odd names.
         let locks = show(&["--no-renames", "--name-status", "--"], &locks)?;
         let locks = if locks.is_empty() { "none\n".into() } else { locks };
@@ -736,10 +772,12 @@ fn review(f: &Files, change: &[u8], told: &str, report: &str, uses: &mut Vec<Usa
     layer.build()?;
     drop(preparing);
     let (original, limit) = (layer.folder().join("original.tar"), Duration::from_secs(rules.limits.minutes * 60));
+    let split = "Split the task, and give the change of one part at a time";
+    let texts = Texts { told, report, split };
     let work = || {
         h.time.set((Instant::now(), limit));
         fs::write(&original, h.repo.archive(&t.base_commit)?)?;
-        h.blind_review(&layer, &rules, change, told, report, uses)
+        h.blind_review(&layer, &rules, change, &texts, uses)
     };
     let result = layer.watch(Duration::ZERO, limit, |_| (), work);
     layer.destroy_all()?;
