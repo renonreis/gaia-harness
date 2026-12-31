@@ -40,6 +40,7 @@ changes, a new record replaces the old one and says so.
 | [33](0033-no-proof-that-a-new-test-fails.md) | No proof that a new test fails |
 | [34](0034-settings-and-hooks-stay-out-of-the-sandbox.md) | Settings and hooks stay out of the sandbox |
 | [35](0035-coderabbit-only-comments.md) | CodeRabbit only comments |
+| [36](0036-each-stop-says-its-kind.md) | Each stop says its kind |
 
 **Format:** context, decision, alternatives and consequences, in up to one page. Only list alternatives that were
 really considered.

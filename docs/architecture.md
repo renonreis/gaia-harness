@@ -83,7 +83,7 @@ flowchart TB
 | Instructions | `stages/` | What the agent reads in each stage |
 | Contract checks | `src/stage.rs` | Compares what was promised with what was written |
 | Guards | `src/guard.rs` | Texts, secrets, protected paths and risk |
-| Record | `src/record.rs` | One SQLite file for every project: tasks, with the limits that the person lowered and how many times each was cut, attempts, cost and what paid for it, the usage limit that each attempt reached and when it comes back, what its sandboxes used of this computer, questions and corrections |
+| Record | `src/record.rs` | One SQLite file for every project: tasks, with the limits that the person lowered and how many times each was cut, attempts, the [kind of each stop](#the-kind-of-a-stop), cost and what paid for it, the usage limit that each attempt reached and when it comes back, what its sandboxes used of this computer, questions and corrections |
 | Usage | `src/usage.rs` | Time, tokens, cost and tools of each stage, from what Claude Code reports. A charge and an estimate are never added together. From the events already recorded, also how much the context grew after each turn, which is exact, and an estimate of what each command brought into it |
 | Measures | `src/measure.rs` | CPU, memory and disk of each sandbox and proxy, of each check and of each long command of the agent. See [how it is measured](#what-a-step-uses-of-this-computer) |
 | Retention | `src/keep.rs` | Copies of the project, worktrees, and the locks of what is at work |
@@ -129,6 +129,7 @@ flowchart TB
    [ADR 20](adr/0020-a-serious-finding-goes-back-to-the-author-once.md). The rest is shown in the terminal and in `gaia
    status`, and does not stop the task. The review is only good for the exact content that it saw: anything else is reviewed again before the push. What
    stopped a content keeps stopping it for the whole task, even if the author hands it in again with another text.
+   A review that worked and found something that stops the change ends as `findings`, and one that broke, as `error`.
    If the change passes and decides something that belonged to the person, the task asks before anything is sent. See
    [ADR 22](adr/0022-the-person-is-asked-once-about-what-was-theirs.md).
 6. **Publish.** Code computes the risk and refuses secrets and AI attribution, in the title, which is also
@@ -213,6 +214,29 @@ ignores counts too, but not a folder that is ignored as a whole, such as `target
 
 **Planned:** publishing after the merge. More than one agent on the same task
 will also be possible, but only when the person asks for it or accepts a suggestion. The default stays at one.
+
+### The kind of a stop
+Next to its text, each stop has a kind, in the task and in the attempt that it ended, so that they can be counted. It decides
+nothing: how a task goes on still comes from its state and from the outcome of its attempts. See [ADR
+36](adr/0036-each-stop-says-its-kind.md).
+
+| Kind | What stopped it |
+|---|---|
+| `time` | The limit of time |
+| `disk` | The disk of a sandbox or of this computer |
+| `limit` | Another limit: changed lines, size of the change, what the agent prints, difference that the reviewer gets |
+| `usage` | The usage limit of the subscription or of the API key |
+| `gate` | The contract, the checks of the project or a rule of `gaia` did not pass, also when the attempts ran out |
+| `ci` | CI did not pass, did not end or did not start. A conflict is `other` |
+| `finding` | What the review found |
+| `question` | A question or a permission without an answer, or with one that does not let the change go |
+| `refusal` | The model refused, or its token was in the change |
+| `interrupted` | `gaia stop`, or `gaia` died |
+| `error` | The agent, or something around it, failed |
+| `other` | Anything else, such as commits of someone else, a closed pull request or a task given up |
+
+An attempt that did not pass has a kind even if the task went on after it. A stop between two attempts, such as one in CI, is
+only in the task. What an earlier version recorded has no kind.
 
 ## What a step uses of this computer
 While a step works, the operation `measure` asks Docker, through its socket on this computer, what each sandbox of that run

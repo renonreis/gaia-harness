@@ -166,9 +166,13 @@ fn a_serious_and_proved_finding_stops_the_task_before_the_push() {
     }
     assert_eq!((w.log().as_str(), w.reviews()), ("plan execute execute", 1), "the same content is not reviewed again");
     let (_, status) = w.gaia(&["status", "7"]);
-    for part in
-        ["State: waiting (review)", "review 1: failed", "1. SERIOUS, read in the code. hello.txt:1", "cat hello.txt"]
-    {
+    for part in [
+        "State: waiting (review)",
+        "review 1: findings",
+        "\n  Kind: finding\n",
+        "1. SERIOUS, read in the code. hello.txt:1",
+        "cat hello.txt",
+    ] {
         assert!(status.contains(part), "{part}\n{status}");
     }
 
@@ -1059,4 +1063,67 @@ fn a_review_of_files_has_the_same_maximum() {
     assert!(all["error"].as_str().unwrap().contains("Split the task") && all["uses"] == serde_json::json!([]), "{all}");
     let (code, text) = give(110_000 - around);
     assert_eq!((code, w.log().as_str()), (Some(0), "new s-1"), "{text}");
+}
+
+/// Leaves the record as the version before the kinds did, and returns its attempts.
+fn from_before_the_kinds(w: &World) -> Vec<String> {
+    let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+    let old = "UPDATE steps SET outcome = 'failed' WHERE outcome = 'findings';
+               ALTER TABLE steps DROP COLUMN kind; ALTER TABLE tasks DROP COLUMN kind";
+    record.execute_batch(old).unwrap();
+    drop(record);
+    attempts(w)
+}
+
+/// Every attempt in the record that ended, without its kind.
+fn attempts(w: &World) -> Vec<String> {
+    let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+    let sql = "SELECT concat_ws('|', id, stage, attempt, run, outcome, detail, started, ended) FROM steps
+               WHERE ended IS NOT NULL ORDER BY id";
+    let mut all = record.prepare(sql).unwrap();
+    all.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+}
+
+fn kinds(w: &World, of: &str) -> i64 {
+    let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+    record.query_row(&format!("SELECT count(kind) FROM {of}"), [], |r| r.get(0)).unwrap()
+}
+
+#[test]
+fn a_change_stopped_by_an_earlier_version_is_still_not_sent_or_corrected_again() {
+    let w = World::new("before-kinds-stopped");
+    w.reviewer(&review(SERIOUS));
+    assert_eq!(w.gaia(&RUN).0, Some(3));
+    let (old, log) = (from_before_the_kinds(&w), w.log());
+    assert!(old.iter().any(|step| step.contains("|review|1|") && step.contains("|failed|")), "{old:?}");
+    let (code, status) = w.gaia(&["status", "7"]);
+    assert!(code == Some(0) && status.contains("review 1: failed") && !status.contains("Kind: "), "{status}");
+    assert!(status.contains("State: waiting (review)") && status.contains("Reason: the review found 1"), "{status}");
+    assert_eq!((kinds(&w, "steps"), kinds(&w, "tasks")), (0, 0), "nothing guesses it");
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.log(), w.reviews()), (Some(3), log, 1), "{text}");
+    assert!(w.branches() == "main" && !w.path("gh/pr").exists(), "{text}");
+    assert_eq!((attempts(&w), kinds(&w, "steps"), kinds(&w, "tasks")), (old, 0, 1), "only the new stop has one");
+}
+
+#[test]
+fn a_correction_that_an_earlier_version_left_goes_on_and_is_the_only_one() {
+    let w = World::new("before-kinds-rework");
+    w.reviewer(&review(SERIOUS));
+    let write = format!("echo hello > hello.txt\n{}", answer(REPORT));
+    w.agent(&answer(CONTRACT), &format!("[ ! -e hello.txt ] || {{ touch \"$W/writing\"; sleep 60; }}\n{write}"));
+    w.kill_while_writing(&RUN);
+    let old = from_before_the_kinds(&w);
+    assert!(old.last().unwrap().contains("|review|1|"), "{old:?}");
+    w.reviewer(&review("[]"));
+    w.agent(
+        "exit 1",
+        &format!(
+            "echo '# Hello' >> README.md\n{}",
+            write.replace(r#""unplanned":[]"#, r#""unplanned":[{"path":"README.md","reason":"It was found"}]"#,)
+        ),
+    );
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.log().as_str(), w.reviews()), (Some(0), "plan execute execute execute", 2), "{text}");
+    assert_eq!(attempts(&w)[..old.len()], old, "what was there stays as it was");
 }

@@ -25,7 +25,8 @@ It works even if the new version does not start. The bad version stays saved, fo
 goes back one more version.
 
 Before going back, finish or cancel every task that `gaia status` does not show as `done` or `cancelled`. An older version
-does not know all the stages and answers of a newer one, and could send what you did not accept.
+does not know all the stages, answers and outcomes of a newer one, and could send what you did not accept. The kinds of the stops
+stay in the record and are not shown.
 
 Take `cpus` and `memory` out of your [`config.toml`](configuration.md) too: a version from before them refuses the file.
 
@@ -68,6 +69,12 @@ gaia run <issue>         # continues, with more time if it had none; starts over
 The logs of each attempt are in `~/.local/state/gaia/runs/<run>`: `events.jsonl` has what the agent did, `change.diff`
 what it wrote, `check-*.log` the checks, `review.json` what the reviewer found, and `measure-errors.txt` why something could not be measured.
 
+`gaia status` shows the kind of each stop, such as `time`, `gate` or `finding`: after the state in the list, and as `Kind` in the
+details, for the task and for each attempt that did not pass. The [table](architecture.md#the-kind-of-a-stop) says what each
+one means. What was recorded before the kinds has none.
+
+- **`findings` or `failed`:** a review that worked and found something that stops the change ends as `findings`. An attempt that
+  did not match the contract or pass the checks ends as `failed`. In the record of an earlier version, both are `failed`.
 - **`interrupted`:** you stopped it with `gaia stop`, or `gaia` died in the middle. `gaia run <issue>` cleans up what was
   left and continues. If the agent was writing, it starts from the last copy: `gaia stop` makes one at that moment, and
   after a crash, or when forced to end, it is up to about a minute old.

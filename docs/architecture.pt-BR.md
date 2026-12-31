@@ -85,7 +85,7 @@ flowchart TB
 | Instruções | `stages/` | O que o agente lê em cada etapa |
 | Conferência do contrato | `src/stage.rs` | Compara o que foi prometido com o que foi escrito |
 | Guardas | `src/guard.rs` | Textos, segredos, caminhos protegidos e risco |
-| Registro | `src/record.rs` | Um arquivo SQLite pra todos os projetos: tarefas, com os limites que a pessoa diminuiu e quantas vezes cada uma foi cortada, tentativas, custo e o que pagou por ele, o limite de uso que cada tentativa atingiu e quando ele volta, o que os sandboxes dela usaram deste computador, perguntas e correções |
+| Registro | `src/record.rs` | Um arquivo SQLite pra todos os projetos: tarefas, com os limites que a pessoa diminuiu e quantas vezes cada uma foi cortada, tentativas, o [tipo de cada parada](#o-tipo-de-uma-parada), custo e o que pagou por ele, o limite de uso que cada tentativa atingiu e quando ele volta, o que os sandboxes dela usaram deste computador, perguntas e correções |
 | Uso | `src/usage.rs` | Tempo, tokens, custo e ferramentas de cada etapa, pelo que o Claude Code informa. Cobrança e estimativa nunca são somadas. Dos eventos já registrados, também quanto o contexto cresceu depois de cada turno, que é exato, e uma estimativa do que cada comando trouxe pra ele |
 | Medidas | `src/measure.rs` | CPU, memória e disco de cada sandbox e proxy, de cada check e de cada comando longo do agente. Veja [como é medido](#o-que-uma-etapa-usa-deste-computador) |
 | Retenção | `src/keep.rs` | Cópias do projeto, worktrees e as travas do que está em andamento |
@@ -130,6 +130,7 @@ flowchart TB
    durante a revisão. O revisor recebe quantos minutos tem quando o sandbox fica pronto. O resto aparece no terminal e no `gaia status`, e não para a tarefa. A revisão só vale pro conteúdo
    exato que ela viu: qualquer outro é revisado de novo antes do push. O
    que parou um conteúdo continua parando na tarefa toda, mesmo que o autor devolva o mesmo com outro texto.
+   Uma revisão que funcionou e achou algo que barra a mudança termina como `findings`, e uma que quebrou, como `error`.
    Se a mudança passa e decide algo que era da pessoa, a tarefa pergunta antes de qualquer envio. Veja o
    [ADR 22](adr/0022-the-person-is-asked-once-about-what-was-theirs.md).
 6. **Publicar.** O código calcula o risco e recusa segredos e atribuição a IA, no título, que também é a mensagem do
@@ -210,6 +211,29 @@ o Git ignora também conta, mas não uma pasta ignorada inteira, como `target/`.
 
 **Planejado:** a publicação depois do merge. Também vai dar pra usar mais de um
 agente na mesma tarefa, mas só quando a pessoa pedir ou aceitar uma sugestão. O padrão continua sendo um.
+
+### O tipo de uma parada
+Junto do texto, cada parada tem um tipo, na tarefa e na tentativa que ela encerrou, pra que dê pra contar. Ele não decide nada:
+como uma tarefa continua ainda vem do estado dela e do resultado das tentativas. Veja o [ADR
+36](adr/0036-each-stop-says-its-kind.md).
+
+| Tipo | O que parou |
+|---|---|
+| `time` | O limite de tempo |
+| `disk` | O disco de um sandbox ou deste computador |
+| `limit` | Outro limite: linhas alteradas, tamanho da mudança, o que o agente imprime, diferença que o revisor recebe |
+| `usage` | O limite de uso da assinatura ou da chave de API |
+| `gate` | O contrato, os checks do projeto ou uma regra do `gaia` não passaram, também quando as tentativas acabaram |
+| `ci` | O CI não passou, não terminou ou não começou. Um conflito é `other` |
+| `finding` | O que a revisão achou |
+| `question` | Uma pergunta ou permissão sem resposta, ou com uma que não deixa a mudança seguir |
+| `refusal` | O modelo recusou, ou o token dele estava na mudança |
+| `interrupted` | `gaia stop`, ou o `gaia` morreu |
+| `error` | O agente, ou algo em volta dele, falhou |
+| `other` | O resto, como commits de outra pessoa, um pull request fechado ou uma tarefa cancelada |
+
+Uma tentativa que não passou tem um tipo mesmo que a tarefa tenha continuado depois. Uma parada entre duas tentativas, como no CI,
+só fica na tarefa. O que uma versão anterior registrou não tem tipo.
 
 ## O que uma etapa usa deste computador
 Enquanto uma etapa trabalha, a operação `measure` pergunta ao Docker, pelo socket dele neste computador, o que cada sandbox daquela

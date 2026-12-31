@@ -258,7 +258,7 @@ impl Queue {
         }
         let failed = if let Some(mut t) = task {
             if stuck {
-                (t.state, t.reason) = ("failed".into(), why);
+                (t.state, t.kind, t.reason) = ("failed".into(), result.as_ref().err().map(Stop::kind), why);
                 self.record.save(&t)?;
             }
             // Only known if the agent was called.
@@ -269,7 +269,7 @@ impl Queue {
         } else {
             self.record.refuse(&one, &why)?;
             // What waits is about this issue alone, such as a secret in its text, and says nothing about the next one.
-            if matches!(result, Err(Stop::Waiting(_))) {
+            if matches!(result, Err(Stop::Waiting(..))) {
                 return Ok(());
             }
             result.is_err()

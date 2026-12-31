@@ -3,6 +3,7 @@ mod common;
 mod world;
 
 use common::Folder;
+use gaia::Kind;
 use gaia::record::{Record, Task, Usage};
 use gaia::usage::Tokens;
 use std::thread;
@@ -20,7 +21,7 @@ fn work(folder: &Folder, repo: &str, times: u64) {
         let tokens = Tokens { output: Some(issue), api_equivalent_usd: Some(1.0), ..Tokens::default() };
         record.save_usage(step, &Usage { tokens, ..Usage::default() }).unwrap();
         record.add_check(step, "true", true, 1).unwrap();
-        record.end_step(step, "passed", "").unwrap();
+        record.end_step(step, "passed", None, "").unwrap();
         t.state = "done".into();
         record.save(&t).unwrap();
         // Reading in the middle of the other's writes.
@@ -76,4 +77,46 @@ fn commands_of_two_projects_share_a_new_record() {
         let text = String::from_utf8(gaia(w, &["status", "7"]).stdout).unwrap();
         assert_eq!((text.matches(mine).count(), text.matches(other).count()), (10, 0), "{text}");
     }
+}
+
+#[test]
+fn a_review_with_findings_counts_as_one_that_ended() {
+    let folder = Folder::new("record-findings");
+    let record = Record::open(&folder.0).unwrap();
+    // `failed` is what an earlier version recorded for the same.
+    for (issue, outcome) in [(1, "failed"), (2, "findings")] {
+        let mut t = Task { repo: "o/r".into(), issue, stage: "review".into(), ..Task::default() };
+        record.add_task(&mut t).unwrap();
+        let step = |outcome: &str| {
+            let step = record.start_step(&t, 1, &format!("{issue}-{outcome}"), "m", "e").unwrap();
+            record.end_step(step, outcome, None, "").unwrap();
+        };
+        step("out of time");
+        assert_eq!((record.attempts(t.id, "review").unwrap(), record.cut(&t).unwrap().len()), (0, 1));
+        assert!(record.review_had_no_time(t.id).unwrap() && !record.writing_is_next(t.id).unwrap());
+        step(outcome);
+        let after = (record.attempts(t.id, "review").unwrap(), record.cut(&t).unwrap().len());
+        assert_eq!(after, (1, 0), "{outcome}");
+        assert!(!record.review_had_no_time(t.id).unwrap() && record.writing_is_next(t.id).unwrap(), "{outcome}");
+    }
+}
+
+#[test]
+fn every_kind_is_read_as_it_was_written_and_an_unknown_one_is_none() {
+    let folder = Folder::new("record-kinds");
+    let record = Record::open(&folder.0).unwrap();
+    let mut t = Task { repo: "o/r".into(), issue: 7, stage: "plan".into(), ..Task::default() };
+    record.add_task(&mut t).unwrap();
+    let read = || (record.latest("o/r", 7).unwrap().unwrap().kind, record.last_kind(t.id, "plan").unwrap());
+    let step = record.start_step(&t, 1, "r", "m", "e").unwrap();
+    assert_eq!(read(), (None, None));
+    for kind in Kind::ALL {
+        record.save(&Task { kind: Some(kind), ..t.clone() }).unwrap();
+        record.end_step(step, "error", Some(kind), "").unwrap();
+        assert_eq!(read(), (Some(kind), Some(kind)));
+        assert_eq!(record.history(t.id).unwrap()[0].kind, Some(kind));
+    }
+    let db = rusqlite::Connection::open(&record.path).unwrap();
+    db.execute_batch("UPDATE tasks SET kind = 'newer'; UPDATE steps SET kind = 'newer'").unwrap();
+    assert_eq!(read(), (None, None));
 }

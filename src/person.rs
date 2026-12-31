@@ -1,7 +1,7 @@
 //! Everything addressed to the person: warnings, questions at the terminal and the status.
 use crate::config::Personal;
 use crate::record::{Question, Record, Task, Total};
-use crate::{Result, cmd, config, fail, git::Repo, keep, review, usage};
+use crate::{Kind, Result, cmd, config, fail, git::Repo, keep, review, usage};
 use std::io::{self, BufRead, IsTerminal, Write};
 
 /// Warns that something is waiting. A failure here never gets in the way of the task.
@@ -156,7 +156,7 @@ pub fn cancel(issue: u64, force: bool) -> Result<()> {
     } else {
         keep::untouched(&state, &record, &t)?;
     }
-    keep::discard(&state, &record, &mut t, "cancelled", "by the person")?;
+    keep::discard(&state, &record, &mut t, "cancelled", Kind::Other, "by the person")?;
     say!("Issue #{issue} cancelled. Its logs stay, and a pull request already open stays open.");
     Ok(())
 }
@@ -179,15 +179,22 @@ pub fn status(issue: Option<u64>) -> Result<()> {
         let interrupted = t.state == "running" && keep::is_free(&state, t);
         if interrupted { "interrupted".to_string() } else { t.state.clone() }
     };
+    let kind = |t: &Task| {
+        let kind = if shown(t) == t.state { t.kind } else { Some(Kind::Interrupted) };
+        kind.map(Kind::name)
+    };
     if let Some(issue) = issue {
         let Some(t) = search(&record, issue)? else {
             return fail(format!("{}. Start one with: gaia run {issue}", missing(issue)));
         };
         say!("#{} {}\nState: {} ({})", t.issue, t.title, shown(&t), t.stage);
         say!("Base: {} {}", t.base, t.base_commit);
-        for (name, value) in
-            [("Reason", Some(t.reason.clone())), ("Risk", t.risk.clone()), ("Pull request", t.pr.clone())]
-        {
+        for (name, value) in [
+            ("Kind", kind(&t).map(String::from)),
+            ("Reason", Some(t.reason.clone())),
+            ("Risk", t.risk.clone()),
+            ("Pull request", t.pr.clone()),
+        ] {
             if let Some(value) = value.filter(|v| !v.is_empty()) {
                 say!("{name}: {value}");
             }
@@ -223,6 +230,7 @@ pub fn status(issue: Option<u64>) -> Result<()> {
             if let Some(review) = review::of_run(&logs) {
                 review.to_string().lines().for_each(|line| say!("  {line}"));
             }
+            step.kind.iter().for_each(|kind| say!("  Kind: {}", kind.name()));
             step.detail.lines().for_each(|line| say!("  {line}"));
             say!("  Logs: {}", logs.display());
         }
@@ -232,7 +240,8 @@ pub fn status(issue: Option<u64>) -> Result<()> {
     let tasks = record.tasks()?;
     for t in &tasks {
         let extra = t.pr.clone().unwrap_or_else(|| t.reason.lines().next().unwrap_or_default().to_string());
-        say!("#{:<5} {:<12} {:<8} {:>3} min  {}  {extra}", t.issue, shown(t), t.stage, t.seconds.div_ceil(60), t.title);
+        let (kind, minutes) = (kind(t).unwrap_or_default(), t.seconds.div_ceil(60));
+        say!("#{:<5} {:<12} {kind:<11} {:<8} {minutes:>3} min  {}  {extra}", t.issue, shown(t), t.stage, t.title);
     }
     if tasks.is_empty() {
         say!("No tasks yet. Start one with: gaia run <issue>");
