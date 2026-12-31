@@ -77,7 +77,7 @@ flowchart TB
 | Parte | Onde | Papel |
 |---|---|---|
 | Tarefa | `src/task.rs` | Pega a issue, passa pelas etapas e registra como cada uma terminou |
-| Fila | `src/queue.rs` | Continua uma tarefa começada, ou escolhe a próxima issue aprovada dos projetos listados se menos de 3 coisas esperam a pessoa. Não dá mais tempo e não pergunta. Veja o [ADR 29](adr/0029-a-queue-starts-approved-issues.md) e o [ADR 30](adr/0030-the-queue-goes-on-with-started-tasks.md). Não começa nada antes da volta de um limite de uso, mesmo depois de parada: [ADR 31](adr/0031-the-queue-remembers-the-usage-limit.md) |
+| Fila | `src/queue.rs` | Continua uma tarefa começada, ou escolhe a próxima issue aprovada dos projetos listados se menos de 3 coisas esperam a pessoa. Não dá mais tempo e não pergunta. Veja o [ADR 29](adr/0029-a-queue-starts-approved-issues.md) e o [ADR 30](adr/0030-the-queue-goes-on-with-started-tasks.md). Sem a API, mantém a tarefa e para: [ADR 36](adr/0036-without-the-api-the-queue-keeps-the-task.md). Não começa nada antes da volta de um limite de uso, mesmo depois de parada: [ADR 31](adr/0031-the-queue-remembers-the-usage-limit.md) |
 | Etapas | `src/plan.rs`, `src/write.rs`, `src/publish.rs` | Contrato; código e checks; pull request e CI |
 | Ajuste | `src/adjust.rs` | Começa uma tarefa a partir de um pull request já aberto e põe mais um commit nele |
 | Revisão | `src/review.rs` | O revisor às cegas: o sandbox, as duas respostas e o que pode parar uma mudança. O [`gaia review`](runbook.pt-BR.md#testar-só-o-revisor) roda só ele. Veja o [ADR 18](adr/0018-a-blind-reviewer-whose-proof-the-code-weighs.md) e o [ADR 32](adr/0032-the-review-only-reads.md) |
@@ -204,7 +204,7 @@ o Git ignora também conta, mas não uma pasta ignorada inteira, como `target/`.
 | `running` ou `interrupted` | Em andamento, ou parada pelo `gaia stop`, com uma última cópia feita na hora, ou o `gaia` morreu no meio, com uma cópia de até cerca de um minuto antes. `gaia run` continua, e a fila também, a não ser que o `gaia` tenha morrido duas vezes nela |
 | `waiting` | Uma pergunta, uma permissão ou algo que só a pessoa resolve, como falta de tempo ou de disco, dois contratos errados, uma diferença grande demais pra revisar ou um pull request fechado sem merge |
 | `paused` | O limite de uso da assinatura ou da chave de API foi atingido |
-| `failed` | Algo em volta do agente falhou, como a rede. `gaia run` tenta a etapa de novo. Na fila, uma falha do Docker, do GitHub ou do servidor do projeto deixa a tarefa `interrupted` e para a fila |
+| `failed` | Algo em volta do agente falhou, como a rede. `gaia run` tenta a etapa de novo. Na fila, uma falha do Docker, do GitHub ou do servidor do projeto, ou um agente que não alcançou a API, deixa a tarefa `interrupted` e para a fila |
 | `stopped` | Chegou a um limite. `gaia run` recomeça |
 | `done` ou `cancelled` | Pull request aberto com o CI passando, ou sem checks em um projeto que permite isso, já mesclado, ou fechado sem merge e seguido de uma nova tarefa; ou desistência |
 

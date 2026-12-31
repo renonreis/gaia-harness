@@ -58,7 +58,8 @@ pub enum Stop {
     /// The agent worked until the end and has nothing to hand in. What fails around it is `Failed`.
     GaveUp(String),
     Failed(String),
-    /// The same, when it says nothing about the task: Docker, GitHub or the server of the project did not do what was asked.
+    /// The same, when it says nothing about the task: Docker, GitHub or the server of the project did not do what was asked,
+    /// or the agent could not reach the API.
     Around(String),
 }
 
