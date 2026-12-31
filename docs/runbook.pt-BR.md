@@ -29,6 +29,8 @@ antiga não conhece todas as etapas e respostas de uma mais nova, e poderia envi
 
 Tire também o `cpus` e o `memory` do seu [`config.toml`](configuration.pt-BR.md): uma versão anterior a eles recusa o arquivo.
 
+As cópias do registro em `backups/` ficam depois da volta. Uma versão anterior a elas não faz novas nem apaga nenhuma.
+
 ## Está trabalhando ou travou?
 Enquanto o agente trabalha, o terminal mostra uma linha pra cada coisa que ele faz, no `gaia run`, no
 `gaia correct --apply` e no `gaia review`:
@@ -302,6 +304,37 @@ O `gaia stop` funciona de qualquer pasta, diz onde cada issue parou e como conti
 - **"had not started its task", "before it was recorded" ou "starts over":** o `gaia run` não traz de volta. Rode o mesmo
   comando de novo, com outro `--output` se for uma revisão.
 - **"still at work" ou "an earlier version of gaia is at work":** encerre esse no terminal dele e rode `gaia stop` de novo.
+
+## Voltar pra uma cópia do registro
+O `gaia` copia o `~/.local/state/gaia/gaia.db`, o único histórico das tarefas, pra `backups/`, ao lado dele. Faz isso quando uma
+etapa começa ou enquanto a fila espera, se a última cópia tem 24 horas ou mais. Ficam as 7 mais recentes. A data em cada nome
+está em UTC. Sem o `gaia` em uso não há cópia nova, e todas ficam no mesmo disco: perder o disco perde tudo.
+
+Voltar perde o que veio depois da cópia: as tarefas mais novas somem do histórico, e as outras voltam pra etapa em que
+estavam. Primeiro rode `gaia stop`, e só continue se nada ainda estiver em andamento. Depois escolha uma cópia:
+
+```bash
+ls ~/.local/state/gaia/backups
+```
+
+Ponha o nome dela no lugar de `<copy>`. O registro atual fica guardado numa pasta nova, `before-restore-…`. Os arquivos `-wal` e
+`-shm` têm que ir junto, porque estragariam o restaurado:
+
+```bash
+cd ~/.local/state/gaia
+OLD=$(mktemp -d before-restore-XXXXXX)
+mv gaia.db* "$OLD"/              # falha se não existe mais registro, e tudo bem
+cp -n "backups/<copy>" gaia.db   # não escreve por cima de um registro que ainda está lá
+```
+
+O `gaia status` tem que mostrar as tarefas. Um teste roda esses comandos no Linux; no macOS eles **não foram testados** à mão. Pra desfazer,
+rode `gaia stop`, tire os arquivos `gaia.db*` do caminho e traga de volta os que estão em `before-restore-…`.
+
+- **Antes do `gaia run` ou do `gaia queue`:** procure no GitHub pull requests que a cópia não conhece. Tire o `ready` das
+  issues deles, ou o `gaia` pode refazer esse trabalho. Worktrees e branches posteriores à cópia também continuam lá.
+- **"the record could not be copied":** a tarefa continua, e o `gaia` tenta de novo na próxima etapa. A mensagem diz por quê, como
+  disco cheio ou uma pasta `backups` em que não dá pra escrever. As cópias anteriores ficam.
+- **Arquivos com outros nomes** em `backups/` nunca são apagados. Pra guardar uma cópia por mais tempo, copie com outro nome.
 
 ## Limpar um sandbox abandonado
 O `gaia` e os scripts limpam o que criam, e o próximo `gaia run` limpa o que uma queda deixou. Os passos abaixo são pros

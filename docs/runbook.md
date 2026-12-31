@@ -29,6 +29,8 @@ does not know all the stages and answers of a newer one, and could send what you
 
 Take `cpus` and `memory` out of your [`config.toml`](configuration.md) too: a version from before them refuses the file.
 
+The copies of the record in `backups/` stay after a rollback. A version from before them makes no more and deletes none.
+
 ## Is it working or stuck?
 While the agent works, the terminal shows a line for each thing it does, in `gaia run`, `gaia correct --apply` and
 `gaia review`:
@@ -301,6 +303,37 @@ Run each one in its own terminal. `gaia run`, `gaia correct --apply`, `gaia revi
 - **"had not started its task", "before it was recorded" or "starts over":** `gaia run` does not bring it back. Run the same
   command again, with a new `--output` for a review.
 - **"still at work" or "an earlier version of gaia is at work":** end that one in its terminal and run `gaia stop` again.
+
+## Go back to a copy of the record
+`gaia` copies `~/.local/state/gaia/gaia.db`, the only history of the tasks, to `backups/`, next to it. It does so when a stage
+begins or while the queue waits, if the last copy is from 24 hours ago or more. The 7 newest stay. The date in each name is in
+UTC. Without `gaia` in use there is no new copy, and all of them are on the same disk: losing it loses everything.
+
+Going back loses what came after the copy: newer tasks leave the history, and the others return to the stage where they
+were. First run `gaia stop`, and go on only if nothing is still at work. Then choose a copy:
+
+```bash
+ls ~/.local/state/gaia/backups
+```
+
+Put its name in the place of `<copy>`. The current record is kept in a new folder, `before-restore-…`. Its `-wal` and `-shm`
+files have to go together, because they would damage the restored one:
+
+```bash
+cd ~/.local/state/gaia
+OLD=$(mktemp -d before-restore-XXXXXX)
+mv gaia.db* "$OLD"/              # fails if there is no record anymore, and that is fine
+cp -n "backups/<copy>" gaia.db   # does not write over a record that is still there
+```
+
+`gaia status` has to show the tasks. A test runs these commands on Linux; on macOS they were **not tested** by hand. To undo it, run
+`gaia stop`, move the `gaia.db*` files out of the way and bring back the ones in `before-restore-…`.
+
+- **Before `gaia run` or `gaia queue`:** look at GitHub for pull requests that the copy does not know. Take `ready` out of
+  their issues, or `gaia` may do that work again. Worktrees and branches from after the copy are still there too.
+- **"the record could not be copied":** the task goes on, and `gaia` tries again in the next stage. The message says why, such as a
+  full disk or a `backups` folder that cannot be written. The older copies stay.
+- **Files with other names** in `backups/` are never deleted. To keep a copy for longer, copy it with another name.
 
 ## Clean up an abandoned sandbox
 `gaia` and the scripts clean up after themselves, and the next `gaia run` cleans up what a crash left. The steps below are

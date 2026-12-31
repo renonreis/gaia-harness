@@ -322,6 +322,26 @@ fn a_killed_gaia_continues_from_the_stage_where_it_was() {
     }
 }
 
+/// How many copies of the record there are.
+fn backups(w: &World) -> usize {
+    let names = fs::read_dir(w.path("state/backups")).into_iter().flatten().flatten().map(|f| f.file_name());
+    names.filter(|name| name.to_string_lossy().ends_with(".db") && name != "gaia-unfinished.db").count()
+}
+
+#[test]
+fn a_copy_of_the_record_that_fails_is_said_and_the_task_ends_as_always() {
+    let w = World::new("run-backup-fails");
+    w.write("state/backups", "in the way");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("the record could not be copied") && text.contains("the work goes on without it"), "{text}");
+    assert_eq!((w.log().as_str(), w.read("state/backups").as_str()), ("plan execute", "in the way"));
+    fs::remove_file(w.path("state/backups")).unwrap();
+    // The next task has nothing in the way.
+    assert_eq!(w.gaia(&["run", "8"]).0, Some(0));
+    assert_eq!(backups(&w), 1, "one for all the stages");
+}
+
 #[test]
 fn a_failure_after_the_push_does_not_send_twice() {
     let w = World::new("run-push");

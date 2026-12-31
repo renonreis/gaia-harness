@@ -83,11 +83,11 @@ flowchart TB
 | Instructions | `stages/` | What the agent reads in each stage |
 | Contract checks | `src/stage.rs` | Compares what was promised with what was written |
 | Guards | `src/guard.rs` | Texts, secrets, protected paths and risk |
-| Record | `src/record.rs` | One SQLite file for every project: tasks, with the limits that the person lowered and how many times each was cut, attempts, cost and what paid for it, the usage limit that each attempt reached and when it comes back, what its sandboxes used of this computer, questions and corrections |
+| Record | `src/record.rs` | One SQLite file for every project: tasks, with the limits that the person lowered and how many times each was cut, attempts, cost and what paid for it, the usage limit that each attempt reached and when it comes back, what its sandboxes used of this computer, questions and corrections. It also makes and checks a [copy of itself](#copies-of-the-record) |
 | Usage | `src/usage.rs` | Time, tokens, cost and tools of each stage, from what Claude Code reports. A charge and an estimate are never added together. From the events already recorded, also how much the context grew after each turn, which is exact, and an estimate of what each command brought into it |
 | Report | `src/report.rs` | Cost, time, stops and pull requests of each project in a period, only from the record. It does not interpret the texts of the reasons: those, and the merge, are `unknown`. See [how to read it](runbook.md#see-what-each-project-used-in-a-period) |
 | Measures | `src/measure.rs` | CPU, memory and disk of each sandbox and proxy, of each check and of each long command of the agent. See [how it is measured](#what-a-step-uses-of-this-computer) |
-| Retention | `src/keep.rs` | Copies of the project, worktrees, and the locks of what is at work |
+| Retention | `src/keep.rs` | Copies of the project and of the record, worktrees, and the locks of what is at work |
 | GitHub login | `src/login.rs` | Gives the restricted token to `gh` and to the Git commands that reach GitHub, and to nothing else |
 | Sandbox driver | `src/layer.rs`, `src/agent.rs` | Calls the layer, limits the time and follows the agent |
 | Progress | `src/progress.rs` | Shows each tool that the agent uses, and its target, while it works. For checks, preparations and waits, says every 30 seconds how long they have taken, from a thread that never holds them |
@@ -236,6 +236,17 @@ against its limits. The disk of a sandbox is the number that the check of its li
   did not change: an earlier version ignores the column. `gaia review`, which has no task, writes `measures.json` next to its logs.
 - **It stays here.** Only `gaia status` shows it. It is not in what an agent gets, in a commit or in what goes to GitHub.
 
+## Copies of the record
+When a stage begins, and at each turn of a queue that waits, `gaia` copies the record to `backups/`, next to it, if the last copy is
+from 24 hours ago or more. Without `gaia` in use there is no copy. The [runbook](runbook.md#go-back-to-a-copy-of-the-record) says how to go back to one.
+
+- **It is whole, even while another task writes.** SQLite writes, with `VACUUM INTO`, what the record had at one moment, from a
+  connection that can only read. Nobody waits for it to write.
+- **It only counts when it is good.** It is made as `gaia-unfinished.db`, checked, and only then gets its name, with the date in UTC.
+- **The 7 newest stay.** Older ones are deleted only after a good copy, and only files with the exact name that `gaia` gives.
+- **One at a time.** A lock in `backups/` makes two `gaia` at work make a single copy: the second does not wait.
+- **A failure is only a warning.** The task goes on, and the next stage tries again.
+
 ## Security
 The layers of protection, and what they do not cover, are in the [sandbox documentation](../sandbox/README.md).
 
@@ -273,6 +284,7 @@ The layers of protection, and what they do not cover, are in the [sandbox docume
 | A file of the person inside a folder that Git ignores as a whole, such as `target/`, is lost with the worktree | Builds fill these folders, and asking about each one would stop every task. A loose ignored file makes the task wait |
 | A macOS-only bug can reach `main` | CI does not test on macOS for now; installing a version there does. Before, it was a warning: see [ADR 8](adr/0008-macos-check-does-not-block.md) |
 | Once installed, CodeRabbit may still write in a pull request or commit to its branch when a person types a command | No known option turns these commands off. What it does by itself is off, it is not a required check, and a person reads every pull request. See [ADR 35](adr/0035-coderabbit-only-comments.md) |
+| The copies of the record are on the same disk as it | They are for a damaged or deleted record. Losing the disk loses the history; the code is on GitHub |
 
 **Not proven:** large Rust projects within the default 6 GB of memory, or whose difference needs more than the 256 MB of
 its sandbox, and the images on Intel or AMD.
