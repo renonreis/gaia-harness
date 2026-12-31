@@ -29,6 +29,18 @@ does not know all the stages and answers of a newer one, and could send what you
 
 Take `cpus` and `memory` out of your [`config.toml`](configuration.md) too: a version from before them refuses the file.
 
+A version from before the state folder was only for its owner needs to read the files of its images again. Otherwise its
+proxy does not start, and the task fails with `network or proxy did not start` or `proxy did not refuse a site outside the
+list`. After going back, run this (**not tested** with Docker):
+
+```bash
+chmod -R go+rX ~/.local/state/gaia/layer
+chmod -R go+rX ~/.local/state/gaia/reviews/layer   # only exists if you used `gaia review`
+```
+
+Other users still cannot reach them, because the folder above stays closed. The next command of a newer version closes them
+again.
+
 ## Is it working or stuck?
 While the agent works, the terminal shows a line for each thing it does, in `gaia run`, `gaia correct --apply` and
 `gaia review`:
@@ -185,6 +197,21 @@ what it wrote, `check-*.log` the checks, `review.json` what the reviewer found, 
   Folders that Git ignores as a whole, such as `node_modules/`, do not count, and neither does
   `.DS_Store`: keep nothing of yours in them.
 - **"could not clean up":** start Docker and run it again.
+
+### It says that other users may still have access to a file
+`gaia` keeps `~/.local/state/gaia` only for you, and corrects it in every command. This file could not be corrected, usually
+because it belongs to another user, such as after a `sudo`. The task goes on. See whose it is with `ls -l`, and take it back:
+
+```bash
+sudo chown "$(id -un)" <file>
+gaia status      # corrects it, and the warning is gone
+```
+
+To check that nothing is open to others, this has to print nothing:
+
+```bash
+find ~/.local/state/gaia ! -type l \( -perm -040 -o -perm -020 -o -perm -010 -o -perm -004 -o -perm -002 -o -perm -001 \)
+```
 
 ## See what a task used of this computer
 ```bash

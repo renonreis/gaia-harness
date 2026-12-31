@@ -1,6 +1,6 @@
 use clap::{Parser, Subcommand};
 use gaia::config::Limits;
-use gaia::{Stop, person, queue, report, review, stop, task};
+use gaia::{Stop, config, person, private, queue, report, review, stop, task};
 use std::process::ExitCode;
 
 /// Takes a task to a pull request with a coding agent inside a sandbox.
@@ -78,7 +78,11 @@ enum Command {
 }
 
 fn main() -> ExitCode {
-    let result = match Cli::parse().command {
+    let command = Cli::parse().command;
+    if let Ok(state) = config::state_folder() {
+        private::state(&state);
+    }
+    let result = match command {
         Command::Run { issue, base, minutes, attempts, lines, restart } => {
             let limits = Limits { minutes, attempts, lines };
             task::run(task::Options { issue, base, limits, restart, extra_time: true, unattended: false }).map(|_| ())

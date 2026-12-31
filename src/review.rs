@@ -10,7 +10,7 @@ use crate::stage::{self, list, object};
 use crate::stop::{Phase, Work};
 use crate::task::{self, Harness, REPO, REVIEW_EXTRA, REVIEW_NEEDS, Rules};
 use crate::usage::PaidBy;
-use crate::{Result, Stop, agent, cmd, config, fail, guard, keep};
+use crate::{Result, Stop, agent, cmd, config, fail, guard, keep, private};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::fs::{self, File};
@@ -574,7 +574,7 @@ impl Harness {
             let result = self.blind_review(layer, rules, &change, &texts, &mut uses);
             self.record.save_usage(step, &sum(&uses))?;
             let kept = Kept { tree: draft.tree.clone(), change: t.change_run.clone(), review: result? };
-            fs::write(layer.folder().join("review.json"), serde_json::to_vec_pretty(&kept)?)?;
+            private::write(&layer.folder().join("review.json"), serde_json::to_vec_pretty(&kept)?)?;
             say!("{}", kept.review);
             let what = if self.goes_back(t, &kept.review)? { "goes back to the author" } else { "stops the task" };
             let problems = kept.review.blocking().iter().map(|n| format!("finding {n} {what}")).collect();
@@ -778,13 +778,13 @@ fn review(f: &Files, change: &[u8], told: &str, report: &str, uses: &mut Vec<Usa
     let texts = Texts { told, report, split };
     let work = || {
         h.time.set((Instant::now(), limit));
-        fs::write(&original, h.repo.archive(&t.base_commit)?)?;
+        private::write(&original, h.repo.archive(&t.base_commit)?)?;
         h.blind_review(&layer, &rules, change, &texts, uses)
     };
     // There is no task, so they stay next to the logs.
     let file = layer.folder().join(measure::FILE);
     let measured = |m: &Measures| {
-        let _ = serde_json::to_vec_pretty(m).map(|text| fs::write(&file, text));
+        let _ = serde_json::to_vec_pretty(m).map(|text| private::write(&file, text));
     };
     let result = layer.watch(Duration::ZERO, limit, |_| (), measured, work);
     say!("What it used of this computer: {}", file.display());

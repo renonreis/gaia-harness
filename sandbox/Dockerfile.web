@@ -35,6 +35,8 @@ RUN set -eu; case "$TARGETARCH" in \
 RUN userdel -r node && useradd --uid 1000 --no-create-home --home-dir /work/home task && mkdir -p /work/home/.cache /work/tmp \
  && ln -s /opt/browsers /work/home/.cache/ms-playwright && chown -R task /work
 COPY --chown=task npmrc /work/home/.npmrc
+# Installed, `gaia` keeps these files only for its owner, and COPY keeps that.
+RUN chmod 644 /work/home/.npmrc
 USER task
 ENV HOME=/work/home
 # /tmp is small, is kept in memory and cannot run programs. CLAUDE_CODE_TMPDIR is for the files of Claude Code itself.

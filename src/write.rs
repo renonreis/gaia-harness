@@ -4,7 +4,7 @@ use crate::progress::{PREPARING, Waiting};
 use crate::record::{Question, Task};
 use crate::stage::{self, Contract, Report};
 use crate::task::{Ask, Harness, REPO, Rules, Writes};
-use crate::{Result, Stop, cmd, guard, keep};
+use crate::{Result, Stop, cmd, guard, keep, private};
 use std::fs;
 use std::time::Instant;
 
@@ -171,7 +171,7 @@ impl Harness {
             say!("{} {check} ({seconds} s)", if passed { "ok  " } else { "FAIL" });
             self.record.add_check(step, check, passed, seconds)?;
             let log = output.stdout;
-            fs::write(layer.folder().join(format!("check-{}.log", i + 1)), &log)?;
+            private::write(&layer.folder().join(format!("check-{}.log", i + 1)), &log)?;
             if !passed {
                 // A check that ended because its sandbox did says nothing about the change.
                 layer.must("checks", REPO, &["true"], b"")?;

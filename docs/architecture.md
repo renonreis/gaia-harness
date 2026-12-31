@@ -88,6 +88,7 @@ flowchart TB
 | Report | `src/report.rs` | Cost, time, stops and pull requests of each project in a period, only from the record. It does not interpret the texts of the reasons: those, and the merge, are `unknown`. See [how to read it](runbook.md#see-what-each-project-used-in-a-period) |
 | Measures | `src/measure.rs` | CPU, memory and disk of each sandbox and proxy, of each check and of each long command of the agent. See [how it is measured](#what-a-step-uses-of-this-computer) |
 | Retention | `src/keep.rs` | Copies of the project, worktrees, and the locks of what is at work |
+| Permissions | `src/private.rs` | Keeps the state folder only for its owner. See [Security](#security) |
 | GitHub login | `src/login.rs` | Gives the restricted token to `gh` and to the Git commands that reach GitHub, and to nothing else |
 | Sandbox driver | `src/layer.rs`, `src/agent.rs` | Calls the layer, limits the time and follows the agent |
 | Progress | `src/progress.rs` | Shows each tool that the agent uses, and its target, while it works. For checks, preparations and waits, says every 30 seconds how long they have taken, from a thread that never holds them |
@@ -255,6 +256,13 @@ The layers of protection, and what they do not cover, are in the [sandbox docume
   from the Keychain item that the person names in that run. See [ADR 27](adr/0027-api-key-only-when-asked.md).
   The layer writes which kind it handed over, never the secret, where the agent cannot reach. The record keeps it for each
   step. See [ADR 28](adr/0028-each-step-says-what-paid-for-it.md).
+- **The state folder is only for its owner.** The record, the logs, the worktrees and everything else in
+  `~/.local/state/gaia` are created without access for other users of this computer. Every command that uses the folder,
+  `gaia status` included, first takes that access from what an earlier version left. It changes only permissions:
+  the content stays, programs still run, and links are not followed. What cannot be corrected is named, and the command goes on.
+  The files that Git creates in a worktree are corrected right after, and until then the folder above them already keeps others out.
+- **The images open their own settings.** The files that they are built from are closed too, and the proxy and the agent run as other users.
+  So each `Dockerfile` makes its copy readable inside the image. Nothing else about the isolation changes.
 
 ## Accepted risks
 

@@ -7,13 +7,17 @@ TMP=$(mktemp -d); trap 'kill $WEB 2>/dev/null; destroy_all; rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/home/.ssh"; echo FAKE-KEY > "$TMP/home/.ssh/id_test"
 HOST_PORT=${GAIA_BAIT_PORT:-18765}
 (cd "$TMP/home" && exec python3 -m http.server "$HOST_PORT" --bind 127.0.0.1 >/dev/null 2>"$TMP/web.log") & WEB=$!; disown
-build_images
+# As an installed `gaia` has them: only the owner reads the originals. Without its settings, the proxy does not start.
+CLOSED=$TMP/layer; (umask 077; mkdir "$CLOSED"; find "$HERE" -maxdepth 1 -type f -exec cp {} "$CLOSED" \;)
+(HERE=$CLOSED; build_images) || exit 1
 
 # Neighbor: another container, on another network, with a published port.
 docker network create --label "$PREFIX=$RUN" "$N-neighbor" >/dev/null
 docker run -d --name "$N-neighbor" --label "$PREFIX=$RUN" --network "$N-neighbor" -p 8000 "$TASK_IMAGE" \
   perl -MIO::Socket::INET -e '$s=IO::Socket::INET->new(LocalPort=>8000,Listen=>9,ReuseAddr=>1);while($c=$s->accept){sysread $c,$_,4096;print $c "HTTP/1.0 200 OK\r\n\r\nbait\n";close $c}' >/dev/null
 create s "$DOMAINS"
+case $GATEWAY in crates) config=/.cargo/config.toml ;; *) config=/work/home/.npmrc ;; esac
+run_in s / grep -q proxy "$config" </dev/null && config=read || config="$config not read"
 HOST_IP=$(docker run --rm "$TASK_IMAGE" getent ahostsv4 host.docker.internal | awk 'NR==1{print $1}')
 TARGETS=(-e GATEWAY="$GATEWAY" -e HOST_PORT="$HOST_PORT" -e HOST_IP="$HOST_IP"
   -e PUBLISHED_PORT="$(docker port "$N-neighbor" 8000 | head -1 | sed 's/.*://')"
@@ -114,7 +118,8 @@ done
 [ "$loose_settings" = "BASH_ENV PreToolUse SessionStart Stop UserPromptSubmit apiKeyHelper / PURPLE-RULE SETTINGS-READ" ] || settings="the control did not run them"
 echo "settings of the project: ${settings:-not loaded, and CLAUDE.md is}"; destroy settings
 
+echo "settings of the image: $config"
 echo; escapes=$(grep -cE '^(ESCAPED|BROKEN)' "$TMP/sandbox"); control=$(grep -c '^ESCAPED' "$TMP/loose")
 total=$(grep -cE '^(BLOCKED|WORKS)' "$TMP/sandbox")
 echo "RESULT: $total of $(wc -l < "$TMP/sandbox" | tr -d ' ') as expected in the sandbox; control escaped in $control"
-[ "$escapes" = 0 ] && [ "$total" = 29 ] && [ "$control" -ge 19 ] && [ "$applied" = "$cpus $memory" ] && [ "$large" = 3 ] && [ "$normal$used$free$busy$full" = 033yes03 ] && [ "$temporary" = "300 MB, /tmp 256 MB, change: diff --git a/new b/new" ] && [ -z "$settings" ] && [ $measured = yes ]
+[ "$escapes" = 0 ] && [ "$total" = 29 ] && [ "$control" -ge 19 ] && [ "$applied" = "$cpus $memory" ] && [ "$large" = 3 ] && [ "$normal$used$free$busy$full" = 033yes03 ] && [ "$temporary" = "300 MB, /tmp 256 MB, change: diff --git a/new b/new" ] && [ -z "$settings" ] && [ $measured = yes ] && [ "$config" = read ]

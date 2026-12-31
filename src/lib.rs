@@ -21,6 +21,7 @@ pub mod login;
 pub mod measure;
 pub mod person;
 mod plan;
+pub mod private;
 mod progress;
 pub mod public;
 mod publish;

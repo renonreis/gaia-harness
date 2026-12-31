@@ -9,7 +9,7 @@ use crate::progress::{PREPARING, Waiting};
 use crate::record::{Record, Task, Usage};
 use crate::stop::{Phase, Work};
 use crate::usage::PaidBy;
-use crate::{Result, Stop, agent, cmd, fail, github, guard, keep, login, person, stage, stop};
+use crate::{Result, Stop, agent, cmd, fail, github, guard, keep, login, person, private, stage, stop};
 use std::cell::Cell;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -624,7 +624,7 @@ impl Harness {
         let measured = move |m: &Measures| drop(keeper.save_measures(step, m));
         let result = layer.watch(Duration::from_secs(before), limit, save, measured, || {
             self.time.set((Instant::now(), Duration::from_secs(left)));
-            fs::write(layer.folder().join("original.tar"), self.repo.archive(&t.base_commit)?)?;
+            private::write(&layer.folder().join("original.tar"), self.repo.archive(&t.base_commit)?)?;
             work(&layer, step)
         });
         layer.destroy_all()?;
@@ -713,7 +713,7 @@ impl Harness {
     fn install(&self, layer: &Layer, name: &str, rules: &Rules) -> Result<Option<String>> {
         let Some(install) = rules.install else { return Ok(None) };
         let output = layer.shell(name, REPO, install)?;
-        fs::write(layer.folder().join("install.log"), &output.stdout)?;
+        private::write(&layer.folder().join("install.log"), &output.stdout)?;
         let failed = || format!("`{install}` failed:\n{}", cmd::tail(&output.stdout, 20));
         Ok((!output.status.success()).then(failed))
     }

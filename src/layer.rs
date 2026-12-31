@@ -6,7 +6,7 @@
 use crate::config::Size;
 use crate::measure::{self, Ending, Measures, Meter};
 use crate::usage::PaidBy;
-use crate::{Result, Stop, agent, around, cmd, config, fail, keep, stop};
+use crate::{Result, Stop, agent, around, cmd, config, fail, keep, private, stop};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -51,7 +51,7 @@ impl Layer {
         let (state, run, unsaved) = (state.to_path_buf(), run.to_string(), AtomicBool::new(false));
         let (started, meter) = (Instant::now(), Meter::default());
         let mut layer = Self { script, state, run, stack, reaper: None, unsaved, started, meter };
-        fs::create_dir_all(layer.folder())?;
+        private::folder(&layer.folder())?;
         // It waits for the end of its input, which the system closes when `gaia` dies for any reason. It is in its
         // own process group so that Ctrl-C does not reach it.
         // It holds a lock while it lives, for `gaia stop` to wait for it.
@@ -327,7 +327,7 @@ fn script(state: &Path) -> Result<PathBuf> {
         Some(path) => Ok(PathBuf::from(path)),
         None => {
             let folder = state.join("layer");
-            fs::create_dir_all(&folder)?;
+            private::folder(&folder)?;
             for (name, content) in FILES {
                 write_whole(&folder.join(name), content)?;
             }
@@ -362,7 +362,7 @@ fn write_whole(path: &Path, content: &str) -> Result<()> {
         return Ok(());
     }
     let new = path.with_extension(format!("new-{}", std::process::id()));
-    fs::write(&new, content)?;
+    private::write(&new, content)?;
     Ok(fs::rename(new, path)?)
 }
 
