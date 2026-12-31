@@ -97,6 +97,7 @@ flowchart TB
 | Versões | `scripts/version.sh` | Instala, guarda e volta |
 | Regras de commit e PR | `scripts/rules.sh` | Usadas pelo `gaia`, pelo hook do Git e pelo CI |
 | CI | `.github/workflows/` | `ci.yml` testa o código e avisa quando um documento muda sem o par; `rules.yml` confere títulos, textos e commits |
+| CodeRabbit | `.coderabbit.yaml` | **Planejado:** um serviço externo que só comenta nos pull requests, depois que o mantenedor instalar o aplicativo dele. Veja o [ADR 35](adr/0035-coderabbit-only-comments.md) |
 
 ## Fluxo de uma tarefa
 1. **Issue.** Precisa estar marcada como pronta pela pessoa e não pode ter sido editada depois. O texto aprovado vai pro
@@ -264,6 +265,7 @@ As camadas de proteção, e o que elas não cobrem, estão na [documentação do
 | Uma mudança perigosa num arquivo comum sai como risco médio | Caminhos não explicam a intenção. Uma pessoa lê todo pull request |
 | Um arquivo da pessoa dentro de uma pasta que o Git ignora inteira, como `target/`, se perde com a worktree | Compilações enchem essas pastas, e perguntar por cada uma pararia toda tarefa. Um arquivo ignorado solto faz a tarefa esperar |
 | Um defeito que só existe no macOS pode chegar à `main` | Por enquanto, o CI não testa no macOS; instalar uma versão nele testa. Antes, era um aviso: veja o [ADR 8](adr/0008-macos-check-does-not-block.md) |
+| Depois de instalado, o CodeRabbit ainda pode escrever num pull request ou enviar um commit pra branch dele quando uma pessoa digita um comando | Nenhuma opção conhecida desliga esses comandos. O que ele faz sozinho está desligado, ele não é um check obrigatório, e uma pessoa lê todo pull request. Veja o [ADR 35](adr/0035-coderabbit-only-comments.md) |
 
 **Sem prova:** projetos Rust grandes nos 6 GB de memória padrão, ou com uma diferença que precise de mais que os 256 MB do
 sandbox dela, e as imagens em Intel ou AMD.
