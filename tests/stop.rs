@@ -81,7 +81,11 @@ fn two_tasks_writing_stop_with_a_last_copy_and_go_on_from_it() {
             format!("Issue #{issue} of o/r stopped at the stage: execute\n  To go on, in {}", w.path("repo").display());
         assert!(text.contains(&format!("{how}: gaia run {issue}\n")), "{text}");
         let status = w.gaia(&["status", issue]).1;
-        assert!(status.contains("State: interrupted (execute)") && status.contains("Reason: stopped by"), "{status}");
+        assert!(
+            status.contains("State: interrupted (execute)")
+                && status.contains("\nKind: interrupted\nReason: stopped by"),
+            "{status}"
+        );
     }
     finishes(&w, &format!("{} execute", w.log()));
 }
@@ -129,7 +133,7 @@ fn a_gaia_that_does_not_answer_is_forced_to_end_and_goes_on_from_the_copy_before
     ready(&w, 1);
     let (code, text) = stop(&w, "60000");
     assert_eq!((code, child.wait().unwrap().code(), w.sandboxes()), (Some(0), Some(3), 0), "{text}");
-    assert!(w.gaia(&["status", "7"]).1.contains("Reason: forced to end by `gaia stop`"));
+    assert!(w.gaia(&["status", "7"]).1.contains("\nKind: interrupted\nReason: forced to end by `gaia stop`"));
     fs::remove_file(w.path("state/slow-search")).unwrap();
     finishes(&w, "plan execute execute");
 }

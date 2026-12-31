@@ -42,7 +42,8 @@ Funciona mesmo que a versão nova não abra. A versão ruim continua guardada, p
 versão.
 
 Antes de voltar, termine ou cancele todas as tarefas que o `gaia status` não mostra como `done` ou `cancelled`. Uma versão
-antiga não conhece todas as etapas e respostas de uma mais nova, e poderia enviar o que você não aceitou.
+antiga não conhece todas as etapas, respostas e resultados de uma mais nova, e poderia enviar o que você não aceitou. Os tipos das
+paradas continuam no registro e não aparecem.
 
 Tire também o `cpus` e o `memory` do seu [`config.toml`](configuration.pt-BR.md): uma versão anterior a eles recusa o arquivo.
 
@@ -87,6 +88,12 @@ gaia run <issue>         # continua, com mais tempo se ele tinha acabado; recome
 Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `events.jsonl` tem o que o agente fez,
 `change.diff` o que ele escreveu, `check-*.log` os checks, `review.json` o que o revisor achou, e `measure-errors.txt` por que algo não pôde ser medido.
 
+O `gaia status` mostra o tipo de cada parada, como `time`, `gate` ou `finding`: depois do estado na lista, e como `Kind` nos
+detalhes, pra tarefa e pra cada tentativa que não passou. A [tabela](architecture.pt-BR.md#o-tipo-de-uma-parada) diz o que cada
+um significa. O que foi registrado antes dos tipos não tem nenhum.
+
+- **`findings` ou `failed`:** uma revisão que funcionou e achou algo que barra a mudança termina como `findings`. Uma tentativa que
+  não bateu com o contrato ou não passou nos checks termina como `failed`. No registro de uma versão anterior, as duas são `failed`.
 - **`interrupted`:** você parou com `gaia stop`, ou o `gaia` morreu no meio. `gaia run <issue>` limpa o que sobrou e
   continua. Se o agente estava escrevendo, ele parte da última cópia: o `gaia stop` faz uma na hora, e depois de uma
   queda, ou de um fim forçado, ela é de até cerca de um minuto antes.

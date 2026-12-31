@@ -2,7 +2,7 @@
 use crate::layer::Layer;
 use crate::record::{Reached, Usage};
 use crate::usage::{Answers, Tokens};
-use crate::{Result, Stop, cmd, fail, progress};
+use crate::{Kind, Result, Stop, cmd, fail, progress};
 use serde_json::Value;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -66,7 +66,10 @@ impl Events {
                 self.answers.add(&e);
                 let actual = e["message"]["model"].as_str().unwrap_or_default();
                 if !actual.is_empty() && actual != "<synthetic>" && !actual.starts_with(model) {
-                    return Err(Stop::Waiting(format!("the model changed by itself, from {model} to {actual}")));
+                    return Err(Stop::Waiting(
+                        Kind::Other,
+                        format!("the model changed by itself, from {model} to {actual}"),
+                    ));
                 }
             }
             "rate_limit_event" => {
@@ -271,7 +274,7 @@ fn read(
             line.clear();
         }
         if output.get_ref().limit() == 0 {
-            stop = Err(Stop::Limit(format!("the agent printed more than {} MB", OUTPUT >> 20)));
+            stop = Err(Stop::Limit(Kind::Limit, format!("the agent printed more than {} MB", OUTPUT >> 20)));
             layer.destroy(r.sandbox)?;
         }
     }
@@ -294,7 +297,7 @@ mod tests {
     #[test]
     fn another_model_or_a_refusal_ends_the_agent() {
         let changed = r#"{"type":"assistant","message":{"model":"claude-sonnet-5"}}"#;
-        assert!(matches!(read(&[changed]).1, Err(Stop::Waiting(_))));
+        assert!(matches!(read(&[changed]).1, Err(Stop::Waiting(..))));
         for line in [
             r#"{"type":"system","subtype":"model_refusal_no_fallback","api_refusal_category":"cyber"}"#,
             r#"{"type":"system","subtype":"model_refusal_fallback","fallback_model":"claude-sonnet-5"}"#,

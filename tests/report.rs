@@ -39,7 +39,7 @@ impl Report {
         self.runs.set(self.runs.get() + 1);
         let step = self.record.start_step(t, 1, &self.runs.get().to_string(), "m", "e").unwrap();
         self.record.save_usage(step, usage).unwrap();
-        outcome.iter().for_each(|o| self.record.end_step(step, o, "free text").unwrap());
+        outcome.iter().for_each(|o| self.record.end_step(step, o, None, "free text").unwrap());
         self.db.execute("UPDATE steps SET started = ?2 WHERE id = ?1", (step, started)).unwrap();
         step
     }

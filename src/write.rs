@@ -4,7 +4,7 @@ use crate::progress::{PREPARING, Waiting};
 use crate::record::{Question, Task};
 use crate::stage::{self, Contract, Report};
 use crate::task::{Ask, Harness, REPO, Rules, Writes};
-use crate::{Result, Stop, cmd, guard, keep};
+use crate::{Kind, Result, Stop, cmd, guard, keep};
 use std::fs;
 use std::time::Instant;
 
@@ -25,7 +25,7 @@ impl Harness {
             let done = self.record.attempts(t.id, &t.stage)?;
             if done >= limit {
                 let text = format!("{done} attempt(s) were not enough. What was still wrong:\n{}", t.feedback);
-                return Err(Stop::Limit(text));
+                return Err(Stop::Limit(Kind::Gate, text));
             }
             if self.outdated(t)? {
                 return Ok(());
@@ -134,10 +134,10 @@ impl Harness {
         let added = worktree.added(&t.base_commit)?;
         let lines = guard::lines(&files);
         if lines > rules.limits.lines {
-            return Err(Stop::Limit(format!(
-                "the change has {lines} lines and the limit is {}. Split the issue",
-                rules.limits.lines
-            )));
+            return Err(Stop::Limit(
+                Kind::Limit,
+                format!("the change has {lines} lines and the limit is {}. Split the issue", rules.limits.lines),
+            ));
         }
         let mut others = stage::report_problems(r);
         if let Err(e) = guard::rule("secrets", &r.title) {

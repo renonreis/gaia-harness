@@ -5,7 +5,7 @@ use crate::github::Check;
 use crate::progress::Waiting;
 use crate::record::{Question, Task};
 use crate::task::{Harness, Rules};
-use crate::{Result, Stop, cmd, config, fail, github, guard, keep, person, public, stage, stop};
+use crate::{Kind, Result, Stop, cmd, config, fail, github, guard, keep, person, public, stage, stop};
 
 /// Looks in a row without any check before a project that allows it goes on: right after a push, they may be late.
 const LOOKS_WITHOUT_CHECKS: u32 = 7;
@@ -91,7 +91,7 @@ impl Harness {
                 t.head = Some(sent);
             }
             Some(sent) if t.head.as_ref() != Some(&sent) => {
-                return Err(Stop::Waiting(self.not_ours(t, &sent, tree)?));
+                return Err(Stop::Waiting(Kind::Other, self.not_ours(t, &sent, tree)?));
             }
             _ => {
                 let new = worktree.commit(title)?;
@@ -105,7 +105,7 @@ impl Harness {
                 github::edit_pull_request(&self.repo, &url, title, body)?;
                 Ok(url)
             }
-            Some((url, state)) => Err(Stop::Waiting(format!("{url} is {}", state.to_lowercase()))),
+            Some((url, state)) => Err(Stop::Waiting(Kind::Other, format!("{url} is {}", state.to_lowercase()))),
             None => github::open_pull_request(&self.repo, &t.base, &t.branch, title, body),
         }
     }
@@ -162,7 +162,7 @@ impl Harness {
         }
         let answer = find(self.ask(t, "protected")?).and_then(|q| q.answer).unwrap_or_default();
         if person::yes(&answer) != Some(true) {
-            return Err(Stop::Limit(format!("the change to {} was not allowed", files.join(", "))));
+            return Err(Stop::Limit(Kind::Question, format!("the change to {} was not allowed", files.join(", "))));
         }
         t.approved_tree = Some(tree.to_string());
         self.record.save(t)
@@ -226,7 +226,7 @@ impl Harness {
             // CI does not start with a conflict.
             let pr = github::view(&self.repo, &url)?;
             if let Some(why) = self.conflict(t, &pr, &url, &mut seen) {
-                return Err(Stop::Waiting(format!("{why}\nThen run: gaia run {}", t.issue)));
+                return Err(Stop::Waiting(Kind::Other, format!("{why}\nThen run: gaia run {}", t.issue)));
             }
             if seen > 0 {
                 without = 0;
@@ -251,26 +251,32 @@ impl Harness {
                 let names = |all: &[&Check]| all.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ");
                 let (images, others): (Vec<_>, Vec<_>) = failed.iter().partition(|c| visual.contains(&c.name));
                 if others.is_empty() {
-                    return Err(Stop::Waiting(format!(
-                        "only the visual check did not pass ({}).\n{}\nLook at them in CI and decide; once it passes, run \
+                    return Err(Stop::Waiting(
+                        Kind::Ci,
+                        format!(
+                            "only the visual check did not pass ({}).\n{}\nLook at them in CI and decide; once it passes, run \
                          this again: {url}",
-                        names(&images),
-                        github::images_of(&self.repo, &images)
-                    )));
+                            names(&images),
+                            github::images_of(&self.repo, &images)
+                        ),
+                    ));
                 }
                 let all = names(&failed);
                 let used = self.record.attempts(t.id, "fix")? > 0;
                 let cancelled = failed.iter().any(|c| c.bucket == "cancel");
                 // The correction could not be sent, so the agent is not called for it.
                 if !cancelled && (!used || self.unsent(t)?) && self.moved(t)? {
-                    return Err(Stop::Waiting(format!(
-                        "CI did not pass ({all}), and the branch {} has commits that gaia did not make: {url}\nTo have the \
+                    return Err(Stop::Waiting(
+                        Kind::Ci,
+                        format!(
+                            "CI did not pass ({all}), and the branch {} has commits that gaia did not make: {url}\nTo have the \
                          correction done on top of them: gaia correct {} \"<what>\" --why \"<reason>\" --apply",
-                        t.branch, t.issue
-                    )));
+                            t.branch, t.issue
+                        ),
+                    ));
                 }
                 if used || cancelled {
-                    return Err(Stop::Waiting(format!("CI did not pass ({all}): {url}")));
+                    return Err(Stop::Waiting(Kind::Ci, format!("CI did not pass ({all}): {url}")));
                 }
                 say!("CI failed: {all}");
                 let logs = others.iter().map(|c| {
@@ -292,11 +298,14 @@ impl Harness {
             let done = |name: &str| checks.iter().any(|c| c.name == name && c.bucket == "pass");
             let skipped = checks.iter().find(|c| c.bucket == "skipping" && visual.contains(&c.name) && !done(&c.name));
             if let Some(check) = skipped.filter(|_| !pending) {
-                return Err(Stop::Waiting(format!(
-                    "the visual check did not run ({}), so no image was compared. Run it in CI and then run this again, \
+                return Err(Stop::Waiting(
+                    Kind::Ci,
+                    format!(
+                        "the visual check did not run ({}), so no image was compared. Run it in CI and then run this again, \
                      or merge it if there is nothing to compare: {url}",
-                    check.name
-                )));
+                        check.name
+                    ),
+                ));
             }
             if !pending && failed.is_empty() {
                 say!("CI passed: {} check(s)", checks.len());
@@ -305,15 +314,18 @@ impl Harness {
             }
         }
         if without > 0 {
-            return Err(Stop::Waiting(format!(
-                "no CI check showed up, so nothing says that this pull request is good: {url}\nIf there should be one, see why \
+            return Err(Stop::Waiting(
+                Kind::Ci,
+                format!(
+                    "no CI check showed up, so nothing says that this pull request is good: {url}\nIf there should be one, see why \
                  it did not start and then run: gaia run {0}\nIf the project has no CI, set `allow_no_ci_checks = true` in \
                  gaia.toml, on the base branch. It is only for new tasks: this one keeps the rules it started with. To end \
                  it, review and merge the pull request, then run: gaia run {0}",
-                t.issue
-            )));
+                    t.issue
+                ),
+            ));
         }
-        Err(Stop::Waiting(format!("CI did not finish in time: {url}")))
+        Err(Stop::Waiting(Kind::Ci, format!("CI did not finish in time: {url}")))
     }
 }
 

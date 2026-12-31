@@ -105,7 +105,7 @@ fn main() -> ExitCode {
     ExitCode::from(match stop {
         Stop::Failed(_) | Stop::Around(_) | Stop::GaveUp(_) => 1,
         // 2 is a wrong command line.
-        Stop::Waiting(_) | Stop::Refused(_) | Stop::Paused(_) | Stop::Asked => 3,
-        Stop::Limit(_) | Stop::NoSpace(_) | Stop::Time(_) => 4,
+        Stop::Waiting(..) | Stop::Refused(_) | Stop::Paused(_) | Stop::Asked => 3,
+        Stop::Limit(..) | Stop::NoSpace(_) | Stop::Time(_) => 4,
     })
 }

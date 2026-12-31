@@ -10,7 +10,7 @@ use crate::stage::{self, list, object};
 use crate::stop::{Phase, Work};
 use crate::task::{self, Harness, REPO, REVIEW_EXTRA, REVIEW_NEEDS, Rules};
 use crate::usage::PaidBy;
-use crate::{Result, Stop, agent, cmd, config, fail, guard, keep};
+use crate::{Kind, Result, Stop, agent, cmd, config, fail, guard, keep};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::fs::{self, File};
@@ -205,7 +205,7 @@ impl Review {
             all += &format!("\n{n}. {what}");
         }
         all += &format!("\nRead it all with: gaia status {issue}\n{next}");
-        Err(Stop::Waiting(all))
+        Err(Stop::Waiting(Kind::Finding, all))
     }
 
     /// What the author gets to correct: only what stops the change, so that it does not grow.
@@ -402,10 +402,13 @@ impl Harness {
         }
         if self.ask(t, "security")?.iter().any(Question::refused) {
             let (issue, way) = (t.issue, self.way_out(t)?);
-            return Err(Stop::Waiting(format!(
-                "you did not accept a decision about security, so it was not sent. The checked code is kept.\nTo accept \
+            return Err(Stop::Waiting(
+                Kind::Question,
+                format!(
+                    "you did not accept a decision about security, so it was not sent. The checked code is kept.\nTo accept \
                  it after all: gaia answer {issue} yes\nOr {way}"
-            )));
+                ),
+            ));
         }
         self.ask(t, "review")?;
         let settled = self.settled(t, review)?;
@@ -434,15 +437,18 @@ impl Harness {
     /// The person asked for something else, so what was there before is not sent in its place.
     fn not_done(&self, t: &Task, rules: &Rules) -> Result<()> {
         let mut then = format!("Then {}", self.way_out(t)?);
-        let why = match self.record.last_outcome(t.id, "revise")?.as_deref() {
+        let (kind, why) = match self.record.last_outcome(t.id, "revise")?.as_deref() {
             Some("out of time") => {
                 then = self.after_time(t, rules)?;
-                "there was no time for what you asked for"
+                (Kind::Time, "there was no time for what you asked for")
             }
-            Some("passed") => "what came back is the change that you did not want",
-            _ => "what you asked for did not pass",
+            Some("passed") => (Kind::Question, "what came back is the change that you did not want"),
+            _ => {
+                let kind = self.record.last_kind(t.id, "revise")?.unwrap_or(Kind::Gate);
+                (kind, "what you asked for did not pass")
+            }
         };
-        Err(Stop::Waiting(format!("{why}, so nothing new was sent. The checked code is kept.\n{then}")))
+        Err(Stop::Waiting(kind, format!("{why}, so nothing new was sent. The checked code is kept.\n{then}")))
     }
 
     /// Once for each task. What is about security never goes: the author writes the texts that become public.
@@ -456,7 +462,7 @@ impl Harness {
         let Err(stop) = self.execute(t, rules) else { return Ok(()) };
         let (refused, revise) = (matches!(stop, Stop::Refused(_)), t.stage == "revise");
         let why = match stop {
-            Stop::Limit(why) | Stop::Time(why) | Stop::GaveUp(why) | Stop::Refused(why) => why,
+            Stop::Limit(_, why) | Stop::Time(why) | Stop::GaveUp(why) | Stop::Refused(why) => why,
             // The round is still there.
             stop => return Err(stop),
         };
@@ -470,7 +476,7 @@ impl Harness {
             Some(review) => self.allowed(t, rules, &review),
             None => Ok(()),
         };
-        allowed.map_err(|stop| if refused { Stop::Waiting(format!("{why}\n{stop}")) } else { stop })
+        allowed.map_err(|stop| if refused { Stop::Waiting(stop.kind(), format!("{why}\n{stop}")) } else { stop })
     }
 
     /// An error if the change may not be sent, with what happened to it and what the person can do.
@@ -535,7 +541,7 @@ impl Harness {
             }
             all += &format!("\nOr give up with: gaia cancel {issue}{after}");
         }
-        Ok(Stop::Waiting(all))
+        Ok(Stop::Waiting(Kind::Time, all))
     }
 
     /// The review that counts for this content, if there is one. What stopped it once stops it for the whole task,
@@ -597,7 +603,7 @@ impl Harness {
             }
             Err(Stop::NoSpace(why)) => {
                 let text = format!("{why}. The checked code is kept. Free some space and run it again");
-                return Err(Stop::Waiting(text));
+                return Err(Stop::Waiting(Kind::Disk, text));
             }
             ended => ended?,
         };
@@ -655,11 +661,14 @@ impl Harness {
         };
         let shown = show(&["--", "."], &others)? + &settings.shown;
         if shown.len() > MAX_REVIEW_DIFF_BYTES {
-            return Err(Stop::Waiting(format!(
-                "the difference has {} bytes and the reviewer gets at most {MAX_REVIEW_DIFF_BYTES}, so it was not \
+            return Err(Stop::Waiting(
+                Kind::Limit,
+                format!(
+                    "the difference has {} bytes and the reviewer gets at most {MAX_REVIEW_DIFF_BYTES}, so it was not \
                  reviewed. {split}",
-                shown.len()
-            )));
+                    shown.len()
+                ),
+            ));
         }
         // The reviewer cannot ask Git, so it is told which ones changed. Git quotes the odd names.
         let locks = show(&["--no-renames", "--name-status", "--"], &locks)?;

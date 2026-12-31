@@ -4,7 +4,7 @@ use crate::config::Limits;
 use crate::github::Ready;
 use crate::measure::Measures;
 use crate::usage::{PaidBy, Tokens};
-use crate::{Result, fail, person};
+use crate::{Kind, Result, fail, person};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -57,6 +57,10 @@ const REACHED: &str = "ALTER TABLE steps ADD COLUMN reached TEXT";
 /// What the sandboxes of a step used, as `Measures` in JSON. The number of the format stays here too, for the same reason.
 const MEASURES: &str = "ALTER TABLE steps ADD COLUMN measures TEXT";
 
+/// The kind of what stopped a task, and of how an attempt ended. What is from before this has none, and nothing guesses it. The
+/// number of the format stays here too: an earlier version neither reads nor changes it.
+const KIND: &str = "ALTER TABLE tasks ADD COLUMN kind TEXT; ALTER TABLE steps ADD COLUMN kind TEXT";
+
 /// Whether the person asked for a change to the images, with `--images`. An answer from before this column did not say so.
 /// The number of the format stays here too: an earlier version neither reads nor changes it.
 const IMAGES: &str = "ALTER TABLE questions ADD COLUMN images INTEGER NOT NULL DEFAULT 0";
@@ -74,6 +78,8 @@ pub struct Task {
     /// `plan`, `execute`, `fix`, `review`, `rework`, `revise`, `publish`, `ci` or `done`.
     pub stage: String,
     pub reason: String,
+    /// Of the `reason`. `None` if nothing stopped it, or if an earlier version recorded it.
+    pub kind: Option<Kind>,
     /// The person's clone, which owns the worktree.
     pub folder: String,
     pub base: String,
@@ -161,6 +167,8 @@ impl Question {
 pub struct Step {
     pub title: String,
     pub run: String,
+    /// Why it did not pass. `None` if it did, if it did not end or if an earlier version recorded it.
+    pub kind: Option<Kind>,
     pub detail: String,
     /// Time of the agent and of the checks.
     pub seconds: (Option<u64>, u64),
@@ -266,6 +274,10 @@ pub struct Subscription {
     pub unknown: bool,
 }
 
+fn kind(r: &Row, column: &str) -> rusqlite::Result<Option<Kind>> {
+    Ok(r.get::<_, Option<String>>(column)?.as_deref().and_then(Kind::of))
+}
+
 fn question(r: &Row) -> rusqlite::Result<Question> {
     Ok(Question {
         id: r.get("id")?,
@@ -291,6 +303,7 @@ fn task(r: &Row) -> rusqlite::Result<Task> {
         state: r.get("state")?,
         stage: r.get("stage")?,
         reason: r.get("reason")?,
+        kind: kind(r, "kind")?,
         folder: r.get("folder")?,
         base: r.get("base")?,
         base_commit: r.get("base_commit")?,
@@ -334,6 +347,7 @@ impl Record {
                     && has(db, "tasks", "asks")?
                     && has(db, "steps", "reached")?
                     && has(db, "steps", "measures")?
+                    && has(db, "tasks", "kind")?
                     && has(db, "questions", "images")?,
             )
         };
@@ -357,6 +371,9 @@ impl Record {
             }
             if !has(&change, "steps", "measures")? {
                 change.execute_batch(MEASURES)?;
+            }
+            if !has(&change, "tasks", "kind")? {
+                change.execute_batch(KIND)?;
             }
             if !has(&change, "questions", "images")? {
                 change.execute_batch(IMAGES)?;
@@ -417,6 +434,7 @@ impl Record {
             state: "done".into(),
             stage: "done".into(),
             reason: "continued by an adjustment".into(),
+            kind: None,
             ..earlier.clone()
         })?;
         Ok(all.commit()?)
@@ -434,10 +452,10 @@ impl Record {
         self.db.execute(
             "UPDATE tasks SET state = ?2, stage = ?3, reason = ?4, contract = ?5, report = ?6, risk = ?7, feedback = ?8,
              change_run = ?9, approved_tree = ?10, head = ?11, pr = ?12, resumes_at = ?13,
-             limits = ?14, cuts = ?15, asks = ?16, updated = CURRENT_TIMESTAMP WHERE id = ?1",
+             limits = ?14, cuts = ?15, asks = ?16, kind = ?17, updated = CURRENT_TIMESTAMP WHERE id = ?1",
             params![
                 t.id, t.state, t.stage, t.reason, t.contract, t.report, t.risk, t.feedback, t.change_run,
-                t.approved_tree, t.head, t.pr, t.resumes_at, text(t.limits), t.cuts, t.asks
+                t.approved_tree, t.head, t.pr, t.resumes_at, text(t.limits), t.cuts, t.asks, t.kind.map(Kind::name)
             ],
         )?;
         Ok(())
@@ -523,9 +541,9 @@ impl Record {
         Ok(())
     }
 
-    pub fn end_step(&self, step: i64, outcome: &str, detail: &str) -> Result<()> {
-        let sql = "UPDATE steps SET outcome = ?2, detail = ?3, ended = CURRENT_TIMESTAMP WHERE id = ?1";
-        self.db.execute(sql, params![step, outcome, detail])?;
+    pub fn end_step(&self, step: i64, outcome: &str, kind: Option<Kind>, detail: &str) -> Result<()> {
+        let sql = "UPDATE steps SET outcome = ?2, detail = ?3, kind = ?4, ended = CURRENT_TIMESTAMP WHERE id = ?1";
+        self.db.execute(sql, params![step, outcome, detail, kind.map(Kind::name)])?;
         Ok(())
     }
 
@@ -549,7 +567,7 @@ impl Record {
     /// finding, or does what the person answered, only once, so there a limit, a refusal, or an end without an answer, counts too.
     pub fn attempts(&self, task: i64, stage: &str) -> Result<u64> {
         let sql = "SELECT count(*) FROM steps WHERE task = ?1 AND stage = ?2
-                   AND (outcome IN ('passed', 'failed') OR (stage IN ('rework', 'revise') AND outcome IN ('limit', 'gave up', 'refused')))";
+                   AND (outcome IN ('passed', 'failed', 'findings') OR (stage IN ('rework', 'revise') AND outcome IN ('limit', 'gave up', 'refused')))";
         Ok(self.db.query_row(sql, params![task, stage], |r| r.get(0))?)
     }
 
@@ -570,7 +588,7 @@ impl Record {
         let sql = "SELECT run FROM steps WHERE task = ?1 AND stage = ?2 AND outcome IN (
                      'paused', 'interrupted', 'error', 'waiting', 'out of time', 'no space') AND id >
                      (SELECT coalesce(max(id), 0) FROM steps
-                      WHERE task = ?1 AND (run = ?3 OR outcome IN ('passed', 'failed')))
+                      WHERE task = ?1 AND (run = ?3 OR outcome IN ('passed', 'failed', 'findings')))
                    ORDER BY id DESC";
         let mut s = self.db.prepare(sql)?;
         Ok(s.query_map(params![t.id, t.stage, t.change_run], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
@@ -585,14 +603,14 @@ impl Record {
     /// Whether the last review that was not interrupted ended because the time did.
     pub fn review_had_no_time(&self, task: i64) -> Result<bool> {
         let sql = "SELECT outcome = 'out of time' FROM steps WHERE task = ?1 AND stage = 'review'
-                   AND outcome IN ('passed', 'failed', 'out of time') ORDER BY id DESC LIMIT 1";
+                   AND outcome IN ('passed', 'failed', 'findings', 'out of time') ORDER BY id DESC LIMIT 1";
         Ok(self.db.query_row(sql, [task], |r| r.get(0)).optional()?.unwrap_or(false))
     }
 
     /// Whether what is missing is to write, and not a review: the last one ended, or the writing after it had no time.
     pub fn writing_is_next(&self, task: i64) -> Result<bool> {
         let sql =
-            "SELECT CASE stage WHEN 'review' THEN outcome IN ('passed', 'failed') ELSE outcome = 'out of time' END
+            "SELECT CASE stage WHEN 'review' THEN outcome IN ('passed', 'failed', 'findings') ELSE outcome = 'out of time' END
                    FROM steps WHERE task = ?1 ORDER BY id DESC LIMIT 1";
         Ok(self.db.query_row(sql, [task], |r| r.get(0)).optional()?.flatten().unwrap_or(false))
     }
@@ -601,6 +619,12 @@ impl Record {
     pub fn last_outcome(&self, task: i64, stage: &str) -> Result<Option<String>> {
         let sql = "SELECT outcome FROM steps WHERE task = ?1 AND stage = ?2 ORDER BY id DESC LIMIT 1";
         Ok(self.db.query_row(sql, params![task, stage], |r| r.get(0)).optional()?.flatten())
+    }
+
+    /// Why the last attempt of a stage did not pass.
+    pub fn last_kind(&self, task: i64, stage: &str) -> Result<Option<Kind>> {
+        let sql = "SELECT kind FROM steps WHERE task = ?1 AND stage = ?2 ORDER BY id DESC LIMIT 1";
+        Ok(self.db.query_row(sql, params![task, stage], |r| kind(r, "kind")).optional()?.flatten())
     }
 
     pub fn add_check(&self, step: i64, command: &str, passed: bool, seconds: u64) -> Result<()> {
@@ -708,7 +732,7 @@ impl Record {
         let mut s = self.db.prepare(
             "SELECT stage || ' ' || attempt || ': ' || coalesce(outcome, 'in progress') || ', ' || model || ' ' || effort,
              run, coalesce(detail, ''), seconds, (SELECT coalesce(sum(seconds), 0) FROM checks WHERE step = steps.id),
-             tokens_in, tokens_out, tokens_cache_written, tokens_cache_read, api_equivalent_usd, paid_by, measures, turns
+             tokens_in, tokens_out, tokens_cache_written, tokens_cache_read, api_equivalent_usd, paid_by, measures, turns, kind
              FROM steps WHERE task = ?1 ORDER BY id",
         )?;
         let step = |r: &Row| {
@@ -716,7 +740,8 @@ impl Record {
             let (tokens, paid_by) = (tokens(r, 5)?, paid_by(r, 10)?);
             let measures = r.get::<_, Option<String>>(11)?.and_then(|text| serde_json::from_str(&text).ok());
             let (title, run, detail, turns) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(12)?);
-            Ok(Step { title, run, detail, seconds, turns, tokens, paid_by, measures })
+            let kind = kind(r, "kind")?;
+            Ok(Step { title, run, kind, detail, seconds, turns, tokens, paid_by, measures })
         };
         Ok(s.query_map([task], step)?.collect::<rusqlite::Result<_>>()?)
     }
@@ -858,7 +883,7 @@ mod tests {
             let id = record.start_step(&t, 1, run, "m", "e").unwrap();
             let usage = Usage { five_hour: used, seven_day: used, reached, ..Usage::default() };
             record.save_usage(id, &usage).unwrap();
-            record.end_step(id, "paused", "").unwrap();
+            record.end_step(id, "paused", None, "").unwrap();
             id
         };
         let says = || {
@@ -924,7 +949,7 @@ mod tests {
         record.add_task(&mut t).unwrap();
         let old = record.start_step(&t, 1, "old", "m", "e").unwrap();
         record.add_check(old, "true", true, 3).unwrap();
-        record.end_step(old, "passed", "kept").unwrap();
+        record.end_step(old, "passed", None, "kept").unwrap();
         // The only difference from the version before.
         record.db.execute_batch("ALTER TABLE steps DROP COLUMN measures").unwrap();
         drop(record);
@@ -980,7 +1005,7 @@ mod tests {
             .enumerate()
         {
             let step = record.start_step(&t, 1, &i.to_string(), "m", "e").unwrap();
-            record.end_step(step, outcome, "").unwrap();
+            record.end_step(step, outcome, None, "").unwrap();
             let cut: Vec<_> = (1..=i % 7).rev().map(|n| n.to_string()).collect();
             assert_eq!(record.cut(&t).unwrap(), cut, "after {outcome}");
             if i == 6 {

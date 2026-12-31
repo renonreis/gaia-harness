@@ -359,6 +359,11 @@ fn a_task_that_cannot_even_go_on_fails_and_is_not_tried_forever() {
     let (taken, said) = takes(&w, start(&w), NOTHING);
     assert!(taken == "+7" && said.contains("#7 of o/r was skipped: its task is failed"), "{said}");
     assert!(w.read("told").contains("Issue #7 waits for you"));
+    let status = w.gaia(&["status", "7"]).1;
+    assert!(
+        status.contains("State: failed (execute)\nBase: ") && status.contains("\nKind: other\nReason: "),
+        "{status}"
+    );
 }
 
 /// The queue tries once, says why and ends, with the task ready to go on.

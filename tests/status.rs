@@ -2,7 +2,7 @@ mod common;
 mod world;
 
 use std::fs;
-use world::{CONTRACT, World, answer};
+use world::{CONTRACT, PASS, REPORT, World, answer, review};
 
 #[test]
 fn without_tasks_the_commands_say_so_and_do_nothing() {
@@ -221,6 +221,104 @@ fn a_command_in_the_status_cannot_command_the_terminal() {
     assert!(!text.contains(|c: char| c != '\n' && (c.is_control() || "\u{202e}\u{200b}".contains(c))), "{text:?}");
     let long = text.lines().find(|l| l.contains("漢漢")).unwrap();
     assert!(long.ends_with('…') && long.chars().count() < 80, "{long}");
+}
+
+/// The state and the kind of the task, and the outcome and the kind of its last attempt, as they are in the record.
+fn recorded(w: &World) -> [String; 4] {
+    let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+    let sql = "SELECT state, coalesce(tasks.kind, ''), coalesce(outcome, ''), coalesce(steps.kind, '')
+               FROM tasks LEFT JOIN steps ON steps.task = tasks.id ORDER BY tasks.id DESC, steps.id DESC LIMIT 1";
+    record.query_row(sql, [], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?])).unwrap()
+}
+
+/// The line of the only task, in the list of all of them.
+fn listed(w: &World) -> String {
+    let (_, text) = w.gaia(&["status"]);
+    text.lines().find(|line| line.starts_with("#7 ")).unwrap_or_else(|| panic!("{text}")).to_string()
+}
+
+#[test]
+fn each_kind_of_stop_is_recorded_and_shown_in_the_task_and_in_the_attempt() {
+    let says = |line: &str| format!("echo '{line}'; exit");
+    let writes = |lines: &str| format!("{lines}\n{}", answer(REPORT));
+    let (plan, write) = (answer(CONTRACT), writes("echo hello > hello.txt"));
+    let asks =
+        answer(&CONTRACT.replace(r#""questions":[]"#, r#""questions":[{"question":"Go?","recommendation":"No"}]"#));
+    let used_up = says(r#"{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"x"}"#);
+    let refuses = says(r#"{"type":"system","subtype":"model_refusal_no_fallback"}"#);
+    let changes = says(r#"{"type":"assistant","message":{"model":"claude-other"}}"#);
+    let over = "touch \"$W/state/used\"; sleep 60";
+    let run = |more: &[&'static str]| [&["run", "7"], more].concat();
+    // The name of the case, the arguments, both agents, and what is recorded about the task and its last attempt.
+    for (name, args, plan, write, expected) in [
+        ("time", run(&["--minutes", "0"]), &*plan, &*write, ["waiting", "time", "out of time", "time"]),
+        ("disk", run(&[]), over, &write, ["stopped", "disk", "limit", "disk"]),
+        ("no-space", run(&[]), &plan, &write, ["waiting", "disk", "no space", "disk"]),
+        (
+            "limit",
+            run(&["--lines", "49"]),
+            &plan,
+            &writes("seq 50 > hello.txt"),
+            ["stopped", "limit", "limit", "limit"],
+        ),
+        ("usage", run(&[]), &used_up, &write, ["paused", "usage", "paused", "usage"]),
+        (
+            "gate",
+            run(&["--attempts", "1"]),
+            &plan,
+            &writes("echo bye > hello.txt"),
+            ["stopped", "gate", "failed", "gate"],
+        ),
+        // CI is not an attempt of the agent: the last one, which was the review, passed.
+        ("ci", run(&[]), &plan, &write, ["waiting", "ci", "passed", ""]),
+        ("finding", run(&[]), &plan, &write, ["waiting", "finding", "findings", "finding"]),
+        ("question", run(&[]), &asks, &write, ["waiting", "question", "passed", ""]),
+        ("refusal", run(&[]), &refuses, &write, ["waiting", "refusal", "refused", "refusal"]),
+        ("error", run(&[]), "exit 1", &write, ["failed", "error", "error", "error"]),
+        ("other", run(&[]), &changes, &write, ["waiting", "other", "waiting", "other"]),
+    ] {
+        let w = World::new(&format!("kind-{name}"));
+        w.agent(plan, write);
+        match name {
+            "no-space" => w.write("state/docker-full", ""),
+            "ci" => w.write("gh/checks", &PASS.replace("pass", "cancel")),
+            // About security, so that it does not go back to the author.
+            "finding" => w.reviewer(&review(
+                r#"[{"file":"hello.txt","line":1,"severity":"blocks","problem":"It leaks","case":"Read it","proof":"read","evidence":"hello.txt:1","security":true}]"#,
+            )),
+            _ => (),
+        }
+        let (code, text) = w.gaia(&args);
+        assert!(code.is_some_and(|code| code != 0), "{name}: {text}");
+        assert_eq!(recorded(&w), expected, "{name}: {text}");
+        let [state, kind, outcome, of_attempt] = expected;
+        let line = listed(&w);
+        assert_eq!(line.split_whitespace().skip(1).take(2).collect::<Vec<_>>(), [state, kind], "{name}: {line}");
+        let (_, status) = w.gaia(&["status", "7"]);
+        assert!(status.contains(&format!("\nKind: {kind}\nReason: ")), "{name}: {status}");
+        let last = status.rsplit("\n\n").find(|part| part.contains("\n  Agent: ")).unwrap();
+        assert!(last.contains(&format!(" 1: {outcome}, ")), "{name}: {status}");
+        let shown = last.lines().find_map(|line| line.strip_prefix("  Kind: ")).unwrap_or_default();
+        assert_eq!(shown, of_attempt, "{name}: {status}");
+    }
+}
+
+#[test]
+fn a_task_whose_gaia_died_is_interrupted_and_one_that_ended_has_no_kind() {
+    let w = World::new("kind-died");
+    w.agent("touch \"$W/writing\"; sleep 60", "");
+    w.kill_while_writing(&["run", "7"]);
+    let line = listed(&w);
+    assert!(line.contains(" interrupted  interrupted plan "), "{line}");
+    assert!(w.gaia(&["status", "7"]).1.contains("\nKind: interrupted\n"));
+    w.agent(&answer(CONTRACT), &format!("echo hello > hello.txt\n{}", answer(REPORT)));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(recorded(&w), ["done", "", "passed", ""]);
+    let (_, status) = w.gaia(&["status", "7"]);
+    assert_eq!(status.matches("Kind: ").count(), 1, "only the attempt that was cut: {status}");
+    let cut = status.split("\nplan 1: ").nth(1).unwrap();
+    assert!(cut.starts_with("interrupted, ") && cut.contains("\n  Kind: interrupted\n"), "{status}");
 }
 
 #[test]

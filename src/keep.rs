@@ -4,7 +4,7 @@ use crate::git::{Changed, Repo};
 use crate::layer::{self, Done, Layer};
 use crate::record::{Record, Task};
 use crate::stop::{Phase, Work};
-use crate::{Result, Stop, cmd, config, fail, github, stop};
+use crate::{Kind, Result, Stop, cmd, config, fail, github, stop};
 use std::fs::{self, File, TryLockError};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -199,12 +199,12 @@ pub fn worktree(state: &Path, t: &Task) -> PathBuf {
 
 /// Ends a task and removes its worktree and local branch. The change stays in the logs, and what was sent stays sent.
 /// If the person worked there, everything stays where it is.
-pub fn discard(state: &Path, record: &Record, t: &mut Task, state_name: &str, reason: &str) -> Result<()> {
+pub fn discard(state: &Path, record: &Record, t: &mut Task, state_name: &str, kind: Kind, reason: &str) -> Result<()> {
     match untouched(state, record, t) {
         Ok(()) => Repo((&t.folder).into()).remove_worktree(&worktree(state, t), &t.branch)?,
         Err(why) => eprintln!("{why}"),
     }
-    (t.state, t.reason) = (state_name.into(), reason.into());
+    (t.state, t.kind, t.reason) = (state_name.into(), Some(kind), reason.into());
     record.save(t)
 }
 
@@ -232,12 +232,15 @@ pub fn untouched(state: &Path, record: &Record, t: &Task) -> Result<()> {
     if what.is_empty() {
         return Ok(());
     }
-    Err(Stop::Waiting(format!(
-        "{} has {}. Save them somewhere else, or lose them with: gaia cancel {} --force",
-        w.0.display(),
-        what.join(", and "),
-        t.issue
-    )))
+    Err(Stop::Waiting(
+        Kind::Other,
+        format!(
+            "{} has {}. Save them somewhere else, or lose them with: gaia cancel {} --force",
+            w.0.display(),
+            what.join(", and "),
+            t.issue
+        ),
+    ))
 }
 
 /// The worktree of the task with this change in it, and nothing else.
@@ -338,11 +341,14 @@ pub fn seen(repo: &Repo, base: &str, diff: &[u8], next: &str) -> Result<()> {
         return Ok(());
     }
     let names: Vec<_> = unseen.iter().map(|p| cmd::name(p)).collect();
-    Err(Stop::Waiting(format!(
-        "the change writes over {}, which the project already has. They stay out of every \
+    Err(Stop::Waiting(
+        Kind::Gate,
+        format!(
+            "the change writes over {}, which the project already has. They stay out of every \
          sandbox, so no agent saw what they say. {next}",
-        names.join(", ")
-    )))
+            names.join(", ")
+        ),
+    ))
 }
 
 /// Only what was searched gets to the folder of the run, whole and with these names.
@@ -393,7 +399,7 @@ pub fn finished_worktrees(record: &Record, mine: &str) -> Result<()> {
         let removed = github::pull_request(&repo, &t.branch).and_then(|pr| {
             let Some((url, pr)) = pr.filter(|(_, pr)| pr != "OPEN") else { return Ok(()) };
             if pr == "CLOSED" && t.state == "done" {
-                (t.state, t.reason) = ("waiting".into(), closed(&url, t.issue));
+                (t.state, t.kind, t.reason) = ("waiting".into(), Some(Kind::Other), closed(&url, t.issue));
                 record.save(&t)?;
             }
             untouched(&state, record, &t)?;

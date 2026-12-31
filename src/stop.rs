@@ -4,7 +4,7 @@
 use crate::config::Size;
 use crate::layer::Layer;
 use crate::record::{Record, Task};
-use crate::{Result, Stop, config, fail, keep, task};
+use crate::{Kind, Result, Stop, config, fail, keep, task};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs::{self, TryLockError};
@@ -230,7 +230,8 @@ pub fn all() -> Result<()> {
 /// Where a recorded task stopped, and how to go on.
 fn told(record: &Record, mut t: Task) -> Result<()> {
     if t.state == "running" {
-        (t.state, t.reason) = ("interrupted".into(), "forced to end by `gaia stop`".into());
+        (t.state, t.kind) = ("interrupted".into(), Some(Kind::Interrupted));
+        t.reason = "forced to end by `gaia stop`".into();
         record.save(&t)?;
     }
     if t.state == "interrupted" {
