@@ -57,8 +57,12 @@ Every `gaia run` ends with the total time, tokens and their cost. It says if you
 or if it is only an estimate, with a subscription (`Estimate at API prices`). Both in one task appear apart, never added
 together. A stage from before `gaia` recorded this is `Unknown`: it does not guess. The pull request shows no cost.
 
-`gaia status <issue>` shows the same for each stage, and each tool, command, MCP tool, skill and web search: how many times,
+`gaia status <issue>` shows the same for each stage, with its turns, and each tool, command, MCP tool, skill and web search: how many times,
 for how long, and how much it returned.
+
+A stage that was interrupted, failed without a result or ran out of time shows what was known until then: the time that `gaia` measured, and the turns
+and the tokens read, from each answer of the model. Its cost and the tokens it wrote are `unknown`, because Claude Code only says
+them at the end. If `gaia` itself died, the last seconds are missing. A total without all the costs or all the tokens says so.
 
 It also shows where the tokens of each stage went, for tasks already recorded too, and without calling the agent:
 
@@ -71,6 +75,23 @@ It also shows where the tokens of each stage went, for tasks already recorded to
 
 An agent started by the agent is left out: it has a context of its own. What is not known, such as what came after the last turn
 of an interrupted stage, appears as `unknown`.
+
+### How the checks and CI went
+`gaia status <issue>` also shows each check of each step, and each wait for CI, with the time on the clock of this computer:
+
+```
+  Check cargo fmt --check: passed, started 2026-12-31 10:02:11, duration 1 s, exit code 0
+  Check cargo test --locked: failed, started 2026-12-31 10:02:12, duration 48 s, exit code 101
+    Failed tests:
+    - tests::says_hello
+
+Wait for CI: started 2026-12-31 10:09:40, duration 3 min 20 s
+```
+
+The names of the tests that failed are read from what `cargo test`, Vitest and Playwright print. If they cannot be read, or not all of
+them, `gaia` says `unknown`. So is anything else that was not recorded, such as in a task from before `gaia` recorded this, or the duration
+of a wait for CI that was cut. None of it changes the result of a check or goes to GitHub. The
+[runbook](docs/runbook.md#see-how-the-checks-and-ci-went) says how to read it.
 
 ### What it used of this computer
 `gaia status <issue>` also shows, for each step, the CPU time, the peak memory and the disk of every sandbox and of its proxy, and
@@ -155,6 +176,9 @@ back does not depend on `gaia`: it works even if the new version does not start.
 
 CI tests only on Linux for now, because the macOS machines of GitHub were often too slow. That is why `install` runs the
 tests on this computer; if they fail, the current version stays in use.
+
+Each `install` adds a line to `~/.local/state/gaia/installs.log` with how long it took, also when it fails. The
+[runbook](docs/runbook.md#compare-how-long-installations-take) says how to read it.
 
 ## Configuration
 [This page](docs/configuration.md) has every option, with its default and an example to copy.

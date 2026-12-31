@@ -92,7 +92,9 @@ fn time(all: impl Iterator<Item = (u64, bool)>) -> String {
 /// Whether the checks that ended are all that ran. One that was cut leaves no time in the record.
 fn checks_known(s: &Counted) -> bool {
     let before_them = ["paused", "refused", "gave up"];
-    let to_the_end = |outcome: &str| outcome == "passed" || outcome == "failed" || before_them.contains(&outcome);
+    let to_the_end = |outcome: &str| {
+        outcome == "passed" || outcome == "failed" || outcome == "findings" || before_them.contains(&outcome)
+    };
     let not_called = s.seconds == Some(0) && s.api_equivalent_usd == Some(0.0);
     s.stage == "plan" || s.stage == "review" || not_called || s.outcome.as_deref().is_some_and(to_the_end)
 }
@@ -109,7 +111,9 @@ fn reasons(step: &Counted, t: &Task, died: bool, asked: &[&Question]) -> BTreeSe
         _ => not_yet || q.answer.is_none(),
     };
     match step.outcome.as_deref() {
-        Some(ended @ ("passed" | "failed")) => {
+        Some(ended @ ("passed" | "failed" | "findings")) => {
+            // A review that found something counts here as one that did not pass.
+            let ended = if ended == "findings" { "failed" } else { ended };
             if step.last && !asked.iter().any(stops) {
                 let reason = match (ended, t.state.as_str()) {
                     (_, "interrupted") => Some("interrupted"),

@@ -16,6 +16,23 @@ gaia --version               # precisa de ~/.local/bin no PATH
 
 Se os testes falharem ou o binário não abrir, nada muda e a versão atual continua em uso.
 
+### Comparar o tempo das instalações
+Cada `scripts/version.sh install` acrescenta uma linha a `~/.local/state/gaia/installs.log`, ou ao `installs.log` da pasta
+de `GAIA_STATE`, se você a definir. É texto simples, e abre sem o `gaia`:
+
+```
+2026-12-30T18:02:11-0300 a1b2c3d4e5 tests=95 build=48 total=144 ok
+2026-12-31T09:40:37-0300 b2c3d4e5f6 tests=102 build=- total=103 failed
+```
+
+- **Na ordem:** quando terminou, o commit, o tempo dos testes, da compilação de release e de tudo, em segundos, e `ok` ou
+  `failed` (falhou).
+- **`-`** é uma etapa que não rodou, nunca zero. O tempo de uma etapa que falhou vai até a falha.
+- **Uma recusa antes dos testes,** como mudanças fora de commit, também é uma instalação que falhou.
+- **Compare com cuidado:** o `cargo` reaproveita o que já compilou, e isso encurta os tempos. Instalar de novo o mesmo
+  commit diz pouco sobre quanto aquela versão demora.
+- **"could not add this installation to":** só a linha se perdeu. A instalação termina como terminaria sem o registro.
+
 ## Voltar pra versão anterior
 ```bash
 scripts/version.sh rollback
@@ -25,7 +42,11 @@ Funciona mesmo que a versão nova não abra. A versão ruim continua guardada, p
 versão.
 
 Antes de voltar, termine ou cancele todas as tarefas que o `gaia status` não mostra como `done` ou `cancelled`. Uma versão
-antiga não conhece todas as etapas e respostas de uma mais nova, e poderia enviar o que você não aceitou.
+antiga não conhece todas as etapas, respostas e resultados de uma mais nova, e poderia enviar o que você não aceitou. Os tipos das
+paradas continuam no registro e não aparecem.
+
+Os merges e os achados das revisões ficam no registro, e a versão antiga os ignora. Uma tarefa que ela começar fica com o
+merge `unknown` quando você voltar pra mais nova, até o GitHub confirmar.
 
 Tire também o `cpus` e o `memory` do seu [`config.toml`](configuration.pt-BR.md): uma versão anterior a eles recusa o arquivo.
 
@@ -40,6 +61,8 @@ chmod -R go+rX ~/.local/state/gaia/reviews/layer   # só existe se você usou o 
 
 Os outros usuários continuam sem alcançá-los, porque a pasta acima segue fechada. O próximo comando de uma versão mais nova
 os fecha de novo.
+
+As cópias do registro em `backups/` ficam depois da volta. Uma versão anterior a elas não faz novas nem apaga nenhuma.
 
 ## Está trabalhando ou travou?
 Enquanto o agente trabalha, o terminal mostra uma linha pra cada coisa que ele faz, no `gaia run`, no
@@ -80,14 +103,33 @@ gaia run <issue>         # continua, com mais tempo se ele tinha acabado; recome
 Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `events.jsonl` tem o que o agente fez,
 `change.diff` o que ele escreveu, `check-*.log` os checks, `review.json` o que o revisor achou, e `measure-errors.txt` por que algo não pôde ser medido.
 
+O `gaia status` mostra o tipo de cada parada, como `time`, `gate` ou `finding`: depois do estado na lista, e como `Kind` nos
+detalhes, pra tarefa e pra cada tentativa que não passou. A [tabela](architecture.pt-BR.md#o-tipo-de-uma-parada) diz o que cada
+um significa. O que foi registrado antes dos tipos não tem nenhum.
+
+- **`findings` ou `failed`:** uma revisão que funcionou e achou algo que barra a mudança termina como `findings`. Uma tentativa que
+  não bateu com o contrato ou não passou nos checks termina como `failed`. No registro de uma versão anterior, as duas são `failed`.
 - **`interrupted`:** você parou com `gaia stop`, ou o `gaia` morreu no meio. `gaia run <issue>` limpa o que sobrou e
   continua. Se o agente estava escrevendo, ele parte da última cópia: o `gaia stop` faz uma na hora, e depois de uma
   queda, ou de um fim forçado, ela é de até cerca de um minuto antes.
+- **"Not included" ou "Not all the tokens are included", depois do total:** alguma etapa não informou o custo ou todos os tokens, como uma
+  que foi cortada, então a tarefa gastou mais do que o total mostra. O `gaia status <issue>` diz qual: o que falta é `unknown`. O
+  Console tem o custo inteiro de uma chave de API.
 - **"does not apply, so this attempt starts without it":** a cópia de uma tentativa interrompida não pôde ser usada, e o
   trabalho recomeça. A cópia fica na pasta que a mensagem mostra, e você não precisa fazer nada.
-- **Você fez o merge do pull request com a tarefa esperando:** o `gaia run <issue>` vê o merge e termina a tarefa como
-  concluída, mesmo com a issue fechada ou com commits de outra pessoa. Se você fechou sem merge, o `gaia` explica como
-  cancelar ou recomeçar.
+- **Você fez o merge do pull request com a tarefa esperando:** o próximo `gaia run`, de qualquer issue, ou a fila vê o merge
+  e termina a tarefa como concluída, mesmo com a issue fechada ou com commits de outra pessoa. Se você fechou sem merge, o
+  `gaia run <issue>` explica como cancelar ou recomeçar.
+- **Você cancela uma tarefa cujo pull request recebeu merge:** o `gaia cancel <issue>` registra a tarefa como concluída, e
+  avisa. Com "could not check if ... was merged", o GitHub não respondeu e a tarefa foi cancelada: se houve um merge, o
+  próximo `gaia run` o registra, mas a tarefa continua cancelada.
+- **`Merge:` no `gaia status <issue>`** tem o commit e a data, em UTC, como na última vez que o `gaia` perguntou ao GitHub: o
+  status funciona sem internet e não pergunta. Sem a linha, nenhum merge foi visto. `unknown` é só pra uma tarefa de uma
+  versão anterior, até o GitHub confirmar um merge.
+- **"What was done with each finding"** diz quais achados voltaram pro autor, pararam a tarefa ou só foram relatados. Fica
+  `unknown` em uma revisão de uma versão anterior.
+- **"could not see if ... pull request(s) were merged":** o GitHub não respondeu sobre eles, ou o seu token não os alcança. O
+  resto continua, e o próximo `gaia run` pergunta de novo.
 - **Você quer mais trabalho em uma issue com o pull request já mesclado ou fechado:** reabra a issue se ela está fechada,
   mude o texto, depois tire e ponha de novo o rótulo `ready`. O `gaia run <issue>` começa uma tarefa nova da base atual e
   abre outro pull request. A tarefa anterior fica como concluída. Se o texto é o mesmo, nada começa.
@@ -110,7 +152,7 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
     refaz o trabalho e gasta mais tokens. O `gaia cancel <issue>` desiste. Se a mudança já foi enviada, você
     também pode abrir o pull request, a partir dessa branch. Um pull request que o `gaia` não abriu ou não registrou
     conta como inexistente, porque o `gaia correct` o recusa.
-  - **O pull request recebeu merge:** o `gaia run <issue>` termina a tarefa.
+  - **O pull request recebeu merge:** o próximo `gaia run` termina a tarefa.
 - **"another gaia did not stop using":** o outro está com o clone há 5 minutos, talvez em um download travado. Encerre
   o outro, se ele não terminar sozinho, e rode de novo: os dois continuam de onde estavam.
 - **"the disk could not be checked":** por 30 segundos, nem o sandbox nem o Docker disseram quanto disco ele usa. Veja se
@@ -165,6 +207,12 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
   e tudo é checado e revisado de novo. Nenhuma outra resposta é gravada, e **o pull request mostra o que
   você escreve no `--instead`**. Depois, `gaia run <issue>`. Sobre segurança, a resposta é só sim ou não. Com um não a
   tarefa espera, e um sim ainda é aceito depois.
+  - **Pra mudar uma imagem,** em um projeto com `visual_checks`: adicione `--images`, como em
+    `gaia answer <issue> no --instead "Adicione uma imagem" --images`. Sem isso, uma correção depois do CI não pode mudar
+    nenhuma imagem, diga o texto o que disser. Sem `--instead`, a opção é recusada. No terminal, o `gaia run` pergunta, e
+    uma resposta vazia deixa a pergunta toda pra depois.
+  - **Uma resposta gravada por uma versão anterior** não libera imagens. Se a rodada terminou por causa disso, peça a
+    imagem com `gaia correct ... --apply`.
 - **"the contract came out wrong twice":** nada foi escrito, e a mensagem diz o que estava errado. O `gaia run <issue>` dá a
   mesma resposta sem chamar o agente, também depois de uma interrupção.
   - **Ainda sem pull request:** deixe a issue mais clara e aprove de novo, ou recomece com `--restart`. Os dois dão duas
@@ -213,6 +261,26 @@ Pra conferir que nada está aberto a outros, isto não pode mostrar nada:
 ```bash
 find ~/.local/state/gaia ! -type l \( -perm -040 -o -perm -020 -o -perm -010 -o -perm -004 -o -perm -002 -o -perm -001 \)
 ```
+
+## Ver como foram os checks e o CI
+```bash
+gaia status <issue>
+```
+
+Cada etapa que rodou checks tem uma linha pra cada um, em ordem, e `Failed tests` embaixo dos que não passaram. As esperas pelo CI vêm depois
+das etapas, uma linha cada: outro `gaia run` é outra espera. As horas são as do relógio deste computador.
+
+- **`Failed tests: unknown`:** não deu pra ler os nomes. O check pode não ser um teste, pode ter falhado antes dos testes, como na compilação, ou
+  usa um executor que não é `cargo test`, Vitest ou Playwright. Ele também pode ter sido cortado, ou impresso 1 MB ou mais. O fim da saída
+  está em `check-*.log`, nos [registros da tentativa](#uma-tarefa-parou).
+- **`exit code unknown`:** um sinal terminou o check, o check foi cortado, ou o código não foi registrado.
+- **`duration unknown` numa espera pelo CI:** o `gaia` morreu no meio dela, ou ainda está esperando.
+- **Tudo `unknown`:** a versão que rodou ainda não registrava isso.
+- **`cut` no lugar do resultado:** o sandbox terminou antes do check, como pelo `gaia stop` ou por um limite. Não diz nada sobre a mudança.
+  Se o próprio `gaia` foi morto ou forçado a terminar, aquele check não tem linha.
+
+Depois de [voltar pra uma versão anterior](#voltar-pra-versão-anterior), esses detalhes continuam no registro e não aparecem. O que aquela
+versão rodar fica `unknown` depois.
 
 ## Ver o que uma tarefa usou deste computador
 ```bash
@@ -268,7 +336,7 @@ terminam ali; só com `--since`, ele vai até hoje.
 - **`Still at work`:** uma etapa que ainda não terminou. Não é uma parada, e o custo e o tempo dela ainda são `unknown`.
 - **Os pull requests** são os das tarefas com uma etapa no período, cada um uma vez, também com ajustes. Eles podem ter sido abertos antes:
   a data não é registrada.
-- **`merge: unknown`:** o registro não tem o merge, e o comando não consulta o GitHub. Abra o link pra ver.
+- **`merge: unknown`:** este comando ainda não mostra o merge, e não consulta o GitHub. Abra o link pra ver.
 
 ## Testar só o revisor
 Tudo o que ele lê fica em arquivos, e o resultado também. Serve pros mesmos tipos de projeto de uma tarefa:
@@ -288,6 +356,7 @@ gaia review --base <commit ou pasta> --diff mudanca.diff --request pedido.md --c
 - **`--output`:** um arquivo novo. `review` tem as duas respostas, `blocking` os números dos achados que parariam a
   mudança, `uses` o que cada resposta custou e quanto demorou, e `seconds` o tempo todo. Se falhar, `error` diz por quê.
   Em `uses`, `paid_by` é `api_key` se o custo foi cobrado, `subscription` se é uma estimativa, ou `null` se não dá pra saber.
+  Uma resposta cortada, como quando o tempo acaba, tem o tempo, os turnos e os tokens lidos até ali, e `null` no que não se sabe.
 
 Ele usa a assinatura, ou a [chave de API que você pedir](#usar-uma-chave-de-api-numa-execução), os limites e a vaga de uma tarefa: roda junto com uma, mas não com duas nem com outra revisão. Não acessa o GitHub nem abre o registro das
 tarefas. Os arquivos dele ficam em `~/.local/state/gaia/reviews`, também [o que ele usou deste computador](#ver-o-que-uma-tarefa-usou-deste-computador).
@@ -302,7 +371,8 @@ O `gaia queue` continua as tarefas começadas e depois roda as issues novas com 
 - **Ela espera** sem issues, e enquanto a última leitura diz que mais de 70% da janela de 5 horas ou 85% da semanal foi usada. Uma leitura vale por 5 horas ou 7 dias. Sem nenhuma, só uma tarefa começa, a não ser que um limite de uso já tenha voltado antes. Com `GAIA_KEYCHAIN` ou junto com outra fila, ela não começa.
 - **"the usage limit was reached, until it comes back":** nada começa nem continua antes dessa hora, mesmo se você parar a fila e começar de novo. O `gaia run <issue>` não espera por ela, e não libera a fila. Quando o limite de 5 horas volta, a leitura antiga dele não vale mais, mas a semanal ainda vale. O que uma chave de API atingiu não segura a fila.
 - **Ela para** depois de duas falhas seguidas, como sem internet (nenhum projeto listado pode ser lido), e quando não se sabe a hora da volta do limite de uso. Uma pergunta, um segredo na issue ou um pull request aberto que precisa de você não conta como falha.
-- **"its task was left as it was":** o que falhou foi o Docker, o GitHub ou o servidor do projeto, e não a tarefa, então a fila parou. Resolva o que a mensagem diz e comece a fila de novo: ela continua essa tarefa. Se ela sempre parar ali, desista da tarefa com `gaia cancel <issue>`, na pasta dela.
+- **"its task was left as it was":** o que falhou foi o Docker, o GitHub ou o servidor do projeto, ou o agente não alcançou a API, como sem internet. Não foi a tarefa, então a fila parou. Resolva o que a mensagem diz e comece a fila de novo: ela continua essa tarefa. Se ela sempre parar ali, desista da tarefa com `gaia cancel <issue>`, na pasta dela.
+- **"the agent could not reach the API":** ele não conectou, a conexão caiu ou a espera acabou. Na fila, comece de novo quando a conexão voltar. Depois de um `gaia run`, a tarefa fica `failed`: rode de novo. Um erro que a API respondeu, como um 503, faz a tarefa falhar nos dois casos.
 - **"was skipped":** a mensagem diz por quê. Continue uma tarefa que falhou, ou cuja pausa não tem fim conhecido, com `gaia run <issue>`, na pasta dela. Se nenhuma tarefa começou, aprove de novo: tire e ponha o rótulo.
 
 ## Duas ao mesmo tempo
@@ -323,6 +393,37 @@ O `gaia stop` funciona de qualquer pasta, diz onde cada issue parou e como conti
 - **"had not started its task", "before it was recorded" ou "starts over":** o `gaia run` não traz de volta. Rode o mesmo
   comando de novo, com outro `--output` se for uma revisão.
 - **"still at work" ou "an earlier version of gaia is at work":** encerre esse no terminal dele e rode `gaia stop` de novo.
+
+## Voltar pra uma cópia do registro
+O `gaia` copia o `~/.local/state/gaia/gaia.db`, o único histórico das tarefas, pra `backups/`, ao lado dele. Faz isso quando uma
+etapa começa ou enquanto a fila espera, se a última cópia tem 24 horas ou mais. Ficam as 7 mais recentes. A data em cada nome
+está em UTC. Sem o `gaia` em uso não há cópia nova, e todas ficam no mesmo disco: perder o disco perde tudo.
+
+Voltar perde o que veio depois da cópia: as tarefas mais novas somem do histórico, e as outras voltam pra etapa em que
+estavam. Primeiro rode `gaia stop`, e só continue se nada ainda estiver em andamento. Depois escolha uma cópia:
+
+```bash
+ls ~/.local/state/gaia/backups
+```
+
+Ponha o nome dela no lugar de `<copy>`. O registro atual fica guardado numa pasta nova, `before-restore-…`. Os arquivos `-wal` e
+`-shm` têm que ir junto, porque estragariam o restaurado:
+
+```bash
+cd ~/.local/state/gaia
+OLD=$(mktemp -d before-restore-XXXXXX)
+mv gaia.db* "$OLD"/              # falha se não existe mais registro, e tudo bem
+cp -n "backups/<copy>" gaia.db   # não escreve por cima de um registro que ainda está lá
+```
+
+O `gaia status` tem que mostrar as tarefas. Um teste roda esses comandos no Linux; no macOS eles **não foram testados** à mão. Pra desfazer,
+rode `gaia stop`, tire os arquivos `gaia.db*` do caminho e traga de volta os que estão em `before-restore-…`.
+
+- **Antes do `gaia run` ou do `gaia queue`:** procure no GitHub pull requests que a cópia não conhece. Tire o `ready` das
+  issues deles, ou o `gaia` pode refazer esse trabalho. Worktrees e branches posteriores à cópia também continuam lá.
+- **"the record could not be copied":** a tarefa continua, e o `gaia` tenta de novo na próxima etapa. A mensagem diz por quê, como
+  disco cheio ou uma pasta `backups` em que não dá pra escrever. As cópias anteriores ficam.
+- **Arquivos com outros nomes** em `backups/` nunca são apagados. Pra guardar uma cópia por mais tempo, copie com outro nome.
 
 ## Limpar um sandbox abandonado
 O `gaia` e os scripts limpam o que criam, e o próximo `gaia run` limpa o que uma queda deixou. Os passos abaixo são pros

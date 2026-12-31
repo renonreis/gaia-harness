@@ -58,8 +58,12 @@ Todo `gaia run` termina com o tempo total, os tokens e o custo deles. Ele diz se
 menos (`Charged to an API key`), ou se é uma estimativa, com assinatura (`Estimate at API prices`). Os dois numa tarefa aparecem
 à parte, nunca somados. Uma etapa de antes de o `gaia` registrar isso é `Unknown`: ele não adivinha. O pull request não mostra custo.
 
-O `gaia status <issue>` mostra o mesmo por etapa, e também cada ferramenta, comando, ferramenta MCP, skill e busca na web:
+O `gaia status <issue>` mostra o mesmo por etapa, com os turnos dela, e também cada ferramenta, comando, ferramenta MCP, skill e busca na web:
 quantas vezes, por quanto tempo e quanto devolveu.
+
+Uma etapa interrompida, que falhou sem resultado ou que ficou sem tempo mostra o que se sabia até ali: o tempo que o `gaia` mediu, e os turnos e os
+tokens lidos, por cada resposta do modelo. O custo dela e os tokens que ela escreveu são `unknown`, porque o Claude Code só os
+informa no fim. Se o próprio `gaia` morreu, faltam os últimos segundos. Um total sem todos os custos ou todos os tokens avisa.
 
 Ele também mostra para onde foram os tokens de cada etapa, inclusive em tarefas já registradas, e sem chamar o agente:
 
@@ -72,6 +76,23 @@ Ele também mostra para onde foram os tokens de cada etapa, inclusive em tarefas
 
 Um agente iniciado pelo agente fica de fora: ele tem um contexto próprio. O que não dá pra saber, como o que veio depois do
 último turno de uma etapa interrompida, aparece como `unknown`.
+
+### Como foram os checks e o CI
+O `gaia status <issue>` também mostra cada check de cada etapa, e cada espera pelo CI, com a hora no relógio deste computador:
+
+```
+  Check cargo fmt --check: passed, started 2026-12-31 10:02:11, duration 1 s, exit code 0
+  Check cargo test --locked: failed, started 2026-12-31 10:02:12, duration 48 s, exit code 101
+    Failed tests:
+    - tests::says_hello
+
+Wait for CI: started 2026-12-31 10:09:40, duration 3 min 20 s
+```
+
+Os nomes dos testes que falharam são lidos do que o `cargo test`, o Vitest e o Playwright imprimem. Se não dá pra ler, ou não todos, o
+`gaia` diz `unknown`. O mesmo vale pra tudo que não foi registrado, como numa tarefa de antes de o `gaia` registrar isso, ou a duração de
+uma espera pelo CI que foi cortada. Nada disso muda o resultado de um check nem vai pro GitHub. O
+[runbook](docs/runbook.pt-BR.md#ver-como-foram-os-checks-e-o-ci) explica como ler.
 
 ### O que foi usado deste computador
 O `gaia status <issue>` também mostra, por etapa, o tempo de CPU, o pico de memória e o disco de cada sandbox e do proxy dele, e
@@ -156,6 +177,9 @@ depende do `gaia`: funciona mesmo que a versão nova não abra.
 
 Por enquanto, o CI testa só no Linux, porque as máquinas macOS do GitHub muitas vezes eram lentas demais. Por isso o
 `install` roda os testes neste computador; se eles falharem, a versão atual continua em uso.
+
+Cada `install` acrescenta uma linha a `~/.local/state/gaia/installs.log` com o tempo que levou, também quando falha. O
+[runbook](docs/runbook.pt-BR.md#comparar-o-tempo-das-instalações) explica como ler.
 
 ## Configuração
 [Esta página](docs/configuration.pt-BR.md) tem todas as opções, com o padrão e um exemplo para copiar.

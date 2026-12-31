@@ -75,7 +75,7 @@ flowchart TB
 | Part | Where | Role |
 |---|---|---|
 | Task | `src/task.rs` | Picks up the issue, goes through the stages and records how each one ended |
-| Queue | `src/queue.rs` | Goes on with a started task, or picks the next approved issue of the listed projects if fewer than 3 things wait for the person. It gives no time and does not ask. See [ADR 29](adr/0029-a-queue-starts-approved-issues.md) and [ADR 30](adr/0030-the-queue-goes-on-with-started-tasks.md). It starts nothing before a usage limit comes back, also after a stop: [ADR 31](adr/0031-the-queue-remembers-the-usage-limit.md) |
+| Queue | `src/queue.rs` | Goes on with a started task, or picks the next approved issue of the listed projects if fewer than 3 things wait for the person. It gives no time and does not ask. See [ADR 29](adr/0029-a-queue-starts-approved-issues.md) and [ADR 30](adr/0030-the-queue-goes-on-with-started-tasks.md). Without the API, it keeps the task and stops: [ADR 37](adr/0037-without-the-api-the-queue-keeps-the-task.md). It starts nothing before a usage limit comes back, also after a stop: [ADR 31](adr/0031-the-queue-remembers-the-usage-limit.md) |
 | Stages | `src/plan.rs`, `src/write.rs`, `src/publish.rs` | Contract; code and checks; pull request and CI |
 | Adjustment | `src/adjust.rs` | Starts a task from a pull request that is already open, and adds a commit to it |
 | Review | `src/review.rs` | The blind reviewer: its sandbox, its two answers and what may stop a change. [`gaia review`](runbook.md#try-the-reviewer-alone) runs it alone. See [ADR 18](adr/0018-a-blind-reviewer-whose-proof-the-code-weighs.md) and [ADR 32](adr/0032-the-review-only-reads.md) |
@@ -83,18 +83,19 @@ flowchart TB
 | Instructions | `stages/` | What the agent reads in each stage |
 | Contract checks | `src/stage.rs` | Compares what was promised with what was written |
 | Guards | `src/guard.rs` | Texts, secrets, protected paths and risk |
-| Record | `src/record.rs` | One SQLite file for every project: tasks, with the limits that the person lowered and how many times each was cut, attempts, cost and what paid for it, the usage limit that each attempt reached and when it comes back, what its sandboxes used of this computer, questions and corrections |
-| Usage | `src/usage.rs` | Time, tokens, cost and tools of each stage, from what Claude Code reports. A charge and an estimate are never added together. From the events already recorded, also how much the context grew after each turn, which is exact, and an estimate of what each command brought into it |
+| Record | `src/record.rs` | One SQLite file for every project: tasks, with the limits that the person lowered and how many times each was cut, attempts, the [kind of each stop](#the-kind-of-a-stop), cost and what paid for it, the usage limit that each attempt reached and when it comes back, what its sandboxes used of this computer, [each check and each wait for CI](#how-the-checks-and-ci-are-recorded), questions, corrections, the merge of each pull request and what each review found (see [what was delivered](#what-was-delivered)). It also makes and checks a [copy of itself](#copies-of-the-record) |
+| Usage | `src/usage.rs` | Time, turns, tokens, cost and tools of each stage, from what Claude Code reports. For one that was cut, see [below](#what-a-cut-step-used). A charge and an estimate are never added together. From the events already recorded, also how much the context grew after each turn, which is exact, and an estimate of what each command brought into it |
 | Report | `src/report.rs` | Cost, time, stops and pull requests of each project in a period, only from the record. It does not interpret the texts of the reasons: those, and the merge, are `unknown`. See [how to read it](runbook.md#see-what-each-project-used-in-a-period) |
+| Failed tests | `src/checks.rs` | Reads the names of the tests that failed from what a check printed |
 | Measures | `src/measure.rs` | CPU, memory and disk of each sandbox and proxy, of each check and of each long command of the agent. See [how it is measured](#what-a-step-uses-of-this-computer) |
-| Retention | `src/keep.rs` | Copies of the project, worktrees, and the locks of what is at work |
+| Retention | `src/keep.rs` | Copies of the project and of the record, worktrees, and the locks of what is at work |
 | Permissions | `src/private.rs` | Keeps the state folder only for its owner. See [Security](#security) |
 | GitHub login | `src/login.rs` | Gives the restricted token to `gh` and to the Git commands that reach GitHub, and to nothing else |
 | Sandbox driver | `src/layer.rs`, `src/agent.rs` | Calls the layer, limits the time and follows the agent |
 | Progress | `src/progress.rs` | Shows each tool that the agent uses, and its target, while it works. For checks, preparations and waits, says every 30 seconds how long they have taken, from a thread that never holds them |
 | Sandbox layer | `sandbox/lib.sh` | Ten operations: `create`, `limits`, `copy_in`, `run_in`, `get_diff`, `disk`, `host_disk`, `measure`, `fits`, `destroy`. The only file that knows Docker |
 | Escape tests | `sandbox/test.sh`, `sandbox/agent-escape.sh` | Prove the isolation, by script and with a real agent |
-| Versions | `scripts/version.sh` | Installs, saves and rolls back |
+| Versions | `scripts/version.sh` | Installs, saves and rolls back. Adds how long each installation took to `~/.local/state/gaia/installs.log`, a text file apart from the record, which never changes how the installation ends. See [how to read it](runbook.md#compare-how-long-installations-take) |
 | Commit and PR rules | `scripts/rules.sh` | Used by `gaia`, by the Git hook and by CI |
 | CI | `.github/workflows/` | `ci.yml` tests the code and warns about a document that changed without its pair; `rules.yml` checks titles, texts and commits |
 | CodeRabbit | `.coderabbit.yaml` | **Planned:** an external service that only comments on pull requests, once the maintainer installs its app. See [ADR 35](adr/0035-coderabbit-only-comments.md) |
@@ -131,6 +132,7 @@ flowchart TB
    [ADR 20](adr/0020-a-serious-finding-goes-back-to-the-author-once.md). The rest is shown in the terminal and in `gaia
    status`, and does not stop the task. The review is only good for the exact content that it saw: anything else is reviewed again before the push. What
    stopped a content keeps stopping it for the whole task, even if the author hands it in again with another text.
+   A review that worked and found something that stops the change ends as `findings`, and one that broke, as `error`.
    If the change passes and decides something that belonged to the person, the task asks before anything is sent. See
    [ADR 22](adr/0022-the-person-is-asked-once-about-what-was-theirs.md).
 6. **Publish.** Code computes the risk and refuses secrets and AI attribution, in the title, which is also
@@ -141,7 +143,10 @@ flowchart TB
 7. **CI.** If the pull request has conflicts with its base, CI does not start: instead of waiting for it, the task waits
    for the person and says which files conflict, when Git finds them here too. `gaia` does not solve them. One failure may go back to the agent once, and what changes is checked and reviewed again. If only a visual check fails, it goes to the person instead: whether
    an image should change is not for the agent to say. The message has the images that changed and the new ones. The agent
-   does not get the log of that check when something else fails too, and its fix may not change an image. A visual check
+   does not get the log of that check when something else fails too, and no correction after CI may change an image, unless
+   the person answered with `--images`. By the end of the name, in upper or lower case, these count as images: `.png`,
+   `.apng`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.svg`, `.avif`, `.bmp`, `.ico`, `.tif`, `.tiff`, `.heic`, `.heif` and `.jxl`.
+   See [ADR 36](adr/0036-images-change-after-ci-only-when-asked.md). A visual check
    that was skipped also waits for the person. Before the agent is called for a failure, also when its correction was cut
    and goes on, in the writing or in its review, `gaia` checks that the latest commit of the branch on GitHub is the one it
    sent. If it is not, the correction could not be sent: CI is looked at again, and if it did not pass, the task waits and
@@ -149,8 +154,9 @@ flowchart TB
    nothing changes. A pull request without any check does not pass by waiting: the task waits for the person, unless
    `allow_no_ci_checks` in `gaia.toml` says that the project has no CI. If `gh pr checks` fails, or its answer cannot be read,
    the task fails, and the next `gaia run` looks again. Then the
-   person reviews and merges. The next `gaia run` of that issue sees the merge, before it looks at the issue, and ends
-   the task.
+   person reviews and merges. The next `gaia run`, of that issue or of another one, sees the merge and ends the task, and
+   so does the queue. The one of that issue sees it before it looks at the issue. A merge during the wait for CI ends the
+   task at once, without the agent.
 8. **More work on the same issue.** With the pull request merged or closed, `gaia run` compares the title and the text of
    the issue, if it is open, with the ones in the record. If they changed and the person approved them again, a new task
    starts from the current base branch, on another branch, and the earlier one stays in the record as done. Without the
@@ -209,12 +215,83 @@ ignores counts too, but not a folder that is ignored as a whole, such as `target
 | `running` or `interrupted` | In progress, or stopped by `gaia stop`, with a last copy made then, or `gaia` died in the middle, with a copy up to about a minute old. `gaia run` continues, and so does the queue, unless `gaia` died twice in it |
 | `waiting` | A question, a permission or something only the person can solve, such as no time, no disk, two wrong contracts, a difference too large to review or a pull request closed without a merge |
 | `paused` | The usage limit of the subscription or API key was reached |
-| `failed` | Something around the agent failed, such as the network. `gaia run` tries the stage again. In the queue, a failure of Docker, GitHub or the server of the project leaves the task `interrupted` and stops the queue |
+| `failed` | Something around the agent failed, such as the network. `gaia run` tries the stage again. In the queue, a failure of Docker, GitHub or the server of the project, or an agent that could not reach the API, leaves the task `interrupted` and stops the queue |
 | `stopped` | A limit was reached. `gaia run` starts over |
 | `done` or `cancelled` | Pull request open with CI passing, or without checks in a project that allows it, already merged, or closed without a merge and followed by a new task; or given up |
 
 **Planned:** publishing after the merge. More than one agent on the same task
 will also be possible, but only when the person asks for it or accepts a suggestion. The default stays at one.
+
+### The kind of a stop
+Next to its text, each stop has a kind, in the task and in the attempt that it ended, so that they can be counted. It decides
+nothing: how a task goes on still comes from its state and from the outcome of its attempts. See [ADR
+38](adr/0038-each-stop-says-its-kind.md).
+
+| Kind | What stopped it |
+|---|---|
+| `time` | The limit of time |
+| `disk` | The disk of a sandbox or of this computer |
+| `limit` | Another limit: changed lines, size of the change, what the agent prints, difference that the reviewer gets |
+| `usage` | The usage limit of the subscription or of the API key |
+| `gate` | The contract, the checks of the project or a rule of `gaia` did not pass, also when the attempts ran out |
+| `ci` | CI did not pass, did not end or did not start. A conflict is `other` |
+| `finding` | What the review found |
+| `question` | A question or a permission without an answer, or with one that does not let the change go |
+| `refusal` | The model refused, or its token was in the change |
+| `interrupted` | `gaia stop`, or `gaia` died |
+| `error` | The agent, or something around it, failed |
+| `other` | Anything else, such as commits of someone else, a closed pull request or a task given up |
+
+An attempt that did not pass has a kind even if the task went on after it. A stop between two attempts, such as one in CI, is
+only in the task. What an earlier version recorded has no kind.
+
+## What a cut step used
+Claude Code gives its numbers in the last event. An agent that is cut never gets there, so `src/agent.rs` keeps what is known on the
+way, and the record gets it with each answer of the model and at least once a second:
+
+- **Time:** measured by `gaia`, from the start of the agent. If `gaia` dies, the last seconds are missing.
+- **Turns and tokens read:** added up from the answers. One comes in several events, and counts once.
+- **Tokens written and cost:** `unknown`. The events may have less than all of the first, and nothing of the second.
+- **What was not said is `unknown`, never zero,** and a total with something missing says so.
+
+The final numbers, when they come, take the place of all these. In a review, which uses the agent twice, the step is the sum of
+both. What the queue decides with, such as the reading of the usage limit, is still only recorded when the agent ends.
+
+## What was delivered
+The record says which tasks were merged and what their reviews found, so that both can be counted across tasks. No command
+does that yet.
+
+- **The merge** is in the columns `merge_commit` and `merged_at` of the task, in UTC. Only an answer of GitHub that says
+  `MERGED` writes them. An adjustment has the same pull request as the task before it, so both get the same merge: count pull
+  requests, not tasks.
+- **When it is seen:** each `gaia run` asks GitHub about every recorded pull request without a known merge, one at a time. The
+  queue also does it when it starts and, while it works or waits, at most once every 10 minutes. `gaia cancel` asks about its
+  own. What cannot be read is said, and does not get in the way. `gaia status` never asks.
+- **What it changes:** the task ends as `done`. One that was `cancelled` or `stopped` before stays so, and only keeps the merge.
+  One that another `gaia` is working on is left to it.
+- **What a review found** is in the table `findings`, one row for each finding: its number, file, line, severity, proof, the
+  security mark and what was done with it. The task and the run come from its step. The column `findings` of the step says how
+  many there are, also when there are none. What a finding says is only in `review.json`.
+- **What was done with it** is the last thing: `sent back` to the author, `stopped` the task, or only `reported`, as one that
+  the reviewer withdrew. One sent back whose correction does not pass, and then stops the task, is `stopped`.
+- **What is not known** stays so. A task from an earlier version has `merge_watched` as 0, and `gaia status` shows its merge as
+  `unknown` until GitHub confirms one. A review without a value in the column `findings` is not known either.
+- **The number of the format** did not change: an earlier version opens the record after a rollback, and ignores all of this.
+  `gaia review`, which has no task, does not write it.
+
+## How the checks and CI are recorded
+- **A check** has its command, result, start, duration and exit code. If it did not pass, the names of the tests that failed are read from its
+  output. Only the exit code decides the result: reading the names comes after it, and cannot change it.
+- **A check whose sandbox ended first** is recorded as cut, with its start and duration, and without an exit code or names: it has no
+  result.
+- **The output belongs to the project, so it is not trusted.** The names count only if they match the number that the runner gives, in a report with
+  its beginning and its end. An output of 1 MB or more may have lost its beginning. In any other case, the names are `unknown`.
+- **A wait for CI** is recorded when it starts and gets its duration when it ends, whatever the result. One that was cut stays without a
+  duration, which is `unknown`.
+- **They are in tables of their own,** `check_details` and `ci_waits`. An earlier version writes the table `checks` without the names of its columns, so
+  that one may not get another. The number of the format did not change: an earlier version still reads and writes the record, and ignores the
+  new tables.
+- **It stays here.** Only `gaia status <issue>` shows it.
 
 ## What a step uses of this computer
 While a step works, the operation `measure` asks Docker, through its socket on this computer, what each sandbox of that run
@@ -233,6 +310,17 @@ against its limits. The disk of a sandbox is the number that the check of its li
 - **It is kept** every 5 seconds and at the end, as JSON in the column `measures` of the step, so a crash loses little. The number of the format of the record
   did not change: an earlier version ignores the column. `gaia review`, which has no task, writes `measures.json` next to its logs.
 - **It stays here.** Only `gaia status` shows it. It is not in what an agent gets, in a commit or in what goes to GitHub.
+
+## Copies of the record
+When a stage begins, and at each turn of a queue that waits, `gaia` copies the record to `backups/`, next to it, if the last copy is
+from 24 hours ago or more. Without `gaia` in use there is no copy. The [runbook](runbook.md#go-back-to-a-copy-of-the-record) says how to go back to one.
+
+- **It is whole, even while another task writes.** SQLite writes, with `VACUUM INTO`, what the record had at one moment, from a
+  connection that can only read. Nobody waits for it to write.
+- **It only counts when it is good.** It is made as `gaia-unfinished.db`, checked, and only then gets its name, with the date in UTC.
+- **The 7 newest stay.** Older ones are deleted only after a good copy, and only files with the exact name that `gaia` gives.
+- **One at a time.** A lock in `backups/` makes two `gaia` at work make a single copy: the second does not wait.
+- **A failure is only a warning.** The task goes on, and the next stage tries again.
 
 ## Security
 The layers of protection, and what they do not cover, are in the [sandbox documentation](../sandbox/README.md).
@@ -278,6 +366,7 @@ The layers of protection, and what they do not cover, are in the [sandbox docume
 | A file of the person inside a folder that Git ignores as a whole, such as `target/`, is lost with the worktree | Builds fill these folders, and asking about each one would stop every task. A loose ignored file makes the task wait |
 | A macOS-only bug can reach `main` | CI does not test on macOS for now; installing a version there does. Before, it was a warning: see [ADR 8](adr/0008-macos-check-does-not-block.md) |
 | Once installed, CodeRabbit may still write in a pull request or commit to its branch when a person types a command | No known option turns these commands off. What it does by itself is off, it is not a required check, and a person reads every pull request. See [ADR 35](adr/0035-coderabbit-only-comments.md) |
+| The copies of the record are on the same disk as it | They are for a damaged or deleted record. Losing the disk loses the history; the code is on GitHub |
 
 **Not proven:** large Rust projects within the default 6 GB of memory, or whose difference needs more than the 256 MB of
 its sandbox, and the images on Intel or AMD.

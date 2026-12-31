@@ -6,7 +6,7 @@
 use crate::config::Size;
 use crate::measure::{self, Ending, Measures, Meter};
 use crate::usage::PaidBy;
-use crate::{Result, Stop, agent, around, cmd, config, fail, keep, private, stop};
+use crate::{Kind, Result, Stop, agent, around, cmd, config, fail, keep, private, stop};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -144,7 +144,7 @@ impl Layer {
     /// Without an answer, it is `watch` that decides.
     pub fn space(&self) -> Result<()> {
         match self.disk() {
-            Err(Stop::Limit(why)) => Err(full(why)),
+            Err(Stop::Limit(_, why)) => Err(full(why)),
             _ => Ok(()),
         }
     }
@@ -269,7 +269,7 @@ impl Layer {
                     while !over.load(Ordering::Relaxed) && reason.get().is_none() {
                         match check(self) {
                             Ok(()) => good = Instant::now(),
-                            Err(Stop::Limit(why)) => drop(reason.set(full(why))),
+                            Err(Stop::Limit(_, why)) => drop(reason.set(full(why))),
                             // A sandbox may be starting or ending, or too busy to answer.
                             Err(_) if good.elapsed() < patience => {}
                             // Not a limit: the task can continue from this stage.
@@ -311,7 +311,10 @@ fn proxy(name: &str) -> String {
 fn within_limits(name: &str, output: Output) -> Result<Vec<u8>> {
     match output.status.code() {
         Some(0) => Ok(output.stdout),
-        Some(3) => Err(Stop::Limit(cmd::tail(&output.stderr, 1))),
+        Some(3) => {
+            let kind = if name == "get_diff" { Kind::Limit } else { Kind::Disk };
+            Err(Stop::Limit(kind, cmd::tail(&output.stderr, 1)))
+        }
         Some(4) => fail(cmd::tail(&output.stderr, 1)),
         _ => fail(format!("{name} failed ({}): {}", output.status, cmd::tail(&output.stderr, 15))),
     }
@@ -368,7 +371,7 @@ fn write_whole(path: &Path, content: &str) -> Result<()> {
 
 /// Both checks of the disk also say it when the one of this computer, or of Docker, is what ran out.
 fn full(why: String) -> Stop {
-    if why.ends_with("free on this computer") { Stop::NoSpace(why) } else { Stop::Limit(why) }
+    if why.ends_with("free on this computer") { Stop::NoSpace(why) } else { Stop::Limit(Kind::Disk, why) }
 }
 
 /// Says that the work is over also when it panics; otherwise a thread that goes along with it would never end.

@@ -1,6 +1,7 @@
 mod common;
 mod world;
 
+use gaia::record::{Found, Record};
 use std::fs;
 use std::process::Stdio;
 use std::time::Instant;
@@ -166,9 +167,13 @@ fn a_serious_and_proved_finding_stops_the_task_before_the_push() {
     }
     assert_eq!((w.log().as_str(), w.reviews()), ("plan execute execute", 1), "the same content is not reviewed again");
     let (_, status) = w.gaia(&["status", "7"]);
-    for part in
-        ["State: waiting (review)", "review 1: failed", "1. SERIOUS, read in the code. hello.txt:1", "cat hello.txt"]
-    {
+    for part in [
+        "State: waiting (review)",
+        "review 1: findings",
+        "\n  Kind: finding\n",
+        "1. SERIOUS, read in the code. hello.txt:1",
+        "cat hello.txt",
+    ] {
         assert!(status.contains(part), "{part}\n{status}");
     }
 
@@ -349,6 +354,49 @@ fn a_cost_that_only_one_answer_says_is_not_shown_as_the_whole() {
         text.contains("an estimate, at API prices: US$ 1.00.") && text.contains("Not included: 1 use(s)"),
         "{text}"
     );
+}
+
+/// The first answer of the reviewer says everything, and the second one is cut after a turn.
+fn cut_in_the_second_answer() -> (String, String) {
+    let usage = |output| {
+        format!(
+            r#"{{"input_tokens":5,"cache_creation_input_tokens":30,"cache_read_input_tokens":400,"output_tokens":{output}}}"#
+        )
+    };
+    let all = format!(r#""num_turns":4,"duration_ms":61000,"usage":{},"total_cost_usd":0.5"#, usage(9));
+    let turn = format!(r#"{{"type":"assistant","message":{{"id":"m9","usage":{},"content":[]}}}}"#, usage(1));
+    let first = answer(ALONE).replace(r#""total_cost_usd":0.5"#, &all);
+    (format!("{START}{first}"), format!("{START}echo '{turn}'\nsleep 2.2; touch \"$W/writing\"; sleep 90\n"))
+}
+
+#[test]
+fn a_review_that_was_cut_shows_what_both_answers_used_until_then() {
+    let w = World::new("stage-cut-used");
+    let (first, second) = cut_in_the_second_answer();
+    w.reviewer(&format!("if [ -z \"$GAIA_RESUME\" ]; then\n{first}else\n{second}fi"));
+    w.kill_while_writing(&RUN);
+    let status = w.gaia(&["status", "7"]).1;
+    let step = status.split_once("\nreview 1: ").unwrap_or_else(|| panic!("{status}")).1;
+    assert!(step.contains("\n  Agent: 1 min ") && !step.contains("Agent: 1 min 1 s"), "61 s and some more: {step}");
+    let expected = "at API prices: unknown. Tokens: 10 in, unknown out; cache: 60 written, 800 read. Turns: 5\n";
+    assert!(step.contains(expected), "{step}");
+}
+
+/// It takes the lowest limit there is, one minute: a review of a task only starts with six.
+#[test]
+fn a_review_without_time_gives_what_both_answers_used_until_then() {
+    let (first, second) = cut_in_the_second_answer();
+    let w = world("review-time-used", &first, &second);
+    w.write("config/config.toml", "limits.minutes = 1\n");
+    let (code, text) = w.gaia(&ARGS);
+    assert_ne!(code, Some(0), "{text}");
+    let all = output(&w);
+    assert!(all["error"].as_str().unwrap().contains("the limit of 1 minute(s) for this task was reached"), "{all}");
+    let (first, second) = (&all["uses"][0], &all["uses"][1]);
+    assert_eq!((&first["turns"], &first["tokens"]["output"]), (&4.into(), &9.into()), "{all}");
+    assert_eq!((&second["turns"], &second["tokens"]["input"]), (&1.into(), &5.into()), "{all}");
+    assert!(second["tokens"]["output"].is_null() && second["tokens"]["api_equivalent_usd"].is_null(), "{all}");
+    assert!((2..=61).contains(&second["seconds"].as_u64().unwrap()), "{all}");
 }
 
 #[test]
@@ -627,6 +675,79 @@ fn the_author_corrects_what_stops_the_change_and_another_review_does_not_know() 
         cause.contains("finding 1 goes back to the author") && round.contains("an estimate, at API prices: US$ 0.50"),
         "{status}"
     );
+}
+
+/// What the record has of each review of the issue 7, in order.
+fn recorded(w: &World) -> Vec<Vec<Found>> {
+    let record = Record::open(&w.path("state")).unwrap();
+    let run = |path: std::path::PathBuf| path.file_name().unwrap().to_string_lossy().into_owned();
+    w.runs(true).into_iter().map(|path| record.findings(&run(path)).unwrap().unwrap()).collect()
+}
+
+fn fates(w: &World) -> Vec<Vec<String>> {
+    recorded(w).into_iter().map(|all| all.into_iter().map(|f| f.fate).collect()).collect()
+}
+
+#[test]
+fn the_record_has_each_finding_with_what_was_done_with_it() {
+    let w = World::new("found-sent-back");
+    until_fixed(&w);
+    assert_eq!(w.gaia(&RUN).0, Some(0));
+    let found = |number, severity: &str, proof: &str, fate: &str| Found {
+        number,
+        file: "hello.txt".into(),
+        line: 1,
+        severity: severity.into(),
+        proof: proof.into(),
+        security: false,
+        fate: fate.into(),
+    };
+    let first = [
+        found(1, "blocks", "read", "sent back"),
+        found(2, "fix", "read", "reported"),
+        found(3, "blocks", "doubt", "reported"),
+    ];
+    assert_eq!(recorded(&w), [first.to_vec(), vec![]], "the second review found nothing, which is known");
+    let (_, status) = w.gaia(&["status", "7"]);
+    let shown = "What was done with each finding: 1 sent back to the author, 2 only reported, 3 only reported\n";
+    assert!(status.contains(shown), "{status}");
+    // The task and the run come from the step.
+    let db = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+    let sql = "SELECT t.issue, s.run FROM findings JOIN steps s ON s.id = step JOIN tasks t ON t.id = s.task";
+    let (issue, run): (u64, String) = db.query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert!(issue == 7 && w.runs(true)[0].ends_with(run));
+
+    // One about security never goes back, and stops the task.
+    let w = World::new("found-stopped");
+    w.reviewer(&review(&SERIOUS.replace("false", "true")));
+    assert_eq!(w.gaia(&RUN).0, Some(3));
+    let all = recorded(&w);
+    assert!(all[0][0].security && all[0][0].fate == "stopped", "{all:?}");
+    let (_, status) = w.gaia(&["status", "7"]);
+    assert!(status.contains("What was done with each finding: 1 stopped the task\n"), "{status}");
+}
+
+#[test]
+fn a_finding_that_the_reviewer_withdraws_is_only_reported() {
+    let w = World::new("found-withdrawn");
+    let second = review("[]").replace(r#""withdrawn":[]"#, r#""withdrawn":[{"finding":1,"reason":"It is asked for"}]"#);
+    w.reviewer(&format!("if [ -z \"$GAIA_RESUME\" ]; then\n{}else\n{second}fi", review(SERIOUS)));
+    assert_eq!(w.gaia(&RUN).0, Some(0));
+    assert_eq!(fates(&w), [["reported"]]);
+}
+
+#[test]
+fn a_finding_sent_back_that_stops_the_task_later_has_the_last_fate() {
+    let w = World::new("found-last");
+    w.reviewer(&review(SERIOUS));
+    // The correction does not pass, and running it again reviews nothing.
+    let write = "if [ -e hello.txt ]; then cp hello.txt \"$W/corrects\"; echo bye; else echo hello; fi > ../new; mv ../new hello.txt\n";
+    w.agent(&answer(CONTRACT), &(write.to_string() + &answer(REPORT)));
+    for _ in 0..2 {
+        assert_eq!(w.gaia(&RUN).0, Some(3));
+        assert!(w.path("corrects").exists(), "it was sent back before");
+        assert_eq!(fates(&w), [["stopped"]]);
+    }
 }
 
 #[test]
@@ -1059,4 +1180,67 @@ fn a_review_of_files_has_the_same_maximum() {
     assert!(all["error"].as_str().unwrap().contains("Split the task") && all["uses"] == serde_json::json!([]), "{all}");
     let (code, text) = give(110_000 - around);
     assert_eq!((code, w.log().as_str()), (Some(0), "new s-1"), "{text}");
+}
+
+/// Leaves the record as the version before the kinds did, and returns its attempts.
+fn from_before_the_kinds(w: &World) -> Vec<String> {
+    let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+    let old = "UPDATE steps SET outcome = 'failed' WHERE outcome = 'findings';
+               ALTER TABLE steps DROP COLUMN kind; ALTER TABLE tasks DROP COLUMN kind";
+    record.execute_batch(old).unwrap();
+    drop(record);
+    attempts(w)
+}
+
+/// Every attempt in the record that ended, without its kind.
+fn attempts(w: &World) -> Vec<String> {
+    let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+    let sql = "SELECT concat_ws('|', id, stage, attempt, run, outcome, detail, started, ended) FROM steps
+               WHERE ended IS NOT NULL ORDER BY id";
+    let mut all = record.prepare(sql).unwrap();
+    all.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+}
+
+fn kinds(w: &World, of: &str) -> i64 {
+    let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+    record.query_row(&format!("SELECT count(kind) FROM {of}"), [], |r| r.get(0)).unwrap()
+}
+
+#[test]
+fn a_change_stopped_by_an_earlier_version_is_still_not_sent_or_corrected_again() {
+    let w = World::new("before-kinds-stopped");
+    w.reviewer(&review(SERIOUS));
+    assert_eq!(w.gaia(&RUN).0, Some(3));
+    let (old, log) = (from_before_the_kinds(&w), w.log());
+    assert!(old.iter().any(|step| step.contains("|review|1|") && step.contains("|failed|")), "{old:?}");
+    let (code, status) = w.gaia(&["status", "7"]);
+    assert!(code == Some(0) && status.contains("review 1: failed") && !status.contains("Kind: "), "{status}");
+    assert!(status.contains("State: waiting (review)") && status.contains("Reason: the review found 1"), "{status}");
+    assert_eq!((kinds(&w, "steps"), kinds(&w, "tasks")), (0, 0), "nothing guesses it");
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.log(), w.reviews()), (Some(3), log, 1), "{text}");
+    assert!(w.branches() == "main" && !w.path("gh/pr").exists(), "{text}");
+    assert_eq!((attempts(&w), kinds(&w, "steps"), kinds(&w, "tasks")), (old, 0, 1), "only the new stop has one");
+}
+
+#[test]
+fn a_correction_that_an_earlier_version_left_goes_on_and_is_the_only_one() {
+    let w = World::new("before-kinds-rework");
+    w.reviewer(&review(SERIOUS));
+    let write = format!("echo hello > hello.txt\n{}", answer(REPORT));
+    w.agent(&answer(CONTRACT), &format!("[ ! -e hello.txt ] || {{ touch \"$W/writing\"; sleep 60; }}\n{write}"));
+    w.kill_while_writing(&RUN);
+    let old = from_before_the_kinds(&w);
+    assert!(old.last().unwrap().contains("|review|1|"), "{old:?}");
+    w.reviewer(&review("[]"));
+    w.agent(
+        "exit 1",
+        &format!(
+            "echo '# Hello' >> README.md\n{}",
+            write.replace(r#""unplanned":[]"#, r#""unplanned":[{"path":"README.md","reason":"It was found"}]"#,)
+        ),
+    );
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.log().as_str(), w.reviews()), (Some(0), "plan execute execute execute", 2), "{text}");
+    assert_eq!(attempts(&w)[..old.len()], old, "what was there stays as it was");
 }

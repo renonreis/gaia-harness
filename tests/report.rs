@@ -3,7 +3,7 @@
 mod common;
 
 use common::Folder;
-use gaia::record::{Record, Task, Usage};
+use gaia::record::{Check, Record, Task, Usage};
 use gaia::usage::{PaidBy, Tokens};
 use std::cell::Cell;
 use std::fs;
@@ -39,7 +39,7 @@ impl Report {
         self.runs.set(self.runs.get() + 1);
         let step = self.record.start_step(t, 1, &self.runs.get().to_string(), "m", "e").unwrap();
         self.record.save_usage(step, usage).unwrap();
-        outcome.iter().for_each(|o| self.record.end_step(step, o, "free text").unwrap());
+        outcome.iter().for_each(|o| self.record.end_step(step, o, None, "free text").unwrap());
         self.db.execute("UPDATE steps SET started = ?2 WHERE id = ?1", (step, started)).unwrap();
         step
     }
@@ -132,7 +132,9 @@ fn a_charge_an_estimate_and_an_unknown_origin_are_apart_next_to_the_time() {
     r.step(&t, DAY, Some("passed"), &used(Some(PaidBy::ApiKey), Some(0.25), Some(5)));
     r.step(&t, DAY, Some("passed"), &used(Some(PaidBy::Subscription), Some(2.0), Some(1)));
     r.step(&t, DAY, Some("passed"), &used(None, Some(4.0), Some(1)));
-    r.record.add_check(charged, "cargo test", true, 90).unwrap();
+    r.record
+        .add_check(charged, &Check { command: "cargo test".into(), passed: true, seconds: 90, ..Check::default() })
+        .unwrap();
     let text = r.december();
     let expected = "
   Charged to an API key, about: US$ 0.75.
@@ -169,7 +171,7 @@ fn stops_are_counted_by_reason_and_a_pull_request_only_once() {
     r.step(&refused, DAY, Some("passed"), &some);
     r.record.ask(refused.id, "protected", "Send it?", "read it").unwrap();
     let question = r.record.questions(refused.id).unwrap()[0].id;
-    r.record.answer(question, "no").unwrap();
+    r.record.answer(question, "no", false).unwrap();
     let text = r.december();
     let expected = "
   Stops:
@@ -195,7 +197,7 @@ fn an_answer_adds_no_stop_until_the_task_runs_again() {
         r.record.ask(t.id, kind, "A?", "yes").unwrap();
         t.asks = true;
         r.record.save(&t).unwrap();
-        r.record.answer(r.record.questions(t.id).unwrap()[0].id, answer).unwrap();
+        r.record.answer(r.record.questions(t.id).unwrap()[0].id, answer, false).unwrap();
         let text = r.december();
         assert!(text.contains(&format!("  Stops:\n    - question ({kind}): 1\n  Pull")), "{text}");
         // It ran again and waits for something else, which is only a text.
@@ -235,7 +237,9 @@ fn what_the_record_does_not_have_is_unknown_and_never_zero() {
     let part = r.task("o/part", 2, "waiting", None);
     r.step(&part, DAY, Some("interrupted"), &used(Some(PaidBy::Subscription), None, None));
     let checked = r.step(&part, DAY, Some("a newer word"), &estimate(1.0));
-    r.record.add_check(checked, "true", true, 3).unwrap();
+    r.record
+        .add_check(checked, &Check { command: "true".into(), passed: true, seconds: 3, ..Check::default() })
+        .unwrap();
     // The reason is only a text: CI did not pass.
     r.step(&part, DAY, Some("passed"), &estimate(1.0));
     let charged = r.task("o/charged", 3, "done", None);

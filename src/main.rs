@@ -53,6 +53,9 @@ enum Command {
         /// With `no`, what you want in the place of a decision that the review found. It goes to the pull request
         #[arg(long, value_name = "WHAT")]
         instead: Option<String>,
+        /// With `--instead`, lets a correction after CI change images, in a project with `visual_checks`
+        #[arg(long, requires = "instead")]
+        images: bool,
     },
     /// Records something you had to correct in the result, and why. With --apply, has it done in the open pull request
     Correct {
@@ -90,7 +93,9 @@ fn main() -> ExitCode {
         Command::Queue => queue::run(),
         Command::Status { issue } => person::status(issue),
         Command::Report { since, until } => report::show(since.as_deref(), until.as_deref()),
-        Command::Answer { issue, answer, instead } => person::answer(issue, &answer, instead.as_deref()),
+        Command::Answer { issue, answer, instead, images } => {
+            person::answer(issue, &answer, instead.as_deref(), images)
+        }
         Command::Correct { issue, correction, why, apply: true } => {
             task::adjust(task::Options { issue, ..Default::default() }, &correction, &why).map(|_| ())
         }
@@ -104,7 +109,7 @@ fn main() -> ExitCode {
     ExitCode::from(match stop {
         Stop::Failed(_) | Stop::Around(_) | Stop::GaveUp(_) => 1,
         // 2 is a wrong command line.
-        Stop::Waiting(_) | Stop::Refused(_) | Stop::Paused(_) | Stop::Asked => 3,
-        Stop::Limit(_) | Stop::NoSpace(_) | Stop::Time(_) => 4,
+        Stop::Waiting(..) | Stop::Refused(_) | Stop::Paused(_) | Stop::Asked => 3,
+        Stop::Limit(..) | Stop::NoSpace(_) | Stop::Time(_) => 4,
     })
 }
