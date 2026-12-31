@@ -1,6 +1,6 @@
 //! GitHub, through the `gh` command, with a restricted token or the person's login. The agent has no access to it.
 use crate::git::Repo;
-use crate::{Result, Stop, around, cmd, fail, login};
+use crate::{Kind, Result, Stop, around, cmd, fail, login};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -68,7 +68,7 @@ pub fn login_warning(repo: &Repo, name: &str) -> Result<Option<String>> {
 /// The issue, only if the person marked it as ready and nothing changed after that.
 pub fn ready_issue(repo: &Repo, name: &str, number: u64, label: &str) -> Result<Issue> {
     let issue = approved(&read(repo, name, number)?, label).map(|a| a.1);
-    issue.map_err(|why| Stop::Waiting(format!("issue #{number} {why}")))
+    issue.map_err(|why| Stop::Waiting(Kind::Other, format!("issue #{number} {why}")))
 }
 
 /// The issue, only if it is open and its text is not the one from `before`. The new text needs the same approval.
@@ -78,7 +78,9 @@ pub fn changed_issue(repo: &Repo, name: &str, number: u64, label: &str, before: 
     if issue["state"] != "OPEN" || text(issue) == *before {
         return Ok(None);
     }
-    approved(&data, label).map(|a| Some(a.1)).map_err(|why| Stop::Waiting(format!("issue #{number} {why}")))
+    approved(&data, label)
+        .map(|a| Some(a.1))
+        .map_err(|why| Stop::Waiting(Kind::Other, format!("issue #{number} {why}")))
 }
 
 fn read(repo: &Repo, name: &str, number: u64) -> Result<Value> {

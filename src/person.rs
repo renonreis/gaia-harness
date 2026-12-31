@@ -1,7 +1,7 @@
 //! Everything addressed to the person: warnings, questions at the terminal and the status.
-use crate::config::Personal;
+use crate::config::{Personal, Project};
 use crate::record::{Question, Record, Task, Total};
-use crate::{Result, cmd, config, fail, git::Repo, github, keep, review, usage};
+use crate::{Kind, Result, cmd, config, fail, git::Repo, github, keep, review, usage};
 use std::io::{self, BufRead, IsTerminal, Write};
 
 /// Warns that something is waiting. A failure here never gets in the way of the task.
@@ -32,12 +32,13 @@ pub fn notify(personal: &Personal, text: &str) {
 }
 
 /// Asks at the terminal. `None` when nobody is there or the person prefers to leave it for later.
-pub fn ask(q: &Question, issue: u64) -> Result<Option<String>> {
+/// With the answer, whether they asked for a change to the images, which is only asked if the project is `visual`.
+pub fn ask(q: &Question, issue: u64, visual: bool) -> Result<Option<(String, bool)>> {
     if !io::stdin().is_terminal() {
         return Ok(None);
     }
     say!("\n{}\n  Recommendation: {}", q.question, q.recommendation);
-    ask_with(q, issue, |text| {
+    ask_with(q, issue, visual, |text| {
         print!("{text} (empty leaves it for later): ");
         io::stdout().flush()?;
         let mut line = String::new();
@@ -46,14 +47,19 @@ pub fn ask(q: &Question, issue: u64) -> Result<Option<String>> {
     })
 }
 
-fn ask_with(q: &Question, issue: u64, mut read: impl FnMut(&str) -> Result<String>) -> Result<Option<String>> {
+fn ask_with(
+    q: &Question,
+    issue: u64,
+    visual: bool,
+    mut read: impl FnMut(&str) -> Result<String>,
+) -> Result<Option<(String, bool)>> {
     let contract = q.kind == "contract";
     loop {
         let text = read(if contract { "Your answer, or `r` to accept the recommendation" } else { "Yes or no" })?;
         let mut instead = None;
         match text.as_str() {
             "" => return Ok(None),
-            "r" if contract => return Ok(Some(q.recommendation.clone())),
+            "r" if contract => return Ok(Some((q.recommendation.clone(), false))),
             no if q.kind == "review" && yes(no) == Some(false) => {
                 match read("What do you want instead? This text goes to the pull request")? {
                     text if text.is_empty() => return Ok(None),
@@ -63,34 +69,68 @@ fn ask_with(q: &Question, issue: u64, mut read: impl FnMut(&str) -> Result<Strin
             _ => (),
         }
         // A typo must not count as a no.
-        match given(q, issue, &text, instead.as_deref()) {
-            Ok(answer) => return Ok(Some(answer)),
-            Err(why) => say!("{why}"),
+        let answer = match given(q, issue, visual, &text, instead.as_deref()) {
+            Ok(answer) => answer,
+            Err(why) => {
+                say!("{why}");
+                continue;
+            }
+        };
+        if instead.is_none() || !visual {
+            return Ok(Some((answer, false)));
+        }
+        loop {
+            let text = read("May a correction after CI change images? Yes or no")?;
+            match yes(&text) {
+                Some(images) => return Ok(Some((answer, images))),
+                None if text.is_empty() => return Ok(None),
+                None => say!("this question needs a yes or a no"),
+            }
         }
     }
 }
 
 /// What goes to the record, or why the answer cannot be used. About a decision that the review found, the person says
 /// which of the two it is, so nothing has to guess it from their words.
-fn given(q: &Question, issue: u64, text: &str, instead: Option<&str>) -> std::result::Result<String, String> {
+fn given(
+    q: &Question,
+    issue: u64,
+    visual: bool,
+    text: &str,
+    instead: Option<&str>,
+) -> std::result::Result<String, String> {
     match (q.kind.as_str(), yes(text), instead.map(str::trim)) {
         ("review", Some(true), None) => Ok("yes".into()),
         ("review", Some(false), Some(instead)) if !instead.is_empty() => Ok(format!("no. Instead: {instead}")),
-        ("review", ..) => Err(format!("this answer was not recorded.\n{}", how(q, issue))),
+        ("review", ..) => Err(format!("this answer was not recorded.\n{}", how(q, issue, visual))),
         (_, _, Some(_)) => Err("`--instead` is only for a decision that the review found".into()),
         ("contract", ..) | (_, Some(_), _) => Ok(text.into()),
         _ => Err("this question needs a yes or a no".into()),
     }
 }
 
+/// Whether CI compares images in the project of this task. An adjustment starts from the pull request, which may have
+/// changed the file, so the start of the first task counts too. When it cannot be read, a notice too many is better.
+pub fn visual(repo: &Repo, record: &Record, t: &Task) -> Result<bool> {
+    let compares = |t: &Task| match repo.show(&t.base_commit, "gaia.toml") {
+        Ok(text) => toml::from_str::<Project>(&text.unwrap_or_default()).map_or(true, |p| !p.visual_checks.is_empty()),
+        Err(_) => true,
+    };
+    Ok(compares(t) || record.earlier(t)?.iter().any(compares))
+}
+
 /// How to answer a question later, from the command line.
-pub fn how(q: &Question, issue: u64) -> String {
+pub fn how(q: &Question, issue: u64, visual: bool) -> String {
     if q.kind != "review" {
         return format!("  Answer with: gaia answer {issue} \"<answer>\"");
     }
-    format!(
+    let mut text = format!(
         "  To keep it: gaia answer {issue} yes\n  To change it: gaia answer {issue} no --instead \"<what you want>\"\n  This text goes to the pull request."
-    )
+    );
+    if visual {
+        text += "\n  A correction after CI changes no image, unless you add --images after that text.";
+    }
+    text
 }
 
 /// `None` when it is neither a yes nor a no.
@@ -118,7 +158,7 @@ fn find(record: &Record, issue: u64) -> Result<Task> {
     }
 }
 
-pub fn answer(issue: u64, text: &str, instead: Option<&str>) -> Result<()> {
+pub fn answer(issue: u64, text: &str, instead: Option<&str>, images: bool) -> Result<()> {
     let record = Record::open(&config::state_folder()?)?;
     let t = find(&record, issue)?;
     // A no about security only makes the task wait, so it can still be accepted, and it comes before the others.
@@ -126,11 +166,17 @@ pub fn answer(issue: u64, text: &str, instead: Option<&str>) -> Result<()> {
     let Some(q) = next()? else {
         return fail(format!("issue #{issue} has no open question"));
     };
-    record.answer(q.id, &given(&q, issue, text, instead).or_else(fail)?)?;
+    let visual = visual(&Repo::here()?, &record, &t)?;
+    record.answer(q.id, &given(&q, issue, visual, text, instead).or_else(fail)?, images)?;
     say!("Answered: {}", q.question);
+    if visual && instead.is_some() && !images {
+        say!("Without --images, this answer does not let a correction after CI change an image.");
+    }
     match next()? {
         Some(q) if q.refused() => say!("The task waits. To accept it after all: gaia answer {issue} yes"),
-        Some(q) => say!("Next question: {}\n  Recommendation: {}\n{}", q.question, q.recommendation, how(&q, issue)),
+        Some(q) => {
+            say!("Next question: {}\n  Recommendation: {}\n{}", q.question, q.recommendation, how(&q, issue, visual))
+        }
         None => say!("No more questions. Continue with: gaia run {issue}"),
     }
     Ok(())
@@ -170,24 +216,29 @@ pub fn cancel(issue: u64, force: bool) -> Result<()> {
         if force {
             keep::forget(&state, &t)?;
         }
-        return keep::discard(&state, &record, &mut t, "done", "");
+        return keep::discard(&state, &record, &mut t, "done", None, "");
     }
     if force {
         keep::forget(&state, &t)?;
     } else {
         keep::untouched(&state, &record, &t)?;
     }
-    keep::discard(&state, &record, &mut t, "cancelled", "by the person")?;
+    keep::discard(&state, &record, &mut t, "cancelled", Kind::Other, "by the person")?;
     say!("Issue #{issue} cancelled. Its logs stay, and a pull request already open stays open.");
     Ok(())
 }
 
 /// What the whole task consumed.
 pub fn total(record: &Record, task: i64) -> Result<()> {
-    let Total { seconds, tokens, costs, unknown } = record.total(task)?;
+    let Total { seconds, tokens, costs, unknown, unknown_tokens } = record.total(task)?;
     say!("\nTotal: {} of agent and checks. {} {tokens}", usage::time(seconds), usage::costs(&costs));
     if unknown > 0 {
-        say!("Not included: {unknown} use(s) of the agent that did not say, such as an interrupted one.");
+        say!("Not included: {unknown} use(s) of the agent that did not say the cost, such as an interrupted one.");
+    }
+    if unknown_tokens > 0 {
+        say!(
+            "Not all the tokens are included: {unknown_tokens} step(s) did not say all of them, such as an interrupted one."
+        );
     }
     Ok(())
 }
@@ -200,15 +251,22 @@ pub fn status(issue: Option<u64>) -> Result<()> {
         let interrupted = t.state == "running" && keep::is_free(&state, t);
         if interrupted { "interrupted".to_string() } else { t.state.clone() }
     };
+    let kind = |t: &Task| {
+        let kind = if shown(t) == t.state { t.kind } else { Some(Kind::Interrupted) };
+        kind.map(Kind::name)
+    };
     if let Some(issue) = issue {
         let Some(t) = search(&record, issue)? else {
             return fail(format!("{}. Start one with: gaia run {issue}", missing(issue)));
         };
         say!("#{} {}\nState: {} ({})", t.issue, t.title, shown(&t), t.stage);
         say!("Base: {} {}", t.base, t.base_commit);
-        for (name, value) in
-            [("Reason", Some(t.reason.clone())), ("Risk", t.risk.clone()), ("Pull request", t.pr.clone())]
-        {
+        for (name, value) in [
+            ("Kind", kind(&t).map(String::from)),
+            ("Reason", Some(t.reason.clone())),
+            ("Risk", t.risk.clone()),
+            ("Pull request", t.pr.clone()),
+        ] {
             if let Some(value) = value.filter(|v| !v.is_empty()) {
                 say!("{name}: {value}");
             }
@@ -237,7 +295,9 @@ pub fn status(issue: Option<u64>) -> Result<()> {
             let agent = step.seconds.0.map_or("unknown time".into(), usage::time);
             let part = if !adjusts { String::new() } else { format!(" (part {} of {})", i + 1, parts.len()) };
             say!("\n{}{part}\n  Agent: {agent}. Checks: {}", step.title, usage::time(step.seconds.1));
-            say!("  {} {}", usage::cost(step.paid_by, step.tokens.api_equivalent_usd), step.tokens);
+            let turns = step.turns.map_or("unknown".into(), usage::number);
+            let cost = usage::cost(step.paid_by, step.tokens.api_equivalent_usd);
+            say!("  {cost} {}. Turns: {turns}", step.tokens);
             let measures = step.measures.map_or("Sandboxes: unknown".into(), |m| m.to_string());
             measures.lines().for_each(|line| say!("  {line}"));
             let logs = state.join("runs").join(&step.run);
@@ -258,6 +318,7 @@ pub fn status(issue: Option<u64>) -> Result<()> {
                     say!("  What was done with each finding: {}", all.unwrap_or("unknown".into()));
                 }
             }
+            step.kind.iter().for_each(|kind| say!("  Kind: {}", kind.name()));
             step.detail.lines().for_each(|line| say!("  {line}"));
             say!("  Logs: {}", logs.display());
         }
@@ -267,7 +328,8 @@ pub fn status(issue: Option<u64>) -> Result<()> {
     let tasks = record.tasks()?;
     for t in &tasks {
         let extra = t.pr.clone().unwrap_or_else(|| t.reason.lines().next().unwrap_or_default().to_string());
-        say!("#{:<5} {:<12} {:<8} {:>3} min  {}  {extra}", t.issue, shown(t), t.stage, t.seconds.div_ceil(60), t.title);
+        let (kind, minutes) = (kind(t).unwrap_or_default(), t.seconds.div_ceil(60));
+        say!("#{:<5} {:<12} {kind:<11} {:<8} {minutes:>3} min  {}  {extra}", t.issue, shown(t), t.stage, t.title);
     }
     if tasks.is_empty() {
         say!("No tasks yet. Start one with: gaia run <issue>");
@@ -299,12 +361,13 @@ mod tests {
             assert_eq!(yes(text), meaning, "{text}");
         }
         for kind in ["security", "protected"] {
-            assert_eq!(given(&about(kind), 7, "no", None).as_deref(), Ok("no"));
+            assert_eq!(given(&about(kind), 7, true, "no", None).as_deref(), Ok("no"));
             assert!(
-                given(&about(kind), 7, "no", Some("use blue")).is_err() && given(&about(kind), 7, "ok", None).is_err()
+                given(&about(kind), 7, true, "no", Some("use blue")).is_err()
+                    && given(&about(kind), 7, true, "ok", None).is_err()
             );
         }
-        assert_eq!(given(&about("contract"), 7, "Use blue", None).as_deref(), Ok("Use blue"));
+        assert_eq!(given(&about("contract"), 7, true, "Use blue", None).as_deref(), Ok("Use blue"));
     }
 
     #[test]
@@ -316,8 +379,30 @@ mod tests {
             (&[""], None),
         ] {
             let mut left = lines.iter();
-            let answer = ask_with(&about("review"), 7, |_| Ok(left.next().unwrap().to_string())).unwrap();
-            assert_eq!((answer.as_deref(), left.len()), (recorded, 0), "{lines:?}");
+            let answer = ask_with(&about("review"), 7, false, |_| Ok(left.next().unwrap().to_string())).unwrap();
+            assert_eq!((answer, left.len()), (recorded.map(|text| (text.to_string(), false)), 0), "{lines:?}");
+        }
+    }
+
+    #[test]
+    fn at_the_terminal_the_images_are_asked_about_where_ci_compares_them() {
+        let blue = |images| Some(("no. Instead: Add an image".to_string(), images));
+        for (lines, recorded) in [
+            (&["no", "Add an image", "yes"][..], blue(true)),
+            (&["no", "Add an image", "Não."], blue(false)),
+            (&["no", "Add an image", ""], None),
+            (&["no", "Add an image", "only one", "sim"], blue(true)),
+            (&["no", ""], None),
+            (&["yes"], Some(("yes".into(), false))),
+        ] {
+            let (mut left, mut asked) = (lines.iter(), String::new());
+            let read = |text: &str| {
+                asked = text.into();
+                Ok(left.next().unwrap().to_string())
+            };
+            let answer = ask_with(&about("review"), 7, true, read).unwrap();
+            assert_eq!((answer, left.len()), (recorded, 0), "{lines:?}");
+            assert_eq!(asked.contains("images"), lines.len() > 2, "{lines:?}: {asked}");
         }
     }
 }

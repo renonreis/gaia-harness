@@ -2,10 +2,14 @@
 mod common;
 mod world;
 
-use common::Folder;
+use common::{Folder, project};
 use gaia::github::Merge;
 use gaia::record::{Record, Task, Usage};
 use gaia::usage::Tokens;
+use gaia::{Kind, keep};
+use std::fs;
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use world::World;
 
@@ -21,7 +25,7 @@ fn work(folder: &Folder, repo: &str, times: u64) {
         let tokens = Tokens { output: Some(issue), api_equivalent_usd: Some(1.0), ..Tokens::default() };
         record.save_usage(step, &Usage { tokens, ..Usage::default() }).unwrap();
         record.add_check(step, "true", true, 1).unwrap();
-        record.end_step(step, "passed", "").unwrap();
+        record.end_step(step, "passed", None, "").unwrap();
         t.state = "done".into();
         record.save(&t).unwrap();
         // Reading in the middle of the other's writes.
@@ -118,4 +122,226 @@ fn commands_of_two_projects_share_a_new_record() {
         let text = String::from_utf8(gaia(w, &["status", "7"]).stdout).unwrap();
         assert_eq!((text.matches(mine).count(), text.matches(other).count()), (10, 0), "{text}");
     }
+}
+
+#[test]
+fn a_review_with_findings_counts_as_one_that_ended() {
+    let folder = Folder::new("record-findings");
+    let record = Record::open(&folder.0).unwrap();
+    // `failed` is what an earlier version recorded for the same.
+    for (issue, outcome) in [(1, "failed"), (2, "findings")] {
+        let mut t = Task { repo: "o/r".into(), issue, stage: "review".into(), ..Task::default() };
+        record.add_task(&mut t).unwrap();
+        let step = |outcome: &str| {
+            let step = record.start_step(&t, 1, &format!("{issue}-{outcome}"), "m", "e").unwrap();
+            record.end_step(step, outcome, None, "").unwrap();
+        };
+        step("out of time");
+        assert_eq!((record.attempts(t.id, "review").unwrap(), record.cut(&t).unwrap().len()), (0, 1));
+        assert!(record.review_had_no_time(t.id).unwrap() && !record.writing_is_next(t.id).unwrap());
+        step(outcome);
+        let after = (record.attempts(t.id, "review").unwrap(), record.cut(&t).unwrap().len());
+        assert_eq!(after, (1, 0), "{outcome}");
+        assert!(!record.review_had_no_time(t.id).unwrap() && record.writing_is_next(t.id).unwrap(), "{outcome}");
+    }
+}
+
+/// The copies of the record in this folder, from the oldest.
+fn copies(state: &Folder) -> Vec<String> {
+    let names = fs::read_dir(state.0.join("backups")).into_iter().flatten().flatten();
+    let mut all: Vec<_> = names.map(|f| f.file_name().into_string().unwrap()).filter(|n| n.ends_with(".db")).collect();
+    all.sort();
+    all
+}
+
+/// The name of a copy made this long ago, such as `-1 day`.
+fn made(ago: &str) -> String {
+    let db = rusqlite::Connection::open_in_memory().unwrap();
+    db.query_row("SELECT strftime('gaia-%Y%m%d-%H%M%S.db', 'now', ?1)", [ago], |r| r.get(0)).unwrap()
+}
+
+/// Makes the only copy look this old.
+fn age(state: &Folder, ago: &str) {
+    let [only] = &copies(state)[..] else { panic!("{:?}", copies(state)) };
+    let folder = state.0.join("backups");
+    fs::rename(folder.join(only), folder.join(made(ago))).unwrap();
+}
+
+/// Restores the only copy with the commands of the runbook, in both languages.
+fn restore(home: &Folder, state: &Folder, document: &str) {
+    let text = fs::read_to_string(project().join(document)).unwrap();
+    let steps = text.split("```bash\n").skip(1).map(|block| block.split("```").next().unwrap());
+    let steps: Vec<_> = steps.filter(|block| block.contains("backups/")).collect();
+    let [steps] = steps[..] else { panic!("one block of {document} restores a copy") };
+    let steps = steps.replace("<copy>", &copies(state)[0]);
+    let output = Command::new("bash").args(["-e", "-c", &steps]).env("HOME", &home.0).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}
+
+#[test]
+fn a_copy_made_while_others_write_is_restored_with_the_runbook_and_read() {
+    for document in ["docs/runbook.md", "docs/runbook.pt-BR.md"] {
+        let home = Folder::new(&format!("record-restore-{}", document.len()));
+        let state = Folder(home.0.join(".local/state/gaia"));
+        work(&state, "o/before", 3);
+        let (record, writer) = (Record::open(&state.0).unwrap(), Record::open(&state.0).unwrap());
+        // In the middle of a write, which is not in the copy.
+        let mut half = Task { repo: "o/half".into(), issue: 1, ..Task::default() };
+        writer.together(|| writer.add_task(&mut half).and_then(|()| keep::back_up(&record))).unwrap();
+        assert_eq!(copies(&state).len(), 1);
+        // And while another one writes without a pause, more than once.
+        let over = AtomicBool::new(false);
+        thread::scope(|s| {
+            s.spawn(|| {
+                // It has an end, so that a failure here does not wait forever.
+                for n in (1..=1000).take_while(|_| !over.load(Ordering::Relaxed)) {
+                    work(&state, &format!("o/{n}"), 5);
+                }
+            });
+            let begin = std::time::Instant::now();
+            while record.latest("o/1", 1).unwrap().is_none() {
+                assert!(begin.elapsed().as_secs() < 30, "nobody writes");
+                thread::yield_now();
+            }
+            let made: Vec<_> = (0..5)
+                .map(|_| {
+                    let copy = state.0.join("backups").join(&copies(&state)[0]);
+                    let count = |db: &rusqlite::Connection| {
+                        db.query_row("SELECT count(*) FROM tasks", [], |r| r.get::<_, i64>(0)).unwrap()
+                    };
+                    let count = count(&rusqlite::Connection::open(&copy).unwrap());
+                    fs::remove_file(copy).unwrap();
+                    (keep::back_up(&record).map_err(|e| e.to_string()), count)
+                })
+                .collect();
+            over.store(true, Ordering::Relaxed);
+            assert!(made.iter().all(|(result, _)| result.is_ok()), "{made:?}");
+            assert_eq!(made[0].1, 3, "what was not whole yet is not in the copy");
+        });
+        // What comes after the copy leaves the history, and its `-wal` must not come back with the old record.
+        work(&state, "o/after", 5);
+        let now = record.tasks().unwrap().len();
+        assert!(state.0.join("gaia.db-wal").exists());
+        drop((record, writer));
+        restore(&home, &state, document);
+
+        let db = rusqlite::Connection::open(state.0.join("gaia.db")).unwrap();
+        assert_eq!(db.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)).unwrap(), "ok");
+        let restored = Record::open(&state.0).unwrap();
+        for issue in 1..=3 {
+            let t = restored.latest("o/before", issue).unwrap().unwrap();
+            assert_eq!((t.state.as_str(), restored.total(t.id).unwrap().tokens.output), ("done", Some(issue)));
+        }
+        assert!(restored.latest("o/1", 1).unwrap().is_some(), "the copy was made during the writes");
+        assert!(restored.latest("o/after", 1).unwrap().is_none());
+        let kept =
+            fs::read_dir(&state.0).unwrap().flatten().find(|f| f.file_name().to_string_lossy().contains("before"));
+        let kept = Record::open(&kept.expect("the current record is kept").path()).unwrap();
+        assert_eq!(kept.tasks().unwrap().len(), now, "with everything");
+        let w = World::new("record-restored");
+        let status = w.command(&["status"]).env("GAIA_STATE", &state.0).output().unwrap();
+        let text = String::from_utf8(status.stdout).unwrap();
+        assert!(status.status.success() && text.contains("done"), "{text}");
+    }
+}
+
+#[test]
+fn every_kind_is_read_as_it_was_written_and_an_unknown_one_is_none() {
+    let folder = Folder::new("record-kinds");
+    let record = Record::open(&folder.0).unwrap();
+    let mut t = Task { repo: "o/r".into(), issue: 7, stage: "plan".into(), ..Task::default() };
+    record.add_task(&mut t).unwrap();
+    let read = || (record.latest("o/r", 7).unwrap().unwrap().kind, record.last_kind(t.id, "plan").unwrap());
+    let step = record.start_step(&t, 1, "r", "m", "e").unwrap();
+    assert_eq!(read(), (None, None));
+    for kind in Kind::ALL {
+        record.save(&Task { kind: Some(kind), ..t.clone() }).unwrap();
+        record.end_step(step, "error", Some(kind), "").unwrap();
+        assert_eq!(read(), (Some(kind), Some(kind)));
+        assert_eq!(record.history(t.id).unwrap()[0].kind, Some(kind));
+    }
+    let db = rusqlite::Connection::open(&record.path).unwrap();
+    db.execute_batch("UPDATE tasks SET kind = 'newer'; UPDATE steps SET kind = 'newer'").unwrap();
+    assert_eq!(read(), (None, None));
+}
+
+#[test]
+fn a_new_copy_comes_after_24_hours_and_the_7_newest_stay_with_what_is_of_the_person() {
+    let state = Folder::new("record-backups");
+    work(&state, "o/r", 3);
+    let record = Record::open(&state.0).unwrap();
+    let bytes = || ["gaia.db", "gaia.db-wal"].map(|name| fs::read(state.0.join(name)).unwrap());
+    let before = bytes();
+    keep::back_up(&record).unwrap();
+    assert!(before == bytes(), "a copy does not change the record");
+    let first = copies(&state);
+    keep::back_up(&record).unwrap();
+    assert_eq!(copies(&state), first);
+    age(&state, "-1439 minutes");
+    keep::back_up(&record).unwrap();
+    assert_eq!(copies(&state).len(), 1, "not a day yet");
+    age(&state, "-1441 minutes");
+    keep::back_up(&record).unwrap();
+    assert_eq!(copies(&state).len(), 2);
+
+    let folder = state.0.join("backups");
+    let good = folder.join(copies(&state).pop().unwrap());
+    let mut old: Vec<_> = (2..=9).map(|days| made(&format!("-{days} days"))).collect();
+    old.iter().for_each(|name| assert!(fs::copy(&good, folder.join(name)).unwrap() > 0));
+    fs::remove_file(&good).unwrap();
+    let mine = ["gaia-mine.db", "gaia-20200101-000000.db.old", "gaia-2020010a-000000.db", "20200101-000000.db"];
+    mine.iter().for_each(|name| fs::write(folder.join(name), "mine").unwrap());
+    fs::create_dir(folder.join("gaia-20200101-000000.db")).unwrap();
+
+    // One that fails takes nothing with it.
+    let all = copies(&state);
+    fs::create_dir_all(folder.join("gaia-unfinished.db/x")).unwrap();
+    assert!(keep::back_up(&record).unwrap_err().to_string().contains("the record could not be copied"));
+    fs::remove_dir_all(folder.join("gaia-unfinished.db")).unwrap();
+    assert_eq!(copies(&state), all);
+    // Neither does a damaged record.
+    let damaged = Folder::new("record-damaged");
+    fs::write(damaged.0.join("gaia.db"), "not a record").unwrap();
+    let mut broken = Record::open(&state.0).unwrap();
+    broken.path = damaged.0.join("gaia.db");
+    assert!(broken.copy_to(&damaged.0.join("copy")).is_err());
+
+    // What a gaia that died in the middle left does not get in the way.
+    fs::write(folder.join("gaia-unfinished.db"), "half").unwrap();
+    keep::back_up(&record).unwrap();
+    assert!(!folder.join("gaia-unfinished.db").exists());
+    let is_mine = |name: &String| mine.contains(&name.as_str()) || name == "gaia-20200101-000000.db";
+    let (kept, left): (Vec<_>, Vec<_>) = copies(&state).into_iter().partition(is_mine);
+    assert_eq!((kept.len(), left.len()), (4, 7), "{left:?}");
+    old.push(made("-1441 minutes"));
+    old.sort();
+    assert_eq!(left[..6], old[3..], "the oldest ones go");
+    assert!(folder.join("gaia-20200101-000000.db.old").exists() && before == bytes());
+}
+
+#[test]
+fn many_at_the_same_time_make_one_good_copy() {
+    let state = Folder::new("record-backup-once");
+    work(&state, "o/r", 50);
+    let records: Vec<_> = (0..8).map(|_| Record::open(&state.0).unwrap()).collect();
+    thread::scope(|s| {
+        for record in records {
+            s.spawn(move || (0..5).for_each(|_| keep::back_up(&record).unwrap()));
+        }
+    });
+    let [only] = &copies(&state)[..] else { panic!("{:?}", copies(&state)) };
+    let read = Folder::new("record-backup-read");
+    fs::copy(state.0.join("backups").join(only), read.0.join("gaia.db")).unwrap();
+    assert_eq!(Record::open(&read.0).unwrap().tasks().unwrap().len(), 50);
+
+    // The same with two whole programs.
+    let (one, two) = (World::new("record-backup-one"), World::new("record-backup-two"));
+    two.write("gh/name", "o/two");
+    let shared = one.path("state");
+    let start = |w: &World| w.command(&["run", "7"]).env("GAIA_STATE", &shared).spawn().unwrap();
+    for mut gaia in [start(&one), start(&two)] {
+        assert_eq!(gaia.wait().unwrap().code(), Some(0));
+    }
+    let names = fs::read_dir(shared.join("backups")).unwrap().flatten().map(|f| f.file_name());
+    assert_eq!(names.filter(|name| name != "lock").count(), 1);
 }

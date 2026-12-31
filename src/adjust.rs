@@ -3,7 +3,7 @@
 use crate::git::Repo;
 use crate::record::{Question, Record, Task};
 use crate::task::Harness;
-use crate::{Result, Stop, config, fail, github, guard, keep, stage, stop, task};
+use crate::{Kind, Result, Stop, config, fail, github, guard, keep, stage, stop, task};
 use std::time::Duration;
 
 /// Why the layer did not start the agent, in the words of `sandbox/lib.sh`. The change of the task has these settings, so running
@@ -57,7 +57,7 @@ impl Adjustment {
 impl Harness {
     /// Records the adjustment as a task to be done, or says why it cannot be.
     pub(crate) fn start_adjustment(&self, text: &str, reason: &str) -> Result<Task> {
-        let wait = |why: String| Err(Stop::Waiting(why));
+        let wait = |why: String| Err(Stop::Waiting(Kind::Other, why));
         let issue = self.options.issue;
         guard::no_secrets("the adjustment", &format!("{text}\n{reason}"))?;
         let Some(earlier) = self.record.latest(&self.name, issue)? else {
@@ -94,6 +94,7 @@ impl Harness {
             state: "interrupted".into(),
             stage: "plan".into(),
             reason: String::new(),
+            kind: None,
             folder: self.repo.0.to_string_lossy().into_owned(),
             base_commit: head.clone(),
             head: Some(head),
@@ -124,7 +125,7 @@ impl Harness {
                 seen = seen.max(2); // There is no other answer to wait for.
             }
             if let Some(why) = self.conflict(t, &pr, url, &mut seen) {
-                return Err(Stop::Waiting(format!("{why}\nThen ask again")));
+                return Err(Stop::Waiting(Kind::Other, format!("{why}\nThen ask again")));
             }
             let why = match (pr.state.as_str(), pr.mergeable.as_str()) {
                 ("OPEN", "MERGEABLE") => return Ok(pr),
@@ -136,9 +137,9 @@ impl Harness {
                 ("MERGED", _) => "was already merged. Open a new issue for what is missing".into(),
                 (state, _) => format!("is {}, so nothing else can go into it", state.to_lowercase()),
             };
-            return Err(Stop::Waiting(format!("{url} {why}")));
+            return Err(Stop::Waiting(Kind::Other, format!("{url} {why}")));
         }
-        Err(Stop::Waiting(format!("GitHub did not say yet if {url} has conflicts. Try again in a minute")))
+        Err(Stop::Waiting(Kind::Other, format!("GitHub did not say yet if {url} has conflicts. Try again in a minute")))
     }
 
     /// One more commit in the pull request, and one more section in its text. It can stop at any point and be done again.
@@ -176,10 +177,13 @@ impl Harness {
                 } else {
                     "after the adjustment was sent, and may not have its commit anymore. Look at it before you ask again"
                 };
-                return Err(Stop::Waiting(format!(
-                    "{url} changed {what}, to start from what is there now: gaia correct {} \"...\" --why \"...\" --apply",
-                    t.issue
-                )));
+                return Err(Stop::Waiting(
+                    Kind::Other,
+                    format!(
+                        "{url} changed {what}, to start from what is there now: gaia correct {} \"...\" --why \"...\" --apply",
+                        t.issue
+                    ),
+                ));
             }
             t.head = Some(sent);
         } else if tree_of(&last)? != tree {

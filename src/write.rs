@@ -4,9 +4,15 @@ use crate::progress::{PREPARING, Waiting};
 use crate::record::{Question, Task};
 use crate::stage::{self, Contract, Report};
 use crate::task::{Ask, Harness, REPO, Rules, Writes};
-use crate::{Result, Stop, cmd, guard, keep};
+use crate::{Kind, Result, Stop, cmd, guard, keep};
 use std::fs;
 use std::time::Instant;
+
+/// Endings of the files that count as images, in lower case. The architecture document has the same list.
+const IMAGES: [&str; 15] = [
+    ".png", ".apng", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".avif", ".bmp", ".ico", ".tif", ".tiff", ".heic",
+    ".heif", ".jxl",
+];
 
 impl Harness {
     /// Writes the code until the checks pass or the attempts run out.
@@ -19,7 +25,7 @@ impl Harness {
             let done = self.record.attempts(t.id, &t.stage)?;
             if done >= limit {
                 let text = format!("{done} attempt(s) were not enough. What was still wrong:\n{}", t.feedback);
-                return Err(Stop::Limit(text));
+                return Err(Stop::Limit(Kind::Gate, text));
             }
             if self.outdated(t)? {
                 return Ok(());
@@ -33,8 +39,13 @@ impl Harness {
             let runs = self.record.cut(t)?.into_iter();
             let mut copies = runs.map(|run| self.state.join("runs").join(run).join(keep::UNFINISHED));
             let writes = Writes { base: t.base_commit.clone(), unfinished: copies.find(|file| file.is_file()) };
+            let mut feedback = t.feedback.clone();
+            // What failed in CI already comes with this. An answer of the person may seem to ask for an image.
+            if t.stage != "fix" && self.keeps_images(t, rules)? {
+                feedback += "\nDo not add, change or remove an image, even if an answer mentions one: the person did not allow it.";
+            }
             let ask = Ask {
-                text: stage::request(&t.title, &t.request, Some(&told), &questions, &t.feedback) + &rules.adjusting(),
+                text: stage::request(&t.title, &t.request, Some(&told), &questions, &feedback) + &rules.adjusting(),
                 instructions: stage::execute_instructions(
                     rules.project.language.as_deref().unwrap_or("English"),
                     rules.limits,
@@ -99,6 +110,13 @@ impl Harness {
         }
     }
 
+    /// Whether an image should change is for the person, who sees it in the visual check. A new one there would pass. After
+    /// CI, only `--images` allows it: nothing guesses it from what they wrote.
+    fn keeps_images(&self, t: &Task, rules: &Rules) -> Result<bool> {
+        let after_ci = t.stage == "fix" || self.record.attempts(t.id, "fix")? > 0;
+        Ok(after_ci && !rules.project.visual_checks.is_empty() && !self.record.images_asked(t.id)?)
+    }
+
     /// Compares what was written with what was promised. Everything here reads the change, without running it.
     fn compare(
         &self,
@@ -116,10 +134,10 @@ impl Harness {
         let added = worktree.added(&t.base_commit)?;
         let lines = guard::lines(&files);
         if lines > rules.limits.lines {
-            return Err(Stop::Limit(format!(
-                "the change has {lines} lines and the limit is {}. Split the issue",
-                rules.limits.lines
-            )));
+            return Err(Stop::Limit(
+                Kind::Limit,
+                format!("the change has {lines} lines and the limit is {}. Split the issue", rules.limits.lines),
+            ));
         }
         let mut others = stage::report_problems(r);
         if let Err(e) = guard::rule("secrets", &r.title) {
@@ -136,12 +154,8 @@ impl Harness {
             others.extend(guard::rule(kind, text).err().map(|e| format!("{what}: {e}")));
         }
         let instead = self.record.questions(t.id)?.iter().any(Question::instead);
-        // Whether an image should change is for the person, who sees it in the visual check. A new one there would pass.
-        // What they asked for in the place of a decision may be exactly an image.
-        let after_ci = t.stage == "fix" || self.record.attempts(t.id, "fix")? > 0;
-        let theirs = after_ci && !instead && !rules.project.visual_checks.is_empty();
-        if let Some(sent) = t.head.as_ref().filter(|_| theirs) {
-            const IMAGES: [&str; 7] = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".avif"];
+        let keeps = self.keeps_images(t, rules)?;
+        if let Some(sent) = t.head.as_ref().filter(|_| keeps) {
             let image = |path: &str| IMAGES.iter().any(|e| path.to_lowercase().ends_with(e));
             for f in worktree.changed(sent)?.iter().filter(|f| image(&f.path)) {
                 others.push(format!("`{}` is an image: leave it as it was, the person decides", cmd::name(&f.path)));

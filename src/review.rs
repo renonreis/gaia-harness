@@ -5,12 +5,12 @@ use crate::layer::Layer;
 use crate::measure::{self, Measures};
 use crate::progress::{PREPARING, Waiting};
 use crate::publish::Draft;
-use crate::record::{Found, Question, Task, Usage};
+use crate::record::{Found, Question, Record, Task, Usage};
 use crate::stage::{self, list, object};
 use crate::stop::{Phase, Work};
 use crate::task::{self, Harness, REPO, REVIEW_EXTRA, REVIEW_NEEDS, Rules};
 use crate::usage::PaidBy;
-use crate::{Result, Stop, agent, cmd, config, fail, guard, keep};
+use crate::{Kind, Result, Stop, agent, cmd, config, fail, guard, keep};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::fs::{self, File};
@@ -226,7 +226,7 @@ impl Review {
             all += &format!("\n{n}. {what}");
         }
         all += &format!("\nRead it all with: gaia status {issue}\n{next}");
-        Err(Stop::Waiting(all))
+        Err(Stop::Waiting(Kind::Finding, all))
     }
 
     /// What the author gets to correct: only what stops the change, so that it does not grow.
@@ -370,7 +370,8 @@ pub(crate) struct Texts<'a> {
 }
 
 /// Several uses of the agent as one, for the record. What one of them did not say is not known for all: a part of it
-/// would look like the whole.
+/// would look like the whole. One that was cut is already a part, and its output and cost say so: what it did not get to say
+/// does not hide what the others said.
 fn sum(uses: &[Usage]) -> Usage {
     // One without a kind got no secret, so it paid for nothing.
     let paid_by = PaidBy::one(uses.iter().filter_map(|u| u.paid_by));
@@ -378,12 +379,18 @@ fn sum(uses: &[Usage]) -> Usage {
     let Some(mut all) = uses.next() else { return Usage::nothing() };
     let add = |a: &mut Option<u64>, b: Option<u64>| *a = a.zip(b).map(|(a, b)| a + b);
     for u in uses {
+        let add_known = |a: &mut Option<u64>, b: Option<u64>| {
+            if b.is_some() || !u.cut {
+                add(a, b);
+            }
+        };
         add(&mut all.seconds, u.seconds);
-        add(&mut all.turns, u.turns);
-        add(&mut all.tokens.input, u.tokens.input);
+        add_known(&mut all.turns, u.turns);
+        add_known(&mut all.tokens.input, u.tokens.input);
         add(&mut all.tokens.output, u.tokens.output);
-        add(&mut all.tokens.cache_written, u.tokens.cache_written);
-        add(&mut all.tokens.cache_read, u.tokens.cache_read);
+        add_known(&mut all.tokens.cache_written, u.tokens.cache_written);
+        add_known(&mut all.tokens.cache_read, u.tokens.cache_read);
+        all.cut |= u.cut;
         let (a, b) = (all.tokens.api_equivalent_usd, u.tokens.api_equivalent_usd);
         all.tokens.api_equivalent_usd = a.zip(b).map(|(a, b)| a + b);
         (all.claude, all.session) = (u.claude.or(all.claude), u.session.or(all.session));
@@ -435,10 +442,13 @@ impl Harness {
         }
         if self.ask(t, "security")?.iter().any(Question::refused) {
             let (issue, way) = (t.issue, self.way_out(t)?);
-            return Err(Stop::Waiting(format!(
-                "you did not accept a decision about security, so it was not sent. The checked code is kept.\nTo accept \
+            return Err(Stop::Waiting(
+                Kind::Question,
+                format!(
+                    "you did not accept a decision about security, so it was not sent. The checked code is kept.\nTo accept \
                  it after all: gaia answer {issue} yes\nOr {way}"
-            )));
+                ),
+            ));
         }
         self.ask(t, "review")?;
         let settled = self.settled(t, review)?;
@@ -467,15 +477,18 @@ impl Harness {
     /// The person asked for something else, so what was there before is not sent in its place.
     fn not_done(&self, t: &Task, rules: &Rules) -> Result<()> {
         let mut then = format!("Then {}", self.way_out(t)?);
-        let why = match self.record.last_outcome(t.id, "revise")?.as_deref() {
+        let (kind, why) = match self.record.last_outcome(t.id, "revise")?.as_deref() {
             Some("out of time") => {
                 then = self.after_time(t, rules)?;
-                "there was no time for what you asked for"
+                (Kind::Time, "there was no time for what you asked for")
             }
-            Some("passed") => "what came back is the change that you did not want",
-            _ => "what you asked for did not pass",
+            Some("passed") => (Kind::Question, "what came back is the change that you did not want"),
+            _ => {
+                let kind = self.record.last_kind(t.id, "revise")?.unwrap_or(Kind::Gate);
+                (kind, "what you asked for did not pass")
+            }
         };
-        Err(Stop::Waiting(format!("{why}, so nothing new was sent. The checked code is kept.\n{then}")))
+        Err(Stop::Waiting(kind, format!("{why}, so nothing new was sent. The checked code is kept.\n{then}")))
     }
 
     /// Once for each task. What is about security never goes: the author writes the texts that become public.
@@ -489,7 +502,7 @@ impl Harness {
         let Err(stop) = self.execute(t, rules) else { return Ok(()) };
         let (refused, revise) = (matches!(stop, Stop::Refused(_)), t.stage == "revise");
         let why = match stop {
-            Stop::Limit(why) | Stop::Time(why) | Stop::GaveUp(why) | Stop::Refused(why) => why,
+            Stop::Limit(_, why) | Stop::Time(why) | Stop::GaveUp(why) | Stop::Refused(why) => why,
             // The round is still there.
             stop => return Err(stop),
         };
@@ -503,7 +516,7 @@ impl Harness {
             Some(reviewed) => self.allowed(t, rules, &reviewed),
             None => Ok(()),
         };
-        allowed.map_err(|stop| if refused { Stop::Waiting(format!("{why}\n{stop}")) } else { stop })
+        allowed.map_err(|stop| if refused { Stop::Waiting(stop.kind(), format!("{why}\n{stop}")) } else { stop })
     }
 
     /// An error if the change may not be sent, with what happened to it and what the person can do. Whatever was done with
@@ -570,7 +583,7 @@ impl Harness {
             }
             all += &format!("\nOr give up with: gaia cancel {issue}{after}");
         }
-        Ok(Stop::Waiting(all))
+        Ok(Stop::Waiting(Kind::Time, all))
     }
 
     /// The review that counts for this content, if there is one. What stopped it once stops it for the whole task,
@@ -613,7 +626,9 @@ impl Harness {
         let ended = self.step(t, self.record.attempts(t.id, "review")? + 1, rules, |layer, step| {
             started = true;
             let mut uses = Vec::new();
-            let result = self.blind_review(layer, rules, &change, &texts, &mut uses);
+            let keeper = Record::open(&self.state)?;
+            let mut so_far = move |usage: &Usage| drop(keeper.save_progress(step, usage));
+            let result = self.blind_review(layer, rules, &change, &texts, &mut uses, &mut so_far);
             self.record.save_usage(step, &sum(&uses))?;
             let kept = Kept { tree: draft.tree.clone(), change: t.change_run.clone(), review: result? };
             fs::write(layer.folder().join("review.json"), serde_json::to_vec_pretty(&kept)?)?;
@@ -635,7 +650,7 @@ impl Harness {
             }
             Err(Stop::NoSpace(why)) => {
                 let text = format!("{why}. The checked code is kept. Free some space and run it again");
-                return Err(Stop::Waiting(text));
+                return Err(Stop::Waiting(Kind::Disk, text));
             }
             ended => ended?,
         };
@@ -658,7 +673,8 @@ impl Harness {
         })
     }
 
-    /// What each use of the agent cost goes to `uses`, also when the review fails.
+    /// What each use of the agent cost goes to `uses`, also when the review fails. `so_far` receives the sum of them from
+    /// time to time.
     pub(crate) fn blind_review(
         &self,
         layer: &Layer,
@@ -666,6 +682,7 @@ impl Harness {
         change: &[u8],
         &Texts { told, report, split }: &Texts,
         uses: &mut Vec<Usage>,
+        so_far: &mut (dyn FnMut(&Usage) + Send),
     ) -> Result<Review> {
         const NAME: &str = "review";
         self.prepare(layer, NAME, rules, change)?;
@@ -691,11 +708,14 @@ impl Harness {
         };
         let shown = show(&["--", "."], &others)? + &settings.shown;
         if shown.len() > MAX_REVIEW_DIFF_BYTES {
-            return Err(Stop::Waiting(format!(
-                "the difference has {} bytes and the reviewer gets at most {MAX_REVIEW_DIFF_BYTES}, so it was not \
+            return Err(Stop::Waiting(
+                Kind::Limit,
+                format!(
+                    "the difference has {} bytes and the reviewer gets at most {MAX_REVIEW_DIFF_BYTES}, so it was not \
                  reviewed. {split}",
-                shown.len()
-            )));
+                    shown.len()
+                ),
+            ));
         }
         // The reviewer cannot ask Git, so it is told which ones changed. Git quotes the odd names.
         let locks = show(&["--no-renames", "--name-status", "--"], &locks)?;
@@ -724,13 +744,18 @@ impl Harness {
                 tools: stage::REVIEW_TOOLS,
                 resume: session,
             };
-            let (mut usage, answer) = agent::run(layer, &request);
             // In a session that continues, the tokens are of this use alone, but the cost is of the whole session.
-            if let Some(total) = &mut usage.tokens.api_equivalent_usd {
-                *total -= uses.iter().filter_map(|u| u.tokens.api_equivalent_usd).sum::<f64>();
-            }
+            let before: f64 = uses.iter().filter_map(|u| u.tokens.api_equivalent_usd).sum();
+            let alone = |mut usage: Usage| {
+                usage.tokens.api_equivalent_usd = usage.tokens.api_equivalent_usd.map(|total| total - before);
+                usage
+            };
+            let (usage, answer) = agent::run(layer, &request, |usage| {
+                let all: Vec<_> = uses.iter().cloned().chain([alone(usage.clone())]).collect();
+                so_far(&sum(&all));
+            });
             let session = usage.session.clone();
-            uses.push(usage);
+            uses.push(alone(usage));
             Ok::<_, Stop>((stage::read::<Review>(answer?).or_else(fail)?, session))
         };
         let (alone, session) = ask(&first, None)?;
@@ -826,7 +851,7 @@ fn review(f: &Files, change: &[u8], told: &str, report: &str, uses: &mut Vec<Usa
     let work = || {
         h.time.set((Instant::now(), limit));
         fs::write(&original, h.repo.archive(&t.base_commit)?)?;
-        h.blind_review(&layer, &rules, change, &texts, uses)
+        h.blind_review(&layer, &rules, change, &texts, uses, &mut |_| ())
     };
     // There is no task, so they stay next to the logs.
     let file = layer.folder().join(measure::FILE);
@@ -851,6 +876,25 @@ mod tests {
         for uses in [[free.clone(), limited.clone()], [limited, free]] {
             assert_eq!(sum(&uses).reached.map(|r| r.resets_at), Some(9));
         }
+    }
+
+    #[test]
+    fn an_answer_that_was_cut_does_not_hide_what_the_other_one_said() {
+        let tokens = |input, output| crate::usage::Tokens { input, output, ..Default::default() };
+        let whole = Usage { seconds: Some(5), turns: Some(2), tokens: tokens(Some(10), Some(3)), ..Usage::default() };
+        let cut = |turns, input| Usage { turns, tokens: tokens(input, None), cut: true, ..whole.clone() };
+        let summed = |second| {
+            let all = sum(&[whole.clone(), second]);
+            (all.seconds, all.turns, all.tokens.input, all.tokens.output, all.cut)
+        };
+        assert_eq!(summed(cut(Some(1), Some(4))), (Some(10), Some(3), Some(14), None, true));
+        assert_eq!(summed(cut(None, None)), (Some(10), Some(2), Some(10), None, true));
+        let silent = Usage { cut: false, ..cut(None, None) };
+        assert_eq!(
+            summed(silent),
+            (Some(10), None, None, None, false),
+            "it ended, so a part would look like the whole"
+        );
     }
 
     fn review(findings: serde_json::Value, withdrawn: serde_json::Value) -> Review {
