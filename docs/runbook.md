@@ -147,7 +147,7 @@ what it wrote, `check-*.log` the checks, `review.json` what the reviewer found, 
   - **No pull request yet:** make the issue clearer and approve it again, or start over with `--restart`. Both give two new
     attempts.
   - **With a pull request open,** as in an adjustment: it stays as it was. Ask again with `gaia correct ... --apply`.
-- **"the difference has ... bytes and the reviewer gets at most 80000":** the code is written and checked, and it is kept, but
+- **"the difference has ... bytes and the reviewer gets at most 110000":** the code is written and checked, and it is kept, but
   nobody reviewed it and nothing was sent. `gaia run <issue>` measures it again and gives the same answer, without using
   the subscription. No option raises the maximum: split the task.
   - **No pull request yet:** leave one part in the issue, approve it again and run it, which starts over. The other parts go in
@@ -209,7 +209,7 @@ gaia review --base <commit or folder> --diff change.diff --request request.md --
 - **`--base`:** a commit, from inside its project, or a folder with the project **before** the change. The rules and the
   checks come from the `gaia.toml` that is there. In a folder, what `.gitignore` names is left out.
 - **`--diff`:** what `git diff --binary` writes. The end counts: a patch cut short is refused. So is one that would show the reviewer more
-  than 80,000 bytes, the same maximum of a task: split it.
+  than 110,000 bytes, the same maximum of a task: split it.
 - **`--answers`:** what the person answered. Leave it out if there were no questions.
 - **`--report`:** what the author says. The reviewer gets it only after its first answer.
 - **Its time** is the limit of a task, and the reviewer is told how much is left. Here it starts even with less than 6 minutes.

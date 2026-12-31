@@ -28,7 +28,7 @@ const REVISE: &str = "The person read what this change decides, and their answer
 const COMPARE: &str = include_str!("../stages/compare.md");
 
 /// Of the difference as the reviewer gets it. A larger one is refused whole: a part of it is never reviewed alone.
-const MAX_REVIEW_DIFF_BYTES: usize = 80_000;
+const MAX_REVIEW_DIFF_BYTES: usize = 110_000;
 
 /// The change in plain text, made in the sandbox: without binary contents, and with no file hidden by an attribute.
 /// Compared with the commit: the `add` before it already takes the deleted files out of the index.
