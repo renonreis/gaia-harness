@@ -57,8 +57,12 @@ Every `gaia run` ends with the total time, tokens and their cost. It says if you
 or if it is only an estimate, with a subscription (`Estimate at API prices`). Both in one task appear apart, never added
 together. A stage from before `gaia` recorded this is `Unknown`: it does not guess. The pull request shows no cost.
 
-`gaia status <issue>` shows the same for each stage, and each tool, command, MCP tool, skill and web search: how many times,
+`gaia status <issue>` shows the same for each stage, with its turns, and each tool, command, MCP tool, skill and web search: how many times,
 for how long, and how much it returned.
+
+A stage that was interrupted, failed without a result or ran out of time shows what was known until then: the time that `gaia` measured, and the turns
+and the tokens read, from each answer of the model. Its cost and the tokens it wrote are `unknown`, because Claude Code only says
+them at the end. If `gaia` itself died, the last seconds are missing. A total without all the costs or all the tokens says so.
 
 It also shows where the tokens of each stage went, for tasks already recorded too, and without calling the agent:
 

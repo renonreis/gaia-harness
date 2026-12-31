@@ -1,13 +1,16 @@
 //! One use of the agent: sends the request, follows the events and returns the structured answer.
 use crate::layer::Layer;
 use crate::record::{Reached, Usage};
-use crate::usage::Tokens;
+use crate::usage::{Answers, Tokens};
 use crate::{Result, Stop, cmd, fail, progress};
 use serde_json::Value;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
-use std::process::Stdio;
+use std::process::{Child, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::thread;
+use std::time::{Duration, Instant};
 
 pub struct Request<'a> {
     pub sandbox: &'a str,
@@ -29,6 +32,9 @@ pub const REWRITE: &str = ". Rewrite the issue or do it by hand";
 #[derive(Default)]
 struct Events {
     usage: Usage,
+    answers: Answers,
+    /// When the agent did. Nothing is known of the time without it.
+    started: Option<Instant>,
     answer: Option<Value>,
     /// Limit of the subscription reached, and when it comes back.
     exhausted: Option<Option<u64>>,
@@ -57,6 +63,7 @@ impl Events {
                 self.usage.session = e["session_id"].as_str().map(String::from);
             }
             "assistant" => {
+                self.answers.add(&e);
                 let actual = e["message"]["model"].as_str().unwrap_or_default();
                 if !actual.is_empty() && actual != "<synthetic>" && !actual.starts_with(model) {
                     return Err(Stop::Waiting(format!("the model changed by itself, from {model} to {actual}")));
@@ -77,6 +84,16 @@ impl Events {
             _ => (),
         }
         Ok(())
+    }
+
+    /// What was used until now. The agent only says everything at its end, and then this is what it said.
+    fn so_far(&self) -> Usage {
+        if self.ended {
+            return self.usage.clone();
+        }
+        let (turns, tokens) = self.answers.so_far();
+        let seconds = self.started.map(|start| start.elapsed().as_secs());
+        Usage { seconds, turns, tokens, cut: true, ..self.usage.clone() }
     }
 
     fn result(&mut self, e: &Value, subtype: &str) {
@@ -132,16 +149,18 @@ fn plain(v: &mut Value) {
     }
 }
 
-/// Returns the answer and what it cost. The usage comes even when the agent fails.
-pub fn run(layer: &Layer, r: &Request) -> (Usage, Result<Value>) {
+/// Returns the answer and what it cost. The usage comes even when the agent fails or is cut, with what was known until then.
+/// `so_far` receives it from time to time.
+pub fn run(layer: &Layer, r: &Request, so_far: impl FnMut(&Usage) + Send) -> (Usage, Result<Value>) {
     if let Err(stop) = layer.space() {
         return (Usage::nothing(), Err(stop));
     }
     let mut events = Events::default();
     let earlier = layer.paid_by().len();
-    let result = follow(layer, r, &mut events);
+    let result = follow(layer, r, &mut events, so_far);
+    let mut usage = events.so_far();
     layer.meter.agent_ended();
-    events.usage.paid_by = layer.paid_by().get(earlier).copied();
+    usage.paid_by = layer.paid_by().get(earlier).copied();
     let result = result.and_then(|()| {
         if let Some(resumes_at) = events.exhausted {
             return Err(Stop::Paused(resumes_at));
@@ -163,13 +182,33 @@ pub fn run(layer: &Layer, r: &Request) -> (Usage, Result<Value>) {
             }
         }
     });
-    (events.usage, result)
+    (usage, result)
 }
 
 /// The events are kept on this computer and each line is read into memory. Real runs print a few MB.
 const OUTPUT: u64 = 100 << 20;
 
-fn follow(layer: &Layer, r: &Request, events: &mut Events) -> Result<()> {
+/// Between two times that the usage is given while nothing new is known but the time.
+const EVERY: Duration = Duration::from_secs(1);
+
+/// Gives each usage that comes, and the last one again as time goes by. In a thread of its own, so that the events are
+/// read without waiting for the record.
+fn tell(news: Receiver<Usage>, start: Instant, mut so_far: impl FnMut(&Usage)) {
+    let mut last = Usage { cut: true, ..Usage::default() };
+    loop {
+        match news.recv_timeout(EVERY) {
+            Ok(usage) => last = usage,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+        if last.cut {
+            last.seconds = Some(start.elapsed().as_secs());
+        }
+        so_far(&last);
+    }
+}
+
+fn follow(layer: &Layer, r: &Request, events: &mut Events, so_far: impl FnMut(&Usage) + Send) -> Result<()> {
     let folder = layer.folder();
     let write = |name: &str, text: &str| -> Result<PathBuf> {
         let path = folder.join(name);
@@ -187,8 +226,27 @@ fn follow(layer: &Layer, r: &Request, events: &mut Events) -> Result<()> {
         .stdout(Stdio::piped())
         .stderr(append("agent-errors.txt")?)
         .spawn()?;
-    let mut log = append("events.jsonl")?;
+    let start = Instant::now();
+    events.started = Some(start);
+    thread::scope(|s| {
+        // It ends when this scope does, also after an error.
+        let (news, received) = channel();
+        s.spawn(move || tell(received, start, so_far));
+        read(layer, r, events, &mut child, append("events.jsonl")?, |usage| drop(news.send(usage)))
+    })
+}
+
+/// Until the agent ends. `news` receives what was used each time that it changes.
+fn read(
+    layer: &Layer,
+    r: &Request,
+    events: &mut Events,
+    child: &mut Child,
+    mut log: File,
+    news: impl Fn(Usage),
+) -> Result<()> {
     let mut stop = Ok(());
+    let mut known = (true, None, Tokens::default());
     if let Some(output) = child.stdout.take() {
         let mut output = BufReader::new(output.take(OUTPUT));
         let mut line = Vec::new();
@@ -197,6 +255,12 @@ fn follow(layer: &Layer, r: &Request, events: &mut Events) -> Result<()> {
             if stop.is_ok() {
                 let event = String::from_utf8_lossy(&line);
                 stop = events.read(&event, r.model);
+                let usage = events.so_far();
+                let now = (usage.cut, usage.turns, usage.tokens.clone());
+                if known != now {
+                    known = now;
+                    news(usage);
+                }
                 if stop.is_ok() {
                     progress::show(&event, layer.started.elapsed());
                     layer.meter.event(r.sandbox, &event);
@@ -298,5 +362,34 @@ mod tests {
         assert_eq!(e.usage.tokens.input, None, "what was not reported is not zero");
         assert_eq!((e.usage.five_hour, e.usage.seven_day), (Some(0.18), Some(0.24)));
         assert_eq!(e.answer.unwrap()["a"][0], "x[2Jy\n", "without codes for the terminal");
+    }
+
+    #[test]
+    fn without_a_result_each_answer_counts_once_and_what_was_not_said_is_unknown() {
+        let said =
+            |id: &str, usage: &str| format!(r#"{{"type":"assistant","message":{{"id":"{id}","usage":{usage}}}}}"#);
+        let usage =
+            r#"{"input_tokens":3,"cache_read_input_tokens":40,"cache_creation_input_tokens":5,"output_tokens":9}"#;
+        let (one, two) = (said("m1", usage), said("m2", usage));
+        // Not an answer of the model.
+        let error = one.replace(r#""id":"m1""#, r#""id":"e1","model":"<synthetic>""#);
+        let so_far = |lines: &[&str]| read(lines).0.so_far();
+        let known = so_far(&[&one, &one, &two, &one, &error]);
+        let input = |u: &Usage| (u.tokens.input, u.tokens.cache_read, u.tokens.cache_written);
+        assert_eq!((known.turns, input(&known), known.cut), (Some(2), (Some(6), Some(80), Some(10)), true));
+        assert_eq!((known.tokens.output, known.tokens.api_equivalent_usd), (None, None), "only said at the end");
+
+        let nothing = so_far(&[&error]);
+        assert_eq!((nothing.turns, nothing.seconds, nothing.tokens), (None, None, Tokens::default()));
+        let missing = so_far(&[&one, &said("m2", r#"{"input_tokens":3}"#)]);
+        assert_eq!((missing.turns, input(&missing)), (Some(2), (Some(6), None, None)));
+        let unnamed = so_far(&[&one, &one.replace(r#""id":"m1","#, "")]);
+        assert_eq!((unnamed.turns, unnamed.tokens), (None, Tokens::default()), "it may be a repetition");
+
+        let result =
+            r#"{"type":"result","subtype":"success","num_turns":7,"duration_ms":9000,"usage":{"input_tokens":1}}"#;
+        let ended = so_far(&[&one, &one, result, &two]);
+        assert_eq!((ended.turns, ended.seconds, input(&ended)), (Some(7), Some(9), (Some(1), None, None)));
+        assert!(!ended.cut);
     }
 }

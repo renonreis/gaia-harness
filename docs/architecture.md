@@ -84,7 +84,7 @@ flowchart TB
 | Contract checks | `src/stage.rs` | Compares what was promised with what was written |
 | Guards | `src/guard.rs` | Texts, secrets, protected paths and risk |
 | Record | `src/record.rs` | One SQLite file for every project: tasks, with the limits that the person lowered and how many times each was cut, attempts, cost and what paid for it, the usage limit that each attempt reached and when it comes back, what its sandboxes used of this computer, questions and corrections. It also makes and checks a [copy of itself](#copies-of-the-record) |
-| Usage | `src/usage.rs` | Time, tokens, cost and tools of each stage, from what Claude Code reports. A charge and an estimate are never added together. From the events already recorded, also how much the context grew after each turn, which is exact, and an estimate of what each command brought into it |
+| Usage | `src/usage.rs` | Time, turns, tokens, cost and tools of each stage, from what Claude Code reports. For one that was cut, see [below](#what-a-cut-step-used). A charge and an estimate are never added together. From the events already recorded, also how much the context grew after each turn, which is exact, and an estimate of what each command brought into it |
 | Report | `src/report.rs` | Cost, time, stops and pull requests of each project in a period, only from the record. It does not interpret the texts of the reasons: those, and the merge, are `unknown`. See [how to read it](runbook.md#see-what-each-project-used-in-a-period) |
 | Measures | `src/measure.rs` | CPU, memory and disk of each sandbox and proxy, of each check and of each long command of the agent. See [how it is measured](#what-a-step-uses-of-this-computer) |
 | Retention | `src/keep.rs` | Copies of the project and of the record, worktrees, and the locks of what is at work |
@@ -217,6 +217,18 @@ ignores counts too, but not a folder that is ignored as a whole, such as `target
 
 **Planned:** publishing after the merge. More than one agent on the same task
 will also be possible, but only when the person asks for it or accepts a suggestion. The default stays at one.
+
+## What a cut step used
+Claude Code gives its numbers in the last event. An agent that is cut never gets there, so `src/agent.rs` keeps what is known on the
+way, and the record gets it with each answer of the model and at least once a second:
+
+- **Time:** measured by `gaia`, from the start of the agent. If `gaia` dies, the last seconds are missing.
+- **Turns and tokens read:** added up from the answers. One comes in several events, and counts once.
+- **Tokens written and cost:** `unknown`. The events may have less than all of the first, and nothing of the second.
+- **What was not said is `unknown`, never zero,** and a total with something missing says so.
+
+The final numbers, when they come, take the place of all these. In a review, which uses the agent twice, the step is the sum of
+both. What the queue decides with, such as the reading of the usage limit, is still only recorded when the agent ends.
 
 ## What a step uses of this computer
 While a step works, the operation `measure` asks Docker, through its socket on this computer, what each sandbox of that run

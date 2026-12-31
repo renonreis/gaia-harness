@@ -90,6 +90,9 @@ Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `even
 - **`interrupted`:** você parou com `gaia stop`, ou o `gaia` morreu no meio. `gaia run <issue>` limpa o que sobrou e
   continua. Se o agente estava escrevendo, ele parte da última cópia: o `gaia stop` faz uma na hora, e depois de uma
   queda, ou de um fim forçado, ela é de até cerca de um minuto antes.
+- **"Not included" ou "Not all the tokens are included", depois do total:** alguma etapa não informou o custo ou todos os tokens, como uma
+  que foi cortada, então a tarefa gastou mais do que o total mostra. O `gaia status <issue>` diz qual: o que falta é `unknown`. O
+  Console tem o custo inteiro de uma chave de API.
 - **"does not apply, so this attempt starts without it":** a cópia de uma tentativa interrompida não pôde ser usada, e o
   trabalho recomeça. A cópia fica na pasta que a mensagem mostra, e você não precisa fazer nada.
 - **Você fez o merge do pull request com a tarefa esperando:** o `gaia run <issue>` vê o merge e termina a tarefa como
@@ -286,6 +289,7 @@ gaia review --base <commit ou pasta> --diff mudanca.diff --request pedido.md --c
 - **`--output`:** um arquivo novo. `review` tem as duas respostas, `blocking` os números dos achados que parariam a
   mudança, `uses` o que cada resposta custou e quanto demorou, e `seconds` o tempo todo. Se falhar, `error` diz por quê.
   Em `uses`, `paid_by` é `api_key` se o custo foi cobrado, `subscription` se é uma estimativa, ou `null` se não dá pra saber.
+  Uma resposta cortada, como quando o tempo acaba, tem o tempo, os turnos e os tokens lidos até ali, e `null` no que não se sabe.
 
 Ele usa a assinatura, ou a [chave de API que você pedir](#usar-uma-chave-de-api-numa-execução), os limites e a vaga de uma tarefa: roda junto com uma, mas não com duas nem com outra revisão. Não acessa o GitHub nem abre o registro das
 tarefas. Os arquivos dele ficam em `~/.local/state/gaia/reviews`, também [o que ele usou deste computador](#ver-o-que-uma-tarefa-usou-deste-computador).

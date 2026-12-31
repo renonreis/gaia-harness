@@ -343,6 +343,27 @@ fn a_copy_of_the_record_that_fails_is_said_and_the_task_ends_as_always() {
 }
 
 #[test]
+fn a_step_without_time_shows_what_it_used_until_then() {
+    let w = World::new("run-time-used");
+    let usage =
+        r#"{"input_tokens":5,"cache_creation_input_tokens":30,"cache_read_input_tokens":4000,"output_tokens":1}"#;
+    let turn = format!(r#"echo '{{"type":"assistant","message":{{"id":"m1","usage":{usage},"content":[]}}}}'"#);
+    w.agent(&answer(CONTRACT), &format!("touch \"$W/writing\"\n{turn}\nsleep 60"));
+    w.kill_while_writing(&["run", "7"]);
+    // Enough to prepare the sandbox and get to the agent.
+    w.used(45 * 60 - 12);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(3), "plan execute execute"), "{text}");
+    let (_, status) = w.gaia(&["status", "7"]);
+    let step = status.split_once("\nexecute 1: out of time").unwrap_or_else(|| panic!("{status}")).1;
+    let step = step.split("\n\n").next().unwrap();
+    assert!(!step.contains("unknown time") && !step.contains("Agent: 0 s"), "{step}");
+    let expected = "at API prices: unknown. Tokens: 5 in, unknown out; cache: 30 written, 4,000 read. Turns: 1\n";
+    assert!(step.contains(expected), "{step}");
+    assert!(text.contains("Not all the tokens are included: "), "{text}");
+}
+
+#[test]
 fn a_failure_after_the_push_does_not_send_twice() {
     let w = World::new("run-push");
     w.write("gh/refuse", "");

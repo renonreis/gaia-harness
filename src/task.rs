@@ -755,10 +755,13 @@ impl Harness {
             tools: ask.tools,
             resume: None,
         };
+        let keeper = Record::open(&self.state)?;
+        // As with the measures, numbers that could not be kept are not known, and that is all.
+        let so_far = move |usage: &Usage| drop(keeper.save_progress(step, usage));
         let (usage, answer) = match &ask.writes {
-            None => agent::run(layer, &request),
+            None => agent::run(layer, &request, so_far),
             Some(Writes { base, .. }) => {
-                let result = keep::while_copying(&self.repo, base, layer, || agent::run(layer, &request));
+                let result = keep::while_copying(&self.repo, base, layer, || agent::run(layer, &request, so_far));
                 if result.1.is_err() && layer.unsaved.load(std::sync::atomic::Ordering::Relaxed) {
                     let _ = keep::copy(&self.repo, base, layer);
                 }

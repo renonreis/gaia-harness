@@ -164,6 +164,7 @@ pub struct Step {
     pub detail: String,
     /// Time of the agent and of the checks.
     pub seconds: (Option<u64>, u64),
+    pub turns: Option<u64>,
     pub tokens: Tokens,
     pub paid_by: Option<PaidBy>,
     /// `None` if it was not recorded, or cannot be read.
@@ -211,6 +212,9 @@ pub struct Usage {
     /// Only for the queue, so it is not in what `gaia review` writes.
     #[serde(skip)]
     pub reached: Option<Reached>,
+    /// It did not get to its end, so the numbers are what was known until then.
+    #[serde(skip)]
+    pub cut: bool,
 }
 
 impl Usage {
@@ -245,6 +249,8 @@ pub struct Total {
     pub costs: Vec<(Option<PaidBy>, Option<f64>)>,
     /// Uses of the agent that did not say what they cost.
     pub unknown: u64,
+    /// Steps with tokens that are not known, so that the sum is not of all.
+    pub unknown_tokens: u64,
 }
 
 /// What the queue asks about the subscription.
@@ -491,6 +497,18 @@ impl Record {
         Ok(())
     }
 
+    /// The time, turns, tokens and cost until now, in case `gaia` dies. The rest of the usage waits for `save_usage`: the
+    /// queue decides with it.
+    pub fn save_progress(&self, step: i64, u: &Usage) -> Result<()> {
+        let t = &u.tokens;
+        self.db.execute(
+            "UPDATE steps SET seconds = ?2, turns = ?3, tokens_in = ?4, tokens_cache_written = ?5,
+             tokens_cache_read = ?6, tokens_out = ?7, api_equivalent_usd = ?8 WHERE id = ?1",
+            params![step, u.seconds, u.turns, t.input, t.cache_written, t.cache_read, t.output, t.api_equivalent_usd],
+        )?;
+        Ok(())
+    }
+
     /// What was known until now, in the place of what was known before.
     pub fn save_measures(&self, step: i64, m: &Measures) -> Result<()> {
         let sql = "UPDATE steps SET measures = ?2 WHERE id = ?1";
@@ -690,14 +708,15 @@ impl Record {
         let mut s = self.db.prepare(
             "SELECT stage || ' ' || attempt || ': ' || coalesce(outcome, 'in progress') || ', ' || model || ' ' || effort,
              run, coalesce(detail, ''), seconds, (SELECT coalesce(sum(seconds), 0) FROM checks WHERE step = steps.id),
-             tokens_in, tokens_out, tokens_cache_written, tokens_cache_read, api_equivalent_usd, paid_by, measures
+             tokens_in, tokens_out, tokens_cache_written, tokens_cache_read, api_equivalent_usd, paid_by, measures, turns
              FROM steps WHERE task = ?1 ORDER BY id",
         )?;
         let step = |r: &Row| {
             let seconds = (r.get(3)?, r.get(4)?);
             let (tokens, paid_by) = (tokens(r, 5)?, paid_by(r, 10)?);
             let measures = r.get::<_, Option<String>>(11)?.and_then(|text| serde_json::from_str(&text).ok());
-            Ok(Step { title: r.get(0)?, run: r.get(1)?, detail: r.get(2)?, seconds, tokens, paid_by, measures })
+            let (title, run, detail, turns) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(12)?);
+            Ok(Step { title, run, detail, seconds, turns, tokens, paid_by, measures })
         };
         Ok(s.query_map([task], step)?.collect::<rusqlite::Result<_>>()?)
     }
@@ -715,10 +734,14 @@ impl Record {
         let costs = s.query_map([task], |r| Ok((paid_by(r, 0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
         let sql = format!(
             "{PARTS} SELECT (SELECT sum(seconds) FROM parts), count(*) - count(api_equivalent_usd), sum(tokens_in),
-                    sum(tokens_out), sum(tokens_cache_written), sum(tokens_cache_read), NULL
+                    sum(tokens_out), sum(tokens_cache_written), sum(tokens_cache_read), NULL,
+                    count(*) - count(tokens_in + tokens_out + tokens_cache_written + tokens_cache_read)
              FROM steps WHERE task IN (SELECT id FROM parts)"
         );
-        let total = |r: &Row| Ok(Total { seconds: r.get(0)?, tokens: tokens(r, 2)?, costs, unknown: r.get(1)? });
+        let total = |r: &Row| {
+            let (seconds, tokens, unknown, unknown_tokens) = (r.get(0)?, tokens(r, 2)?, r.get(1)?, r.get(7)?);
+            Ok(Total { seconds, tokens, costs, unknown, unknown_tokens })
+        };
         Ok(self.db.query_row(&sql, [task], total)?)
     }
 
@@ -779,6 +802,25 @@ impl Record {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_progress_of_a_step_leaves_alone_what_the_queue_decides_with() {
+        let folder =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/record-progress-{}", std::process::id()));
+        let record = Record::open(&folder).unwrap();
+        let mut t = Task { repo: "o/r".into(), issue: 7, ..Task::default() };
+        record.add_task(&mut t).unwrap();
+        let step = record.start_step(&t, 1, "r", "m", "e").unwrap();
+        let reached = Some(Reached { resets_at: u64::from(u32::MAX), window: None });
+        let usage = Usage { turns: Some(2), five_hour: Some(0.9), reached, ..Usage::default() };
+        record.save_progress(step, &usage).unwrap();
+        let s = record.subscription(0).unwrap();
+        assert_eq!((record.history(t.id).unwrap()[0].turns, s.five_hour, s.reached), (Some(2), None, false));
+        record.save_usage(step, &usage).unwrap();
+        let s = record.subscription(0).unwrap();
+        assert_eq!((s.five_hour, s.reached), (Some(0.9), true));
+        fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn a_record_from_the_first_format_is_kept() {

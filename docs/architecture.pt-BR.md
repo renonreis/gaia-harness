@@ -86,7 +86,7 @@ flowchart TB
 | Conferência do contrato | `src/stage.rs` | Compara o que foi prometido com o que foi escrito |
 | Guardas | `src/guard.rs` | Textos, segredos, caminhos protegidos e risco |
 | Registro | `src/record.rs` | Um arquivo SQLite pra todos os projetos: tarefas, com os limites que a pessoa diminuiu e quantas vezes cada uma foi cortada, tentativas, custo e o que pagou por ele, o limite de uso que cada tentativa atingiu e quando ele volta, o que os sandboxes dela usaram deste computador, perguntas e correções. Também faz e confere uma [cópia de si mesmo](#cópias-do-registro) |
-| Uso | `src/usage.rs` | Tempo, tokens, custo e ferramentas de cada etapa, pelo que o Claude Code informa. Cobrança e estimativa nunca são somadas. Dos eventos já registrados, também quanto o contexto cresceu depois de cada turno, que é exato, e uma estimativa do que cada comando trouxe pra ele |
+| Uso | `src/usage.rs` | Tempo, turnos, tokens, custo e ferramentas de cada etapa, pelo que o Claude Code informa. Pra uma que foi cortada, veja [abaixo](#o-que-uma-etapa-cortada-usou). Cobrança e estimativa nunca são somadas. Dos eventos já registrados, também quanto o contexto cresceu depois de cada turno, que é exato, e uma estimativa do que cada comando trouxe pra ele |
 | Relatório | `src/report.rs` | Custo, tempo, paradas e pull requests de cada projeto num período, só pelo registro. Ele não interpreta os textos dos motivos: esses, e o merge, são `unknown`. Veja [como ler](runbook.pt-BR.md#ver-o-que-cada-projeto-usou-num-período) |
 | Medidas | `src/measure.rs` | CPU, memória e disco de cada sandbox e proxy, de cada check e de cada comando longo do agente. Veja [como é medido](#o-que-uma-etapa-usa-deste-computador) |
 | Retenção | `src/keep.rs` | Cópias do projeto e do registro, worktrees e as travas do que está em andamento |
@@ -214,6 +214,18 @@ o Git ignora também conta, mas não uma pasta ignorada inteira, como `target/`.
 
 **Planejado:** a publicação depois do merge. Também vai dar pra usar mais de um
 agente na mesma tarefa, mas só quando a pessoa pedir ou aceitar uma sugestão. O padrão continua sendo um.
+
+## O que uma etapa cortada usou
+O Claude Code dá os seus números no último evento. Um agente cortado nunca chega lá, então o `src/agent.rs` guarda o que se sabe no
+caminho, e o registro recebe isso a cada resposta do modelo e pelo menos uma vez por segundo:
+
+- **Tempo:** medido pelo `gaia`, desde o começo do agente. Se o `gaia` morre, faltam os últimos segundos.
+- **Turnos e tokens lidos:** somados das respostas. Uma vem em vários eventos, e conta uma vez.
+- **Tokens escritos e custo:** `unknown`. Os eventos podem ter menos que o total dos primeiros, e nada do segundo.
+- **O que não foi informado é `unknown`, nunca zero,** e um total em que falta algo avisa.
+
+Os números finais, quando chegam, tomam o lugar de todos esses. Numa revisão, que usa o agente duas vezes, a etapa é a soma das
+duas. O que a fila usa pra decidir, como a leitura do limite de uso, continua só sendo registrado quando o agente termina.
 
 ## O que uma etapa usa deste computador
 Enquanto uma etapa trabalha, a operação `measure` pergunta ao Docker, pelo socket dele neste computador, o que cada sandbox daquela
