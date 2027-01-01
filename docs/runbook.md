@@ -87,7 +87,8 @@ While the agent works, the terminal shows a line for each thing it does, in `gai
 1 min 30 s  Bash cargo test --locked
 ```
 
-Everything else that takes time has a line every 30 seconds, also in a file that gets the output:
+A check, the preparation of the sandbox, and the waits for CI and for the usage limit have a line every 30 seconds, also in
+a file that gets the output:
 
 ```
 30 s  Preparing the sandbox
@@ -102,11 +103,15 @@ ok   cargo test --locked (48 s)
   lines, it counts from the beginning of that check, preparation or wait.
 - **No new line for some minutes:** the agent may be thinking or waiting for a long command, which is the last line. The
   limit of time ends it if it does not go on. To end it before that, use `gaia stop`.
+- **Waiting for another `gaia`** has no line every 30 seconds. `gaia` says it once, as in "waiting for another gaia that is
+  using the same clone", which lasts up to 5 minutes. `gaia queue` also says only once why it waits, and `gaia stop` says
+  nothing while it waits for the others, for up to about 2 minutes.
 - **The line about CI** counts the checks that `gaia` waits for, as of its last look at GitHub. A cancelled one counts as
   failed, and skipped ones appear apart, if there are any.
 - **A check whose time goes on for too long** may be stuck. The limit of time ends it, and so does `gaia stop`.
 - **A line that ends in `…` was cut** to fit 80 columns. A smaller window breaks it in two. The whole event is in
-  `events.jsonl`, in the [logs of the attempt](#a-task-stopped).
+  `events.jsonl`, in the [logs of the attempt](#a-task-stopped) or, for a `gaia review`, in
+  `~/.local/state/gaia/reviews/runs/<run>`.
 
 ## A task stopped
 ```bash
@@ -390,7 +395,8 @@ gaia review --base <commit or folder> --diff change.diff --request request.md --
   An answer that was cut, as when the time ends, has the time, turns and tokens read until then, and `null` in what is not known.
 
 It uses the subscription, or the [API key you ask for](#use-an-api-key-in-one-run), the limits and the place of a task: it runs next to one, but not next to two or to another review. It does not reach GitHub or open the
-record of the tasks. Its own files are in `~/.local/state/gaia/reviews`, also [what it used of this computer](#see-what-a-task-used-of-this-computer).
+record of the tasks. Its logs are in `~/.local/state/gaia/reviews/runs/<run>`, and not in the folder of the logs of the tasks. They include
+[what it used of this computer](#see-what-a-task-used-of-this-computer). If it does not fail, `logs` in the `--output` file has that folder.
 
 ## The queue
 `gaia queue` goes on with the started tasks and then runs the new issues with `ready`, from the one labeled first, in the `projects` of your [`config.toml`](configuration.md). It works until `gaia stop`, and does not start with the computer. Before a rollback, take `projects` out: the earlier version refuses it.
@@ -421,7 +427,9 @@ Run each one in its own terminal. `gaia run`, `gaia correct --apply`, `gaia revi
 `gaia stop` works from any folder, says where each issue stopped and how to go on, and starts nothing by itself.
 
 - **"forced to end":** that `gaia` did not answer for 1 minute. A recorded task goes on from the copy before.
-- **"had not started its task", "before it was recorded" or "starts over":** `gaia run` does not bring it back. Run the same
+- **"had not started its task":** run the same command again. If it was `gaia run`, it starts the task, or goes on with the one
+  that was there.
+- **"before it was recorded" or "starts over":** an adjustment or a review, which `gaia run` does not bring back. Run the same
   command again, with a new `--output` for a review.
 - **"still at work" or "an earlier version of gaia is at work":** end that one in its terminal and run `gaia stop` again.
 
@@ -452,24 +460,39 @@ begins or while the queue waits, if the last copy is from 24 hours ago or more. 
 UTC. Without `gaia` in use there is no new copy, and all of them are on the same disk: losing it loses everything.
 
 Going back loses what came after the copy: newer tasks leave the history, and the others return to the stage where they
-were. First run `gaia stop`, and go on only if nothing is still at work. Then choose a copy:
+were. First run `gaia stop`, and go on only if nothing is still at work.
+
+**If `gaia stop` fails because the record is damaged,** as with "file is not a database" or "database disk image is malformed", it
+asked every `gaia` to stop, but does not say if they all did. Do not move anything yet. Look for the ones that are left
+(**not tested** on macOS):
+
+```bash
+ps -A -ww -o pid= -o args= | grep '[g]aia'
+```
+
+Each line has the number of a process and its command. The ones to end are those whose command is `gaia`, with or without a folder
+before it, such as `gaia run 12` or `gaia queue`. End each one with Ctrl+C in its terminal, or with `kill <number>`, and run the
+command above again. Go on only when none of them is left, and start no other `gaia` until the copy is in place.
+
+Then choose a copy:
 
 ```bash
 ls ~/.local/state/gaia/backups
 ```
 
 Put its name in the place of `<copy>`. The current record is kept in a new folder, `before-restore-…`. Its `-wal` and `-shm`
-files have to go together, because they would damage the restored one:
+files have to go together, because they would damage the restored one. `mv` fails if there is no record anymore, and that is fine.
+`cp -n` does not write over a record that is still there:
 
 ```bash
 cd ~/.local/state/gaia
 OLD=$(mktemp -d before-restore-XXXXXX)
-mv gaia.db* "$OLD"/              # fails if there is no record anymore, and that is fine
-cp -n "backups/<copy>" gaia.db   # does not write over a record that is still there
+mv gaia.db* "$OLD"/
+cp -n "backups/<copy>" gaia.db
 ```
 
-`gaia status` has to show the tasks. A test runs these commands on Linux; on macOS they were **not tested** by hand. To undo it, run
-`gaia stop`, move the `gaia.db*` files out of the way and bring back the ones in `before-restore-…`.
+`gaia status` has to show the tasks. A test runs these commands on Linux; on macOS they were **not tested** by hand. To undo it, stop
+everything in the same way, move the `gaia.db*` files out of the way and bring back the ones in `before-restore-…`.
 
 - **Before `gaia run` or `gaia queue`:** look at GitHub for pull requests that the copy does not know. Take `ready` out of
   their issues, or `gaia` may do that work again. Worktrees and branches from after the copy are still there too.

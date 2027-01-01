@@ -218,7 +218,7 @@ ignores counts too, but not a folder that is ignored as a whole, such as `target
 | `running` or `interrupted` | In progress, or stopped by `gaia stop`, with a last copy made then, or `gaia` died in the middle, with a copy up to about a minute old. `gaia run` continues, and so does the queue, unless `gaia` died twice in it |
 | `waiting` | A question, a permission or something only the person can solve, such as no time, no disk, two wrong contracts, a difference too large to review or a pull request closed without a merge |
 | `paused` | The usage limit of the subscription or API key was reached |
-| `failed` | Something around the agent failed, such as the network. `gaia run` tries the stage again. In the queue, a failure of Docker, GitHub or the server of the project, or an agent that could not reach the API, leaves the task `interrupted` and stops the queue |
+| `failed` | Something around the agent failed, such as the network. `gaia run` tries the stage again. In the queue, a failure of Docker, GitHub or the server of the project, or an agent that could not reach the API, leaves the task `interrupted` and stops the queue. If it failed because the settings in its change name the variable of the token or API key, trying again fails the same way: with a pull request open, `gaia correct --apply` accepts it |
 | `stopped` | A limit was reached. `gaia run` starts over |
 | `done` or `cancelled` | Pull request open with CI passing, or without checks in a project that allows it, already merged, or closed without a merge and followed by a new task; or given up |
 
@@ -246,7 +246,8 @@ nothing: how a task goes on still comes from its state and from the outcome of i
 | `other` | Anything else, such as commits of someone else, a closed pull request or a task given up |
 
 An attempt that did not pass has a kind even if the task went on after it. A stop between two attempts, such as one in CI, is
-only in the task. What an earlier version recorded has no kind.
+only in the task. The task keeps only the kind of its latest stop, and loses it when it goes on, so the kind of an earlier stop
+between two attempts is not known anymore. What an earlier version recorded has no kind.
 
 ## What a cut step used
 Claude Code gives its numbers in the last event. An agent that is cut never gets there, so `src/agent.rs` keeps what is known on the
@@ -303,7 +304,8 @@ against its limits. The disk of a sandbox is the number that the check of its li
 
 - **CPU** is time: 4 CPUs in use for one second are 4 seconds. **Memory** is the highest reading, without the files that Linux only
   keeps in memory while nobody needs the space. The one of the whole step is the most that its sandboxes had at the same time.
-- **A check** has its sandbox for itself, so what is measured while it runs is its own.
+- **A check** has its sandbox for itself, so the CPU and the memory measured while it runs are its own. The disk is not:
+  it is the one of the whole work folder of the sandbox, with what was there before the check.
 - **A command of the agent** gets the peak of its whole sandbox, only if it took 10 seconds or more and no other command of the agent ran at the same
   time. The rest is `not measured`: there is no reliable link. What a command left running in the background also counts in the peak of
   the next ones.

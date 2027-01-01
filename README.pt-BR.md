@@ -46,7 +46,8 @@ estão pendentes.
 O `gaia correct <issue> "<o quê>" --why "<motivo>" --apply` faz o ajuste no pull request aberto: um contrato novo só sobre
 o ajuste, o mesmo sandbox, a mesma comparação, os mesmos checks e a mesma revisão, e mais um commit. Ele parte do que o pull request tem
 agora no GitHub, então os commits de outras pessoas ficam, e nada é substituído. A tarefa precisa estar esperando ou
-concluída, sem pergunta aberta. Se o pull request recebeu merge, foi fechado, tem conflito ou muda nesse meio-tempo, o
+concluída, sem pergunta aberta. Ele também aceita uma tarefa que falhou porque as configurações na mudança dela citam a
+variável do seu token ou da sua chave de API. Se o pull request recebeu merge, foi fechado, tem conflito ou muda nesse meio-tempo, o
 `gaia` para e explica.
 
 Cada ajuste tem os mesmos limites de tempo, tentativas e linhas da tarefa, também os que você diminuiu no último `gaia run`

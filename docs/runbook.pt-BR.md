@@ -86,7 +86,8 @@ Enquanto o agente trabalha, o terminal mostra uma linha pra cada coisa que ele f
 1 min 30 s  Bash cargo test --locked
 ```
 
-Tudo o mais que demora tem uma linha a cada 30 segundos, também num arquivo que recebe a saída:
+Um check, o preparo do sandbox e as esperas pelo CI e pelo limite de uso têm uma linha a cada 30 segundos, também num arquivo
+que recebe a saída:
 
 ```
 30 s  Preparing the sandbox
@@ -101,11 +102,15 @@ ok   cargo test --locked (48 s)
   daquele check, preparo ou espera.
 - **Nenhuma linha nova por alguns minutos:** o agente pode estar pensando ou esperando um comando demorado, que é a última
   linha. O limite de tempo encerra se ele não continuar. Pra encerrar antes disso, use `gaia stop`.
+- **A espera por outro `gaia`** não tem uma linha a cada 30 segundos. O `gaia` avisa uma vez, como em "waiting for another gaia that
+  is using the same clone", que dura até 5 minutos. O `gaia queue` também só diz uma vez por que espera, e o `gaia stop` não diz
+  nada enquanto espera os outros, por até cerca de 2 minutos.
 - **A linha do CI** conta os checks que o `gaia` espera, como estavam na última vez que ele olhou o GitHub. Um cancelado
   conta como falha, e os pulados aparecem à parte, se houver.
 - **Um check cujo tempo não para de crescer** pode ter travado. O limite de tempo encerra, e o `gaia stop` também.
 - **Uma linha que termina em `…` foi cortada** pra caber em 80 colunas. Uma janela menor quebra a linha em duas. O evento
-  inteiro está no `events.jsonl`, nos [registros da tentativa](#uma-tarefa-parou).
+  inteiro está no `events.jsonl`, nos [registros da tentativa](#uma-tarefa-parou) ou, num `gaia review`, em
+  `~/.local/state/gaia/reviews/runs/<run>`.
 
 ## Uma tarefa parou
 ```bash
@@ -390,7 +395,8 @@ gaia review --base <commit ou pasta> --diff mudanca.diff --request pedido.md --c
   Uma resposta cortada, como quando o tempo acaba, tem o tempo, os turnos e os tokens lidos até ali, e `null` no que não se sabe.
 
 Ele usa a assinatura, ou a [chave de API que você pedir](#usar-uma-chave-de-api-numa-execução), os limites e a vaga de uma tarefa: roda junto com uma, mas não com duas nem com outra revisão. Não acessa o GitHub nem abre o registro das
-tarefas. Os arquivos dele ficam em `~/.local/state/gaia/reviews`, também [o que ele usou deste computador](#ver-o-que-uma-tarefa-usou-deste-computador).
+tarefas. Os registros dele ficam em `~/.local/state/gaia/reviews/runs/<run>`, e não na pasta dos registros das tarefas. Eles incluem
+[o que ele usou deste computador](#ver-o-que-uma-tarefa-usou-deste-computador). Se ele não falhar, `logs` no arquivo do `--output` tem essa pasta.
 
 ## A fila
 O `gaia queue` continua as tarefas começadas e depois roda as issues novas com `ready`, da marcada há mais tempo pra mais nova, nos `projects` do seu [`config.toml`](configuration.pt-BR.md). Ele trabalha até o `gaia stop` e não começa junto com o computador. Antes de voltar de versão, tire o `projects`: a versão anterior o recusa.
@@ -421,7 +427,9 @@ Rode cada uma em seu terminal. `gaia run`, `gaia correct --apply`, `gaia review`
 O `gaia stop` funciona de qualquer pasta, diz onde cada issue parou e como continuar, e não começa nada sozinho.
 
 - **"forced to end":** esse `gaia` não respondeu por 1 minuto. Uma tarefa registrada continua da cópia anterior.
-- **"had not started its task", "before it was recorded" ou "starts over":** o `gaia run` não traz de volta. Rode o mesmo
+- **"had not started its task":** rode o mesmo comando de novo. Se era o `gaia run`, ele começa a tarefa, ou continua a que já
+  existia.
+- **"before it was recorded" ou "starts over":** um ajuste ou uma revisão, que o `gaia run` não traz de volta. Rode o mesmo
   comando de novo, com outro `--output` se for uma revisão.
 - **"still at work" ou "an earlier version of gaia is at work":** encerre esse no terminal dele e rode `gaia stop` de novo.
 
@@ -453,24 +461,38 @@ etapa começa ou enquanto a fila espera, se a última cópia tem 24 horas ou mai
 está em UTC. Sem o `gaia` em uso não há cópia nova, e todas ficam no mesmo disco: perder o disco perde tudo.
 
 Voltar perde o que veio depois da cópia: as tarefas mais novas somem do histórico, e as outras voltam pra etapa em que
-estavam. Primeiro rode `gaia stop`, e só continue se nada ainda estiver em andamento. Depois escolha uma cópia:
+estavam. Primeiro rode `gaia stop`, e só continue se nada ainda estiver em andamento.
+
+**Se o `gaia stop` falhar porque o registro está danificado,** como com "file is not a database" ou "database disk image is malformed",
+ele pediu a todo `gaia` que parasse, mas não diz se todos pararam. Não mova nada ainda. Procure os que restaram (**não testado** no macOS):
+
+```bash
+ps -A -ww -o pid= -o args= | grep '[g]aia'
+```
+
+Cada linha tem o número de um processo e o comando dele. Os que você deve encerrar são aqueles cujo comando é `gaia`, com ou sem uma
+pasta antes, como `gaia run 12` ou `gaia queue`. Encerre cada um com Ctrl+C no terminal dele, ou com `kill <número>`, e rode o
+comando acima de novo. Só continue quando não restar nenhum deles, e não comece outro `gaia` até a cópia estar no lugar.
+
+Depois escolha uma cópia:
 
 ```bash
 ls ~/.local/state/gaia/backups
 ```
 
 Ponha o nome dela no lugar de `<copy>`. O registro atual fica guardado numa pasta nova, `before-restore-…`. Os arquivos `-wal` e
-`-shm` têm que ir junto, porque estragariam o restaurado:
+`-shm` têm que ir junto, porque estragariam o restaurado. O `mv` falha se não existe mais registro, e tudo bem. O `cp -n` não escreve
+por cima de um registro que ainda está lá:
 
 ```bash
 cd ~/.local/state/gaia
 OLD=$(mktemp -d before-restore-XXXXXX)
-mv gaia.db* "$OLD"/              # falha se não existe mais registro, e tudo bem
-cp -n "backups/<copy>" gaia.db   # não escreve por cima de um registro que ainda está lá
+mv gaia.db* "$OLD"/
+cp -n "backups/<copy>" gaia.db
 ```
 
 O `gaia status` tem que mostrar as tarefas. Um teste roda esses comandos no Linux; no macOS eles **não foram testados** à mão. Pra desfazer,
-rode `gaia stop`, tire os arquivos `gaia.db*` do caminho e traga de volta os que estão em `before-restore-…`.
+pare tudo do mesmo jeito, tire os arquivos `gaia.db*` do caminho e traga de volta os que estão em `before-restore-…`.
 
 - **Antes do `gaia run` ou do `gaia queue`:** procure no GitHub pull requests que a cópia não conhece. Tire o `ready` das
   issues deles, ou o `gaia` pode refazer esse trabalho. Worktrees e branches posteriores à cópia também continuam lá.
