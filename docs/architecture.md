@@ -145,6 +145,9 @@ flowchart TB
    pushes and opens the pull request, with hooks turned off.
    The text ends with what the review of that content found. If a part is about security, it shows none of it, and the
    terminal says so. See [ADR 23](adr/0023-the-pull-request-shows-the-review-as-data.md).
+   It shows at most 20 items and counts the rest. GitHub accepts 65,536 characters in the text. Near that, the new review
+   shows fewer items, and what the pull request already had stays whole. If the text still does not fit, the task waits
+   before any commit is sent.
 7. **CI.** If the pull request has conflicts with its base, CI does not start: instead of waiting for it, the task waits
    for the person and says which files conflict, when Git finds them here too. `gaia` does not solve them. One failure may go back to the agent once, and what changes is checked and reviewed again. If only a visual check fails, it goes to the person instead: whether
    an image should change is not for the agent to say. The message has the images that changed and the new ones. The agent
@@ -152,7 +155,7 @@ flowchart TB
    the person answered with `--images`. By the end of the name, in upper or lower case, these count as images: `.png`,
    `.apng`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.svg`, `.avif`, `.bmp`, `.ico`, `.tif`, `.tiff`, `.heic`, `.heif` and `.jxl`.
    See [ADR 36](adr/0036-images-change-after-ci-only-when-asked.md). A visual check
-   that was skipped also waits for the person. Before the agent is called for a failure, also when its correction was cut
+   that was skipped also waits for the person, and the message names it too when another one failed. Before the agent is called for a failure, also when its correction was cut
    and goes on, in the writing or in its review, `gaia` checks that the latest commit of the branch on GitHub is the one it
    sent. If it is not, the correction could not be sent: CI is looked at again, and if it did not pass, the task waits and
    the message says how to ask for the correction on top of those commits, with an adjustment. If CI passes with them,
@@ -281,9 +284,12 @@ shows the merge of each pull request. No command counts the findings yet.
   requests, not tasks.
 - **When it is seen:** each `gaia run` asks GitHub about every recorded pull request without a known merge, one at a time. The
   queue also does it when it starts and, while it works or waits, at most once every 10 minutes. `gaia cancel` asks about its
-  own. What cannot be read is said, and does not get in the way. `gaia status` never asks.
+  own. If `gaia` died after it opened the pull request and before it saved the address, they look for it by the branch. It
+  only counts if it was merged and its last commit is the one that `gaia` sent. What cannot be read is said, and does not get in the way. `gaia status` never asks.
 - **What it changes:** the task ends as `done`. One that was `cancelled` or `stopped` before stays so, and only keeps the merge.
   One that another `gaia` is working on is left to it.
+- **A pull request closed without a merge** makes a `done` task wait, each time that it is closed, even if the worktree is
+  already gone. Merged after that, the task ends as `done`.
 - **What a review found** is in the table `findings`, one row for each finding: its number, file, line, severity, proof, the
   security mark and what was done with it. The task and the run come from its step. The column `findings` of the step says how
   many there are, also when there are none. What a finding says is only in `review.json`.

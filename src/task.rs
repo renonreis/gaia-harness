@@ -264,6 +264,7 @@ impl Harness {
         let latest = self.record.latest(&self.name, self.options.issue)?;
         let over = |t: &Task| self.options.restart || t.state == "cancelled" || t.state == "stopped";
         let Some(mut t) = latest.filter(|t| !over(t)) else { return Ok(Next::Pick) };
+        keep::unsaved_merge(&self.record, &self.repo, &mut t)?;
         let Some(url) = t.pr.clone() else { return Ok(Next::Pick) };
         match self.view(&url)?.state.as_str() {
             "MERGED" => {

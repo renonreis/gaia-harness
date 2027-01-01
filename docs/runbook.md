@@ -149,10 +149,17 @@ one means. What was recorded before the kinds has none.
   work starts over. The copy stays in the folder that the message shows, and there is nothing for you to do.
 - **You merged the pull request while the task was waiting:** the next `gaia run`, of any issue, or the queue sees the merge
   and ends the task as done, even with the issue closed or with commits from someone else. If you closed it without a merge,
-  `gaia run <issue>` explains how to cancel or start over.
+  `gaia run <issue>` explains how to cancel or start over. This also works if `gaia` died right after it opened the pull
+  request, unless someone sent another commit to it before the merge.
+- **A task that was done is `waiting` again:** its pull request was closed without a merge. If you open it again,
+  `gaia run <issue>` goes on. If you merge it, the task ends as done.
+- **"the text of the pull request would have ... characters":** GitHub accepts 65,536, so neither the text nor any new commit
+  was sent. In an adjustment, make the text of the pull request shorter on GitHub and run `gaia run <issue>`: it goes on
+  without calling the agent. In the other cases, do what the message says.
 - **You cancel a task whose pull request was merged:** `gaia cancel <issue>` records it as done, and says so. With "could not
   check if ... was merged", GitHub did not answer and the task was cancelled: if there was a merge, the next `gaia run`
-  records it, but the task stays cancelled.
+  records it, but the task stays cancelled. With "the pull request of the branch ...", its address was not saved, and the
+  next `gaia run` does not look for it.
 - **`Merge:` in `gaia status <issue>`** has the commit and the date, in UTC, as of the last time `gaia` asked GitHub: the status
   works without internet and does not ask. Without the line, no merge was seen. `unknown` is only for a task from an earlier
   version, until GitHub confirms a merge.
@@ -622,6 +629,8 @@ gh run list --branch <branch>
   gh run cancel <run-id>
   gh run rerun <run-id> --failed
   ```
+- **"This one did not run", next to a visual check that failed:** CI skipped it, so none of its images was compared. Run it
+  too before you decide.
 - **The pull request has conflicts:** CI does not start, and `gaia` says which files conflict. Merge the base into the branch,
   solve them and push. Then do what the message says: run `gaia run <issue>` again, or ask for the adjustment again.
 - **"no CI check showed up":** GitHub listed no check for about 30 minutes, and none is required. If the project has CI, see

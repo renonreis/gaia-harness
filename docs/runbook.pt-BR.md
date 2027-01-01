@@ -148,10 +148,17 @@ um significa. O que foi registrado antes dos tipos não tem nenhum.
   trabalho recomeça. A cópia fica na pasta que a mensagem mostra, e você não precisa fazer nada.
 - **Você fez o merge do pull request com a tarefa esperando:** o próximo `gaia run`, de qualquer issue, ou a fila vê o merge
   e termina a tarefa como concluída, mesmo com a issue fechada ou com commits de outra pessoa. Se você fechou sem merge, o
-  `gaia run <issue>` explica como cancelar ou recomeçar.
+  `gaia run <issue>` explica como cancelar ou recomeçar. Isso também vale se o `gaia` morreu logo depois de abrir o pull
+  request, a não ser que alguém tenha enviado outro commit pra ele antes do merge.
+- **Uma tarefa concluída volta a ficar `waiting`:** o pull request dela foi fechado sem merge. Se você o reabrir, o
+  `gaia run <issue>` continua. Se fizer o merge, a tarefa termina como concluída.
+- **"the text of the pull request would have ... characters":** o GitHub aceita 65.536, então nem o texto nem nenhum commit
+  novo foi enviado. Em um ajuste, encurte o texto do pull request no GitHub e rode `gaia run <issue>`: ele continua sem
+  chamar o agente. Nos outros casos, faça o que a mensagem diz.
 - **Você cancela uma tarefa cujo pull request recebeu merge:** o `gaia cancel <issue>` registra a tarefa como concluída, e
   avisa. Com "could not check if ... was merged", o GitHub não respondeu e a tarefa foi cancelada: se houve um merge, o
-  próximo `gaia run` o registra, mas a tarefa continua cancelada.
+  próximo `gaia run` o registra, mas a tarefa continua cancelada. Com "the pull request of the branch ...", o endereço dele
+  não foi salvo, e o próximo `gaia run` não o procura.
 - **`Merge:` no `gaia status <issue>`** tem o commit e a data, em UTC, como na última vez que o `gaia` perguntou ao GitHub: o
   status funciona sem internet e não pergunta. Sem a linha, nenhum merge foi visto. `unknown` é só pra uma tarefa de uma
   versão anterior, até o GitHub confirmar um merge.
@@ -623,6 +630,8 @@ gh run list --branch <branch>
   gh run cancel <run-id>
   gh run rerun <run-id> --failed
   ```
+- **"This one did not run", ao lado de um check visual que falhou:** o CI o pulou, então nenhuma imagem dele foi comparada.
+  Rode esse também antes de decidir.
 - **O pull request tem conflitos:** o CI não começa, e o `gaia` diz quais arquivos conflitam. Faça o merge da base na branch,
   resolva e envie. Depois faça o que a mensagem diz: rode `gaia run <issue>` de novo, ou peça o ajuste outra vez.
 - **"no CI check showed up":** o GitHub não listou nenhum check por cerca de 30 minutos, e nenhum é obrigatório. Se o projeto

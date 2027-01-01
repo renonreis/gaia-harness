@@ -1,5 +1,6 @@
 //! Everything addressed to the person: warnings, questions at the terminal and the status.
 use crate::config::{Personal, Project};
+use crate::github::End;
 use crate::progress::clean as printable;
 use crate::record::{Check, Question, Record, Task, Total};
 use crate::{Kind, Result, cmd, config, fail, git::Repo, github, keep, progress, review, usage};
@@ -213,17 +214,20 @@ pub fn cancel(issue: u64, force: bool) -> Result<()> {
     };
     // It may have gone on while this waited.
     t = find(&record, issue)?;
-    let url = t.pr.clone().unwrap_or_default();
-    if t.pr.is_some() && t.merge.is_none() {
-        match github::merged(&Repo::here()?, &url) {
-            Ok(Some(merge)) => {
+    if let Some(url) = t.pr.clone() {
+        let asked = if t.merge.is_none() { github::end(&Repo::here()?, &url) } else { Ok(None) };
+        match asked {
+            Ok(Some(End::Merged(merge))) => {
                 record.save_merge(&url, &merge)?;
                 t.merge = Some(merge);
             }
-            Ok(None) => (),
+            Ok(_) => (),
             Err(why) => warn!("gaia: could not check if {url} was merged: {why}"),
         }
+    } else if let Err(why) = keep::unsaved_merge(&record, &Repo::here()?, &mut t) {
+        warn!("gaia: could not check if the pull request of the branch {} was merged: {why}", t.branch);
     }
+    let url = t.pr.clone().unwrap_or_default();
     // One that was cancelled before the merge stays cancelled.
     if t.merge.is_some() && t.state != "cancelled" {
         // Before the worktree, which may have work of the person and then stays.

@@ -146,6 +146,9 @@ flowchart TB
    abre o pull request, com os hooks desligados.
    O texto termina com o que a revisão daquele conteúdo achou. Se uma parte é de segurança, ele não mostra nada dela, e o
    terminal avisa. Veja o [ADR 23](adr/0023-the-pull-request-shows-the-review-as-data.md).
+   Ele mostra no máximo 20 itens e conta o resto. O GitHub aceita 65.536 caracteres no texto. Perto disso, a revisão nova
+   mostra menos itens, e o que o pull request já tinha fica inteiro. Se o texto ainda não couber, a tarefa espera antes de
+   enviar qualquer commit.
 7. **CI.** Se o pull request tem conflito com a base, o CI não começa: em vez de esperar por ele, a tarefa espera a
    pessoa e diz quais arquivos conflitam, quando o Git daqui também os acha. O `gaia` não resolve o conflito. Uma falha pode voltar pro agente uma vez, e o que mudar passa pelos checks e pela revisão de novo. Se só um check visual falhar, vai pra pessoa: não cabe ao agente
    dizer se uma imagem deve mudar. A mensagem traz as imagens que mudaram e as novas. O agente
@@ -153,7 +156,7 @@ flowchart TB
    ser que a pessoa tenha respondido com `--images`. Pelo fim do nome, em maiúsculas ou minúsculas, contam como imagem:
    `.png`, `.apng`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.svg`, `.avif`, `.bmp`, `.ico`, `.tif`, `.tiff`, `.heic`, `.heif` e
    `.jxl`. Veja o [ADR 36](adr/0036-images-change-after-ci-only-when-asked.md) (em inglês). Um check
-   visual pulado também espera a pessoa. Antes de chamar o agente por uma falha, também quando a correção foi interrompida
+   visual pulado também espera a pessoa, e a mensagem também diz o nome dele quando outro falhou. Antes de chamar o agente por uma falha, também quando a correção foi interrompida
    e continua, na escrita ou na revisão dela, o `gaia` confere se o último commit da branch no GitHub é o que ele enviou.
    Se não é, a correção não poderia ser enviada: o CI é olhado de novo e, se não passou, a tarefa espera e a mensagem diz
    como pedir a correção por cima desses commits, com um ajuste. Se o CI passa com eles, nada muda. Se esses commits
@@ -278,9 +281,12 @@ tarefas. O `gaia report` mostra o merge de cada pull request. Nenhum comando con
   requests, não tarefas.
 - **Quando ele é visto:** cada `gaia run` pergunta ao GitHub sobre todo pull request registrado sem merge conhecido, um de cada
   vez. A fila também faz isso quando começa e, enquanto trabalha ou espera, no máximo uma vez a cada 10 minutos. O `gaia cancel`
-  pergunta sobre o dele. O que não pode ser lido é avisado, e não atrapalha. O `gaia status` nunca pergunta.
+  pergunta sobre o dele. Se o `gaia` morreu depois de abrir o pull request e antes de salvar o endereço, eles o procuram pela
+  branch. Ele só conta se recebeu merge e se o último commit dele é o que o `gaia` enviou. O que não pode ser lido é avisado, e não atrapalha. O `gaia status` nunca pergunta.
 - **O que ele muda:** a tarefa termina como `done`. Uma que já estava `cancelled` ou `stopped` continua assim, e só guarda o
   merge. Uma em que outro `gaia` está trabalhando fica pra ele.
+- **Um pull request fechado sem merge** faz uma tarefa `done` esperar, cada vez que ele é fechado, mesmo sem a worktree. Se
+  ele recebe merge depois disso, a tarefa termina como `done`.
 - **O que uma revisão achou** fica na tabela `findings`, uma linha por achado: número, arquivo, linha, gravidade, prova, a marca
   de segurança e o que foi feito com ele. A tarefa e a execução vêm da etapa. A coluna `findings` da etapa diz quantos são,
   também quando não há nenhum. O texto de um achado só está no `review.json`.
