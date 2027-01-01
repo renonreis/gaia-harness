@@ -230,10 +230,14 @@ um significa. O que foi registrado antes dos tipos não tem nenhum.
   tarefa espera, e um sim ainda é aceito depois.
   - **Pra mudar uma imagem,** em um projeto com `visual_checks`: adicione `--images`, como em
     `gaia answer <issue> no --instead "Adicione uma imagem" --images`. Sem isso, uma correção depois do CI não pode mudar
-    nenhuma imagem, diga o texto o que disser. Sem `--instead`, a opção é recusada. No terminal, o `gaia run` pergunta, e
-    uma resposta vazia deixa a pergunta toda pra depois.
-  - **Uma resposta gravada por uma versão anterior** não libera imagens. Se a rodada terminou por causa disso, peça a
-    imagem com `gaia correct ... --apply`.
+    nenhuma imagem, diga o texto o que disser. Sem `--instead`, a opção é recusada. No terminal, o `gaia run` pergunta a
+    cada resposta, e uma resposta vazia deixa a pergunta toda pra depois. Um sim, ou um `--images`, vale pra tarefa inteira.
+  - **"If you asked for an image and it is missing":** nenhuma resposta tinha `--images`, então a correção depois do CI não
+    mudou nenhuma imagem. Peça a imagem com `gaia correct <issue> "..." --why "..." --apply`. Isso aparece no fim depois
+    de qualquer `--instead` sem `--images`, porque o `gaia` não adivinha se o texto pede uma imagem: se não pede, ignore.
+  - **Pra ver o que cada resposta liberou,** em um projeto com `visual_checks`: o `gaia status <issue>` mostra
+    `Lets a correction after CI change images` depois de cada resposta com `--instead`. Uma gravada por uma versão anterior
+    não libera, e mostra `no`.
 - **"the contract came out wrong twice":** nada foi escrito, e a mensagem diz o que estava errado. O `gaia run <issue>` dá a
   mesma resposta sem chamar o agente, também depois de uma interrupção.
   - **Ainda sem pull request:** deixe a issue mais clara e aprove de novo, ou recomece com `--restart`. Os dois dão duas

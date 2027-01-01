@@ -230,10 +230,14 @@ one means. What was recorded before the kinds has none.
   and a yes is still accepted later.
   - **To change an image,** in a project with `visual_checks`: add `--images`, as in
     `gaia answer <issue> no --instead "Add an image" --images`. Without it, a correction after CI cannot change any image,
-    whatever the text says. It is refused without `--instead`. At the terminal, `gaia run` asks it, and an empty answer
-    leaves the whole question for later.
-  - **An answer recorded by an earlier version** does not allow images. If the round ended because of that, ask for the
-    image with `gaia correct ... --apply`.
+    whatever the text says. It is refused without `--instead`. At the terminal, `gaia run` asks it with each answer, and an
+    empty answer leaves the whole question for later. One yes, or one `--images`, counts for the whole task.
+  - **"If you asked for an image and it is missing":** no answer had `--images`, so the correction after CI changed no
+    image. Ask for it with `gaia correct <issue> "..." --why "..." --apply`. This comes at the end after any `--instead`
+    without `--images`, because `gaia` does not guess if the text asks for an image: if it does not, ignore it.
+  - **To see what each answer allowed,** in a project with `visual_checks`: `gaia status <issue>` shows
+    `Lets a correction after CI change images` after each answer with `--instead`. One recorded by an earlier version does
+    not allow them, and shows `no`.
 - **"the contract came out wrong twice":** nothing was written, and the message says what was wrong. `gaia run <issue>` gives the
   same answer without calling the agent, also after an interruption.
   - **No pull request yet:** make the issue clearer and approve it again, or start over with `--restart`. Both give two new

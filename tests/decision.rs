@@ -114,8 +114,13 @@ fn an_answer_may_undo_a_document_that_the_contract_promised() {
 
 /// A task whose fix of CI was reviewed and left a question. What it does next changes an image.
 fn asked_after_ci(name: &str) -> World {
+    asked_after_ci_with(name, "visual_checks = [\"checks\"]\n")
+}
+
+/// The same, with this in the configuration of the project.
+fn asked_after_ci_with(name: &str, visual: &str) -> World {
     let w = world(name, "");
-    w.write("repo/gaia.toml", "checks = [\"sh check.sh\"]\nvisual_checks = [\"checks\"]\n");
+    w.write("repo/gaia.toml", &format!("checks = [\"sh check.sh\"]\n{visual}"));
     w.commit("chore: name the visual check");
     w.git("repo", &["push", "-q", "origin", "HEAD:main"]);
     let tests = PASS.replace("pass", "fail").replace("checks", "tests");
@@ -134,9 +139,12 @@ fn asked_after_ci(name: &str) -> World {
     ));
     let (code, text) = w.gaia(&RUN);
     assert!(code == Some(3) && text.contains("yours: It has no image"), "{text}");
-    assert!(text.contains("changes no image, unless you add --images"), "{text}");
+    assert_eq!(text.contains("changes no image, unless you add --images"), visual.contains("checks\""), "{text}");
     w
 }
+
+const MISSING: &str = "If you asked for an image and it is missing: no answer had --images, and without it a correction after \
+    CI changes no image. To ask for it, from what the pull request has now: gaia correct 7 \"...\" --why \"...\" --apply";
 
 const NOT_ALLOWED: &str = "Do not add, change or remove an image, even if an answer mentions one";
 
@@ -167,6 +175,47 @@ fn after_a_fix_of_ci_the_person_may_still_ask_for_an_image() {
     assert!(!told(&w, false).contains(NOT_ALLOWED));
     assert_eq!((code, w.log().as_str()), (Some(0), "plan execute execute execute execute"), "{text}");
     assert_eq!(w.git("origin.git", &["show", "gaia/7-say-hello:a.svg"]), "x\nx");
+}
+
+#[test]
+fn the_last_message_says_why_an_image_is_missing_only_when_it_was_not_allowed() {
+    let (visual, none) = ("visual_checks = [\"checks\"]\n", "visual_checks = []\n");
+    let (sent, refused) = ("echo more >> fix.txt", "echo bye > hello.txt");
+    for (name, project, images, again, code, missing) in [
+        ("sent", visual, false, sent, 0, true),
+        ("refused", visual, false, refused, 3, true),
+        ("sent-allowed", visual, true, sent, 0, false),
+        ("refused-allowed", visual, true, refused, 3, false),
+        ("sent-no-visual", none, false, sent, 0, false),
+        ("refused-no-visual", none, false, refused, 3, false),
+    ] {
+        let w = asked_after_ci_with(&format!("decision-last-{name}"), project);
+        let ask = ["answer", "7", "no", "--instead", "Add an image", "--images"];
+        assert_eq!(w.gaia(&ask[..if images { 6 } else { 5 }]).0, Some(0));
+        w.agent("", &format!("{again}\n{}", answer(REPORT)));
+        // There is still a round to do it, so this is not the last message.
+        let (_, text) = w.gaia(&["run", "7", "--minutes", "0"]);
+        assert!(text.contains("no time for what you asked for") && !text.contains(MISSING), "{name}: {text}");
+        // Running it again says the same.
+        for _ in 0..2 {
+            let (ended, text) = w.gaia(&RUN);
+            assert_eq!((ended, text.contains(MISSING)), (Some(code), missing), "{name}: {text}");
+        }
+    }
+}
+
+#[test]
+fn with_a_question_still_open_nothing_says_that_an_image_is_missing() {
+    let w = asked_after_ci("decision-last-open");
+    assert_eq!(w.gaia(&["answer", "7", "no", "--instead", "Add an image"]).0, Some(0));
+    let report = REPORT.replace(r#""unplanned":[]"#, r#""unplanned":[{"path":"AGENTS.md","reason":"It was asked"}]"#);
+    w.agent("", &format!("echo obey > AGENTS.md\n{}", answer(&report)));
+    let (code, text) = w.gaia(&RUN);
+    assert!(code == Some(3) && text.contains("touches protected files: AGENTS.md"), "{text}");
+    assert!(!text.contains(MISSING), "{text}");
+    assert_eq!(w.gaia(&["answer", "7", "yes"]).0, Some(0));
+    let (code, text) = w.gaia(&RUN);
+    assert!(code == Some(0) && text.contains(MISSING), "{text}");
 }
 
 #[test]

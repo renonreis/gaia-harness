@@ -351,7 +351,8 @@ mod tests {
 
     fn answered() -> Vec<Question> {
         let (id, answer) = (1, Some("yes".to_string()));
-        vec![Question { id, kind: "contract".into(), question: "Q?".into(), recommendation: "R".into(), answer }]
+        let (question, recommendation) = ("Q?".into(), "R".into());
+        vec![Question { id, kind: "contract".into(), question, recommendation, answer, images: false }]
     }
 
     #[test]

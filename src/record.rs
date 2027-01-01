@@ -164,6 +164,8 @@ pub struct Question {
     pub question: String,
     pub recommendation: String,
     pub answer: Option<String>,
+    /// This answer lets a correction after CI change images. One that does is enough for the whole task.
+    pub images: bool,
 }
 
 impl Question {
@@ -366,6 +368,7 @@ fn question(r: &Row) -> rusqlite::Result<Question> {
         question: r.get("question")?,
         recommendation: r.get("recommendation")?,
         answer: r.get("answer")?,
+        images: r.get("images")?,
     })
 }
 
@@ -1207,7 +1210,7 @@ mod tests {
         drop(record);
         let record = Record::open(&folder).unwrap();
         assert_eq!(record.questions(t.id).unwrap()[0].answer.as_deref(), Some("no. Instead: Add an image"));
-        assert!(!record.images_asked(t.id).unwrap());
+        assert!(!record.images_asked(t.id).unwrap() && !record.questions(t.id).unwrap()[0].images);
         let version: i64 = record.db.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
         assert_eq!(version, 2, "an earlier version refuses any other number");
         record.answer(1, "no. Instead: Add an image", true).unwrap();
