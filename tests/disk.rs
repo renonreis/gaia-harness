@@ -81,16 +81,11 @@ fn the_sandbox_of_a_copy_over_the_limit_ends_alone_and_the_free_space_still_coun
     let all = "gaia-r-agent-copy gaia-r-agent";
     let big =
         |which: &str| format!("case $2 in *{which}) echo 2048000 1000000 4096;; *) echo 2048 1000000 4096;; esac");
+    let both = "gaia-r-agent-copy\ngaia-r-agent-copy-proxy\n";
     let over = "the sandbox used more than 1000 MB of disk";
     for (i, (inside, outside, code, reason, removed)) in [
-        (big("-copy"), "N/A", 0, "", "gaia-r-agent-copy\n"),
-        (
-            "case $2 in *-copy) echo none; exit 1;; *) echo 2048 1000000 4096;; esac".into(),
-            "N/A",
-            0,
-            "",
-            "gaia-r-agent-copy\n",
-        ),
+        (big("-copy"), "N/A", 0, "", both),
+        ("case $2 in *-copy) echo none; exit 1;; *) echo 2048 1000000 4096;; esac".into(), "N/A", 0, "", both),
         (big("-agent"), "N/A", 3, over, ""),
         (
             "echo 2048 3 1048576".into(),

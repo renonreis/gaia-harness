@@ -15,8 +15,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
-const FILES: [(&str, &str); 10] = [
+const FILES: [(&str, &str); 11] = [
     ("lib.sh", include_str!("../sandbox/lib.sh")),
+    // The search for keys, for what the layer writes by itself.
+    ("rules.sh", include_str!("../scripts/rules.sh")),
     ("Dockerfile.task", include_str!("../sandbox/Dockerfile.task")),
     ("Dockerfile.web", include_str!("../sandbox/Dockerfile.web")),
     ("Dockerfile.proxy", include_str!("../sandbox/Dockerfile.proxy")),
@@ -74,6 +76,8 @@ impl Layer {
         if !args.is_empty() {
             c.args(["-c", r#". "$0" && "$@""#]).arg(&self.script).args(args);
         }
+        // For the messages that say what the person can change.
+        c.env("GAIA_CALLER", "gaia");
         c.env("GAIA_RUN", &self.run).env("GAIA_STATE", &self.state).env("GAIA_STACK", self.stack);
         // The ones that this process started with, which another one counts on.
         sized(&mut c, &stop::work().size);
@@ -158,13 +162,11 @@ impl Layer {
         within_limits(args[0], cmd::run(&mut self.command(args), b"")?)
     }
 
-    /// CPUs and memory of a sandbox, as the layer sets them.
-    pub fn limits(&self) -> Result<(String, String)> {
+    /// CPUs, memory and MB of disk of a sandbox, as the layer sets them.
+    pub fn limits(&self) -> Result<[String; 3]> {
         let text = cmd::text(&mut self.command(&["limits"]))?;
-        match text.split_once(' ') {
-            Some((cpus, memory)) => Ok((cpus.into(), memory.into())),
-            None => fail(format!("the layer did not say its limits: {text:?}")),
-        }
+        let all: Vec<_> = text.split(' ').map(String::from).collect();
+        all.try_into().or_else(|_| fail(format!("the layer did not say its limits: {text:?}")))
     }
 
     pub fn destroy(&self, name: &str) -> Result<()> {

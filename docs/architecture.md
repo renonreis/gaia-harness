@@ -87,7 +87,7 @@ flowchart TB
 | Contract checks | `src/stage.rs` | Compares what was promised with what was written |
 | Guards | `src/guard.rs` | Texts, secrets, protected paths and risk. Writes the logs of a run, [without the keys that it knows](#what-stays-out-of-the-logs) |
 | Record | `src/record.rs` | One SQLite file for every project: tasks, with the limits that the person lowered and how many times each was cut, attempts, the [kind of each stop](#the-kind-of-a-stop), cost and what paid for it, the usage limit that each attempt reached and when it comes back, what its sandboxes used of this computer, [each check and each wait for CI](#how-the-checks-and-ci-are-recorded), questions, corrections, the merge of each pull request and what each review found (see [what was delivered](#what-was-delivered)). It also makes and checks a [copy of itself](#copies-of-the-record) |
-| Usage | `src/usage.rs` | Time, turns, tokens, cost and tools of each stage, from what Claude Code reports. For one that was cut, see [below](#what-a-cut-step-used). A charge and an estimate are never added together. From the events already recorded, also how much the context grew after each turn, which is exact, and an estimate of what each command brought into it |
+| Usage | `src/usage.rs` | Time, turns, tokens, cost and tools of each stage, from what Claude Code reports. For one that was cut, see [below](#what-a-cut-step-used). A charge and an estimate are never added together. From the events already recorded, also how much the context grew after each turn, which is exact, and an estimate of what each command brought into it. There, an image weighs by its pixels, and is `unknown` without them |
 | Report | `src/report.rs` | Cost, time, stops and pull requests of each project in a period, only from the record. It does not interpret the texts of the reasons: those, and the merge, are `unknown`. See [how to read it](runbook.md#see-what-each-project-used-in-a-period) |
 | Failed tests | `src/checks.rs` | Reads the names of the tests that failed from what a check printed |
 | Measures | `src/measure.rs` | CPU, memory and disk of each sandbox and proxy, of each check and of each long command of the agent. See [how it is measured](#what-a-step-uses-of-this-computer) |
@@ -198,8 +198,8 @@ the pull request shares with its base. The reasons are in [ADR
 | Attempts | 3 | The task stops, with what was still wrong |
 | Wrong contracts | 2, counted from the record, since the last answer to a question of the contract | The task waits, and running it again does not call the agent. `--restart`, or the issue changed and approved again, gives new attempts. With a pull request open, another adjustment does |
 | Changed lines | 750, without lock files | The task stops |
-| Disk | 5 GB for each sandbox, and 10 GB free on this computer, or 20 to start a second task | A sandbox over the limit stops the task, except the one of a copy, which only loses the copy. With less than that free on this computer, the task waits, with the last copy of the work, and does not call the agent before there is space. With no answer about a sandbox for 30 seconds, it stops, and running it again continues from the same stage |
-| CPUs and memory | 4 CPUs and 6 GB for each sandbox, in Rust and web projects, or what `config.toml` says | A command over the memory is killed. Zero, an invalid value or more CPUs or memory than Docker has is refused before the sandbox is created. A second task only starts if it fits next to the first, counted with the memory that the first started with |
+| Disk | 5 GB for each sandbox, or what `GAIA_DISK` says, in MB, which is what the agent is told, and 10 GB free on this computer, or 20 to start a second task | A sandbox over the limit stops the task, except the one of a copy, which only loses the copy. With less than that free on this computer, the task waits, with the last copy of the work, and does not call the agent before there is space. With no answer about a sandbox for 30 seconds, it stops, and running it again continues from the same stage |
+| CPUs and memory | 4 CPUs and 6 GB for each sandbox, in Rust and web projects, or what `config.toml` says | A command over the memory is killed. Zero, an invalid value or more CPUs or memory than Docker has is refused before the sandbox is created, and the message says what to change: `config.toml` in `gaia`, and the variables `GAIA_*` in the scripts of `sandbox/`. A second task only starts if it fits next to the first, counted with the memory that the first started with |
 | Memory for the difference | 256 MB, next to the sandbox of the agent | The task fails with the reason, and the next `gaia run` goes on from the last copy. If it was a copy, only the copy is lost |
 | Size of the change | 20 MB | The task stops, before the change reaches this computer |
 | Difference that the reviewer gets | 110,000 bytes, without the content of lock files and of binary files | The task waits, with the checked code kept, and says to split it. Running it again measures it again, without the agent. `gaia review` has the same maximum |
@@ -305,18 +305,33 @@ against its limits. The disk of a sandbox is the number that the check of its li
   keeps in memory while nobody needs the space. The one of the whole step is the most that its sandboxes had at the same time.
 - **A check** has its sandbox for itself, so what is measured while it runs is its own.
 - **A command of the agent** gets the peak of its whole sandbox, only if it took 10 seconds or more and no other command of the agent ran at the same
-  time. The rest is `not measured`: there is no reliable link. What a command left running in the background also counts in the peak of
-  the next ones.
+  time. The rest is `not measured`: there is no reliable link. One that runs in the background is known to start and not to end, so it
+  counts until the agent ends: it is never a short one, and the next ones did not run alone. What a line leaves running with `&` is
+  not seen, and only counts in the peak of the next ones.
 - **It never decides anything.** The readings come from a process and a thread that nothing waits for. When one is asked for at
   a certain moment, it is waited for up to 1 second, and not again until Docker answers. What was not read is `unknown`. After 5 seconds
-  without a reading, or with a sandbox that was never read, the numbers say `at least`.
+  without a reading, or with a sandbox that was never read, the numbers say `at least`. So does the CPU of the sandboxes of the difference
+  and of the copies, and the total with them: the layer destroys them by itself, without a last reading.
 - **It is kept** every 5 seconds and at the end, as JSON in the column `measures` of the step, so a crash loses little. The number of the format of the record
   did not change: an earlier version ignores the column. `gaia review`, which has no task, writes `measures.json` next to its logs.
 - **It stays here.** Only `gaia status` shows it. It is not in what an agent gets, in a commit or in what goes to GitHub.
 
+## Which sites were tried
+All that leaves a sandbox goes through its proxy, whose log is lost with it. Just before the proxy is removed, `sandbox/lib.sh` adds to
+`sites.log`, in the folder of the run, a line for each site: sandbox, `allowed` or `refused`, how many times, and the name with the port.
+
+- **However the step ends:** also by a limit, by `gaia stop` or if `gaia` dies, because it is a part of destroying the sandbox.
+- **It delays no limit.** The sandbox goes first, and only then is the log of its proxy read, for up to 5 seconds. Without it, a line says so.
+- **Only the name.** A whole address may have anything in it. The packages of the gateway and the test that the layer makes are not there.
+- **The agent chooses the names,** so a key may be in one. What has 8 characters in a row of the token or API key of the run, also in lower
+  case or split by dots, goes, and so does any part of 20 characters or more. Then comes the [search of every log](#what-stays-out-of-the-logs).
+  A key that was written in another way, in short pieces, is not recognized.
+- **At most 1,000 sites** for each sandbox. The last line says how many more there were.
+- **It stays here,** and it is a log: compressed and deleted as the others.
+
 ## How long logs are kept
 A log is what an agent, a check or an installation printed: `events.jsonl`, `*.log`, `agent-errors.txt` and `measure-errors.txt`, in
-the folder of a run. See [ADR 39](adr/0039-how-long-logs-are-kept.md).
+the folder of a run. `sites.log` is one of them. See [ADR 39](adr/0039-how-long-logs-are-kept.md).
 
 - **Compressed:** at the end of each `gaia run`, those of all but the 20 newest runs of all projects, with the `gzip` of the system. The
   original only goes after the compressed one was unpacked and compared with it. If that fails, the original stays, a line says why,
@@ -338,7 +353,7 @@ are the ones that `rules.sh secrets` refuses in a pull request. See [ADR 46](adr
   sign, a line number or a few of them, as in `12: `, `3 | ` or `> `.
 - **If the search fails,** the log gets a line that says so in the place of the rest, and the task goes on. For events that are not all
   there, `gaia status` shows the tools and the context as `unknown`.
-- **Not covered:** the record, requests, changes and reviews, `installs.log`, what the scripts in `sandbox/` write, and logs from before
+- **Not covered:** the record, requests, changes and reviews, `installs.log`, what the scripts in `sandbox/` write, except `sites.log`, and logs from before
   this. A key may still be there.
 
 ## Copies of the record

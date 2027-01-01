@@ -317,7 +317,7 @@ pub fn context(events: &Path) -> Context {
                 && let Some(id) = id("tool_use_id")
                 && let Some(u) = uses.iter_mut().find(|u| u.id.as_ref() == Some(&id) && u.size.is_none())
             {
-                u.size = Some(size(&part["content"]));
+                u.size = weight(&part["content"]);
             }
         }
     }
@@ -386,6 +386,82 @@ fn size(content: &Value) -> u64 {
         }
         other => other.to_string().len() as u64,
     }
+}
+
+/// How much an answer weighs in the context, in characters of text. `None` if it has an image whose pixels are not known.
+fn weight(content: &Value) -> Option<u64> {
+    let Value::Array(parts) = content else { return Some(size(content)) };
+    parts.iter().try_fold(0, |sum: u64, part| {
+        let one = match part["type"] == "image" {
+            true => image(pixels(&decoded(part["source"]["data"].as_str()?))?),
+            false => size(&Value::Array(vec![part.clone()])),
+        };
+        Some(sum + one)
+    })
+}
+
+/// The model takes an image as about one token for each 750 pixels, and a token of text has about 4 characters.
+fn image(pixels: u64) -> u64 {
+    (pixels * 4).div_ceil(750)
+}
+
+/// From base64, up to the first character that is not of it.
+fn decoded(text: &str) -> Vec<u8> {
+    let digit = |c: u8| match c {
+        b'A'..=b'Z' => Some(c - b'A'),
+        b'a'..=b'z' => Some(c - b'a' + 26),
+        b'0'..=b'9' => Some(c - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    };
+    let digits: Vec<u32> = text.bytes().map_while(digit).map(u32::from).collect();
+    let bytes = digits.chunks(4).flat_map(|four| {
+        let all = four.iter().fold(0, |all, d| all << 6 | d) << (6 * (4 - four.len()));
+        all.to_be_bytes().into_iter().skip(1).take(four.len() - 1)
+    });
+    bytes.collect()
+}
+
+/// Width times height, from the beginning of a PNG, GIF, JPEG or WebP, which are the formats that the model takes.
+fn pixels(file: &[u8]) -> Option<u64> {
+    let number = |at: usize, size: usize, big: bool| {
+        let bytes = file.get(at..at + size)?.iter().map(|b| u64::from(*b));
+        let join = |all: u64, b: u64| all << 8 | b;
+        Some(if big { bytes.fold(0, join) } else { bytes.rev().fold(0, join) })
+    };
+    let (big, little) = (|at, size| number(at, size, true), |at, size| number(at, size, false));
+    let (width, height) = if file.starts_with(b"\x89PNG\r\n\x1a\n") {
+        (big(16, 4)?, big(20, 4)?)
+    } else if file.starts_with(b"GIF8") {
+        (little(6, 2)?, little(8, 2)?)
+    } else if file.starts_with(b"\xff\xd8") {
+        // The size is in the first segment of this kind. A smaller image inside another segment is skipped with it.
+        let mut at = 2;
+        loop {
+            match big(at, 2)? {
+                0xffff => at += 1,
+                0xffc4 | 0xffc8 | 0xffcc => at += 2 + big(at + 2, 2)? as usize,
+                0xffc0..=0xffcf => break (big(at + 7, 2)?, big(at + 5, 2)?),
+                0xff01..=0xfffe => at += 2 + big(at + 2, 2)? as usize,
+                _ => return None,
+            }
+        }
+    } else if file.starts_with(b"RIFF") && file.get(8..12)? == b"WEBP" {
+        match file.get(12..16)? {
+            b"VP8 " => (little(26, 2)? & 0x3fff, little(28, 2)? & 0x3fff),
+            b"VP8L" => {
+                let sizes = little(21, 4)?;
+                ((sizes & 0x3fff) + 1, (sizes >> 14 & 0x3fff) + 1)
+            }
+            b"VP8X" => (little(24, 3)? + 1, little(27, 3)? + 1),
+            _ => return None,
+        }
+    } else {
+        return None;
+    };
+    // No image that the model takes is larger than this.
+    ((1..=65_535).contains(&width) && (1..=65_535).contains(&height)).then_some(width * height)
 }
 
 /// Time of the day of a date such as `2026-12-26T23:10:11.372Z`.
@@ -472,6 +548,62 @@ mod tests {
             assert_eq!(program(command), Some(name), "{command}");
         }
         assert_eq!(program("cd /work"), None);
+    }
+
+    /// The beginning of an image of 1500 x 1000 in each format, and then what would be the rest of it.
+    fn images() -> Vec<(&'static str, Vec<u8>)> {
+        let (w, h) = (1500u32, 1000u32);
+        let [wide, high] = [w, h].map(|n| (n as u16).to_be_bytes());
+        let less = |n: u32| (n - 1).to_le_bytes()[..3].to_vec();
+        // The first segment has a smaller image inside, as a camera leaves it.
+        let inside = [&b"\xff\xe1\x00\x0b"[..], b"\xff\xc0\x00\x11\x08\x00\x01\x00\x01"].concat();
+        let size = [&b"\xff\xff\xc2\x00\x11\x08"[..], &high, &wide, b"\x03"].concat();
+        vec![
+            ("png", [&b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR"[..], &w.to_be_bytes(), &h.to_be_bytes()].concat()),
+            ("gif", [&b"GIF89a"[..], &w.to_le_bytes()[..2], &h.to_le_bytes()[..2]].concat()),
+            ("jpeg", [&b"\xff\xd8"[..], &inside, &size].concat()),
+            (
+                "webp",
+                [&b"RIFF\0\0\0\0WEBPVP8 \0\0\0\0\0\0\0\x9d\x01\x2a"[..], &w.to_le_bytes()[..2], &h.to_le_bytes()[..2]]
+                    .concat(),
+            ),
+            ("webp", [&b"RIFF\0\0\0\0WEBPVP8L\0\0\0\0\x2f"[..], &((w - 1) | (h - 1) << 14).to_le_bytes()].concat()),
+            ("webp", [&b"RIFF\0\0\0\0WEBPVP8X\0\0\0\0\0\0\0\0"[..], &less(w), &less(h)].concat()),
+        ]
+    }
+
+    fn base64(bytes: &[u8]) -> String {
+        let digits = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut text = String::new();
+        for three in bytes.chunks(3) {
+            let all = three.iter().enumerate().fold(0u32, |all, (i, b)| all | u32::from(*b) << (16 - 8 * i));
+            (0..=three.len()).for_each(|i| text.push(digits[(all >> (18 - 6 * i) & 63) as usize].into()));
+            (three.len()..3).for_each(|_| text.push('='));
+        }
+        text
+    }
+
+    #[test]
+    fn an_image_weighs_by_its_pixels_and_without_them_it_is_unknown() {
+        let part = |data: String| serde_json::json!({"type": "image", "source": {"type": "base64", "media_type": "image/x", "data": data}});
+        let tokens = 1500 * 1000 / 750;
+        for (kind, start) in images() {
+            for rest in [0, 100, 90_000] {
+                let file = [start.clone(), vec![7; rest]].concat();
+                let image = serde_json::json!([part(base64(&file)), {"type": "text", "text": "12345"}]);
+                assert_eq!(weight(&image), Some(4 * tokens + 5), "{kind} with {rest} more bytes");
+                assert!(size(&image) > (rest * 4 / 3) as u64, "what was returned is still the whole answer");
+            }
+            assert_eq!(pixels(&start[..start.len() - 2]), None, "{kind} without its size");
+        }
+        let empty = b"GIF89a\0\0\x01\0";
+        for data in [String::new(), "[removed: API key]".into(), base64(b"not an image"), base64(empty)] {
+            assert_eq!(weight(&serde_json::json!([part(data)])), None);
+        }
+        assert_eq!(weight(&serde_json::json!([{"type": "image", "source": {"type": "url"}}])), None);
+        for text in [serde_json::json!("12345"), Value::Null, serde_json::json!([{"type": "other"}])] {
+            assert_eq!(weight(&text), Some(size(&text)));
+        }
     }
 
     #[test]

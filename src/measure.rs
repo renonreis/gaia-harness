@@ -60,7 +60,7 @@ pub struct Check {
     pub gap: bool,
 }
 
-/// A long command of the agent.
+/// A long command of the agent, or one that it left in the background.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Long {
     /// Its first line, as the terminal shows it.
@@ -72,6 +72,9 @@ pub struct Long {
     pub memory_bytes: Option<u64>,
     /// As in `Check`.
     pub gap: bool,
+    /// Nothing says when it ended, so it counts until the agent did.
+    #[serde(default)]
+    pub background: bool,
 }
 
 /// What one step used.
@@ -124,6 +127,11 @@ impl Sandbox {
     fn whole(&self) -> bool {
         self.measured == self.times && self.gap_seconds == 0
     }
+
+    /// The layer destroys the ones of a difference and of a copy by itself, so there is no last reading of their CPU.
+    fn cpu_whole(&self) -> bool {
+        self.whole() && !self.name.ends_with("-diff") && !self.name.ends_with("-copy")
+    }
 }
 
 impl std::fmt::Display for Measures {
@@ -132,10 +140,11 @@ impl std::fmt::Display for Measures {
             return write!(f, "Sandboxes: none");
         }
         let whole = self.sandboxes.iter().all(Sandbox::whole);
+        let cpu = self.sandboxes.iter().all(Sandbox::cpu_whole);
         let disk = whole && self.sandboxes.iter().all(|s| s.used.disk_bytes.is_some());
-        write!(f, "Sandboxes, all together: {}", self.whole.text(whole, whole, disk))?;
+        write!(f, "Sandboxes, all together: {}", self.whole.text(cpu, whole, disk))?;
         for s in &self.sandboxes {
-            write!(f, "\n  - {}: {}", s.name, s.used.text(s.whole(), s.whole(), s.whole()))?;
+            write!(f, "\n  - {}: {}", s.name, s.used.text(s.cpu_whole(), s.whole(), s.whole()))?;
             if s.times > 1 {
                 write!(f, ", {}x", s.times)?;
             }
@@ -158,6 +167,10 @@ impl std::fmt::Display for Measures {
         }
         write!(f, "\nCommands of the agent, with the peak memory of its whole sandbox while each one ran:")?;
         for c in &self.commands {
+            if c.background {
+                write!(f, "\n  - in the background, not measured: {}", progress::cut(&c.command))?;
+                continue;
+            }
             let peak = match c.together {
                 true => "not measured, because another one ran at the same time".into(),
                 false => shown(c.memory_bytes, !c.gap, size),
@@ -203,6 +216,7 @@ struct Running {
     command: String,
     since: Instant,
     together: bool,
+    background: bool,
     memory: Option<u64>,
     disk: Option<u64>,
     /// When its sandbox was last read.
@@ -213,7 +227,8 @@ struct Running {
 impl Running {
     fn new(id: &str, sandbox: &str, command: String, now: Instant) -> Self {
         let (id, sandbox) = (id.into(), sandbox.into());
-        Self { id, sandbox, command, since: now, together: false, memory: None, disk: None, read: now, gap: false }
+        let (together, background, gap) = (false, false, false);
+        Self { id, sandbox, command, since: now, together, background, memory: None, disk: None, read: now, gap }
     }
 
     fn until(&mut self, now: Instant) {
@@ -364,26 +379,33 @@ impl State {
                 let together = !self.running.is_empty();
                 self.running.iter_mut().for_each(|r| r.together = true);
                 let running = Running::new(id, sandbox, progress::action(part), now);
-                self.running.push(Running { together, ..running });
+                let background = part["input"]["run_in_background"] == true;
+                self.running.push(Running { together, background, ..running });
             } else if kind == "tool_result"
                 && let Some(at) = self.running.iter().position(|r| Some(r.id.as_str()) == id("tool_use_id"))
             {
-                let r = self.running.remove(at);
-                self.ended(r, now);
+                // The answer of one in the background only says that it started. Claude Code may also put one there by itself.
+                let r = &mut self.running[at];
+                r.background |= event["tool_use_result"]["backgroundTaskId"].is_string();
+                r.background &= part["is_error"] != true;
+                if !r.background {
+                    let r = self.running.remove(at);
+                    self.ended(r, now);
+                }
             }
         }
     }
 
     fn ended(&mut self, mut r: Running, now: Instant) {
         let took = now.saturating_duration_since(r.since);
-        if took < LONG {
+        if took < LONG && !r.background {
             self.short += 1;
             return;
         }
-        let memory_bytes = r.memory.filter(|_| !r.together);
+        let memory_bytes = r.memory.filter(|_| !r.together && !r.background);
         r.until(now);
-        let (seconds, together, gap) = (took.as_secs(), r.together, r.gap);
-        self.commands.push(Long { command: r.command, seconds, together, memory_bytes, gap });
+        let (seconds, together, gap, background) = (took.as_secs(), r.together, r.gap, r.background);
+        self.commands.push(Long { command: r.command, seconds, together, memory_bytes, gap, background });
     }
 
     fn measures(&self) -> Measures {
@@ -648,6 +670,77 @@ mod tests {
         assert!(text.contains(line), "{text}");
         assert_eq!(Measures::default().to_string(), "Sandboxes: none");
         assert_eq!((size(0), size(4096)), ("0 MB".into(), "less than 1 MB".into()));
+    }
+
+    #[test]
+    fn the_cpu_of_a_difference_and_of_a_copy_is_at_least_and_so_is_the_whole() {
+        for name in ["agent-diff", "agent-copy"] {
+            let (mut s, now) = (State::default(), Instant::now());
+            s.made("agent");
+            read(&mut s, now, &["a agent 1000000000 1048576 0"]);
+            let text = s.measures().to_string();
+            assert!(text.contains("all together: CPU 1.0 s, ") && text.contains("- agent: CPU 1.0 s, "), "{text}");
+            s.made(name);
+            read(
+                &mut s,
+                now,
+                &["a agent 1000000000 1048576 0", "b x 0 0 0", &format!("c {name} 2000000000 1048576 0")],
+            );
+            s.closed(None, now);
+            let text = s.measures().to_string();
+            // Only the CPU goes on after the last reading.
+            assert!(text.contains("all together: CPU at least 3.0 s, peak memory 2 MB, disk 0 MB"), "{text}");
+            assert!(text.contains(&format!("- {name}: CPU at least 2.0 s, peak memory 1 MB, disk 0 MB")), "{text}");
+            assert!(text.contains("- agent: CPU 1.0 s, "), "the others say what they used: {text}");
+        }
+    }
+
+    #[test]
+    fn a_command_in_the_background_goes_on_until_the_agent_ends() {
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let bash = |id: &str, background: bool| {
+            let input = json!({"command": id, "run_in_background": background});
+            json!({"message": {"content": [{"type": "tool_use", "id": id, "name": "Bash", "input": input}]}})
+        };
+        let end = |id: &str, error: bool| json!({"message": {"content": [{"type": "tool_result", "tool_use_id": id, "is_error": error}]}});
+        // Claude Code also puts one there by itself, when it takes too long, and says so next to the answer.
+        let moved = |id: &str| {
+            let mut event = end(id, false);
+            event["tool_use_result"] = json!({"backgroundTaskId": "b1"});
+            event
+        };
+        for (asked, answer) in [(true, end("server", false)), (false, moved("server"))] {
+            let meter = Meter::default();
+            let mut s = meter.state();
+            s.event("agent", &bash("server", asked), at(0));
+            s.event("agent", &answer, at(1));
+            s.event("agent", &bash("build", false), at(2));
+            read(&mut s, at(9), &["a agent 1 1048576 -"]);
+            s.event("agent", &end("build", false), at(20));
+            drop(s);
+            let m = meter.measures();
+            let only: Vec<_> = m.commands.iter().map(|c| (c.command.as_str(), c.together, c.memory_bytes)).collect();
+            assert_eq!((only, m.short), (vec![("Bash build", true, None)], 0));
+            meter.agent_ended();
+            let m = meter.measures();
+            assert!(m.short == 0 && m.commands[1].background && !m.commands[0].background, "{m:?}");
+            assert!(m.commands[1].memory_bytes.is_none());
+            let shown = m.to_string();
+            assert!(shown.contains("- in the background, not measured: Bash server"), "{shown}");
+            assert!(!shown.contains("of less than"), "{shown}");
+        }
+        // One that did not even start is not there for the next.
+        let mut s = State::default();
+        s.event("agent", &bash("refused", true), at(0));
+        s.event("agent", &end("refused", true), at(1));
+        s.event("agent", &bash("build", false), at(2));
+        s.event("agent", &end("build", false), at(20));
+        let m = s.measures();
+        assert_eq!((m.short, m.commands.len(), m.commands[0].together), (1, 1, false));
+        // From before the background was known.
+        let old = r#"{"command":"Bash x","seconds":12,"together":false,"memory_bytes":1,"gap":false}"#;
+        assert!(!serde_json::from_str::<Long>(old).unwrap().background);
     }
 
     #[test]

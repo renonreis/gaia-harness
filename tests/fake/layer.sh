@@ -5,7 +5,7 @@ D=$GAIA_STATE/fake/$N
 slow() { [ ! -e "$GAIA_STATE/slow-start" ] || sleep 1.3; }
 build_images() { [ ! -e "$GAIA_STATE/docker-down" ] || { echo 'no Docker' >&2; return 1; }; slow; }
 create() { slow; echo "$1 $CPUS $MEMORY" >> "$GAIA_STATE/sizes"; echo "$1 $GAIA_STACK" >> "$GAIA_STATE/created"; mkdir -p "$D-$1/work"; }
-limits() { echo "${GAIA_CPUS:-5} ${GAIA_MEMORY:-7g}"; }
+limits() { echo "${GAIA_CPUS:-5} ${GAIA_MEMORY:-7g} ${GAIA_DISK:-3072}"; }
 copy_in() { mkdir -p "$D-$1$2" && tar -xf - -C "$D-$1$2"; }
 # Each command gets its own process group, so that destroying the sandbox also ends its children. Only while it
 # starts: with `set -m` still on, Bash may print that an earlier one is done, in the middle of what this one prints.
@@ -49,11 +49,13 @@ get_diff() {
   (cd "$t" && git init -q && git add -A && git -c user.name=a -c user.email=a@localhost commit -qm base
    export GIT_DIR=$t/.git GIT_WORK_TREE=$D-$1/work/repo; git add -A && git diff --cached --binary)
 }
+# What the proxy of a sandbox would have in its log is in its file `access`.
 # The folder leaves its place first: a command that is just starting then fails, instead of being left behind.
 destroy() {
   [ ! -e "$GAIA_STATE/slow-destroy" ] || { touch "$GAIA_STATE/../writing"; sleep 5; }
   local p gone=${D%/*}/.gone-$N-$1; mv "$D-$1" "$gone" 2>/dev/null || return 0
   for p in $(cat "$gone/pids" 2>/dev/null); do kill -9 -- "-$p" 2>/dev/null; done
+  [ ! -e "$gone/access" ] || keep_sites "$1-proxy" "$(count_sites < "$gone/access")"
   # A copy that was being made may still be writing there.
   until rm -rf "$gone" 2>/dev/null; do sleep 0.1; done
 }

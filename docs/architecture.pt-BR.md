@@ -89,7 +89,7 @@ flowchart TB
 | Conferência do contrato | `src/stage.rs` | Compara o que foi prometido com o que foi escrito |
 | Guardas | `src/guard.rs` | Textos, segredos, caminhos protegidos e risco. Grava os logs de uma execução, [sem as chaves que conhece](#o-que-fica-fora-dos-logs) |
 | Registro | `src/record.rs` | Um arquivo SQLite pra todos os projetos: tarefas, com os limites que a pessoa diminuiu e quantas vezes cada uma foi cortada, tentativas, o [tipo de cada parada](#o-tipo-de-uma-parada), custo e o que pagou por ele, o limite de uso que cada tentativa atingiu e quando ele volta, o que os sandboxes dela usaram deste computador, [cada check e cada espera pelo CI](#como-os-checks-e-o-ci-são-registrados), perguntas, correções, o merge de cada pull request e o que cada revisão achou (veja [o que foi entregue](#o-que-foi-entregue)). Também faz e confere uma [cópia de si mesmo](#cópias-do-registro) |
-| Uso | `src/usage.rs` | Tempo, turnos, tokens, custo e ferramentas de cada etapa, pelo que o Claude Code informa. Pra uma que foi cortada, veja [abaixo](#o-que-uma-etapa-cortada-usou). Cobrança e estimativa nunca são somadas. Dos eventos já registrados, também quanto o contexto cresceu depois de cada turno, que é exato, e uma estimativa do que cada comando trouxe pra ele |
+| Uso | `src/usage.rs` | Tempo, turnos, tokens, custo e ferramentas de cada etapa, pelo que o Claude Code informa. Pra uma que foi cortada, veja [abaixo](#o-que-uma-etapa-cortada-usou). Cobrança e estimativa nunca são somadas. Dos eventos já registrados, também quanto o contexto cresceu depois de cada turno, que é exato, e uma estimativa do que cada comando trouxe pra ele. Nela, uma imagem pesa pelos pixels, e sem eles fica `unknown` |
 | Relatório | `src/report.rs` | Custo, tempo, paradas e pull requests de cada projeto num período, só pelo registro. Ele não interpreta os textos dos motivos: esses, e o merge, são `unknown`. Veja [como ler](runbook.pt-BR.md#ver-o-que-cada-projeto-usou-num-período) |
 | Testes que falharam | `src/checks.rs` | Lê os nomes dos testes que falharam do que um check imprimiu |
 | Medidas | `src/measure.rs` | CPU, memória e disco de cada sandbox e proxy, de cada check e de cada comando longo do agente. Veja [como é medido](#o-que-uma-etapa-usa-deste-computador) |
@@ -195,8 +195,8 @@ no [ADR 17](adr/0017-an-adjustment-is-a-new-task-on-the-same-branch.md).
 | Tentativas | 3 | A tarefa para e mostra o que continuava errado |
 | Contratos errados | 2, contados pelo registro, desde a última resposta a uma pergunta do contrato | A tarefa espera, e rodar de novo não chama o agente. `--restart`, ou a issue alterada e aprovada de novo, dá novas tentativas. Com um pull request aberto, é outro ajuste que dá |
 | Linhas alteradas | 750, sem os arquivos de lock | A tarefa para |
-| Disco | 5 GB por sandbox, e 10 GB livres neste computador, ou 20 para começar uma segunda tarefa | Um sandbox acima do limite para a tarefa, menos o de uma cópia, em que só a cópia se perde. Com menos que isso livre neste computador, a tarefa espera, com a última cópia do trabalho, e não chama o agente antes de haver espaço. Sem resposta sobre um sandbox por 30 segundos, ela para, e rodar de novo continua da mesma etapa |
-| CPUs e memória | 4 CPUs e 6 GB por sandbox, em projetos Rust e web, ou o que o `config.toml` diz | Um comando acima da memória é encerrado. Zero, um valor inválido ou mais CPUs ou memória do que o Docker tem é recusado antes de criar o sandbox. Uma segunda tarefa só começa se couber junto com a primeira, contada com a memória com que a primeira começou |
+| Disco | 5 GB por sandbox, ou o que `GAIA_DISK` diz, em MB, que é o que o agente lê, e 10 GB livres neste computador, ou 20 para começar uma segunda tarefa | Um sandbox acima do limite para a tarefa, menos o de uma cópia, em que só a cópia se perde. Com menos que isso livre neste computador, a tarefa espera, com a última cópia do trabalho, e não chama o agente antes de haver espaço. Sem resposta sobre um sandbox por 30 segundos, ela para, e rodar de novo continua da mesma etapa |
+| CPUs e memória | 4 CPUs e 6 GB por sandbox, em projetos Rust e web, ou o que o `config.toml` diz | Um comando acima da memória é encerrado. Zero, um valor inválido ou mais CPUs ou memória do que o Docker tem é recusado antes de criar o sandbox, e a mensagem diz o que mudar: o `config.toml` no `gaia`, e as variáveis `GAIA_*` nos scripts de `sandbox/`. Uma segunda tarefa só começa se couber junto com a primeira, contada com a memória com que a primeira começou |
 | Memória da diferença | 256 MB, ao lado do sandbox do agente | A tarefa falha com o motivo, e o próximo `gaia run` parte da última cópia. Se era uma cópia, só ela se perde |
 | Tamanho da mudança | 20 MB | A tarefa para, antes de a mudança chegar neste computador |
 | Diferença que o revisor recebe | 110.000 bytes, sem o conteúdo dos arquivos de lock e dos binários | A tarefa espera, com o código checado guardado, e diz pra dividir. Rodar de novo mede outra vez, sem o agente. O `gaia review` tem o mesmo máximo |
@@ -302,18 +302,33 @@ nada conta nos limites dele. O disco de um sandbox é o número que a conferênc
   mantém nela enquanto ninguém precisa do espaço. A da etapa inteira é o máximo que os sandboxes dela tiveram ao mesmo tempo.
 - **Um check** tem o sandbox só pra ele, então o que é medido enquanto roda é dele.
 - **Um comando do agente** recebe o pico do sandbox inteiro, só se levou 10 segundos ou mais e nenhum outro comando do agente rodou ao mesmo tempo.
-  O resto é `not measured`: não há ligação confiável. O que um comando deixou rodando em segundo plano também conta no pico dos
-  seguintes.
+  O resto é `not measured`: não há ligação confiável. De um que roda em segundo plano se sabe o começo e não o fim, então ele conta até o
+  agente terminar: nunca é um curto, e os seguintes não rodaram sozinhos. O que uma linha deixa rodando com `&` não é visto, e só conta
+  no pico dos seguintes.
 - **Ela nunca decide nada.** As leituras vêm de um processo e de uma thread que ninguém espera. Quando uma é pedida num
   certo momento, a espera é de até 1 segundo, e não se repete até o Docker responder. O que não foi lido é `unknown`. Depois de 5
-  segundos sem leitura, ou com um sandbox que nunca foi lido, os números dizem `at least`.
+  segundos sem leitura, ou com um sandbox que nunca foi lido, os números dizem `at least`. A CPU dos sandboxes da diferença e das cópias,
+  e o total que as inclui, também: a própria camada os destrói, sem uma última leitura.
 - **Fica guardado** a cada 5 segundos e no fim, como JSON na coluna `measures` da etapa, então uma queda perde pouco. O número do formato do registro não
   mudou: uma versão anterior ignora a coluna. O `gaia review`, que não tem tarefa, escreve `measures.json` junto aos registros dele.
 - **Fica aqui.** Só o `gaia status` mostra. Não está no que um agente recebe, num commit nem no que vai pro GitHub.
 
+## Que sites foram tentados
+Tudo o que sai de um sandbox passa pelo proxy dele, e o log do proxy se perde com ele. Logo antes de remover o proxy, o `sandbox/lib.sh`
+acrescenta ao `sites.log`, na pasta da execução, uma linha pra cada site: sandbox, `allowed` ou `refused`, quantas vezes, e o nome com a porta.
+
+- **Como quer que a etapa termine:** também por um limite, pelo `gaia stop` ou se o `gaia` morre, porque faz parte de destruir o sandbox.
+- **Não atrasa nenhum limite.** O sandbox sai primeiro, e só então o log do proxy dele é lido, por até 5 segundos. Sem ele, uma linha avisa.
+- **Só o nome.** Um endereço inteiro pode ter qualquer coisa. Os pacotes do gateway e o teste que a camada faz não aparecem.
+- **Quem escolhe os nomes é o agente,** então pode haver uma chave num deles. Sai o que tem 8 caracteres seguidos do token ou da chave de API
+  da execução, também em minúsculas ou separado por pontos, e qualquer parte de 20 caracteres ou mais. Depois vem a
+  [busca de todos os logs](#o-que-fica-fora-dos-logs). Uma chave escrita de outro jeito, em pedaços curtos, não é reconhecida.
+- **No máximo 1.000 sites** por sandbox. A última linha diz quantos mais houve.
+- **Fica aqui,** e é um log: comprimido e apagado como os outros.
+
 ## Por quanto tempo os logs ficam
 Um log é o que um agente, um check ou uma instalação imprimiu: `events.jsonl`, `*.log`, `agent-errors.txt` e `measure-errors.txt`, na
-pasta de uma execução. Veja o [ADR 39](adr/0039-how-long-logs-are-kept.md).
+pasta de uma execução. O `sites.log` é um deles. Veja o [ADR 39](adr/0039-how-long-logs-are-kept.md).
 
 - **Comprimidos:** no fim de cada `gaia run`, os de todas as execuções de todos os projetos, menos as 20 mais recentes, com o `gzip` do
   sistema. O original só sai depois que o comprimido foi descomprimido e comparado com ele. Se isso falha, o original fica, uma linha
@@ -335,7 +350,7 @@ formatos são os que o `rules.sh secrets` recusa num pull request. Veja o [ADR 4
   um espaço, um sinal, um número de linha ou alguns deles, como em `12: `, `3 | ` ou `> `.
 - **Se a busca falha,** o log recebe uma linha que diz isso no lugar do resto, e a tarefa continua. Quando faltam eventos, o
   `gaia status` mostra as ferramentas e o contexto como `unknown`.
-- **Fora disso:** o registro, os pedidos, as mudanças e as revisões, o `installs.log`, o que os scripts de `sandbox/` gravam e os
+- **Fora disso:** o registro, os pedidos, as mudanças e as revisões, o `installs.log`, o que os scripts de `sandbox/` gravam, menos o `sites.log`, e os
   logs anteriores a isso. Ali uma chave ainda pode aparecer.
 
 ## Cópias do registro
