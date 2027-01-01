@@ -258,9 +258,13 @@ pub struct Counted {
     pub stage: String,
     /// `None` while it did not end. If nobody is working on it, `gaia` died.
     pub outcome: Option<String>,
+    /// Why it did not pass. `None` if it did, if it did not end or if an earlier version recorded it.
+    pub kind: Option<Kind>,
     pub seconds: Option<u64>,
-    /// Of the checks that ended.
+    /// Of the checks that ended, and of one that was cut, until then.
     pub checks: u64,
+    /// One of the checks is recorded as cut. No other one ran after it.
+    pub cut: bool,
     pub api_equivalent_usd: Option<f64>,
     pub paid_by: Option<PaidBy>,
     /// The task has no step after it.
@@ -1012,7 +1016,8 @@ impl Record {
     pub fn counted(&self, since: &str, until: &str) -> Result<Vec<Counted>> {
         let mut s = self.db.prepare(
             "SELECT id, task, stage, outcome, seconds, (SELECT coalesce(sum(seconds), 0) FROM checks WHERE step = s.id),
-             api_equivalent_usd, paid_by, NOT EXISTS (SELECT 1 FROM steps WHERE task = s.task AND id > s.id)
+             api_equivalent_usd, paid_by, NOT EXISTS (SELECT 1 FROM steps WHERE task = s.task AND id > s.id),
+             kind, EXISTS (SELECT 1 FROM check_details WHERE step = s.id AND cut = 1)
              FROM steps s WHERE date(started, 'localtime') BETWEEN ?1 AND ?2 ORDER BY id",
         )?;
         let step = |r: &Row| {
@@ -1026,6 +1031,8 @@ impl Record {
                 api_equivalent_usd: r.get(6)?,
                 paid_by: paid_by(r, 7)?,
                 last: r.get(8)?,
+                kind: kind(r, "kind")?,
+                cut: r.get(10)?,
             })
         };
         Ok(s.query_map([since, until], step)?.collect::<rusqlite::Result<_>>()?)
