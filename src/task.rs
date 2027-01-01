@@ -262,7 +262,8 @@ impl Harness {
             "MERGED" => {
                 keep::end_merged(&self.record, &mut t)?;
                 say!("Issue #{}: the pull request was merged, so the task is done. {url}", t.issue);
-                Ok(match self.changed(&t)? {
+                // The queue started this because of a new approval, which must not end as if there was nothing to do.
+                Ok(match self.changed(&t, !self.options.unattended)? {
                     Some(issue) => Next::Again(t, issue),
                     None => Next::End(t),
                 })
@@ -273,7 +274,7 @@ impl Harness {
                     (t.state, t.kind, t.reason) = ("waiting".into(), Some(Kind::Other), why.clone());
                     self.record.save(&t)?;
                 }
-                match self.changed(&t)? {
+                match self.changed(&t, true)? {
                     Some(issue) => {
                         t.kind = None;
                         t.reason =
@@ -287,12 +288,17 @@ impl Harness {
         }
     }
 
-    /// The issue, if it is not what the task did. One that cannot be read, such as a deleted one, asks for nothing new.
-    fn changed(&self, t: &Task) -> Result<Option<github::Issue>> {
+    /// The issue, if it is not what the task did. If `may_fail`, one that cannot be read, such as a deleted one, asks for
+    /// nothing new.
+    fn changed(&self, t: &Task, may_fail: bool) -> Result<Option<github::Issue>> {
         let before = github::Issue { title: t.title.clone(), body: t.request.clone() };
         match github::changed_issue(&self.repo, &self.name, t.issue, self.ready_label(), &before) {
             Err(Stop::Failed(why) | Stop::Around(why)) => {
-                eprintln!("gaia: could not see if issue #{} changed: {why}", t.issue);
+                let why = format!("could not see if issue #{} changed: {why}", t.issue);
+                if !may_fail {
+                    return Err(Stop::Around(why));
+                }
+                eprintln!("gaia: {why}");
                 Ok(None)
             }
             result => result,

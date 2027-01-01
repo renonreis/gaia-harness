@@ -87,6 +87,11 @@ const DETAILS: &str = "CREATE TABLE IF NOT EXISTS check_details (
   CREATE TABLE IF NOT EXISTS ci_waits (
     id INTEGER PRIMARY KEY, task INTEGER NOT NULL REFERENCES tasks, started INTEGER NOT NULL, seconds INTEGER)";
 
+/// When the reading of each window came, in seconds since 1970. Without a value, as in a step from before this, the end of the
+/// step is what is known. The number of the format stays here too: an earlier version neither reads nor changes it.
+const READINGS: &str = "ALTER TABLE steps ADD COLUMN five_hour_at INTEGER;
+  ALTER TABLE steps ADD COLUMN seven_day_at INTEGER";
+
 #[derive(Debug, Clone, Default)]
 pub struct Task {
     pub id: i64,
@@ -298,6 +303,11 @@ pub struct Usage {
     /// How much of each subscription window was in use, from 0 to 1.
     pub five_hour: Option<f64>,
     pub seven_day: Option<f64>,
+    /// When each one came, in seconds since 1970. Only for the queue, as `reached`.
+    #[serde(skip)]
+    pub five_hour_at: Option<u64>,
+    #[serde(skip)]
+    pub seven_day_at: Option<u64>,
     /// Only for the queue, so it is not in what `gaia review` writes.
     #[serde(skip)]
     pub reached: Option<Reached>,
@@ -440,7 +450,8 @@ impl Record {
                     && has(db, "steps", "findings")?
                     && has(db, "tasks", "kind")?
                     && has(db, "questions", "images")?
-                    && has(db, "ci_waits", "seconds")?,
+                    && has(db, "ci_waits", "seconds")?
+                    && has(db, "steps", "seven_day_at")?,
             )
         };
         if version(&db)? != 2 || !whole(&db)? {
@@ -478,6 +489,9 @@ impl Record {
             }
             if !has(&change, "ci_waits", "seconds")? {
                 change.execute_batch(DETAILS)?;
+            }
+            if !has(&change, "steps", "seven_day_at")? {
+                change.execute_batch(READINGS)?;
             }
             change.commit()?;
         }
@@ -642,7 +656,7 @@ impl Record {
         self.db.execute(
             "UPDATE steps SET claude = ?2, seconds = ?3, turns = ?4, tokens_in = ?5, tokens_cache_written = ?6,
              tokens_cache_read = ?7, tokens_out = ?8, api_equivalent_usd = ?9, five_hour = ?10, seven_day = ?11,
-             paid_by = ?12, reached = ?13
+             paid_by = ?12, reached = ?13, five_hour_at = ?14, seven_day_at = ?15
              WHERE id = ?1",
             params![
                 step,
@@ -657,7 +671,9 @@ impl Record {
                 u.five_hour,
                 u.seven_day,
                 u.paid_by.map(PaidBy::name),
-                reached
+                reached,
+                u.five_hour_at,
+                u.seven_day_at
             ],
         )?;
         Ok(())
@@ -849,14 +865,15 @@ impl Record {
     /// paid for does not count.
     pub fn subscription(&self, since: u64) -> Result<Subscription> {
         // Of a window that came back after the reading, what was used is not known anymore. The step that reached the limit
-        // may only have ended after that.
+        // may only have ended after that. A reading is from when it came, and not from the end of its step, if that is known.
         let last = |window: &str, age: &str, came_back: &str| {
             format!(
-                "(SELECT {window} FROM steps s WHERE {window} IS NOT NULL AND paid_by IS NOT 'api_key'
-                  AND coalesce(ended, started) > datetime('now', '-{age}')
+                "(SELECT {window} FROM (SELECT *, coalesce({window}_at, unixepoch(coalesce(ended, started))) AS came
+                                         FROM steps) s WHERE {window} IS NOT NULL AND paid_by IS NOT 'api_key'
+                  AND came > unixepoch('now', '-{age}')
                   AND NOT EXISTS (SELECT 1 FROM limits WHERE at <= unixepoch() AND {came_back}
-                                  AND (limits.step = s.id OR unixepoch(coalesce(s.ended, s.started)) < at))
-                  ORDER BY id DESC LIMIT 1)"
+                                  AND (limits.step = s.id OR came < at))
+                  ORDER BY came DESC, id DESC LIMIT 1)"
             )
         };
         // Without a name, it counts as the 5 hour one, so that the weekly reading still holds. A weekly limit of one model
@@ -1136,6 +1153,74 @@ mod tests {
         step("limited", None, Some((-5, None)));
         step("after", Some(0.9), None);
         assert_eq!(says(), (Some(0.9), Some(0.9), false, true), "a reading from after it came back counts");
+        drop(record);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_reading_is_as_old_as_when_it_came_and_not_as_the_end_of_its_step() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/record-came-{}", std::process::id()));
+        let record = Record::open(&folder).unwrap();
+        let mut t = Task { repo: "o/r".into(), issue: 7, stage: "plan".into(), ..Task::default() };
+        record.add_task(&mut t).unwrap();
+        let now: u64 = record.db.query_row("SELECT unixepoch()", [], |r| r.get(0)).unwrap();
+        // Each step ends now.
+        let step = |run: &str, used: f64, ago: Option<u64>, reached: Option<Reached>| {
+            let (used, at) = (reached.is_none().then_some(used), ago.map(|ago| now - ago));
+            let (five_hour_at, seven_day_at) = (at, at);
+            let usage =
+                Usage { five_hour: used, seven_day: used, five_hour_at, seven_day_at, reached, ..Usage::default() };
+            let id = record.start_step(&t, 1, run, "m", "e").unwrap();
+            record.save_usage(id, &usage).unwrap();
+            record.end_step(id, "passed", None, "").unwrap();
+        };
+        let says = || {
+            let s = record.subscription(0).unwrap();
+            (s.five_hour, s.seven_day)
+        };
+        let hour = 3600;
+        step("a week", 0.9, Some(7 * 24 * hour + 60), None);
+        assert_eq!(says(), (None, None));
+        step("6 hours", 0.8, Some(6 * hour), None);
+        assert_eq!(says(), (None, Some(0.8)));
+        step("2 minutes", 0.7, Some(120), None);
+        step("3 minutes", 0.6, Some(180), None);
+        assert_eq!(says(), (Some(0.7), Some(0.7)), "the last one to come, and not the one of the last step");
+        // The limit of each window came back a minute ago, in the middle of those steps.
+        let back = |window: &str| Some(Reached { resets_at: now - 60, window: Some(window.into()) });
+        step("5 hour limit", 0.0, None, back("five_hour"));
+        assert_eq!(says(), (None, Some(0.7)));
+        step("weekly limit", 0.0, None, back("seven_day"));
+        assert_eq!(says(), (None, None));
+        step("after", 0.2, Some(30), None);
+        assert_eq!(says(), (Some(0.2), Some(0.2)));
+        // As the version before this left it.
+        step("old", 0.3, None, None);
+        assert_eq!(says(), (Some(0.3), Some(0.3)), "without its time, it is from the end of its step");
+        drop(record);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_record_without_the_time_of_the_readings_gets_it_and_keeps_the_rest_and_the_format() {
+        let folder =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/record-readings-{}", std::process::id()));
+        let record = Record::open(&folder).unwrap();
+        let mut t =
+            Task { repo: "o/r".into(), issue: 7, title: "kept".into(), stage: "plan".into(), ..Task::default() };
+        record.add_task(&mut t).unwrap();
+        let step = record.start_step(&t, 1, "r1", "m", "e").unwrap();
+        record.save_usage(step, &Usage { five_hour: Some(0.4), seven_day: Some(0.5), ..Usage::default() }).unwrap();
+        // The only difference from the version before.
+        let drop_them = "ALTER TABLE steps DROP COLUMN five_hour_at; ALTER TABLE steps DROP COLUMN seven_day_at";
+        record.db.execute_batch(drop_them).unwrap();
+        drop(record);
+        let record = Record::open(&folder).unwrap();
+        let s = record.subscription(0).unwrap();
+        assert_eq!((s.five_hour, s.seven_day), (Some(0.4), Some(0.5)));
+        assert_eq!(record.latest("o/r", 7).unwrap().unwrap().title, "kept");
+        let version: i64 = record.db.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(version, 2, "an earlier version refuses any other number");
         drop(record);
         fs::remove_dir_all(folder).unwrap();
     }

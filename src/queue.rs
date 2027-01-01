@@ -216,7 +216,11 @@ impl Queue {
             Ok(issue) => issue,
             Err(why) => return Ok(Some(format!("it {why}"))),
         };
-        if let Some(why) = self.record.refused(one)? {
+        // A task with the approved text only exists if `gaia run` began it after the refusal, so what counts is how it is.
+        let began = |t: Task| t.title == issue.title && t.request == issue.body;
+        if let Some(why) = self.record.refused(one)?
+            && !self.record.latest(repo, *number)?.is_some_and(began)
+        {
             return Ok(Some(format!("no task began the last time. To try again, approve it again. {why}")));
         }
         if self.elsewhere(repo, *number)? {
