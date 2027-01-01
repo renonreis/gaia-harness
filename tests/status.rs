@@ -244,6 +244,14 @@ fn an_interrupted_step_shows_what_was_measured_and_the_rest_as_unknown() {
 }
 
 #[test]
+fn events_that_were_not_all_written_are_unknown() {
+    let missing = r#"{"type":"gaia","subtype":"not_written","text":"the search for keys failed, so the rest was not written here"}"#;
+    let events =
+        [turn("m1", 10_000, &[bash("a", "cargo test")]), returned("a", 9), missing.into(), turn("m2", 11_000, &[])];
+    assert_eq!(context("status-not-written", &events), "unknown", "a part of it must not look like the whole");
+}
+
+#[test]
 fn a_command_in_the_status_cannot_command_the_terminal() {
     let events = [
         turn("m1", 10_000, &[bash("a", r"a\u001b[2J\u0007\u009b1mb\u202ec\u200bd\rforged\nforged"), bash("b", "漢字")]),

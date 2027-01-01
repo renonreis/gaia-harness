@@ -50,6 +50,7 @@ changes, a new record replaces the old one and says so.
 | [43](0043-at-the-usage-limit-the-task-pauses.md) | At the usage limit, the task pauses (replaces part of 4) |
 | [44](0044-the-operations-of-the-sandbox-layer.md) | The operations of the sandbox layer (replaces part of 1) |
 | [45](0045-a-github-token-only-for-gaia.md) | A GitHub token only for `gaia` (replaces part of 13) |
+| [46](0046-keys-stay-out-of-the-logs.md) | Keys with a known format stay out of the logs |
 
 **Format:** context, decision, alternatives and consequences, in up to one page. Only list alternatives that were
 really considered.

@@ -283,6 +283,7 @@ fn a_new_copy_comes_after_24_hours_and_the_7_newest_stay_with_what_is_of_the_per
     keep::back_up(&record).unwrap();
     assert_eq!(copies(&state).len(), 1, "not a day yet");
     age(&state, "-1441 minutes");
+    let aged = copies(&state).pop().unwrap();
     keep::back_up(&record).unwrap();
     assert_eq!(copies(&state).len(), 2);
 
@@ -315,7 +316,7 @@ fn a_new_copy_comes_after_24_hours_and_the_7_newest_stay_with_what_is_of_the_per
     let is_mine = |name: &String| mine.contains(&name.as_str()) || name == "gaia-20200101-000000.db";
     let (kept, left): (Vec<_>, Vec<_>) = copies(&state).into_iter().partition(is_mine);
     assert_eq!((kept.len(), left.len()), (4, 7), "{left:?}");
-    old.push(made("-1441 minutes"));
+    old.push(aged);
     old.sort();
     assert_eq!(left[..6], old[3..], "the oldest ones go");
     assert!(folder.join("gaia-20200101-000000.db.old").exists() && before == bytes());

@@ -741,7 +741,7 @@ impl Harness {
     fn install(&self, layer: &Layer, name: &str, rules: &Rules) -> Result<Option<String>> {
         let Some(install) = rules.install else { return Ok(None) };
         let output = layer.shell(name, REPO, install)?;
-        private::write(&layer.folder().join("install.log"), &output.stdout)?;
+        guard::Log::whole(&layer.folder().join("install.log"), &output.stdout)?;
         let failed = || format!("`{install}` failed:\n{}", cmd::tail(&output.stdout, 20));
         Ok((!output.status.success()).then(failed))
     }

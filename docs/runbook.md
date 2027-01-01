@@ -48,6 +48,9 @@ stay in the record and are not shown.
 The merges and the findings of the reviews stay in the record, and the older version ignores them. A task that it starts has
 its merge as `unknown` when you come back to the newer one, until GitHub confirms it.
 
+A version from before the [markers in the logs](#a-task-stopped) writes keys to the new logs again. What was already replaced does not
+come back.
+
 Take out the settings that the older version does not know, because it refuses the whole file:
 
 - **In your [`config.toml`](configuration.md):** `cpus`, `memory` and `projects`.
@@ -114,6 +117,13 @@ gaia run <issue>         # continues, with more time if it had none; starts over
 The logs of each attempt are in `~/.local/state/gaia/runs/<run>`: `events.jsonl` has what the agent did, `change.diff`
 what it wrote, `check-*.log` the checks, `review.json` what the reviewer found, and `measure-errors.txt` why something could not be measured.
 The name of an [old log](#old-logs) ends in `.gz`.
+
+- **`[removed: ...]` in a log:** a key with a known format was there, and the marker says its kind. It was never written to the log
+  and does not come back. If the key is real, revoke it: whoever printed it could read it. It may still be in
+  [what is not a log](architecture.md#what-stays-out-of-the-logs).
+- **"the search for keys failed, so the rest was not written here":** that part of the log is lost, and the task was not affected.
+  `gaia status <issue>` shows the tools and the context of that attempt as `unknown`. The search needs `bash` and `perl`: see if
+  `echo test | scripts/rules.sh redact`, in this repository, prints `test`.
 
 `gaia status` shows the kind of each stop, such as `time`, `gate` or `finding`: after the state in the list, and as `Kind` in the
 details, for the task and for each attempt that did not pass. The [table](architecture.md#the-kind-of-a-stop) says what each

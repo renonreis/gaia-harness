@@ -4,6 +4,7 @@
 #   rules.sh title < title         the same, and requires Conventional Commits
 #   rules.sh commits <range>       applies "text" to each commit, including author and committer
 #   rules.sh secrets < text        rejects keys and tokens with a known format; does not repeat them
+#   rules.sh redact [events] < log  puts a marker in the place of each of them; "events" keeps each line valid JSON
 #   rules.sh pairs <range>         warns about a document that changed without its version in the other language
 #   rules.sh merge <PR number>     run before merging: checks what GitHub is going to record
 set -euo pipefail
@@ -63,8 +64,8 @@ text() {
   '
 }
 
-secrets() {
-  perl -0777 -ne '
+# Used by both functions below, so what one refuses is what the other takes out.
+SECRETS='
     my @rules = (
       ["GitHub token",     qr/\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{50,})/],
       ["Anthropic key",    qr/\bsk-ant-[A-Za-z0-9_-]{20,}/],
@@ -76,10 +77,173 @@ secrets() {
       ["private key",      qr/-----BEGIN [A-Z ]*PRIVATE KEY-----/],
       ["password in link", qr{\b[a-z][a-z0-9+.-]*://[^\s/:@]+:[^\s/:@]{6,}@}],
     );
+'
+
+secrets() {
+  perl -0777 -ne "$SECRETS"'
     my $bad = 0;
     for my $r (@rules) { if (/$r->[1]/) { print STDERR "FORBIDDEN (secret): $r->[0]\n"; $bad = 1 } }
     exit $bad;
   '
+}
+
+# Prints each line as soon as it was searched. If it does not end with 0, something may be missing.
+redact() {
+  perl -e "$SECRETS"'
+    my ($private) = map { $_->[1] } grep { $_->[0] eq "private key" } @rules;
+    my $end = qr/-----END [A-Z ]*PRIVATE KEY-----/;
+    my $longest = 30_000;    # characters of a private key, with what a program may print before each line
+    my $base64 = "[A-Za-z0-9+/=]";
+    # \xfe, which is in no UTF-8 text, goes where each string of a list starts. Only there, up to four numbers and signs may
+    # come before a line of the key, as in "12: ", "3 | " or "> ". The last two signs are arrows and bars, also escaped.
+    my $sign = qr/[-+<>|:.()\[\]]|\xe2(?:\x86\x92|\x94\x82)|\xffu(?:2192|2502)\xff/;
+    my $start = qr/(?:\xfe(?:[ \t]*(?:\d+|$sign)){0,4}+[ \t]*)?+/;
+    $SIG{ALRM} = "DEFAULT";
+    $| = 1;
+    binmode $_ for *STDIN, *STDOUT;
+
+    # Where the private key ends, given where its first line does. Without its last line, it goes up to what does not look
+    # like a key.
+    my $block = sub {
+      my ($text, $from) = @_;
+      pos($$text) = $from;
+      return $+[0] if $$text =~ /$end/g && $-[0] - $from <= $longest;
+      pos($$text) = $from;
+      $$text =~ /\G[^\n]*$base64{40}[^\n]*/gc;
+      1 while $$text =~ /\G\r?\n(?:[^\n]*$base64{40}[^\n]*|$start(?:(?:Proc-Type|DEK-Info):[^\n]*|[ \t]*$base64*[ \t]*\r?(?=\n|\z)))/gc;
+      return pos $$text;
+    };
+    # Everything is found before anything is taken out: a key inside another one must not leave the rest of it behind.
+    my $clean = sub {
+      my ($text) = @_;
+      while (1) {
+        my (@found, @parts);
+        for my $r (@rules) {
+          pos($text) = 0;
+          while ($text =~ /$r->[1]/g) {
+            my ($from, $to) = ($-[0], $+[0]);
+            pos($text) = $to = $block->(\$text, $to) if $r->[1] eq $private;
+            push @found, [$from, $to, $r->[0]];
+          }
+        }
+        return $text if !@found;
+        for my $f (sort { $a->[0] <=> $b->[0] } @found) {
+          if (!@parts || $f->[0] >= $parts[-1][1]) { push @parts, $f }
+          elsif ($f->[1] > $parts[-1][1]) { $parts[-1][1] = $f->[1] }
+        }
+        my ($new, $at) = ("", 0);
+        for my $p (@parts) {
+          $new .= substr($text, $at, $p->[0] - $at) . "[removed: $p->[2]]";
+          $at = $p->[1];
+        }
+        $text = $new . substr $text, $at;
+      }
+    };
+    # The inside of a JSON string is searched as what it means: in "\nghp_", the "n" is not a letter before the key. It only
+    # changes if something was found. \xff, which is in no UTF-8 text, goes around a character that stays escaped.
+    my %short = (n => "\n", t => "\t", r => "\r", b => "\b", f => "\f");
+    my $plain = sub {
+      my ($text) = @_;
+      $text =~ s{\\(?:u([0-9a-fA-F]{4})|(.))}
+        {defined $1 ? hex $1 < 128 ? chr hex $1 : "\xffu$1\xff" : $short{$2} // $2}gse;
+      return $text;
+    };
+    my $string = sub {
+      my ($raw) = @_;
+      my $text = $plain->($raw);
+      my $new = $clean->($text);
+      return $raw if $new eq $text;
+      $new =~ s/\xfe//g;
+      $new =~ s/(["\\])/\\$1/g;
+      $new =~ s/([\x00-\x1f])/sprintf "\\u%04x", ord $1/ge;
+      $new =~ s/\xff(u[0-9a-fA-F]{4})\xff/\\$1/g;
+      return $new;
+    };
+    # Strings that follow each other in a list, each with what comes before it, its inside and its last quote. A private key
+    # may have one line in each: the ones that it goes through become a single string, and only then it is taken out.
+    my $strings = sub {
+      my (@start, @joined);
+      my $all = "";
+      for my $s (@_) {
+        $all .= "\n\xfe" if @start;
+        push @start, length $all;
+        $all .= $plain->($s->[1]);
+      }
+      while (@_ > 1 && $all =~ /$private/g) {
+        my ($from, $to) = ($-[0], $+[0]);
+        pos($all) = $to = $block->(\$all, $to);
+        $joined[$_] = 1 for grep { $start[$_] > $from && $start[$_] <= $to } 1 .. $#start;
+      }
+      my ($new, $first) = ("", 0);
+      while ($first < @_) {
+        my $last = $first;
+        $last++ while $joined[$last + 1];
+        $new .= $_[$first][0] . "\"" . $string->(join "\\n\xfe", map { $_->[1] } @_[$first .. $last]) . $_[$last][2];
+        $first = $last + 1;
+      }
+      return $new;
+    };
+    # Each field and each list apart, so that nothing goes from one to the next. A line that was cut is also searched as text.
+    my $event = sub {
+      my ($line) = @_;
+      my $newline = $line =~ s/(\r?\n)\z// ? $1 : "";
+      my ($new, $whole, $before) = ("", 1, "");
+      my (@inside, @strings);
+      my $flush = sub {
+        $new .= $strings->(@strings) . $before;
+        ($before, @strings) = ("");
+      };
+      pos($line) = 0;
+      while (pos $line < length $line) {
+        if ($line =~ /\G"/gc) {
+          my $from = pos $line;
+          1 while $line =~ /\G(?:[^"\\]+|\\.)/gcs;
+          my $raw = substr $line, $from, pos($line) - $from;
+          my $quote = $line =~ /\G"/gc ? "\"" : "";
+          $whole = 0 if !$quote;
+          push @strings, [$before, $raw, $quote];
+          $before = "";
+          $flush->() if !@inside || $inside[-1] ne "[";
+        } elsif ($line =~ /\G([\s\d,:.+\-eE]+|true|false|null)/gc) {
+          $before .= $1;
+        } elsif ($line =~ /\G([\[\]{}])/gc) {
+          my $edge = $1;
+          $flush->();
+          $new .= $edge;
+          if ($edge =~ /[\[{]/) { push @inside, $edge } else { pop @inside }
+        } else {
+          $line =~ /\G([^"]+)/gc;
+          $before .= $1;
+          $whole = 0;
+        }
+      }
+      $flush->();
+      return ($whole ? $new : $clean->($new)) . $newline;
+    };
+    # A search that takes too long ends all of it, instead of holding who writes.
+    my $write = sub {
+      my ($search, $text) = @_;
+      alarm 60;
+      my $new = $search->($text);
+      alarm 0;
+      print $new or exit 1;
+    };
+    my $is_event = sub { @ARGV && $ARGV[0] eq "events" && $_[0] =~ /^\s*\{/ };
+    my $is_open = sub {
+      my $from;
+      $from = $+[0] while $_[0] =~ /$private/g;
+      return defined $from && length($_[0]) - $from <= $longest && substr($_[0], $from) !~ $end;
+    };
+    while (defined(my $line = <STDIN>)) {
+      if ($is_event->($line)) { $write->($event, $line); next }
+      # A private key has many lines, and only all of them say where it ends.
+      while ($is_open->($line) && defined(my $next = <STDIN>)) {
+        if ($is_event->($next)) { $write->($event, $next) } else { $line .= $next }
+      }
+      $write->($clean, $line);
+    }
+    close STDOUT or exit 1;
+  ' "$@"
 }
 
 title() {
@@ -146,8 +310,9 @@ merge() {
 
 case "${1:-}" in
   text | title | secrets) "$1" ;;
+  redact) redact "${2:-text}" ;;
   commits) shift; commits "$@" ;;
   pairs) pairs "${2:?range required}" ;;
   merge) merge "${2:?PR number required}" ;;
-  *) sed -n '2,8s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,9s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 esac

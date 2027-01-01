@@ -87,7 +87,7 @@ flowchart TB
 | Revisão no pull request | `src/public.rs` | O que de uma revisão fica público, e como os textos dela deixam de ter efeito |
 | Instruções | `stages/` | O que o agente lê em cada etapa |
 | Conferência do contrato | `src/stage.rs` | Compara o que foi prometido com o que foi escrito |
-| Guardas | `src/guard.rs` | Textos, segredos, caminhos protegidos e risco |
+| Guardas | `src/guard.rs` | Textos, segredos, caminhos protegidos e risco. Grava os logs de uma execução, [sem as chaves que conhece](#o-que-fica-fora-dos-logs) |
 | Registro | `src/record.rs` | Um arquivo SQLite pra todos os projetos: tarefas, com os limites que a pessoa diminuiu e quantas vezes cada uma foi cortada, tentativas, o [tipo de cada parada](#o-tipo-de-uma-parada), custo e o que pagou por ele, o limite de uso que cada tentativa atingiu e quando ele volta, o que os sandboxes dela usaram deste computador, [cada check e cada espera pelo CI](#como-os-checks-e-o-ci-são-registrados), perguntas, correções, o merge de cada pull request e o que cada revisão achou (veja [o que foi entregue](#o-que-foi-entregue)). Também faz e confere uma [cópia de si mesmo](#cópias-do-registro) |
 | Uso | `src/usage.rs` | Tempo, turnos, tokens, custo e ferramentas de cada etapa, pelo que o Claude Code informa. Pra uma que foi cortada, veja [abaixo](#o-que-uma-etapa-cortada-usou). Cobrança e estimativa nunca são somadas. Dos eventos já registrados, também quanto o contexto cresceu depois de cada turno, que é exato, e uma estimativa do que cada comando trouxe pra ele |
 | Relatório | `src/report.rs` | Custo, tempo, paradas e pull requests de cada projeto num período, só pelo registro. Ele não interpreta os textos dos motivos: esses, e o merge, são `unknown`. Veja [como ler](runbook.pt-BR.md#ver-o-que-cada-projeto-usou-num-período) |
@@ -323,6 +323,20 @@ pasta de uma execução. Veja o [ADR 39](adr/0039-how-long-logs-are-kept.md).
   também qualquer ajuste que a continue. O `gaia clean` sozinho só lista.
 - **Em andamento:** os dois precisam da trava da tarefa, então pulam aquilo em que outro `gaia` está trabalhando.
 - **Nunca tocados:** o registro, as mudanças e as revisões. As tarefas ainda os leem.
+
+## O que fica fora dos logs
+Antes de um log ser gravado, o `rules.sh redact` troca cada chave de formato conhecido por um marcador, como `[removed: AWS key]`. Os
+formatos são os que o `rules.sh secrets` recusa num pull request. Veja o [ADR 46](adr/0046-keys-stay-out-of-the-logs.md).
+
+- **Nunca no disco:** o texto vai da memória pra busca, e só a busca grava no log.
+- **Os eventos continuam JSON válido.** Cada texto deles passa pela busca em separado, e uma linha sem chave não muda.
+- **Uma chave privada sai inteira,** com todas as linhas, também quando cada linha é um texto da mesma lista num evento. A lista
+  fica com um só marcador no lugar de todas elas. Ali, uma chave sem a última linha também sai inteira com algo antes de cada linha:
+  um espaço, um sinal, um número de linha ou alguns deles, como em `12: `, `3 | ` ou `> `.
+- **Se a busca falha,** o log recebe uma linha que diz isso no lugar do resto, e a tarefa continua. Quando faltam eventos, o
+  `gaia status` mostra as ferramentas e o contexto como `unknown`.
+- **Fora disso:** o registro, os pedidos, as mudanças e as revisões, o `installs.log`, o que os scripts de `sandbox/` gravam e os
+  logs anteriores a isso. Ali uma chave ainda pode aparecer.
 
 ## Cópias do registro
 Quando uma etapa começa, e a cada volta de uma fila que espera, o `gaia` copia o registro pra `backups/`, ao lado dele, se a última
