@@ -133,15 +133,14 @@ o/r: 9 step(s) of 3 task(s)
   Estimate at API prices, with a subscription: US$ 6.40. Without the cost of 1 step(s).
   Agent: 52 min 7 s, and unknown in 1 step(s). Checks: 11 min 30 s
   Stops:
-    - paused: 1
     - question (contract): 2
+    - usage: 1
   Pull requests: 1
-    - https://github.com/o/r/pull/10 (merge: unknown)
+    - https://github.com/o/r/pull/10 (merge: 3f2a9c1e7b5d4806a1c2e3f4b5d6a7c8e9f01234 at 2026-12-20T14:03:11Z)
 ```
 
-A charge, an estimate and a cost of unknown origin are never added together, and what was not recorded is `unknown`, never zero. The merge
-of every pull request appears as `unknown` too, but only because this report does not show it yet: `gaia` records it, and
-`gaia status <issue>` shows it. The
+A charge, an estimate and a cost of unknown origin are never added together, and what was not recorded is `unknown`, never zero. Each
+stop has the kind that `gaia status` shows, and each pull request the merge that `gaia` recorded, or `none seen`. The
 [runbook](docs/runbook.md#see-what-each-project-used-in-a-period) says what counts and what each reason means.
 
 ## Documentation

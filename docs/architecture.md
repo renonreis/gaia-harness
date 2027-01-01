@@ -88,7 +88,7 @@ flowchart TB
 | Guards | `src/guard.rs` | Texts, secrets, protected paths and risk. Writes the logs of a run, [without the keys that it knows](#what-stays-out-of-the-logs) |
 | Record | `src/record.rs` | One SQLite file for every project: tasks, with the limits that the person lowered and how many times each was cut, attempts, the [kind of each stop](#the-kind-of-a-stop), cost and what paid for it, the usage limit that each attempt reached and when it comes back, what its sandboxes used of this computer, [each check and each wait for CI](#how-the-checks-and-ci-are-recorded), questions, corrections, the merge of each pull request and what each review found (see [what was delivered](#what-was-delivered)). It also makes and checks a [copy of itself](#copies-of-the-record) |
 | Usage | `src/usage.rs` | Time, turns, tokens, cost and tools of each stage, from what Claude Code reports. For one that was cut, see [below](#what-a-cut-step-used). A charge and an estimate are never added together. From the events already recorded, also how much the context grew after each turn, which is exact, and an estimate of what each command brought into it |
-| Report | `src/report.rs` | Cost, time, stops and pull requests of each project in a period, only from the record. It does not interpret the texts of the reasons: those, and the merge, are `unknown`. See [how to read it](runbook.md#see-what-each-project-used-in-a-period) |
+| Report | `src/report.rs` | Cost, time, stops and pull requests of each project in a period, only from the record. Each stop has its [kind](#the-kind-of-a-stop), and one from before the kinds keeps the name of its outcome. It does not interpret the texts of the reasons, and does not ask GitHub about a merge. See [how to read it](runbook.md#see-what-each-project-used-in-a-period) |
 | Failed tests | `src/checks.rs` | Reads the names of the tests that failed from what a check printed |
 | Measures | `src/measure.rs` | CPU, memory and disk of each sandbox and proxy, of each check and of each long command of the agent. See [how it is measured](#what-a-step-uses-of-this-computer) |
 | Retention | `src/keep.rs` | Copies of the project and of the record, worktrees, and the locks of what is at work. Compresses old logs, and deletes them only when the person asks. See [how long logs are kept](#how-long-logs-are-kept) |
@@ -261,8 +261,8 @@ The final numbers, when they come, take the place of all these. In a review, whi
 both. What the queue decides with, such as the reading of the usage limit, is still only recorded when the agent ends.
 
 ## What was delivered
-The record says which tasks were merged and what their reviews found, so that both can be counted across tasks. No command
-does that yet.
+The record says which tasks were merged and what their reviews found, so that both can be counted across tasks. `gaia report`
+shows the merge of each pull request. No command counts the findings yet.
 
 - **The merge** is in the columns `merge_commit` and `merged_at` of the task, in UTC. Only an answer of GitHub that says
   `MERGED` writes them. An adjustment has the same pull request as the task before it, so both get the same merge: count pull

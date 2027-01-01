@@ -339,45 +339,35 @@ terminam ali; só com `--since`, ele vai até hoje.
 - **Custo:** o que foi cobrado de uma chave de API, a estimativa com assinatura e o que não tem origem conhecida ficam em linhas diferentes,
   nunca somados. `Without the cost of 1 step(s)` quer dizer que falta o valor dessa etapa.
 - **Tempo:** do agente e dos checks. `unknown in 1 step(s)` quer dizer que o tempo real pode ser maior. Um check cortado soma
-  o tempo até ali. A etapa dele ainda aparece como `unknown`, porque, se o próprio `gaia` morreu, o check em andamento não deixou tempo.
-- **As paradas (`Stops`)** vêm de como cada etapa terminou e das perguntas. Elas não são os [tipos](architecture.pt-BR.md#o-tipo-de-uma-parada)
-  que o `gaia status` mostra, então a mesma parada pode ter [dois nomes](#a-mesma-parada-no-gaia-status):
+  o tempo até ali. Se o próprio `gaia` morreu, o check em andamento não deixou tempo, então a etapa dele aparece como `unknown`. Uma etapa
+  cortada sem um check cortado no registro também, porque uma versão anterior não registrava isso.
+- **As paradas (`Stops`)** têm o [tipo](architecture.pt-BR.md#o-tipo-de-uma-parada) que o `gaia status` mostra:
 
   | Motivo | O que aconteceu |
   |---|---|
-  | `failed` | A última tentativa da tarefa não passou, e não houve outra |
-  | `limit`, `out of time`, `no space` | Um limite, o tempo ou o disco acabou |
-  | `paused` | O limite de uso foi atingido |
-  | `interrupted` | O `gaia stop`, ou o `gaia` morreu, também entre duas etapas, como na espera pelo CI; ou a fila deixou a tarefa como estava, porque algo em volta dela falhou |
-  | `refused`, `gave up` | O agente recusou, ou o token do modelo estava na mudança; o agente não tinha nada pra entregar |
-  | `error` | Algo falhou, como o Docker ou a rede |
-  | `waiting` | Só você podia resolver, como uma diferença grande demais pra revisar |
-  | `question (...)` | Ele perguntou sobre o contrato (`contract`), arquivos protegidos (`protected`) ou uma decisão que a revisão achou (`review` ou `security`). Perguntas feitas juntas contam uma vez, mesmo que você tenha respondido na hora |
-  | `unknown` | A etapa não tem resultado, ou o motivo é só um texto, como o CI que não passou. Desses textos, só o do estado atual da tarefa é conhecido: os anteriores não são contados |
+  | `time`, `disk`, `limit` | O tempo, o disco ou outro limite acabou |
+  | `usage` | O limite de uso foi atingido |
+  | `gate` | O contrato, os checks ou uma regra do `gaia` não passaram, e não houve outra tentativa |
+  | `ci` | O CI não passou, não terminou ou não começou |
+  | `finding` | A revisão achou algo que para a mudança. Uma correção que não passou, ou que não chegou ao fim por um limite, pelo tempo ou pelo agente, faz parte dessa parada, também depois que você recomeça |
+  | `question (...)` | Ele perguntou sobre o contrato (`contract`), arquivos protegidos (`protected`) ou uma decisão que a revisão achou (`review` ou `security`). Perguntas feitas juntas contam uma vez, mesmo que você tenha respondido na hora: `question (review, security)` tem os dois tipos |
+  | `question` | O que voltou depois da sua resposta ainda era a mudança que você não queria |
+  | `refusal` | O agente recusou, ou o token do modelo estava na mudança |
+  | `interrupted` | O `gaia stop`, ou o `gaia` morreu, no meio de uma etapa ou entre duas, como na espera pelo CI |
+  | `error` | Algo falhou, como o Docker ou a rede, ou o agente não tinha nada pra entregar |
+  | `other` | O resto, como um conflito ou um pull request fechado |
+  | `unknown` | O registro não diz por quê |
 
+- **Paradas de antes dos tipos** mantêm o nome de como a etapa terminou, porque nada adivinha o tipo: `failed`, `limit`,
+  `out of time`, `no space`, `paused`, `refused`, `gave up`, `error` ou `waiting`. Se o motivo era só um texto, é `unknown`.
+- **Uma parada entre duas etapas,** como o CI que não passou, só é conhecida enquanto é o estado atual da tarefa: as anteriores não são
+  contadas. Desistir com `gaia cancel` não é uma parada.
 - **`Still at work`:** uma etapa que ainda não terminou. Não é uma parada, e o custo e o tempo dela ainda são `unknown`.
 - **Os pull requests** são os das tarefas com uma etapa no período, cada um uma vez, também com ajustes. Eles podem ter sido abertos antes:
   a data não é registrada.
-- **`merge: unknown`:** este comando ainda não mostra o merge, e não consulta o GitHub. O `gaia status <issue>` mostra o que o `gaia`
-  registrou, ou abra o link.
-
-### A mesma parada no `gaia status`
-O `gaia status <issue>` tem os dois nomes: como a etapa terminou, na primeira linha dela, como `execute 1: out of time`, e o tipo, em
-`Kind`. A lista do `gaia status` só tem o tipo da tarefa.
-
-| `gaia report` | Tipo no `gaia status` |
-|---|---|
-| `out of time` | `time` |
-| `no space` | `disk` |
-| `limit` | `limit`, ou `disk` se um sandbox usou demais |
-| `paused` | `usage` |
-| `failed` | `gate`, ou `finding` numa revisão |
-| `refused` | `refusal` |
-| `gave up`, `error` | `error` |
-| `interrupted` | `interrupted`, ou `error` se a fila deixou a tarefa como estava |
-| `waiting` | O do que você tem de resolver, como `limit` pra uma diferença grande demais pra revisar |
-| `question (...)` | `question` |
-| `unknown` | Muitas vezes um conhecido, como `ci` quando o CI não passou: o relatório não lê os tipos |
+- **`merge:`** tem o commit e o horário, em UTC, do merge que está no registro. Este comando não consulta o GitHub: um merge aparece
+  depois que um `gaia run` ou a fila o vê. `none seen` quer dizer que nenhum merge foi visto até agora, e `unknown` é só pra uma tarefa
+  de uma versão anterior, até o GitHub confirmar um merge.
 
 ## Testar só o revisor
 Tudo o que ele lê fica em arquivos, e o resultado também. Serve pros mesmos tipos de projeto de uma tarefa:

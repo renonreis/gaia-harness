@@ -339,45 +339,35 @@ there; with only `--since`, it goes until today.
 - **Cost:** what was charged to an API key, the estimate with a subscription and what has no known origin are in different lines, never
   added together. `Without the cost of 1 step(s)` means that the amount is missing that one.
 - **Time:** of the agent and of the checks. `unknown in 1 step(s)` means that the real time may be higher. A check that was cut
-  adds the time until then. Its step still appears as `unknown`, because if `gaia` itself died, the check at work left no time.
-- **Stops** come from how each step ended and from the questions. They are not the [kinds](architecture.md#the-kind-of-a-stop) that
-  `gaia status` shows, so the same stop may have [two names](#the-same-stop-in-gaia-status):
+  adds the time until then. If `gaia` itself died, the check at work left no time, so its step appears as `unknown`. So does a step that
+  was cut without a cut check in the record, because an earlier version did not record it.
+- **Stops** have the [kind](architecture.md#the-kind-of-a-stop) that `gaia status` shows:
 
   | Reason | What happened |
   |---|---|
-  | `failed` | The last attempt of the task did not pass, and there was no other one |
-  | `limit`, `out of time`, `no space` | A limit, the time or the disk ended |
-  | `paused` | The usage limit was reached |
-  | `interrupted` | `gaia stop`, or `gaia` died, also between two steps, such as while it waits for CI; or the queue left the task as it was, because something around it failed |
-  | `refused`, `gave up` | The agent refused, or the token of the model was in the change; the agent had nothing to hand in |
-  | `error` | Something failed, such as Docker or the network |
-  | `waiting` | Only you could solve it, such as a difference too large to review |
-  | `question (...)` | It asked you about the contract, protected files, or a decision that the review found (`review` or `security`). Questions asked together count once, even if you answered at once |
-  | `unknown` | The step has no result, or the reason is only a text, such as CI that did not pass. Of these texts, only the one of the current state of the task is known: earlier ones are not counted |
+  | `time`, `disk`, `limit` | The time, the disk or another limit ended |
+  | `usage` | The usage limit was reached |
+  | `gate` | The contract, the checks or a rule of `gaia` did not pass, and there was no other attempt |
+  | `ci` | CI did not pass, did not end or did not start |
+  | `finding` | The review found something that stops the change. A correction that did not pass, or did not get to its end because of a limit, the time or the agent, is part of this stop, also after you start over |
+  | `question (...)` | It asked you about the contract, protected files, or a decision that the review found (`review` or `security`). Questions asked together count once, even if you answered at once: `question (review, security)` has both kinds |
+  | `question` | What came back after your answer was still the change that you did not want |
+  | `refusal` | The agent refused, or the token of the model was in the change |
+  | `interrupted` | `gaia stop`, or `gaia` died, in the middle of a step or between two, such as while it waits for CI |
+  | `error` | Something failed, such as Docker or the network, or the agent had nothing to hand in |
+  | `other` | Anything else, such as a conflict or a closed pull request |
+  | `unknown` | The record does not say why |
 
+- **Stops from before the kinds** keep the name of how the step ended, because nothing guesses the kind: `failed`, `limit`,
+  `out of time`, `no space`, `paused`, `refused`, `gave up`, `error` or `waiting`. If the reason was only a text, it is `unknown`.
+- **A stop between two steps,** such as CI that did not pass, is only known while it is the current state of the task: earlier ones are
+  not counted. Giving up with `gaia cancel` is not a stop.
 - **`Still at work`:** a step that did not end yet. It is not a stop, and its cost and time are still `unknown`.
 - **Pull requests** are the ones of the tasks with a step in the period, each one once, also with adjustments. They may have been opened before
   it: the date is not recorded.
-- **`merge: unknown`:** this command does not show the merge yet, and it does not ask GitHub. `gaia status <issue>` shows the one that
-  `gaia` recorded, or open the link.
-
-### The same stop in `gaia status`
-`gaia status <issue>` has both names: how the step ended, in its first line, such as `execute 1: out of time`, and its `Kind`. The list of
-`gaia status` only has the kind of the task.
-
-| `gaia report` | Kind in `gaia status` |
-|---|---|
-| `out of time` | `time` |
-| `no space` | `disk` |
-| `limit` | `limit`, or `disk` if a sandbox used too much |
-| `paused` | `usage` |
-| `failed` | `gate`, or `finding` in a review |
-| `refused` | `refusal` |
-| `gave up`, `error` | `error` |
-| `interrupted` | `interrupted`, or `error` if the queue left the task as it was |
-| `waiting` | The one of what you have to solve, such as `limit` for a difference too large to review |
-| `question (...)` | `question` |
-| `unknown` | Often a known one, such as `ci` when CI did not pass: the report does not read the kinds |
+- **`merge:`** has the commit and the time, in UTC, of the merge in the record. This command does not ask GitHub: a merge appears
+  after a `gaia run` or the queue sees it. `none seen` means that no merge was seen until now, and `unknown` is only for a task
+  from an earlier version, until GitHub confirms a merge.
 
 ## Try the reviewer alone
 Everything it reads is in files, and so is the result. It works on the same kinds of project as a task:
