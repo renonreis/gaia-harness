@@ -425,7 +425,13 @@ fn sum(uses: &[Usage]) -> Usage {
         let (a, b) = (all.tokens.api_equivalent_usd, u.tokens.api_equivalent_usd);
         all.tokens.api_equivalent_usd = a.zip(b).map(|(a, b)| a + b);
         (all.claude, all.session) = (u.claude.or(all.claude), u.session.or(all.session));
-        (all.five_hour, all.seven_day) = (u.five_hour.or(all.five_hour), u.seven_day.or(all.seven_day));
+        // Each reading goes with the time when it came.
+        if u.five_hour.is_some() {
+            (all.five_hour, all.five_hour_at) = (u.five_hour, u.five_hour_at);
+        }
+        if u.seven_day.is_some() {
+            (all.seven_day, all.seven_day_at) = (u.seven_day, u.seven_day_at);
+        }
         all.reached = u.reached.or(all.reached);
     }
     if mixed {
@@ -928,6 +934,15 @@ mod tests {
         let (free, limited) = (Usage::default(), Usage { reached: reached(9), ..Usage::default() });
         for uses in [[free.clone(), limited.clone()], [limited, free]] {
             assert_eq!(sum(&uses).reached.map(|r| r.resets_at), Some(9));
+        }
+    }
+
+    #[test]
+    fn the_last_reading_of_the_reviewer_keeps_the_time_when_it_came() {
+        let reading = |used, at| Usage { five_hour: Some(used), five_hour_at: Some(at), ..Usage::default() };
+        for (second, expected) in [(Usage::default(), (Some(0.9), Some(5))), (reading(0.1, 7), (Some(0.1), Some(7)))] {
+            let all = sum(&[reading(0.9, 5), second]);
+            assert_eq!((all.five_hour, all.five_hour_at), expected);
         }
     }
 
