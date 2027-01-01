@@ -621,3 +621,32 @@ fn the_details_are_the_same_with_compressed_logs_and_unknown_after_they_are_dele
     assert_eq!(after.matches("- tools: unknown\n").count(), runs.len(), "{after}");
     assert_eq!(after.matches("Context: unknown\n").count(), runs.len(), "{after}");
 }
+
+#[test]
+fn each_answer_shows_if_it_allowed_images_where_ci_compares_them() {
+    let decision = |what: &str| {
+        format!(
+            r#"{{"decision":"{what}","where":"hello.txt:1","person":true,"recommendation":"Ask","security":false}}"#
+        )
+    };
+    let all = [decision("It is blue"), decision("It is big"), decision("It is new")].join(",");
+    for (name, visual) in [("visual", "visual_checks = [\"checks\"]\n"), ("no-visual", "visual_checks = []\n")] {
+        let w = World::new(&format!("status-images-{name}"));
+        w.write("repo/gaia.toml", &format!("checks = [\"sh check.sh\"]\n{visual}"));
+        w.commit("chore: configure the checks");
+        w.git("repo", &["push", "-q", "origin", "HEAD:main"]);
+        w.reviewer(&review("[]").replace(r#""decisions":[]"#, &format!(r#""decisions":[{all}]"#)));
+        assert_eq!(w.gaia(&["run", "7"]).0, Some(3));
+        for answer in [&["no", "--instead", "Add an image", "--images"][..], &["no", "--instead", "Small"], &["yes"]] {
+            let (code, text) = w.gaia(&[&["answer", "7"], answer].concat());
+            assert_eq!(code, Some(0), "{text}");
+        }
+        let (_, status) = w.gaia(&["status", "7"]);
+        let line = "  Lets a correction after CI change images: ";
+        let shown = |answer: &str, allowed: &str| status.contains(&format!("  Answer: {answer}\n{line}{allowed}\n"));
+        let compares = name == "visual";
+        assert_eq!(shown("no. Instead: Add an image", "yes"), compares, "{status}");
+        assert_eq!(shown("no. Instead: Small", "no"), compares, "{status}");
+        assert_eq!(status.matches(line).count(), if compares { 2 } else { 0 }, "not after a yes: {status}");
+    }
+}

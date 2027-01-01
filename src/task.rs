@@ -423,15 +423,18 @@ impl Harness {
                 }
                 (stop, _) => stop,
             });
-            let Err(stop) = result else {
-                (t.state, t.stage) = ("done".into(), "done".into());
-                self.save_end(t)?;
-                let pr = t.pr.clone().unwrap_or_default();
-                let how = if t.merge.is_some() { "was merged, so the task is done" } else { "is ready to review" };
-                let text = format!("Issue #{}: the pull request {how}. {pr}", t.issue);
-                say!("\n{text}");
-                person::notify(&self.personal, &text);
-                return Ok(true);
+            let stop = match result {
+                Err(stop) => stop,
+                Ok(images) => {
+                    (t.state, t.stage) = ("done".into(), "done".into());
+                    self.save_end(t)?;
+                    let pr = t.pr.clone().unwrap_or_default();
+                    let how = if t.merge.is_some() { "was merged, so the task is done" } else { "is ready to review" };
+                    let text = format!("Issue #{}: the pull request {how}. {pr}", t.issue);
+                    say!("\n{text}{images}");
+                    person::notify(&self.personal, &text);
+                    return Ok(true);
+                }
             };
             (t.kind, t.reason) = (Some(stop.kind()), stop.to_string());
             match &stop {
@@ -499,19 +502,35 @@ impl Harness {
         }
     }
 
-    fn advance(&self, t: &mut Task) -> Result<()> {
+    /// Goes through the stages. What it returns, or adds to why it stopped, is what the last message says about images.
+    fn advance(&self, t: &mut Task) -> Result<String> {
         stop::check()?;
         let rules = self.rules(t)?;
+        // These go on with the same command, so they are not the end.
+        let goes_on = |kind: &Kind| matches!(kind, Kind::Time | Kind::Disk | Kind::Other);
+        match self.stages(t, &rules) {
+            Ok(()) => self.without_images(t, &rules),
+            Err(Stop::Waiting(kind, why)) if !goes_on(&kind) => {
+                Err(Stop::Waiting(kind, why + &self.without_images(t, &rules)?))
+            }
+            Err(Stop::Limit(kind, why)) if !goes_on(&kind) => {
+                Err(Stop::Limit(kind, why + &self.without_images(t, &rules)?))
+            }
+            Err(stop) => Err(stop),
+        }
+    }
+
+    fn stages(&self, t: &mut Task, rules: &Rules) -> Result<()> {
         self.continuing.set(true);
         while t.stage != "done" {
             stop::check()?;
             if let Err(why) = keep::back_up(&self.record) {
                 warn!("gaia: {why}");
             }
-            match (self.advance_one(t, &rules), &t.pr) {
+            match (self.advance_one(t, rules), &t.pr) {
                 (Err(Stop::Time(why)), pr) => {
                     let pr = pr.as_ref().map_or_else(|| KEPT.into(), |pr| format!("The pull request stays open: {pr}"));
-                    return Err(Stop::Waiting(Kind::Time, format!("{why}\n{pr}\n{}", self.after_time(t, &rules)?)));
+                    return Err(Stop::Waiting(Kind::Time, format!("{why}\n{pr}\n{}", self.after_time(t, rules)?)));
                 }
                 (Err(Stop::Refused(why)), Some(pr)) => {
                     let (why, next) = (why.trim_end_matches(agent::REWRITE), self.way_out(t)?);

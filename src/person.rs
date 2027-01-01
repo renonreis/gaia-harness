@@ -33,6 +33,10 @@ pub fn notify(personal: &Personal, text: &str) {
     let _ = cmd::run(command.arg(text), b"");
 }
 
+/// Asked again with each answer, so it says that a no does not take back a yes.
+const MAY_CHANGE_IMAGES: &str = "May a correction after CI change images? One yes counts for the whole task, whatever the \
+    other answers say. Yes or no";
+
 /// Asks at the terminal. `None` when nobody is there or the person prefers to leave it for later.
 /// With the answer, whether they asked for a change to the images, which is only asked if the project is `visual`.
 pub fn ask(q: &Question, issue: u64, visual: bool) -> Result<Option<(String, bool)>> {
@@ -81,7 +85,7 @@ fn ask_with(
             return Ok(Some((answer, false)));
         }
         loop {
-            let text = read("May a correction after CI change images? Yes or no")?;
+            let text = read(MAY_CHANGE_IMAGES)?;
             match yes(&text) {
                 Some(images) => return Ok(Some((answer, images))),
                 None if text.is_empty() => return Ok(None),
@@ -374,6 +378,9 @@ pub fn status(issue: Option<u64>) -> Result<()> {
         for q in record.questions(t.id)? {
             say!("Question: {}\n  Recommendation: {}", q.question, q.recommendation);
             say!("  Answer: {}", q.answer.as_deref().unwrap_or("(waiting)"));
+            if q.instead() && visual(&Repo::here()?, &record, &t)? {
+                say!("  Lets a correction after CI change images: {}", if q.images { "yes" } else { "no" });
+            }
         }
         t.findings().iter().for_each(|f| say!("Found and not changed: {f}"));
         for (correction, reason) in record.corrections(t.id)? {
@@ -444,7 +451,7 @@ mod tests {
 
     fn about(kind: &str) -> Question {
         let (id, question, recommendation) = (1, "Keep it?".into(), "Ask".into());
-        Question { id, kind: kind.into(), question, recommendation, answer: None }
+        Question { id, kind: kind.into(), question, recommendation, answer: None, images: false }
     }
 
     #[test]
@@ -503,6 +510,7 @@ mod tests {
             let answer = ask_with(&about("review"), 7, true, read).unwrap();
             assert_eq!((answer, left.len()), (recorded, 0), "{lines:?}");
             assert_eq!(asked.contains("images"), lines.len() > 2, "{lines:?}: {asked}");
+            assert_eq!(asked.contains("One yes counts for the whole task"), lines.len() > 2, "{lines:?}: {asked}");
         }
     }
 }
