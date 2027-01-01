@@ -4,7 +4,7 @@
 use crate::config::Size;
 use crate::layer::Layer;
 use crate::record::{Record, Task};
-use crate::{Kind, Result, Stop, config, fail, keep, private, task};
+use crate::{Kind, Result, Stop, config, fail, keep, private, progress, task};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs::{self, TryLockError};
@@ -31,6 +31,8 @@ pub enum Phase {
     Queue,
     /// The record says the rest.
     Working,
+    /// Its task ended, as the record says, and only the cleanup is left.
+    Over,
     /// By itself: nobody stopped it.
     Ended,
 }
@@ -43,8 +45,15 @@ pub struct Work {
     pub issue: u64,
     /// Of the lock of the task. Empty while it is not known.
     pub name: String,
+    /// Of the issue. Empty while it is not known.
+    #[serde(default)]
+    pub repo: String,
+    /// Of a task that is over.
+    #[serde(default)]
+    state: String,
     folder: PathBuf,
-    /// The last task before the adjustment. A later one is the adjustment, already recorded.
+    /// The last task before the adjustment, or more than any while it is not known. A later one is the adjustment, already
+    /// recorded.
     pub after: i64,
     /// Of its sandboxes, from the beginning to the end of this process, even if the configuration changes.
     #[serde(default)]
@@ -55,7 +64,12 @@ impl Work {
     pub fn new(phase: Phase, issue: u64) -> Self {
         let name = ALONE.iter().find(|a| a.1 == phase).map_or("", |a| a.0).into();
         let folder = std::env::current_dir().unwrap_or_default();
-        Self { phase, issue, name, folder, after: 0, size: Size::default() }
+        let after = if phase == Phase::Adjusting { i64::MAX } else { 0 };
+        Self { phase, issue, name, folder, after, ..Self::default() }
+    }
+
+    pub fn over(&mut self, t: &Task) {
+        (self.phase, self.repo, self.state) = (Phase::Over, t.repo.clone(), t.state.clone());
     }
 
     /// What it means to be cut here, and what the person does next.
@@ -79,9 +93,19 @@ impl Work {
             }
             Phase::Ended if self.name == "queue" => "The queue ended by itself, and its terminal says why".into(),
             Phase::Ended if issue == 0 => "The review of files ended by itself".into(),
-            Phase::Ended => format!("Issue #{issue} ended by itself, and its terminal says how"),
+            Phase::Ended => {
+                let of = if self.repo.is_empty() { format!(", in {folder},") } else { format!(" of {}", self.repo) };
+                let what = if self.after > 0 { "adjustment" } else { "task" };
+                format!("Issue #{issue}{of} ended by itself, with no {what} recorded, and its terminal says how")
+            }
+            Phase::Over => ended(&self.repo, issue, &self.state),
         }
     }
+}
+
+/// What is said of a task that nobody stopped.
+fn ended(repo: &str, issue: u64, state: &str) -> String {
+    format!("Issue #{issue} of {repo} ended by itself: {state}. See: gaia status {issue}")
 }
 
 /// Of this process: the file of its place and what it is doing.
@@ -152,8 +176,14 @@ pub fn look(state: &Path) {
         ASKED.store(true, Ordering::Relaxed);
         sleep(config::stop_patience() / 2);
         let Ok(now) = NOW.lock() else { return };
+        // It has no place anymore and ends in a moment. Whoever still reads gets the rest.
+        if progress::finishing() {
+            return;
+        }
         let Some((_, work)) = now.as_ref().filter(|(_, work)| work.phase != Phase::Ended) else { return };
-        eprintln!("gaia: forced to end, because it did not after `gaia stop`. {}", work.cut());
+        warn!("gaia: forced to end, because it did not after `gaia stop`. {}", work.cut());
+        // `gaia stop` is waiting, so this has an end even if someone reads slowly.
+        progress::finish_within(config::stop_patience() / 4);
         // As if it had been killed: the process that `Layer::new` left waiting destroys the sandboxes.
         std::process::exit(3);
     });
@@ -197,9 +227,12 @@ pub fn all() -> Result<()> {
             said = true;
             let recorded = |t: &&Task| match work.phase {
                 Phase::Adjusting => work.after > 0 && t.id > work.after,
-                phase => phase == Phase::Working,
+                // One that did not get to record anything may still have an earlier task.
+                Phase::Ended => t.id > work.after,
+                phase => phase == Phase::Working || phase == Phase::Over,
             };
             match task(&work.name).filter(recorded) {
+                Some(t) if work.phase == Phase::Ended => say!("{}", ended(&t.repo, t.issue, &t.state)),
                 Some(t) => told(&record, t.clone())?,
                 None => say!("{}", work.cut()),
             }
@@ -238,7 +271,7 @@ fn told(record: &Record, mut t: Task) -> Result<()> {
         let how = format!("  To go on, in {}: gaia run {}", t.folder, t.issue);
         say!("Issue #{} of {} stopped at the stage: {}\n{how}", t.issue, t.repo, t.stage);
     } else {
-        say!("Issue #{0} of {1} ended by itself: {2}. See: gaia status {0}", t.issue, t.repo, t.state);
+        say!("{}", ended(&t.repo, t.issue, &t.state));
     }
     Ok(())
 }

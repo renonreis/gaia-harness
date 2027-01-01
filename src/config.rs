@@ -226,6 +226,15 @@ pub fn clone_patience() -> Duration {
     Duration::from_millis(set.unwrap_or(300_000))
 }
 
+/// A shorter time for each step, only for the tests: with the real agent, nothing but the limits of the person counts.
+pub fn step_time(fake_agent: bool) -> Option<Duration> {
+    only_in_tests(std::env::var("GAIA_STEP_MS").ok(), fake_agent)
+}
+
+fn only_in_tests(set: Option<String>, fake_agent: bool) -> Option<Duration> {
+    set.filter(|_| fake_agent)?.parse().ok().map(Duration::from_millis)
+}
+
 /// How long the disk of a sandbox may go without an answer. This computer's is another check, and does not stop.
 pub fn disk_patience() -> Duration {
     let set = std::env::var("GAIA_DISK_PATIENCE_MS").ok().and_then(|v| v.parse().ok());
@@ -279,6 +288,13 @@ mod tests {
             let asks = project(&format!("domains = [\"{wrong}\"]"));
             assert!(matches!(domains(&allows, &asks), Err(Stop::Failed(_))), "{wrong}");
         }
+    }
+
+    #[test]
+    fn only_a_fake_agent_gets_a_shorter_time() {
+        let set = || Some("4000".to_string());
+        assert_eq!(only_in_tests(set(), true), Some(Duration::from_secs(4)));
+        assert_eq!((only_in_tests(set(), false), only_in_tests(None, true)), (None, None));
     }
 
     #[test]

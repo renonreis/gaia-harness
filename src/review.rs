@@ -9,7 +9,6 @@ use crate::record::{Found, Question, Record, Task, Usage};
 use crate::stage::{self, list, object};
 use crate::stop::{Phase, Work};
 use crate::task::{self, Harness, REPO, REVIEW_EXTRA, REVIEW_NEEDS, Rules};
-use crate::usage::PaidBy;
 use crate::{Kind, Result, Stop, agent, cmd, config, fail, guard, keep, private};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -118,6 +117,8 @@ pub struct Review {
 struct Kept {
     tree: String,
     change: Option<String>,
+    /// The author's text itself, to go back to it. An earlier version did not keep it.
+    report: Option<String>,
     review: Review,
 }
 
@@ -149,6 +150,33 @@ pub fn of_run(folder: &Path) -> Option<Review> {
 
 fn kept(folder: &Path) -> Option<Kept> {
     serde_json::from_slice(&fs::read(folder.join("review.json")).ok()?).ok()
+}
+
+/// What the person was asked about: the last content reviewed before the author got their answers.
+fn asked_about(record: &Record, t: &Task) -> Result<Option<Kept>> {
+    let Some(state) = record.path.parent() else { return Ok(None) };
+    let runs = record.history(t.id)?.into_iter().take_while(|step| !step.title.starts_with("revise "));
+    Ok(runs.filter_map(|step| kept(&state.join("runs").join(step.run))).last())
+}
+
+/// The same, if the round of the author for those answers is over and this content is still that one. A round that was
+/// cut is not over.
+fn back_to(record: &Record, t: &Task, tree: &str) -> Result<Option<Kept>> {
+    if t.stage != "review" || t.is_over() || record.attempts(t.id, "revise")? == 0 {
+        return Ok(None);
+    }
+    Ok(asked_about(record, t)?.filter(|kept| kept.tree == tree))
+}
+
+/// The decisions that the person refused and that are still there after the only round for them. Until each one gets a
+/// yes, nothing is sent. `t` comes from the record, which knows the content.
+pub(crate) fn still_refused(record: &Record, t: &Task) -> Result<Vec<Question>> {
+    let back = t.tree.as_ref().map(|tree| back_to(record, t, tree)).transpose()?.flatten();
+    Ok(if back.is_some() { refused(record, t)? } else { Vec::new() })
+}
+
+fn refused(record: &Record, t: &Task) -> Result<Vec<Question>> {
+    Ok(record.questions(t.id)?.into_iter().filter(Question::instead).collect())
 }
 
 impl std::fmt::Display for Review {
@@ -371,10 +399,13 @@ pub(crate) struct Texts<'a> {
 
 /// Several uses of the agent as one, for the record. What one of them did not say is not known for all: a part of it
 /// would look like the whole. One that was cut is already a part, and its output and cost say so: what it did not get to say
-/// does not hide what the others said.
+/// does not hide what the others said. A cost paid in two ways has no sum.
 fn sum(uses: &[Usage]) -> Usage {
-    // One without a kind got no secret, so it paid for nothing.
-    let paid_by = PaidBy::one(uses.iter().filter_map(|u| u.paid_by));
+    // One without a kind got no secret, so it paid for nothing. If it still says a cost, what paid for it is not known.
+    let paid = |u: &&Usage| u.paid_by.is_some() || u.tokens.api_equivalent_usd.is_some_and(|usd| usd != 0.0);
+    let kinds: Vec<_> = uses.iter().filter(paid).map(|u| u.paid_by).collect();
+    let mixed = kinds.windows(2).any(|two| two[0] != two[1]);
+    let paid_by = kinds.first().copied().flatten().filter(|_| !mixed);
     let mut uses = uses.iter().cloned();
     let Some(mut all) = uses.next() else { return Usage::nothing() };
     let add = |a: &mut Option<u64>, b: Option<u64>| *a = a.zip(b).map(|(a, b)| a + b);
@@ -403,16 +434,27 @@ fn sum(uses: &[Usage]) -> Usage {
         }
         all.reached = u.reached.or(all.reached);
     }
+    if mixed {
+        all.tokens.api_equivalent_usd = None;
+    }
     Usage { paid_by, ..all }
 }
 
 impl Harness {
     /// The stage between the checks and the push. A review of this same content is used again, never repeated.
     pub(crate) fn review(&self, t: &mut Task, rules: &Rules) -> Result<()> {
-        let draft = self.draft(t, rules)?;
+        let mut draft = self.draft(t, rules)?;
         // Whatever brought it back, it is not even reviewed again.
-        if self.record.attempts(t.id, "revise")? > 0 && self.asked_about(t)?.as_ref() == Some(&draft.tree) {
-            return self.not_done(t, rules);
+        if let Some(asked) = back_to(&self.record, t, &draft.tree)? {
+            if !refused(&self.record, t)?.is_empty() {
+                return self.not_done(t, rules);
+            }
+            // The person accepted it after all. What they read had the text from before the round, which was reviewed too.
+            if asked.change != t.change_run && asked.report.is_some() {
+                (t.change_run, t.report) = (asked.change, asked.report);
+                self.record.save(t)?;
+                draft = self.draft(t, rules)?;
+            }
         }
         let reviewed = match self.reviewed(t, &draft.tree)? {
             Some(reviewed) => reviewed,
@@ -474,15 +516,13 @@ impl Harness {
         Ok(!open && (!asked.iter().any(Question::instead) || self.record.attempts(t.id, "revise")? > 0))
     }
 
-    /// The content that the person was asked about: the last one reviewed before the author got their answers.
-    fn asked_about(&self, t: &Task) -> Result<Option<String>> {
-        let runs = self.record.history(t.id)?.into_iter().take_while(|step| !step.title.starts_with("revise "));
-        Ok(runs.filter_map(|step| kept(&self.state.join("runs").join(step.run))).last().map(|k| k.tree))
-    }
-
-    /// The person asked for something else, so what was there before is not sent in its place.
+    /// The person asked for something else, so what was there before is not sent in its place, unless they accept it.
     fn not_done(&self, t: &Task, rules: &Rules) -> Result<()> {
-        let mut then = format!("Then {}", self.way_out(t)?);
+        let each = match refused(&self.record, t)?.len() {
+            0 | 1 => String::new(),
+            n => format!(", once for each of the {n} decisions that you refused"),
+        };
+        let mut then = format!("To accept it after all: gaia answer {} yes{each}\nOr {}", t.issue, self.way_out(t)?);
         let (kind, why) = match self.record.last_outcome(t.id, "revise")?.as_deref() {
             Some("out of time") => {
                 then = self.after_time(t, rules)?;
@@ -592,6 +632,16 @@ impl Harness {
         Ok(Stop::Waiting(Kind::Time, all))
     }
 
+    /// The same for any other limit of the review. The change did not reach it, so it is not thrown away.
+    fn over_limit(&self, t: &Task, kind: Kind, why: &str) -> Result<Stop> {
+        let mut all = format!("{why}, so the review did not end. The checked code is kept.");
+        if let Some(pr) = &t.pr {
+            all += &format!(" The pull request stays open, without it: {pr}");
+        }
+        all += &format!("\nTo repeat only the review: gaia run {}\nOr {}", t.issue, self.way_out(t)?);
+        Ok(Stop::Waiting(kind, all))
+    }
+
     /// The review that counts for this content, if there is one. What stopped it once stops it for the whole task,
     /// whatever the author says about it the next time. What let it pass is only good for the same text too.
     pub(crate) fn reviewed(&self, t: &Task, tree: &str) -> Result<Option<Reviewed>> {
@@ -636,7 +686,8 @@ impl Harness {
             let mut so_far = move |usage: &Usage| drop(keeper.save_progress(step, usage));
             let result = self.blind_review(layer, rules, &change, &texts, &mut uses, &mut so_far);
             self.record.save_usage(step, &sum(&uses))?;
-            let kept = Kept { tree: draft.tree.clone(), change: t.change_run.clone(), review: result? };
+            let (tree, change, report) = (draft.tree.clone(), t.change_run.clone(), t.report.clone());
+            let kept = Kept { tree, change, report, review: result? };
             private::write(&layer.folder().join("review.json"), serde_json::to_vec_pretty(&kept)?)?;
             say!("{}", kept.review);
             let (what, fate) = match self.goes_back(t, &kept.review)? {
@@ -654,6 +705,7 @@ impl Harness {
                 let why = if started { "the time ran out during the review".into() } else { why + ". Without time" };
                 return Err(self.out_of_time(t, rules, &why)?);
             }
+            Err(Stop::Limit(kind, why)) => return Err(self.over_limit(t, kind, &why)?),
             Err(Stop::NoSpace(why)) => {
                 let text = format!("{why}. The checked code is kept. Free some space and run it again");
                 return Err(Stop::Waiting(Kind::Disk, text));
@@ -874,6 +926,7 @@ fn review(f: &Files, change: &[u8], told: &str, report: &str, uses: &mut Vec<Usa
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::usage::PaidBy;
 
     #[test]
     fn a_usage_limit_in_either_use_of_the_reviewer_is_kept() {
@@ -890,6 +943,27 @@ mod tests {
         for (second, expected) in [(Usage::default(), (Some(0.9), Some(5))), (reading(0.1, 7), (Some(0.1), Some(7)))] {
             let all = sum(&[reading(0.9, 5), second]);
             assert_eq!((all.five_hour, all.five_hour_at), expected);
+        }
+    }
+
+    #[test]
+    fn costs_paid_in_different_ways_are_not_added() {
+        let paid = |paid_by, usd| {
+            let tokens = crate::usage::Tokens { api_equivalent_usd: usd, ..Default::default() };
+            Usage { paid_by, tokens, ..Usage::default() }
+        };
+        let (key, plan) = (Some(PaidBy::ApiKey), Some(PaidBy::Subscription));
+        for (uses, expected) in [
+            ([paid(key, Some(0.5)), paid(plan, Some(0.25))], (None, None)),
+            ([paid(key, Some(0.5)), paid(None, Some(0.25))], (None, None)),
+            ([paid(key, Some(0.5)), paid(key, Some(0.25))], (key, Some(0.75))),
+            ([paid(None, Some(0.5)), paid(None, Some(0.25))], (None, Some(0.75))),
+            // The second one was not even called.
+            ([paid(plan, Some(0.5)), Usage::nothing()], (plan, Some(0.5))),
+            ([paid(plan, Some(0.5)), paid(None, None)], (plan, None)),
+        ] {
+            let all = sum(&uses);
+            assert_eq!((all.paid_by, all.tokens.api_equivalent_usd), expected, "{uses:?}");
         }
     }
 

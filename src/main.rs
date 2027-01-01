@@ -1,6 +1,6 @@
 use clap::{Parser, Subcommand};
 use gaia::config::Limits;
-use gaia::{Stop, config, person, private, queue, report, review, stop, task};
+use gaia::{Stop, config, person, private, progress, queue, report, review, stop, task};
 use std::process::ExitCode;
 
 /// Takes a task to a pull request with a coding agent inside a sandbox.
@@ -91,7 +91,21 @@ fn main() -> ExitCode {
     if let Ok(state) = config::state_folder() {
         private::state(&state);
     }
-    let result = match command {
+    let works = matches!(
+        command,
+        Command::Run { .. } | Command::Queue | Command::Correct { apply: true, .. } | Command::Review(_)
+    );
+    // The other commands only answer, so they wait for who reads.
+    if works {
+        progress::never_hold();
+    }
+    let code = exit_code(run(command));
+    progress::finish();
+    code
+}
+
+fn run(command: Command) -> gaia::Result<()> {
+    match command {
         Command::Run { issue, base, minutes, attempts, lines, restart } => {
             let limits = Limits { minutes, attempts, lines };
             task::run(task::Options { issue, base, limits, restart, extra_time: true, unattended: false }).map(|_| ())
@@ -110,9 +124,12 @@ fn main() -> ExitCode {
         Command::Stop => stop::all(),
         Command::Cancel { issue, force } => person::cancel(issue, force),
         Command::Clean { yes } => person::clean(yes),
-    };
+    }
+}
+
+fn exit_code(result: gaia::Result<()>) -> ExitCode {
     let Err(stop) = result else { return ExitCode::SUCCESS };
-    eprintln!("gaia: {stop}");
+    progress::err(format!("gaia: {stop}\n"));
     ExitCode::from(match stop {
         Stop::Failed(_) | Stop::Around(_) | Stop::GaveUp(_) => 1,
         // 2 is a wrong command line.

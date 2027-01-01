@@ -44,7 +44,8 @@ reset, a line every 30 seconds says for how long. The one about CI also counts t
 `gaia correct <issue> "<what>" --why "<reason>" --apply` has it done in the open pull request: a new contract about the
 adjustment alone, the same sandbox, comparison, checks and review, and one more commit. It starts from what the pull request has
 on GitHub now, so commits from other people stay, and nothing is ever replaced. It needs the task to be waiting or done,
-with no open question. If the pull request was merged or closed, has conflicts, or changes in the meantime, `gaia` stops
+with no open question. It also accepts a task that failed because the settings in its change name the variable of your
+token or API key. If the pull request was merged or closed, has conflicts, or changes in the meantime, `gaia` stops
 and says why.
 
 Each adjustment has the same limits of time, attempts and lines as the task, also the ones you lowered in its last `gaia run`,
@@ -133,15 +134,14 @@ o/r: 9 step(s) of 3 task(s)
   Estimate at API prices, with a subscription: US$ 6.40. Without the cost of 1 step(s).
   Agent: 52 min 7 s, and unknown in 1 step(s). Checks: 11 min 30 s
   Stops:
-    - paused: 1
     - question (contract): 2
+    - usage: 1
   Pull requests: 1
-    - https://github.com/o/r/pull/10 (merge: unknown)
+    - https://github.com/o/r/pull/10 (merge: 3f2a9c1e7b5d4806a1c2e3f4b5d6a7c8e9f01234 at 2026-12-20T14:03:11Z)
 ```
 
-A charge, an estimate and a cost of unknown origin are never added together, and what was not recorded is `unknown`, never zero. The merge
-of every pull request appears as `unknown` too, but only because this report does not show it yet: `gaia` records it, and
-`gaia status <issue>` shows it. The
+A charge, an estimate and a cost of unknown origin are never added together, and what was not recorded is `unknown`, never zero. Each
+stop has the kind that `gaia status` shows, and each pull request the merge that `gaia` recorded, or `none seen`. The
 [runbook](docs/runbook.md#see-what-each-project-used-in-a-period) says what counts and what each reason means.
 
 ## Documentation
