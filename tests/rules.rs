@@ -365,6 +365,69 @@ fn a_private_key_in_a_list_of_an_event_goes_whole() {
     assert_eq!(redact("events", &text), r#"{"a":["x y","[removed: private key]"#);
 }
 
+/// What a program prints before each line, as it is written in the event. `N` is the number of the line.
+#[test]
+fn a_cut_private_key_in_a_list_goes_whole_with_something_before_each_line() {
+    let (q, r) = ("Q".repeat(64), "R".repeat(64));
+    let key = [&secrets()[7].1, "Proc-Type: 4,ENCRYPTED", "DEK-Info: AES-128-CBC,0A1B", "", &q, &r, "7Zsh+rt/="];
+    let list = |before: &str, lines: &[&str]| {
+        let line = |(i, l): (usize, &&str)| format!("\"{}{l}\"", before.replace('N', &(i + 9).to_string()));
+        lines.iter().enumerate().map(line).collect::<Vec<_>>().join(", ")
+    };
+    for before in [
+        " ",
+        "    ",
+        "\\t",
+        "+",
+        "-",
+        "+ ",
+        "- ",
+        " +",
+        "N ",
+        "N",
+        "N: ",
+        "N:",
+        "N-",
+        "N. ",
+        "N) ",
+        "[N] ",
+        "N | ",
+        "N|",
+        "> ",
+        "< ",
+        "| ",
+        "+N ",
+        "N +",
+        "N N + ",
+        "> N: ",
+        "  N\\t",
+        "  N→",
+        "N \\u2192 ",
+        "N │ ",
+        "N\\u2502",
+    ] {
+        let first = before.replace('N', "9");
+        // In a string that changed, a tab is written in another way, with the same meaning.
+        let kept = first.replace("\\t", "\\u0009");
+        // Each place where the key may have been cut, down to its first line.
+        for size in 1..=key.len() {
+            let cut = list(before, &key[..size]);
+            // Text after it, with the same before it or not, and another list and another field that look like the key.
+            let after = list(before, &["c d", &q, "x"]);
+            let rest = format!(r#""\u00e9 \/", {after}, 1.50],"b":[{}],"c":"{first}{q}""#, list(before, &[&q, "Q="]));
+            let text = format!(r#"{{"a":["x y", {cut}, {rest}}}"#);
+            let clean = redact("events", &format!("{text}\n"));
+            assert_eq!(clean, format!("{{\"a\":[\"x y\", \"{kept}[removed: private key]\", {rest}}}\n"), "{text}");
+            assert!(serde_json::from_str::<serde_json::Value>(&clean).is_ok(), "{clean}");
+        }
+        let text = format!(r#"{{"a":[{}]}}"#, list(before, &["one", "", &q, "Q=", "c d"]));
+        assert_eq!(redact("events", &text), text, "a list without a key");
+    }
+    // Inside a single text, what comes before a short line still ends the key.
+    let text = format!(r#"{{"a":["{}\n{q}\n9: Q=","c d"]}}"#, key[0]);
+    assert_eq!(redact("events", &text), r#"{"a":["[removed: private key]\u000a9: Q=","c d"]}"#);
+}
+
 #[test]
 fn an_event_only_changes_where_a_key_was() {
     let key = &secrets()[0].1;

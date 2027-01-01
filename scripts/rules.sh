@@ -94,6 +94,10 @@ redact() {
     my $end = qr/-----END [A-Z ]*PRIVATE KEY-----/;
     my $longest = 30_000;    # characters of a private key, with what a program may print before each line
     my $base64 = "[A-Za-z0-9+/=]";
+    # \xfe, which is in no UTF-8 text, goes where each string of a list starts. Only there, up to four numbers and signs may
+    # come before a line of the key, as in "12: ", "3 | " or "> ". The last two signs are arrows and bars, also escaped.
+    my $sign = qr/[-+<>|:.()\[\]]|\xe2(?:\x86\x92|\x94\x82)|\xffu(?:2192|2502)\xff/;
+    my $start = qr/(?:\xfe(?:[ \t]*(?:\d+|$sign)){0,4}+[ \t]*)?+/;
     $SIG{ALRM} = "DEFAULT";
     $| = 1;
     binmode $_ for *STDIN, *STDOUT;
@@ -106,7 +110,7 @@ redact() {
       return $+[0] if $$text =~ /$end/g && $-[0] - $from <= $longest;
       pos($$text) = $from;
       $$text =~ /\G[^\n]*$base64{40}[^\n]*/gc;
-      1 while $$text =~ /\G\r?\n(?:[^\n]*$base64{40}[^\n]*|(?:Proc-Type|DEK-Info):[^\n]*|[ \t]*$base64*[ \t]*\r?(?=\n|\z))/gc;
+      1 while $$text =~ /\G\r?\n(?:[^\n]*$base64{40}[^\n]*|$start(?:(?:Proc-Type|DEK-Info):[^\n]*|[ \t]*$base64*[ \t]*\r?(?=\n|\z)))/gc;
       return pos $$text;
     };
     # Everything is found before anything is taken out: a key inside another one must not leave the rest of it behind.
@@ -149,6 +153,7 @@ redact() {
       my $text = $plain->($raw);
       my $new = $clean->($text);
       return $raw if $new eq $text;
+      $new =~ s/\xfe//g;
       $new =~ s/(["\\])/\\$1/g;
       $new =~ s/([\x00-\x1f])/sprintf "\\u%04x", ord $1/ge;
       $new =~ s/\xff(u[0-9a-fA-F]{4})\xff/\\$1/g;
@@ -160,7 +165,7 @@ redact() {
       my (@start, @joined);
       my $all = "";
       for my $s (@_) {
-        $all .= "\n" if @start;
+        $all .= "\n\xfe" if @start;
         push @start, length $all;
         $all .= $plain->($s->[1]);
       }
@@ -173,7 +178,7 @@ redact() {
       while ($first < @_) {
         my $last = $first;
         $last++ while $joined[$last + 1];
-        $new .= $_[$first][0] . "\"" . $string->(join "\\n", map { $_->[1] } @_[$first .. $last]) . $_[$last][2];
+        $new .= $_[$first][0] . "\"" . $string->(join "\\n\xfe", map { $_->[1] } @_[$first .. $last]) . $_[$last][2];
         $first = $last + 1;
       }
       return $new;

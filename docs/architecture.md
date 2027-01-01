@@ -334,7 +334,8 @@ are the ones that `rules.sh secrets` refuses in a pull request. See [ADR 46](adr
 - **Never on the disk:** the text goes from memory to the search, and only the search writes to the log.
 - **The events stay valid JSON.** Each text in them is searched apart, and a line without a key does not change.
 - **A private key goes whole,** with all its lines, also when each line is a text of the same list in an event. The list gets one
-  marker in the place of all of them.
+  marker in the place of all of them. There, a key without its last line also goes whole with something before each line: a space, a
+  sign, a line number or a few of them, as in `12: `, `3 | ` or `> `.
 - **If the search fails,** the log gets a line that says so in the place of the rest, and the task goes on. For events that are not all
   there, `gaia status` shows the tools and the context as `unknown`.
 - **Not covered:** the record, requests, changes and reviews, `installs.log`, what the scripts in `sandbox/` write, and logs from before
