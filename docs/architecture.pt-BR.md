@@ -215,7 +215,7 @@ o Git ignora também conta, mas não uma pasta ignorada inteira, como `target/`.
 | `running` ou `interrupted` | Em andamento, ou parada pelo `gaia stop`, com uma última cópia feita na hora, ou o `gaia` morreu no meio, com uma cópia de até cerca de um minuto antes. `gaia run` continua, e a fila também, a não ser que o `gaia` tenha morrido duas vezes nela |
 | `waiting` | Uma pergunta, uma permissão ou algo que só a pessoa resolve, como falta de tempo ou de disco, dois contratos errados, uma diferença grande demais pra revisar ou um pull request fechado sem merge |
 | `paused` | O limite de uso da assinatura ou da chave de API foi atingido |
-| `failed` | Algo em volta do agente falhou, como a rede. `gaia run` tenta a etapa de novo. Na fila, uma falha do Docker, do GitHub ou do servidor do projeto, ou um agente que não alcançou a API, deixa a tarefa `interrupted` e para a fila |
+| `failed` | Algo em volta do agente falhou, como a rede. `gaia run` tenta a etapa de novo. Na fila, uma falha do Docker, do GitHub ou do servidor do projeto, ou um agente que não alcançou a API, deixa a tarefa `interrupted` e para a fila. Se ela falhou porque as configurações na mudança dela citam a variável do token ou da chave de API, tentar de novo falha do mesmo jeito: com um pull request aberto, o `gaia correct --apply` a aceita |
 | `stopped` | Chegou a um limite. `gaia run` recomeça |
 | `done` ou `cancelled` | Pull request aberto com o CI passando, ou sem checks em um projeto que permite isso, já mesclado, ou fechado sem merge e seguido de uma nova tarefa; ou desistência |
 
@@ -243,7 +243,8 @@ como uma tarefa continua ainda vem do estado dela e do resultado das tentativas.
 | `other` | O resto, como commits de outra pessoa, um pull request fechado ou uma tarefa cancelada |
 
 Uma tentativa que não passou tem um tipo mesmo que a tarefa tenha continuado depois. Uma parada entre duas tentativas, como no CI,
-só fica na tarefa. O que uma versão anterior registrou não tem tipo.
+só fica na tarefa. A tarefa guarda só o tipo da última parada, e o perde quando continua, então o tipo de uma parada anterior
+entre duas tentativas não é mais conhecido. O que uma versão anterior registrou não tem tipo.
 
 ## O que uma etapa cortada usou
 O Claude Code dá os seus números no último evento. Um agente cortado nunca chega lá, então o `src/agent.rs` guarda o que se sabe no
@@ -300,7 +301,8 @@ nada conta nos limites dele. O disco de um sandbox é o número que a conferênc
 
 - **CPU** é tempo: 4 CPUs em uso por um segundo são 4 segundos. **Memória** é a maior leitura, sem os arquivos que o Linux só
   mantém nela enquanto ninguém precisa do espaço. A da etapa inteira é o máximo que os sandboxes dela tiveram ao mesmo tempo.
-- **Um check** tem o sandbox só pra ele, então o que é medido enquanto roda é dele.
+- **Um check** tem o sandbox só pra ele, então a CPU e a memória medidas enquanto roda são dele. O disco não: é o
+  da pasta de trabalho inteira do sandbox, com o que já estava lá antes do check.
 - **Um comando do agente** recebe o pico do sandbox inteiro, só se levou 10 segundos ou mais e nenhum outro comando do agente rodou ao mesmo tempo.
   O resto é `not measured`: não há ligação confiável. O que um comando deixou rodando em segundo plano também conta no pico dos
   seguintes.
