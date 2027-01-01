@@ -62,7 +62,7 @@ pub fn run() -> Result<()> {
 impl Queue {
     fn say(&mut self, text: String) {
         if self.said.insert(text.clone()) {
-            eprintln!("gaia: {text}");
+            warn!("gaia: {text}");
         }
     }
 
@@ -271,7 +271,7 @@ impl Queue {
             ));
         }
         if result.is_err() {
-            eprintln!("gaia: issue #{number} of {repo}, in {}: {why}", folder.display());
+            warn!("gaia: issue #{number} of {repo}, in {}: {why}", folder.display());
             // What this one had is free by now, so the task in the record is not of this one.
             if self.elsewhere(repo, *number)? {
                 return Ok(());

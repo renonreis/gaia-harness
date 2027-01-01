@@ -88,14 +88,14 @@ flowchart TB
 | Guards | `src/guard.rs` | Texts, secrets, protected paths and risk. Writes the logs of a run, [without the keys that it knows](#what-stays-out-of-the-logs) |
 | Record | `src/record.rs` | One SQLite file for every project: tasks, with the limits that the person lowered and how many times each was cut, attempts, the [kind of each stop](#the-kind-of-a-stop), cost and what paid for it, the usage limit that each attempt reached and when it comes back, what its sandboxes used of this computer, [each check and each wait for CI](#how-the-checks-and-ci-are-recorded), questions, corrections, the merge of each pull request and what each review found (see [what was delivered](#what-was-delivered)). It also makes and checks a [copy of itself](#copies-of-the-record) |
 | Usage | `src/usage.rs` | Time, turns, tokens, cost and tools of each stage, from what Claude Code reports. For one that was cut, see [below](#what-a-cut-step-used). A charge and an estimate are never added together. From the events already recorded, also how much the context grew after each turn, which is exact, and an estimate of what each command brought into it |
-| Report | `src/report.rs` | Cost, time, stops and pull requests of each project in a period, only from the record. It does not interpret the texts of the reasons: those, and the merge, are `unknown`. See [how to read it](runbook.md#see-what-each-project-used-in-a-period) |
+| Report | `src/report.rs` | Cost, time, stops and pull requests of each project in a period, only from the record. Each stop has its [kind](#the-kind-of-a-stop), and one from before the kinds keeps the name of its outcome. It does not interpret the texts of the reasons, and does not ask GitHub about a merge. See [how to read it](runbook.md#see-what-each-project-used-in-a-period) |
 | Failed tests | `src/checks.rs` | Reads the names of the tests that failed from what a check printed |
 | Measures | `src/measure.rs` | CPU, memory and disk of each sandbox and proxy, of each check and of each long command of the agent. See [how it is measured](#what-a-step-uses-of-this-computer) |
 | Retention | `src/keep.rs` | Copies of the project and of the record, worktrees, and the locks of what is at work. Compresses old logs, and deletes them only when the person asks. See [how long logs are kept](#how-long-logs-are-kept) |
 | Permissions | `src/private.rs` | Keeps the state folder only for its owner. See [Security](#security) |
 | GitHub login | `src/login.rs` | Gives the restricted token to `gh` and to the Git commands that reach GitHub, and to nothing else. See [ADR 45](adr/0045-a-github-token-only-for-gaia.md) |
 | Sandbox driver | `src/layer.rs`, `src/agent.rs` | Calls the layer, limits the time and follows the agent |
-| Progress | `src/progress.rs` | Shows each tool that the agent uses, and its target, while it works. For checks, preparations and waits, says every 30 seconds how long they have taken, from a thread that never holds them |
+| Progress | `src/progress.rs` | Shows each tool that the agent uses, and its target, while it works. For checks, preparations and waits, says every 30 seconds how long they have taken, from a thread that never holds them. While there is work, every message goes out through a thread for each output, so one that nobody reads does not hold the task. At the end, 5 seconds in which it takes nothing discard the rest |
 | Sandbox layer | `sandbox/lib.sh` | Ten operations: `create`, `limits`, `copy_in`, `run_in`, `get_diff`, `disk`, `host_disk`, `measure`, `fits`, `destroy`. The only file that knows Docker. See [ADR 44](adr/0044-the-operations-of-the-sandbox-layer.md) |
 | Escape tests | `sandbox/test.sh`, `sandbox/agent-escape.sh` | Prove the isolation, by script and with a real agent |
 | Versions | `scripts/version.sh` | Installs, saves and rolls back. Adds how long each installation took to `~/.local/state/gaia/installs.log`, a text file apart from the record, which never changes how the installation ends. See [how to read it](runbook.md#compare-how-long-installations-take) |
@@ -185,6 +185,7 @@ the same way before it gets to the folder of the run, whole. The reasons are in 
 agent is writing, destroys its sandboxes and ends as `interrupted`; the attempt does not count, but its time does. What is being
 sent is finished first. One that does not end in 1 minute is forced to, and keeps the copy it had. Nothing new starts meanwhile, and after 2 minutes `gaia stop` fails and says what is still at work.
 The file of each place says how far its `gaia` got, for what the record does not know: a start, an adjustment not recorded yet or a review.
+It also says when the task is over and only the cleanup is left: that `gaia` is still forced to end, but its message says how the task ended.
 It also has the CPUs and memory that this `gaia` started with: they stay the same until it ends, and a second one counts on them.
 
 **Adjustment.** With `gaia correct --apply`, what the person asks for becomes a new task on the same branch, from the
@@ -221,7 +222,7 @@ ignores counts too, but not a folder that is ignored as a whole, such as `target
 | `running` or `interrupted` | In progress, or stopped by `gaia stop`, with a last copy made then, or `gaia` died in the middle, with a copy up to about a minute old. `gaia run` continues, and so does the queue, unless `gaia` died twice in it |
 | `waiting` | A question, a permission or something only the person can solve, such as no time, no disk, two wrong contracts, a difference too large to review, a limit reached in the review or a pull request closed without a merge |
 | `paused` | The usage limit of the subscription or API key was reached |
-| `failed` | Something around the agent failed, such as the network. `gaia run` tries the stage again. In the queue, a failure of Docker, GitHub or the server of the project, or an agent that could not reach the API, leaves the task `interrupted` and stops the queue |
+| `failed` | Something around the agent failed, such as the network. `gaia run` tries the stage again. In the queue, a failure of Docker, GitHub or the server of the project, or an agent that could not reach the API, leaves the task `interrupted` and stops the queue. If it failed because the settings in its change name the variable of the token or API key, trying again fails the same way: with a pull request open, `gaia correct --apply` accepts it |
 | `stopped` | A limit was reached. `gaia run` starts over |
 | `done` or `cancelled` | Pull request open with CI passing, or without checks in a project that allows it, already merged, or closed without a merge and followed by a new task; or given up |
 
@@ -249,7 +250,8 @@ nothing: how a task goes on still comes from its state and from the outcome of i
 | `other` | Anything else, such as commits of someone else, a closed pull request or a task given up |
 
 An attempt that did not pass has a kind even if the task went on after it. A stop between two attempts, such as one in CI, is
-only in the task. What an earlier version recorded has no kind.
+only in the task. The task keeps only the kind of its latest stop, and loses it when it goes on, so the kind of an earlier stop
+between two attempts is not known anymore. What an earlier version recorded has no kind.
 
 ## What a cut step used
 Claude Code gives its numbers in the last event. An agent that is cut never gets there, so `src/agent.rs` keeps what is known on the
@@ -264,8 +266,8 @@ The final numbers, when they come, take the place of all these. In a review, whi
 both, except the cost if the two were paid in different ways: it is `unknown`. What the queue decides with, such as the reading of the usage limit, is still only recorded when the agent ends.
 
 ## What was delivered
-The record says which tasks were merged and what their reviews found, so that both can be counted across tasks. No command
-does that yet.
+The record says which tasks were merged and what their reviews found, so that both can be counted across tasks. `gaia report`
+shows the merge of each pull request. No command counts the findings yet.
 
 - **The merge** is in the columns `merge_commit` and `merged_at` of the task, in UTC. Only an answer of GitHub that says
   `MERGED` writes them. An adjustment has the same pull request as the task before it, so both get the same merge: count pull
@@ -306,7 +308,8 @@ against its limits. The disk of a sandbox is the number that the check of its li
 
 - **CPU** is time: 4 CPUs in use for one second are 4 seconds. **Memory** is the highest reading, without the files that Linux only
   keeps in memory while nobody needs the space. The one of the whole step is the most that its sandboxes had at the same time.
-- **A check** has its sandbox for itself, so what is measured while it runs is its own.
+- **A check** has its sandbox for itself, so the CPU and the memory measured while it runs are its own. The disk is not:
+  it is the one of the whole work folder of the sandbox, with what was there before the check.
 - **A command of the agent** gets the peak of its whole sandbox, only if it took 10 seconds or more and no other command of the agent ran at the same
   time. The rest is `not measured`: there is no reliable link. What a command left running in the background also counts in the peak of
   the next ones.

@@ -147,7 +147,7 @@ impl Repo {
             }
             // It is almost always quick, and then there is nothing to say.
             if !said && start.elapsed() >= Duration::from_secs(1) {
-                eprintln!("gaia: waiting for another gaia that is using the same clone");
+                warn!("gaia: waiting for another gaia that is using the same clone");
                 said = true;
             }
             sleep(Duration::from_millis(50));

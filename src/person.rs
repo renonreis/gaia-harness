@@ -2,8 +2,8 @@
 use crate::config::{Personal, Project};
 use crate::progress::clean as printable;
 use crate::record::{Check, Question, Record, Task, Total};
-use crate::{Kind, Result, cmd, config, fail, git::Repo, github, keep, review, usage};
-use std::io::{self, BufRead, IsTerminal, Write};
+use crate::{Kind, Result, cmd, config, fail, git::Repo, github, keep, progress, review, usage};
+use std::io::{self, BufRead, IsTerminal};
 
 /// Warns that something is waiting. A failure here never gets in the way of the task.
 pub fn notify(personal: &Personal, text: &str) {
@@ -40,8 +40,7 @@ pub fn ask(q: &Question, issue: u64, visual: bool) -> Result<Option<(String, boo
     }
     say!("\n{}\n  Recommendation: {}", q.question, q.recommendation);
     ask_with(q, issue, visual, |text| {
-        print!("{text} (empty leaves it for later): ");
-        io::stdout().flush()?;
+        progress::out(format!("{text} (empty leaves it for later): "));
         let mut line = String::new();
         io::stdin().lock().read_line(&mut line)?;
         Ok(line.trim().to_string())
@@ -222,7 +221,7 @@ pub fn cancel(issue: u64, force: bool) -> Result<()> {
                 t.merge = Some(merge);
             }
             Ok(None) => (),
-            Err(why) => eprintln!("gaia: could not check if {url} was merged: {why}"),
+            Err(why) => warn!("gaia: could not check if {url} was merged: {why}"),
         }
     }
     // One that was cancelled before the merge stays cancelled.
@@ -275,7 +274,7 @@ pub fn clean(yes: bool) -> Result<()> {
             }
             Err(why) => {
                 failed += 1;
-                eprintln!("gaia: {name}: not all of its logs could be deleted: {why}");
+                warn!("gaia: {name}: not all of its logs could be deleted: {why}");
             }
         }
     }

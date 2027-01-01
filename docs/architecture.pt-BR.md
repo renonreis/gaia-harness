@@ -90,14 +90,14 @@ flowchart TB
 | Guardas | `src/guard.rs` | Textos, segredos, caminhos protegidos e risco. Grava os logs de uma execução, [sem as chaves que conhece](#o-que-fica-fora-dos-logs) |
 | Registro | `src/record.rs` | Um arquivo SQLite pra todos os projetos: tarefas, com os limites que a pessoa diminuiu e quantas vezes cada uma foi cortada, tentativas, o [tipo de cada parada](#o-tipo-de-uma-parada), custo e o que pagou por ele, o limite de uso que cada tentativa atingiu e quando ele volta, o que os sandboxes dela usaram deste computador, [cada check e cada espera pelo CI](#como-os-checks-e-o-ci-são-registrados), perguntas, correções, o merge de cada pull request e o que cada revisão achou (veja [o que foi entregue](#o-que-foi-entregue)). Também faz e confere uma [cópia de si mesmo](#cópias-do-registro) |
 | Uso | `src/usage.rs` | Tempo, turnos, tokens, custo e ferramentas de cada etapa, pelo que o Claude Code informa. Pra uma que foi cortada, veja [abaixo](#o-que-uma-etapa-cortada-usou). Cobrança e estimativa nunca são somadas. Dos eventos já registrados, também quanto o contexto cresceu depois de cada turno, que é exato, e uma estimativa do que cada comando trouxe pra ele |
-| Relatório | `src/report.rs` | Custo, tempo, paradas e pull requests de cada projeto num período, só pelo registro. Ele não interpreta os textos dos motivos: esses, e o merge, são `unknown`. Veja [como ler](runbook.pt-BR.md#ver-o-que-cada-projeto-usou-num-período) |
+| Relatório | `src/report.rs` | Custo, tempo, paradas e pull requests de cada projeto num período, só pelo registro. Cada parada tem o seu [tipo](#o-tipo-de-uma-parada), e uma de antes dos tipos mantém o nome do resultado. Ele não interpreta os textos dos motivos, e não consulta o GitHub sobre um merge. Veja [como ler](runbook.pt-BR.md#ver-o-que-cada-projeto-usou-num-período) |
 | Testes que falharam | `src/checks.rs` | Lê os nomes dos testes que falharam do que um check imprimiu |
 | Medidas | `src/measure.rs` | CPU, memória e disco de cada sandbox e proxy, de cada check e de cada comando longo do agente. Veja [como é medido](#o-que-uma-etapa-usa-deste-computador) |
 | Retenção | `src/keep.rs` | Cópias do projeto e do registro, worktrees e as travas do que está em andamento. Comprime logs antigos, e só os apaga quando a pessoa pede. Veja [por quanto tempo os logs ficam](#por-quanto-tempo-os-logs-ficam) |
 | Permissões | `src/private.rs` | Mantém a pasta de estado só pro dono. Veja [Segurança](#segurança) |
 | Login no GitHub | `src/login.rs` | Entrega o token restrito ao `gh` e aos comandos do Git que falam com o GitHub, e a mais ninguém. Veja o [ADR 45](adr/0045-a-github-token-only-for-gaia.md) |
 | Motor do sandbox | `src/layer.rs`, `src/agent.rs` | Chama a camada, limita o tempo e acompanha o agente |
-| Progresso | `src/progress.rs` | Mostra cada ferramenta que o agente usa, e o alvo dela, enquanto ele trabalha. Nos checks, preparos e esperas, diz a cada 30 segundos há quanto tempo duram, de uma thread que nunca os segura |
+| Progresso | `src/progress.rs` | Mostra cada ferramenta que o agente usa, e o alvo dela, enquanto ele trabalha. Nos checks, preparos e esperas, diz a cada 30 segundos há quanto tempo duram, de uma thread que nunca os segura. Enquanto há trabalho, toda mensagem sai por uma thread de cada saída, então uma que ninguém lê não segura a tarefa. No fim, 5 segundos sem ela receber nada descartam o resto |
 | Camada do sandbox | `sandbox/lib.sh` | Dez operações: `create`, `limits`, `copy_in`, `run_in`, `get_diff`, `disk`, `host_disk`, `measure`, `fits`, `destroy`. O único arquivo que conhece o Docker. Veja o [ADR 44](adr/0044-the-operations-of-the-sandbox-layer.md) |
 | Testes de fuga | `sandbox/test.sh`, `sandbox/agent-escape.sh` | Provam o isolamento, por script e com um agente de verdade |
 | Versões | `scripts/version.sh` | Instala, guarda e volta. Acrescenta quanto tempo cada instalação levou a `~/.local/state/gaia/installs.log`, um arquivo de texto separado do registro, que nunca muda como a instalação termina. Veja [como ler](runbook.pt-BR.md#comparar-o-tempo-das-instalações) |
@@ -183,6 +183,7 @@ chegar inteiro na pasta da execução. Os motivos estão no [ADR
 cópia se o agente estiver escrevendo, destrói os seus sandboxes e termina como `interrupted`; a tentativa não conta, mas o tempo sim. O que
 está sendo enviado termina antes. Um que não termina em 1 minuto é forçado, e fica com a cópia que tinha. Nada novo começa enquanto isso, e depois de 2 minutos o `gaia stop` falha e diz o que continua em andamento.
 O arquivo de cada vaga diz até onde o seu `gaia` chegou, pro que o registro não sabe: um começo, um ajuste ainda não registrado ou uma revisão.
+Ele também diz quando a tarefa acabou e só falta a limpeza: esse `gaia` ainda é forçado a encerrar, mas a mensagem diz como a tarefa terminou.
 Ele também tem as CPUs e a memória com que esse `gaia` começou: elas não mudam até ele terminar, e um segundo conta com elas.
 
 **Ajuste.** Com `gaia correct --apply`, o que a pessoa pede vira uma tarefa nova na mesma branch, a partir do último
@@ -218,7 +219,7 @@ o Git ignora também conta, mas não uma pasta ignorada inteira, como `target/`.
 | `running` ou `interrupted` | Em andamento, ou parada pelo `gaia stop`, com uma última cópia feita na hora, ou o `gaia` morreu no meio, com uma cópia de até cerca de um minuto antes. `gaia run` continua, e a fila também, a não ser que o `gaia` tenha morrido duas vezes nela |
 | `waiting` | Uma pergunta, uma permissão ou algo que só a pessoa resolve, como falta de tempo ou de disco, dois contratos errados, uma diferença grande demais pra revisar, um limite atingido na revisão ou um pull request fechado sem merge |
 | `paused` | O limite de uso da assinatura ou da chave de API foi atingido |
-| `failed` | Algo em volta do agente falhou, como a rede. `gaia run` tenta a etapa de novo. Na fila, uma falha do Docker, do GitHub ou do servidor do projeto, ou um agente que não alcançou a API, deixa a tarefa `interrupted` e para a fila |
+| `failed` | Algo em volta do agente falhou, como a rede. `gaia run` tenta a etapa de novo. Na fila, uma falha do Docker, do GitHub ou do servidor do projeto, ou um agente que não alcançou a API, deixa a tarefa `interrupted` e para a fila. Se ela falhou porque as configurações na mudança dela citam a variável do token ou da chave de API, tentar de novo falha do mesmo jeito: com um pull request aberto, o `gaia correct --apply` a aceita |
 | `stopped` | Chegou a um limite. `gaia run` recomeça |
 | `done` ou `cancelled` | Pull request aberto com o CI passando, ou sem checks em um projeto que permite isso, já mesclado, ou fechado sem merge e seguido de uma nova tarefa; ou desistência |
 
@@ -246,7 +247,8 @@ como uma tarefa continua ainda vem do estado dela e do resultado das tentativas.
 | `other` | O resto, como commits de outra pessoa, um pull request fechado ou uma tarefa cancelada |
 
 Uma tentativa que não passou tem um tipo mesmo que a tarefa tenha continuado depois. Uma parada entre duas tentativas, como no CI,
-só fica na tarefa. O que uma versão anterior registrou não tem tipo.
+só fica na tarefa. A tarefa guarda só o tipo da última parada, e o perde quando continua, então o tipo de uma parada anterior
+entre duas tentativas não é mais conhecido. O que uma versão anterior registrou não tem tipo.
 
 ## O que uma etapa cortada usou
 O Claude Code dá os seus números no último evento. Um agente cortado nunca chega lá, então o `src/agent.rs` guarda o que se sabe no
@@ -262,7 +264,7 @@ duas, menos o custo se elas foram pagas de formas diferentes: ele fica `unknown`
 
 ## O que foi entregue
 O registro diz quais tarefas receberam merge e o que as revisões delas acharam, pra que os dois possam ser contados entre
-tarefas. Nenhum comando faz isso ainda.
+tarefas. O `gaia report` mostra o merge de cada pull request. Nenhum comando conta os achados ainda.
 
 - **O merge** fica nas colunas `merge_commit` e `merged_at` da tarefa, em UTC. Só uma resposta do GitHub que diz `MERGED`
   escreve nelas. Um ajuste tem o mesmo pull request da tarefa anterior, então as duas recebem o mesmo merge: conte pull
@@ -303,7 +305,8 @@ nada conta nos limites dele. O disco de um sandbox é o número que a conferênc
 
 - **CPU** é tempo: 4 CPUs em uso por um segundo são 4 segundos. **Memória** é a maior leitura, sem os arquivos que o Linux só
   mantém nela enquanto ninguém precisa do espaço. A da etapa inteira é o máximo que os sandboxes dela tiveram ao mesmo tempo.
-- **Um check** tem o sandbox só pra ele, então o que é medido enquanto roda é dele.
+- **Um check** tem o sandbox só pra ele, então a CPU e a memória medidas enquanto roda são dele. O disco não: é o
+  da pasta de trabalho inteira do sandbox, com o que já estava lá antes do check.
 - **Um comando do agente** recebe o pico do sandbox inteiro, só se levou 10 segundos ou mais e nenhum outro comando do agente rodou ao mesmo tempo.
   O resto é `not measured`: não há ligação confiável. O que um comando deixou rodando em segundo plano também conta no pico dos
   seguintes.

@@ -2,8 +2,9 @@
 mod common;
 mod world;
 
-use std::io::{BufRead, BufReader};
-use std::process::Stdio;
+use std::io::{BufRead, BufReader, Read};
+use std::process::{Child, Stdio};
+use std::time::{Duration, Instant};
 use world::{CONTRACT, REPORT, World, answer, review};
 
 /// Shell lines with which the fake agent sends this event.
@@ -70,6 +71,21 @@ fn every_use_of_the_agent_shows_what_it_does_while_it_works() {
     let names: Vec<_> = actions.iter().map(|(_, a)| a.as_str()).collect();
     assert_eq!(names, ["Read plan", "Read execute", "Read correct", "Read review", "Read compare"]);
     assert!(actions[3].0 >= 1 && actions[4].0 >= actions[3].0, "since the step began, in both answers: {actions:?}");
+}
+
+#[test]
+fn the_time_starts_again_in_each_step() {
+    let w = World::new("progress-steps");
+    let read = tool("Read", r#"{"file_path":"a"}"#);
+    w.agent(
+        &format!("sleep 3\n{read}{}", answer(CONTRACT)),
+        &format!("{read}echo hello > hello.txt\n{}", answer(REPORT)),
+    );
+    let (start, mut seen) = (Instant::now(), vec![]);
+    live(&w, "30000", |line| seen.extend(action(line).map(|(time, _)| (time, start.elapsed().as_secs_f64()))));
+    let [(plan, _), (execute, since_gaia)] = seen[..] else { panic!("{seen:?}") };
+    // A slow computer only makes the difference larger.
+    assert!(plan >= 3 && execute as f64 + 3.0 <= since_gaia, "{seen:?}");
 }
 
 #[test]
@@ -280,4 +296,57 @@ fn a_terminal_that_takes_no_text_does_not_hold_the_end_of_a_wait() {
     let (_, text) = w.gaia(&["stop"]);
     child.wait().unwrap();
     assert!(w.gaia(&["status", "7"]).1.contains("Reason: stopped by"), "{text}");
+}
+
+/// A task that says more than what fits in an output that nobody reads, in the same place as its errors.
+fn talks(w: &World, lines: usize) -> (Child, std::io::PipeReader) {
+    let event = tool("Read", &format!(r#"{{"file_path":"NUMBER {}"}}"#, "a".repeat(60)));
+    let event = event.lines().nth(1).unwrap().replace("NUMBER", "'$i'");
+    let many = format!("for i in $(seq {lines}); do echo '{event}'; done\n");
+    w.agent(&(many + &answer(CONTRACT)), &format!("echo hello > hello.txt\n{}", answer(REPORT)));
+    let (output, input) = std::io::pipe().unwrap();
+    let mut c = w.command(&["run", "7"]);
+    c.stdin(Stdio::null()).stdout(input.try_clone().unwrap()).stderr(input);
+    (c.spawn().unwrap(), output)
+}
+
+#[test]
+fn a_task_whose_output_nobody_reads_gets_to_the_pull_request_and_ends() {
+    let w = World::new("progress-unread");
+    let (mut child, mut output) = talks(&w, 3000);
+    let start = Instant::now();
+    let code = loop {
+        match child.try_wait().unwrap() {
+            Some(status) => break status.code(),
+            None if start.elapsed().as_secs() > 60 => {
+                child.kill().unwrap();
+                panic!("it did not end");
+            }
+            None => std::thread::sleep(Duration::from_millis(50)),
+        }
+    };
+    assert!(code == Some(0) && w.path("gh/pr").exists());
+    let mut text = String::new();
+    output.read_to_string(&mut text).unwrap();
+    assert!(text.contains("Read 1 a") && !text.contains("Read 3000 a"), "the output was never full");
+}
+
+#[test]
+fn who_reads_slowly_gets_every_line() {
+    let w = World::new("progress-slow");
+    let (mut child, mut output) = talks(&w, 6000);
+    let (mut text, mut piece) = (vec![], vec![0; 32768]);
+    // More than what it waits for when nobody reads, in all, but never at once.
+    loop {
+        match output.read(&mut piece).unwrap() {
+            0 => break,
+            many => text.extend(&piece[..many]),
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    assert_eq!(child.wait().unwrap().code(), Some(0));
+    let text = String::from_utf8(text).unwrap();
+    let numbers = text.lines().filter_map(|l| l.split_once("Read ")?.1.split(' ').next()?.parse::<usize>().ok());
+    assert!(numbers.eq(1..=6000), "a line is missing or out of its place");
+    assert!(text.contains("is ready to review") && text.contains("\nTotal: "), "the end is missing");
 }
