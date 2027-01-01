@@ -164,16 +164,26 @@ one means. What was recorded before the kinds has none.
   text, then remove and add the label `ready`. `gaia run <issue>` starts a new task from the current base branch and opens
   another pull request. The earlier task stays as done. If the text is the same, nothing starts.
 - **"changed while the adjustment was being made":** someone sent a commit to the pull request, and nothing of the
-  adjustment was sent. Ask for it again with `gaia correct ... --apply`; it starts from the new commit.
+  adjustment was sent. Ask for it again with `gaia correct ... --apply`; it starts from the new commit. If it also says
+  that the branch **was rewritten**, look at it first: what was there before may be gone.
+- **"changed after a push that seemed to fail":** the connection failed while the adjustment was being sent, and then
+  the branch changed. The adjustment may be there, for example under a rebase, or not. Look at the branch, and ask again
+  only for what is missing. The next adjustment gets the contract of this one only if its commit is there.
 - **"has commits that gaia did not make", after CI did not pass:** someone sent a commit to the branch, for example a merge
   to settle a conflict or the "Update branch" button of GitHub. The agent was not called, and those commits stay. Have the
   correction done on top of them with `gaia correct <issue> "<what>" --why "<reason>" --apply`. If you correct it yourself
-  and CI passes, `gaia run <issue>` ends the task.
+  and CI passes, `gaia run <issue>` ends the task. If those commits leave the branch, `gaia run <issue>` goes on with a
+  correction that was ready. If the message says that the branch **was rewritten**, look at it first: what `gaia` sent
+  may be gone.
+- **"CI did not pass" and "attempt(s) were not enough":** the correction did not pass the checks, so it was not sent. If
+  CI failed by chance, run it again on GitHub: once it passes, `gaia run <issue>` ends the task. Until then, it only
+  looks at CI and does not call the agent. To have it corrected again, use `gaia correct ... --apply`.
 - **"has commits that gaia did not make", when publishing:** someone sent a commit to the branch before `gaia` could
   finish, for example while the agent was correcting a failure in CI. The agent may already have been called, and those
   commits stay. The message says if the change **was not sent**, if it **was already sent** and is under those commits,
-  because only the step of the pull request failed, or if the branch **may not have it anymore**, as after a rebase:
-  look at it first. CI passing does not end the task, and `gaia run <issue>` alone gives the same answer while the pull
+  because only the step of the pull request failed, or if the branch **may not have it anymore**, as after a rebase or a
+  push that seemed to fail: look at it first. CI passing does not end the task, and `gaia run <issue>` alone gives the
+  same answer while the pull
   request is open or there is none.
   - **With the pull request open:** `gaia correct <issue> "<what>" --why "<reason>" --apply` starts from those commits.
     A change that was not sent does not go along, so ask for it too. It is in `change.diff`. One that was already sent
@@ -279,8 +289,9 @@ one means. What was recorded before the kinds has none.
   <issue>` without it goes on.
 - **"has changes that gaia did not make" or "has files that Git ignores":** you worked in the worktree, and `gaia` does not
   touch it. Send or copy what you want to keep. `gaia cancel <issue> --force` deletes the worktree and its local branch.
-  Folders that Git ignores as a whole, such as `node_modules/`, do not count, and neither does
-  `.DS_Store`: keep nothing of yours in them.
+  Folders that Git ignores as a whole, such as `node_modules/`, or by their content, such as `build/*`, do not count,
+  and neither does `.DS_Store`: keep nothing of yours in them, because it is deleted with the worktree and does not come
+  back. A folder such as `build/*` still counts if Git keeps more there than one `.gitkeep`.
 - **"could not clean up":** start Docker and run it again.
 
 ### It says that other users may still have access to a file

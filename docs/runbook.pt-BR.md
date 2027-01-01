@@ -163,16 +163,26 @@ um significa. O que foi registrado antes dos tipos não tem nenhum.
   mude o texto, depois tire e ponha de novo o rótulo `ready`. O `gaia run <issue>` começa uma tarefa nova da base atual e
   abre outro pull request. A tarefa anterior fica como concluída. Se o texto é o mesmo, nada começa.
 - **"changed while the adjustment was being made":** alguém enviou um commit pro pull request, e nada do ajuste foi
-  enviado. Peça de novo com `gaia correct ... --apply`; ele parte do commit novo.
+  enviado. Peça de novo com `gaia correct ... --apply`; ele parte do commit novo. Se ela também diz que a branch **foi
+  reescrita** ("was rewritten"), olhe a branch antes: o que estava lá pode ter sumido.
+- **"changed after a push that seemed to fail":** a conexão falhou durante o envio do ajuste, e depois a branch mudou. O
+  ajuste pode estar lá, por exemplo depois de um rebase, ou não. Olhe a branch e peça de novo só o que falta. O próximo
+  ajuste só recebe o contrato deste se o commit dele estiver lá.
 - **"has commits that gaia did not make", depois de o CI não passar:** alguém enviou um commit pra branch, por exemplo um
   merge pra resolver um conflito ou o botão "Update branch" do GitHub. O agente não foi chamado, e esses commits ficam. Peça
   a correção por cima deles com `gaia correct <issue> "<o quê>" --why "<motivo>" --apply`. Se você mesmo corrigir e o CI
-  passar, o `gaia run <issue>` termina a tarefa.
+  passar, o `gaia run <issue>` termina a tarefa. Se esses commits saírem da branch, o `gaia run <issue>` continua uma
+  correção que estava pronta. Se a mensagem diz que a branch **foi reescrita** ("was rewritten"), olhe a branch antes: o
+  que o `gaia` enviou pode ter sumido.
+- **"CI did not pass" e "attempt(s) were not enough":** a correção não passou nos checks, então não foi enviada. Se o CI
+  falhou por acaso, rode o CI de novo no GitHub: quando passar, o `gaia run <issue>` termina a tarefa. Até lá, ele só
+  olha o CI e não chama o agente. Pra pedir outra correção, use `gaia correct ... --apply`.
 - **"has commits that gaia did not make", na publicação:** alguém enviou um commit pra branch antes de o `gaia`
   terminar, por exemplo enquanto o agente corrigia uma falha no CI. O agente pode já ter sido chamado, e esses commits
   ficam. A mensagem diz se a mudança **não foi enviada** ("was not sent"), se **já foi enviada** ("was already sent") e
   está embaixo desses commits, porque só a etapa do pull request falhou, ou se a branch **pode não ter mais a mudança**
-  ("may not have"), como depois de um rebase: olhe a branch antes. O CI passar não termina a tarefa, e o `gaia run
+  ("may not have"), como depois de um rebase ou de um push que pareceu falhar: olhe a branch antes. O CI passar não
+  termina a tarefa, e o `gaia run
   <issue>` sozinho dá a mesma resposta enquanto o pull request está aberto ou não existe.
   - **Com o pull request aberto:** o `gaia correct <issue> "<o quê>" --why "<motivo>" --apply` parte desses commits. Uma
     mudança que não foi enviada não vai junto, então peça também. Ela está no `change.diff`. A que já foi enviada não
@@ -279,8 +289,9 @@ um significa. O que foi registrado antes dos tipos não tem nenhum.
   <issue>` sem ele continua.
 - **"has changes that gaia did not make" ou "has files that Git ignores":** você mexeu na worktree, e o `gaia` não toca
   nela. Envie ou copie o que quiser guardar. O `gaia cancel <issue> --force` apaga a worktree e a branch local dela.
-  Pastas que o Git ignora inteiras, como `node_modules/`, não contam, nem o `.DS_Store`: não guarde nada seu
-  nelas.
+  Pastas que o Git ignora inteiras, como `node_modules/`, ou pelo conteúdo, como `build/*`, não contam, nem o
+  `.DS_Store`: não guarde nada seu nelas, porque some com a worktree e não volta. Uma pasta como `build/*` ainda conta
+  se o Git guarda ali mais do que um `.gitkeep`.
 - **"could not clean up":** abra o Docker e rode de novo.
 
 ### Ele avisa que outros usuários ainda podem ter acesso a um arquivo

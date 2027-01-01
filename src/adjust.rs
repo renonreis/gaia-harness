@@ -33,9 +33,19 @@ impl Adjustment {
         for q in earlier.iter().map(|t| record.questions(t.id)).collect::<Result<Vec<_>>>()?.concat() {
             answers += &q.told().unwrap_or_default();
         }
-        // An adjustment that never got to the pull request still ends in the commit it started from.
-        let sent = earlier.iter().filter(|t| t.head.as_ref() != Some(&t.base_commit));
-        let contracts = sent.filter_map(Task::contract_text).collect::<Vec<_>>().join("\n\n");
+        let repo = Repo((&t.folder).into());
+        let mut contracts = vec![];
+        for (i, earlier) in earlier.iter().enumerate() {
+            // An adjustment that never got to the pull request still ends in the commit it started from. One that someone
+            // took out of the branch later is not there either.
+            let there = match &earlier.head {
+                Some(head) if *head == earlier.base_commit => false,
+                Some(head) if i > 0 => repo.still_has(&t.base_commit, &earlier.base_commit, head)?,
+                _ => true,
+            };
+            contracts.extend(earlier.contract_text().filter(|_| there));
+        }
+        let contracts = contracts.join("\n\n");
         let risk = last.risk.as_deref().and_then(guard::Risk::read);
         Ok(Some(Self { text, reason, contracts, answers, risk }))
     }
@@ -170,6 +180,15 @@ impl Harness {
                     self.record.save(t)?;
                     "after the adjustment was sent. Its commit is there, and only the text about it is missing. Ask for \
                      what is still to be done"
+                } else if let Some(tried) = self.repo.maybe_sent(t.id, &last) {
+                    // The next adjustment looks for it in the branch.
+                    t.head = Some(tried);
+                    self.record.save(t)?;
+                    "after a push that seemed to fail, so the adjustment may have been sent, and may not be there anymore. \
+                     Look at it before you ask again"
+                } else if last == t.base_commit && !self.repo.includes(&sent, &last)? {
+                    "while the adjustment was being made, so nothing was sent. The branch was rewritten, and may not have the \
+                     earlier work anymore. Look at it before you ask again"
                 } else if last == t.base_commit {
                     "while the adjustment was being made, so nothing was sent. Ask for it again"
                 } else if since.contains(&last) {
@@ -188,10 +207,11 @@ impl Harness {
             t.head = Some(sent);
         } else if tree_of(&last)? != tree {
             let new = worktree.commit_after(&last, title)?;
-            worktree.push_after(&self.name, &t.branch)?;
+            self.sending(t, &new, || worktree.push_after(&self.name, &t.branch))?;
             t.head = Some(new);
         }
         self.record.save(t)?;
+        self.repo.sending_is_over(t.id);
         github::edit_pull_request(&self.repo, &url, &pr.title, &stage::add_section(&pr.body, &t.base_commit, body))?;
         Ok(url)
     }

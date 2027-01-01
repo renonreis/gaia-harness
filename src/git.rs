@@ -1,6 +1,7 @@
 //! Git on the host. The worktree receives what the agent wrote, so nothing in it is executed: hooks are off, and its
 //! files are only read through Git.
 use crate::{Result, Stop, around, cmd, config, fail, login, private};
+use std::collections::HashMap;
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -56,6 +57,19 @@ pub const NO_ATTRIBUTES: &str = "--attr-source=4b825dc642cb6eb9a060e54bf8d69288f
 
 /// What Claude Code runs or obeys by itself, in any folder. A sandbox holds the token, so none of it goes in.
 pub const SETTINGS: [&str; 3] = ["**/.claude/settings*.json", "**/.claude/hooks", "**/.claude/hooks/**"];
+
+/// The name of the folder, if this pattern of `.gitignore` is a folder with a name and everything in it, such as
+/// `build/*`. In `*/*` or `*`, no folder is named, so the pattern says nothing about a file that is there.
+fn all_of_a_folder(pattern: &str) -> Option<&str> {
+    let folder = ["/**/*", "/**", "/*"].iter().find_map(|end| pattern.strip_suffix(end));
+    let name = folder.map(|f| f.rsplit('/').next().unwrap_or(f));
+    name.filter(|name| !name.is_empty() && !name.contains(['*', '?', '[', '\\']))
+}
+
+/// Where the commit that a task is sending is kept, in the clone of the person.
+fn sending(task: i64) -> String {
+    format!("refs/gaia/sending/{task}")
+}
 
 /// The names in a list that Git ended with zeros.
 fn names(output: &[u8]) -> Vec<String> {
@@ -355,14 +369,100 @@ impl Repo {
         result
     }
 
-    /// Files that Git ignores, one by one. A folder that is ignored as a whole, such as the one of a build, is left out,
-    /// and so is what the Finder writes.
+    /// Files that Git ignores, one by one. A folder that is ignored as a whole, such as the one of a build, is left out, also
+    /// when the pattern names all of its content, and so is what the Finder writes.
     pub fn ignored(&self) -> Result<Vec<String>> {
         let args = ["status", "--porcelain", "-z", "--ignored=matching", "--untracked-files=all"];
         let output = cmd::ok(&mut self.git(&args), b"")?;
         let text = String::from_utf8_lossy(&output).into_owned();
         let ignored = text.split('\0').filter_map(|line| line.strip_prefix("!! "));
-        Ok(ignored.filter(|p| !p.ends_with('/') && !p.ends_with(".DS_Store")).map(String::from).collect())
+        let files = ignored.filter(|p| !p.ends_with('/') && !p.ends_with(".DS_Store")).map(String::from).collect();
+        self.without_builds(files)
+    }
+
+    /// Leaves out the files of a folder that is ignored by a pattern such as `build/*`, if Git keeps nothing there but the
+    /// `.gitkeep` that makes the folder exist. Anything else there may be work of the person.
+    fn without_builds(&self, mut files: Vec<String>) -> Result<Vec<String>> {
+        if files.is_empty() {
+            return Ok(files);
+        }
+        // The path and each folder above it, from the top: the first one that is ignored has the pattern that counts.
+        let steps = |p: &str| -> Vec<String> {
+            p.match_indices('/').map(|(i, _)| p[..i].to_string()).chain([p.to_string()]).collect()
+        };
+        let asked: String = files.iter().flat_map(|p| steps(p)).map(|p| p + "\0").collect();
+        // With `--no-index`, also a folder that has something in Git.
+        let args = ["check-ignore", "--no-index", "--verbose", "-z", "--stdin"];
+        let output = cmd::ok(&mut self.git(&args), asked.as_bytes())?;
+        let output = String::from_utf8_lossy(&output);
+        // Source, line, pattern and path. One that starts with `!` says that the path is not ignored.
+        let fields: Vec<_> = output.split('\0').collect();
+        let patterns: HashMap<_, _> =
+            fields.as_chunks::<4>().0.iter().filter(|f| !f[2].starts_with('!')).map(|f| (f[3], (f[0], f[2]))).collect();
+        let tracked = names(&cmd::ok(&mut self.git(&["ls-files", "-z"]), b"")?);
+        files.retain(|file| {
+            let steps = steps(file);
+            let Some((source, pattern)) = steps.iter().find_map(|p| patterns.get(p.as_str())) else { return true };
+            let Some(name) = all_of_a_folder(pattern) else { return true };
+            // With `data/**`, the file may be far below the folder. The pattern is about what is next to its `.gitignore`.
+            let top = source.strip_suffix(".gitignore").filter(|top| file.starts_with(top)).unwrap_or_default();
+            let named = |p: &&String| p.strip_prefix(top).is_some_and(|p| p.rsplit('/').next() == Some(name));
+            let Some(folder) = steps[..steps.len() - 1].iter().find(named) else { return true };
+            let mut there = tracked.iter().filter_map(|p| p.strip_prefix(folder.as_str())?.strip_prefix('/'));
+            there.any(|p| p != ".gitkeep")
+        });
+        Ok(files)
+    }
+
+    /// Whether this commit is in the history of the other one, which is here. What is in its history is here too.
+    pub fn includes(&self, latest: &str, commit: &str) -> Result<bool> {
+        if !self.has(commit) {
+            return Ok(false);
+        }
+        let output = cmd::run(&mut self.git(&["merge-base", "--is-ancestor", commit, latest]), b"")?;
+        match output.status.code() {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            _ => fail(format!("git merge-base failed: {}", cmd::tail(&output.stderr, 5))),
+        }
+    }
+
+    /// Whether anything of what was sent, from `start` to `end`, is in the history of `latest`: the same commits, the same
+    /// after a rebase, which keeps author, date and title, or one commit with exactly the files of `end`.
+    pub fn still_has(&self, latest: &str, start: &str, end: &str) -> Result<bool> {
+        // Git may have deleted it long after it left the branch.
+        if !self.has(end) {
+            return Ok(false);
+        }
+        let log = |format: &str, from: &str, without: &str| {
+            self.text(&["log", &format!("--format={format}"), from, &format!("^{without}"), "--"])
+        };
+        const SAME: &str = "%at %ae %s";
+        let ours = log(SAME, end, start)?;
+        let out = self.text(&["rev-list", "--count", end, &format!("^{start}"), &format!("^{latest}"), "--"])?;
+        if out.parse::<usize>()? < ours.lines().count() {
+            return Ok(true);
+        }
+        let tree = self.text(&["rev-parse", &format!("{end}^{{tree}}")])?;
+        Ok(log(SAME, latest, end)?.lines().any(|line| ours.lines().any(|o| o == line))
+            || log("%T", latest, end)?.lines().any(|t| t == tree))
+    }
+
+    /// Writes down the commit that the task is about to send, so that a push that only seemed to fail is not forgotten.
+    pub fn sending(&self, task: i64, commit: &str) -> Result<()> {
+        self.text(&["update-ref", &sending(task), commit]).map(|_| ())
+    }
+
+    /// The commit that the task tried to send after `last`, if nobody knows whether it got there.
+    pub fn maybe_sent(&self, task: i64, last: &str) -> Option<String> {
+        let commit = |name: &str| self.text(&["rev-parse", "--verify", "--quiet", name]).ok();
+        let tried = commit(&sending(task))?;
+        (tried == last || commit(&format!("{tried}^")).as_deref() == Some(last)).then_some(tried)
+    }
+
+    /// It is known what happened to that commit. If this fails, a message is only less certain.
+    pub fn sending_is_over(&self, task: i64) {
+        let _ = self.text(&["update-ref", "-d", &sending(task)]);
     }
 
     pub fn changed(&self, commit: &str) -> Result<Vec<Changed>> {
@@ -490,6 +590,23 @@ impl Repo {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_pattern_that_names_a_folder_is_about_all_of_it() {
+        for (pattern, name) in [
+            ("build/*", "build"),
+            ("/build/*", "build"),
+            ("a/b/**", "b"),
+            ("*/out/*", "out"),
+            ("**/build/**/*", "build"),
+        ] {
+            assert_eq!(super::all_of_a_folder(pattern), Some(name), "{pattern}");
+        }
+        for pattern in [".env", "*", "/*", "**/*", "*/*", "packages/*/*", "conf/.env", "conf/.*", "conf/*.key", "b?/*"]
+        {
+            assert_eq!(super::all_of_a_folder(pattern), None, "{pattern}");
+        }
+    }
+
     #[test]
     fn the_name_of_a_tag_is_told_apart_from_its_version() {
         for (tag, family) in [
