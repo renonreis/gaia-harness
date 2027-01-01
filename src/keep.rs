@@ -2,7 +2,7 @@
 //! compressed. Only the person deletes logs, with `gaia clean --yes`.
 use crate::config::Personal;
 use crate::git::{Changed, Repo};
-use crate::github::PullRequest;
+use crate::github::{End, PullRequest};
 use crate::layer::{self, Done, Layer};
 use crate::progress::Waiting;
 use crate::record::{Record, Task};
@@ -413,6 +413,31 @@ pub fn view(record: &Record, repo: &Repo, url: &str) -> Result<PullRequest> {
     Ok(pr)
 }
 
+/// Whether `gaia` sent the commit of this task and did not write down its pull request, which may have been opened.
+fn unsaved(t: &Task) -> bool {
+    t.pr.is_none() && t.head.is_some() && !t.is_over()
+}
+
+/// Finds the merge of a pull request that `gaia` opened right before it died, without time to write its address down. Anyone
+/// may use the name of the branch, so it only counts if its last commit is the one that `gaia` sent. Nobody else may be
+/// working on the task.
+pub fn unsaved_merge(record: &Record, repo: &Repo, t: &mut Task) -> Result<()> {
+    if !unsaved(t) {
+        return Ok(());
+    }
+    let Some((url, _)) = github::pull_request(repo, &t.branch)?.filter(|(_, state)| state == "MERGED") else {
+        return Ok(());
+    };
+    let pr = github::view(repo, &url)?;
+    if let Some(merge) = pr.merge.filter(|_| t.head.as_ref() == Some(&pr.head)) {
+        t.pr = Some(url.clone());
+        record.save(t)?;
+        record.save_merge(&url, &merge)?;
+        t.merge = Some(merge);
+    }
+    Ok(())
+}
+
 /// How a merge leaves a task.
 pub fn end_merged(record: &Record, t: &mut Task) -> Result<()> {
     (t.state, t.stage) = ("done".into(), "done".into());
@@ -421,18 +446,34 @@ pub fn end_merged(record: &Record, t: &mut Task) -> Result<()> {
 }
 
 /// Asks GitHub about each pull request whose merge is not in the record, and ends the tasks of the merged ones. One that was
-/// given up on stays so. The task of this process, and one that another `gaia` is working on, only get the merge.
+/// given up on stays so. One that was done waits if its pull request was closed without a merge, also for the second time.
+/// The task of this process, and one that another `gaia` is working on, only get the merge.
 /// Says what could not be seen, which does not get in the way of the others.
 pub fn merges(record: &Record, mine: &str) -> Result<Option<String>> {
     let state = record.path.parent().unwrap_or(Path::new(""));
     let unknown = |t: &Task| t.merge.as_ref().is_none_or(|m| m.commit.is_none());
     let asked: BTreeSet<_> = record.tasks()?.into_iter().filter(unknown).filter_map(|t| t.pr).collect();
-    let mut unseen = vec![];
+    let (mut unseen, mut closed_ones) = (vec![], BTreeSet::new());
     for url in asked {
         stop::check()?;
-        match github::merged(&Repo(".".into()), &url) {
-            Ok(merge) => merge.iter().try_for_each(|merge| record.save_merge(&url, merge))?,
+        match github::end(&Repo(".".into()), &url) {
+            Ok(Some(End::Merged(merge))) => record.save_merge(&url, &merge)?,
+            Ok(Some(End::Closed)) => drop(closed_ones.insert(url)),
+            Ok(None) => (),
             Err(why) => unseen.push((url, why)),
+        }
+    }
+    for t in record.tasks()?.into_iter().filter(unsaved) {
+        stop::check()?;
+        let name = name(&t.repo, t.issue);
+        if name == mine {
+            continue;
+        }
+        let Some(_free) = free(state, mine, &name)? else { continue };
+        // Read again: until now, it could change.
+        let Some(mut t) = record.tasks()?.into_iter().find(|now| now.id == t.id) else { continue };
+        if let Err(why) = unsaved_merge(record, &Repo((&t.folder).into()), &mut t) {
+            unseen.push((format!("the one of the branch {}", t.branch), why));
         }
     }
     let ends = |t: &Task| t.merge.is_some() && !t.is_over();
@@ -447,6 +488,26 @@ pub fn merges(record: &Record, mine: &str) -> Result<Option<String>> {
         end_merged(record, &mut t)?;
         let url = t.pr.unwrap_or_default();
         say!("Issue #{} of {}: the pull request was merged, so the task is done. {url}", t.issue, t.repo);
+    }
+    let wrong =
+        |t: &Task| t.state == "done" && t.merge.is_none() && t.pr.as_ref().is_some_and(|url| closed_ones.contains(url));
+    for t in record.tasks()?.into_iter().filter(wrong) {
+        let name = name(&t.repo, t.issue);
+        if name == mine {
+            continue;
+        }
+        let Some(_free) = free(state, mine, &name)? else { continue };
+        // One that an adjustment or a new task followed stays done. Read again: until now, it could change.
+        let last = record.latest(&t.repo, t.issue)?.filter(|last| last.id == t.id && wrong(last));
+        let Some(mut t) = last else { continue };
+        let url = t.pr.clone().unwrap_or_default();
+        // Asked again too: the person may have opened it, and the task ended after that.
+        if !matches!(github::end(&Repo(".".into()), &url), Ok(Some(End::Closed))) {
+            continue;
+        }
+        (t.state, t.kind, t.reason) = ("waiting".into(), Some(Kind::Other), closed(&url, t.issue));
+        record.save(&t)?;
+        say!("Issue #{} of {}: the pull request was closed without a merge, so the task waits. {url}", t.issue, t.repo);
     }
     Ok(unseen.first().map(|(url, why)| {
         let many = unseen.len();

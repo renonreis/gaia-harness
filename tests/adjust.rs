@@ -752,3 +752,51 @@ fn two_wrong_contracts_of_an_adjustment_wait_until_another_one_is_asked_for() {
     let (code, text) = w.gaia(&ADJUST);
     assert_eq!((code, commits(&w).as_str()), (Some(0), "feat: say hello | feat: say bye"), "{text}");
 }
+
+#[test]
+fn an_adjustment_that_makes_the_text_too_long_shows_less_of_the_review_or_waits_before_it_sends() {
+    const LONGEST: usize = 65_536;
+    let finding = |n| {
+        format!(
+            r#"{{"file":"bye.txt","line":1,"severity":"fix","problem":"Number {n}.","case":"C","proof":"read","evidence":"E","security":false}}"#
+        )
+    };
+    let all = review(&format!("[{}]", (1..=5).map(finding).collect::<Vec<_>>().join(",")));
+    let adjusted = |name: &str, before: &str, reviewer: &str| {
+        let w = open(name);
+        w.reviewer(reviewer);
+        w.write("gh/body", before);
+        let (code, text) = w.gaia(&ADJUST);
+        (w, code, text)
+    };
+    let size = |w: &World| w.read("gh/body").chars().count();
+    let (w, ..) = adjusted("adjust-size", "a", &review("[]"));
+    let added = size(&w) - 1;
+
+    let most = "a".repeat(LONGEST - added);
+    let (w, code, text) = adjusted("adjust-size-limit", &most, &review("[]"));
+    assert_eq!((code, size(&w)), (Some(0), LONGEST), "{text}");
+    assert!(w.read("gh/body").starts_with(&most));
+
+    // What was there stays whole, and the review gives way.
+    let before = "a".repeat(LONGEST - added - 300);
+    let (w, code, text) = adjusted("adjust-size-less", &before, &all);
+    assert_eq!(code, Some(0), "{text}");
+    let body = w.read("gh/body");
+    let shown = body.matches("- **Finding").count();
+    assert!(body.starts_with(&before) && size(&w) <= LONGEST && (1..5).contains(&shown), "{shown}");
+    assert!(body.contains(&format!("\n- And {} more.\n", 5 - shown)));
+
+    let over = format!("{most}a");
+    let (w, code, text) = adjusted("adjust-size-over", &over, &review("[]"));
+    assert_eq!(code, Some(3), "{text}");
+    assert!(text.contains("would have 65537 characters, and GitHub accepts 65536"), "{text}");
+    assert!(text.contains("make the text of https://github.com/o/r/pull/9 shorter there"), "{text}");
+    assert_eq!((w.read("gh/body") == over, commits(&w).as_str()), (true, "feat: say hello"), "nothing was sent");
+    // The person makes room, and it goes on without the agent.
+    w.write("gh/body", "Shorter.");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute plan execute"), "{text}");
+    assert!(w.read("gh/body").starts_with("Shorter.\n\n<!-- adjustment after"));
+    assert_eq!(commits(&w), "feat: say hello | feat: say bye");
+}

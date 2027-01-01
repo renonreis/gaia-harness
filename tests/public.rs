@@ -170,3 +170,69 @@ fn after_a_fix_of_ci_or_an_adjustment_it_is_about_what_was_sent_then() {
     let last = fs::read_to_string(w.runs(true).pop().unwrap().join("review.json")).unwrap();
     assert!(last.contains("<!-- end of adjustment --> The third"), "the record has the whole text");
 }
+
+/// Findings with these numbers, for a review that stops nothing.
+fn findings(count: usize) -> String {
+    review(&format!("[{}]", (1..=count).map(|n| finding(&format!("Number {n}."))).collect::<Vec<_>>().join(",")))
+}
+
+#[test]
+fn the_section_shows_twenty_items_and_counts_the_rest() {
+    for (count, more) in [(20, None), (21, Some("\n- And 1 more.\n"))] {
+        let w = World::new(&format!("public-{count}"));
+        w.reviewer(&findings(count));
+        let (code, text) = w.gaia(&RUN);
+        assert_eq!(code, Some(0), "{text}");
+        let body = section(&w);
+        assert_eq!(body.matches("- **Finding").count(), 20, "{body}");
+        assert!(body.contains("` Number 20. `") && !body.contains("Number 21."), "{body}");
+        assert_eq!(body.contains(" more.\n"), more.is_some(), "{body}");
+        assert!(more.is_none_or(|more| body.ends_with(more)), "{body}");
+    }
+}
+
+/// Characters that GitHub accepts in the text of a pull request.
+const LONGEST: usize = 65_536;
+
+/// A task whose text has this many more characters. They are not all of one byte.
+fn longer(name: &str, by: usize, reviewer: &str) -> World {
+    let w = World::new(name);
+    let report = REPORT.replace("It says hello now.", &format!("It says hello now.{}", "é".repeat(by)));
+    w.agent(&answer(CONTRACT), &format!("echo hello > hello.txt\n{}", answer(&report)));
+    w.reviewer(reviewer);
+    w
+}
+
+fn size(w: &World) -> usize {
+    w.read("gh/body").chars().count()
+}
+
+#[test]
+fn a_new_pull_request_over_the_limit_of_github_shows_less_of_the_review_or_waits() {
+    let w = longer("public-short", 0, &review("[]"));
+    assert_eq!(w.gaia(&RUN).0, Some(0));
+    let room = LONGEST - size(&w);
+
+    let w = longer("public-limit", room, &review("[]"));
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, size(&w)), (Some(0), LONGEST), "{text}");
+
+    let w = longer("public-over", room + 1, &review("[]"));
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!(code, Some(3), "{text}");
+    assert!(text.contains("would have 65537 characters, and GitHub accepts 65536"), "{text}");
+    assert!(text.contains("gaia run 7 --restart"), "{text}");
+    assert!(!w.path("gh/pr").exists() && !w.branches().contains("gaia/7"), "nothing was sent: {}", w.branches());
+    assert!(w.gaia(&["status", "7"]).1.contains("State: waiting (publish)"));
+
+    // There is room for some of the items, and one more would not fit.
+    let w = longer("public-less", room - 500, &findings(21));
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!(code, Some(0), "{text}");
+    let body = section(&w);
+    let shown = body.matches("- **Finding").count();
+    assert!((1..20).contains(&shown) && size(&w) <= LONGEST, "{shown} in {}: {body}", size(&w));
+    assert!(body.ends_with(&format!("\n- And {} more.\n", 21 - shown)), "{body}");
+    let one = body.split("- **Finding").nth(1).unwrap().chars().count();
+    assert!(size(&w) + one + 10 > LONGEST, "another one would fit: {body}");
+}

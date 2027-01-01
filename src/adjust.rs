@@ -3,7 +3,7 @@
 use crate::git::Repo;
 use crate::record::{Question, Record, Task};
 use crate::task::Harness;
-use crate::{Kind, Result, Stop, config, fail, github, guard, keep, stage, stop, task};
+use crate::{Kind, Result, Stop, config, fail, github, guard, keep, stop, task};
 use std::time::Duration;
 
 /// Why the layer did not start the agent, in the words of `sandbox/lib.sh`. The change of the task has these settings, so running
@@ -117,7 +117,7 @@ impl Harness {
     }
 
     /// The pull request, if a new commit can still go into it.
-    fn can_advance(&self, t: &Task, url: &str) -> Result<github::PullRequest> {
+    pub(crate) fn can_advance(&self, t: &Task, url: &str) -> Result<github::PullRequest> {
         let mut seen = 0;
         for left in (0..5).rev() {
             let pr = self.view(url)?;
@@ -142,17 +142,17 @@ impl Harness {
         Err(Stop::Waiting(Kind::Other, format!("GitHub did not say yet if {url} has conflicts. Try again in a minute")))
     }
 
-    /// One more commit in the pull request, and one more section in its text. It can stop at any point and be done again.
+    /// One more commit in the pull request, as `can_advance` saw it, and its text, which already has one more section. It can stop at any point and be done again.
     pub(crate) fn publish_adjustment(
         &self,
         t: &mut Task,
         worktree: &Repo,
         tree: &str,
         title: &str,
-        body: &str,
+        pr: &github::PullRequest,
+        text: &str,
     ) -> Result<String> {
         let url = t.pr.clone().unwrap_or_default();
-        let pr = self.can_advance(t, &url)?;
         let last = t.head.clone().unwrap_or_default();
         let tree_of = |commit: &str| self.repo.text(&["rev-parse", &format!("{commit}^{{tree}}")]);
         let sent = self.repo.remote(&self.name, &t.branch)?.unwrap_or_default();
@@ -192,7 +192,7 @@ impl Harness {
             t.head = Some(new);
         }
         self.record.save(t)?;
-        github::edit_pull_request(&self.repo, &url, &pr.title, &stage::add_section(&pr.body, &t.base_commit, body))?;
+        github::edit_pull_request(&self.repo, &url, &pr.title, text)?;
         Ok(url)
     }
 }
