@@ -135,15 +135,14 @@ o/r: 9 step(s) of 3 task(s)
   Estimate at API prices, with a subscription: US$ 6.40. Without the cost of 1 step(s).
   Agent: 52 min 7 s, and unknown in 1 step(s). Checks: 11 min 30 s
   Stops:
-    - paused: 1
     - question (contract): 2
+    - usage: 1
   Pull requests: 1
-    - https://github.com/o/r/pull/10 (merge: unknown)
+    - https://github.com/o/r/pull/10 (merge: 3f2a9c1e7b5d4806a1c2e3f4b5d6a7c8e9f01234 at 2026-12-20T14:03:11Z)
 ```
 
-Cobrança, estimativa e custo de origem desconhecida nunca são somados, e o que não foi registrado é `unknown`, nunca zero. O merge de
-todo pull request também aparece como `unknown`, mas só porque este relatório ainda não o mostra: o `gaia` o registra, e o
-`gaia status <issue>` o mostra. O
+Cobrança, estimativa e custo de origem desconhecida nunca são somados, e o que não foi registrado é `unknown`, nunca zero. Cada
+parada tem o tipo que o `gaia status` mostra, e cada pull request o merge que o `gaia` registrou, ou `none seen`. O
 [runbook](docs/runbook.pt-BR.md#ver-o-que-cada-projeto-usou-num-período) explica o que conta e o que cada motivo significa.
 
 ## Documentação

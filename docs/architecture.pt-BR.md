@@ -90,7 +90,7 @@ flowchart TB
 | Guardas | `src/guard.rs` | Textos, segredos, caminhos protegidos e risco. Grava os logs de uma execução, [sem as chaves que conhece](#o-que-fica-fora-dos-logs) |
 | Registro | `src/record.rs` | Um arquivo SQLite pra todos os projetos: tarefas, com os limites que a pessoa diminuiu e quantas vezes cada uma foi cortada, tentativas, o [tipo de cada parada](#o-tipo-de-uma-parada), custo e o que pagou por ele, o limite de uso que cada tentativa atingiu e quando ele volta, o que os sandboxes dela usaram deste computador, [cada check e cada espera pelo CI](#como-os-checks-e-o-ci-são-registrados), perguntas, correções, o merge de cada pull request e o que cada revisão achou (veja [o que foi entregue](#o-que-foi-entregue)). Também faz e confere uma [cópia de si mesmo](#cópias-do-registro) |
 | Uso | `src/usage.rs` | Tempo, turnos, tokens, custo e ferramentas de cada etapa, pelo que o Claude Code informa. Pra uma que foi cortada, veja [abaixo](#o-que-uma-etapa-cortada-usou). Cobrança e estimativa nunca são somadas. Dos eventos já registrados, também quanto o contexto cresceu depois de cada turno, que é exato, e uma estimativa do que cada comando trouxe pra ele |
-| Relatório | `src/report.rs` | Custo, tempo, paradas e pull requests de cada projeto num período, só pelo registro. Ele não interpreta os textos dos motivos: esses, e o merge, são `unknown`. Veja [como ler](runbook.pt-BR.md#ver-o-que-cada-projeto-usou-num-período) |
+| Relatório | `src/report.rs` | Custo, tempo, paradas e pull requests de cada projeto num período, só pelo registro. Cada parada tem o seu [tipo](#o-tipo-de-uma-parada), e uma de antes dos tipos mantém o nome do resultado. Ele não interpreta os textos dos motivos, e não consulta o GitHub sobre um merge. Veja [como ler](runbook.pt-BR.md#ver-o-que-cada-projeto-usou-num-período) |
 | Testes que falharam | `src/checks.rs` | Lê os nomes dos testes que falharam do que um check imprimiu |
 | Medidas | `src/measure.rs` | CPU, memória e disco de cada sandbox e proxy, de cada check e de cada comando longo do agente. Veja [como é medido](#o-que-uma-etapa-usa-deste-computador) |
 | Retenção | `src/keep.rs` | Cópias do projeto e do registro, worktrees e as travas do que está em andamento. Comprime logs antigos, e só os apaga quando a pessoa pede. Veja [por quanto tempo os logs ficam](#por-quanto-tempo-os-logs-ficam) |
@@ -260,7 +260,7 @@ duas. O que a fila usa pra decidir, como a leitura do limite de uso, continua s�
 
 ## O que foi entregue
 O registro diz quais tarefas receberam merge e o que as revisões delas acharam, pra que os dois possam ser contados entre
-tarefas. Nenhum comando faz isso ainda.
+tarefas. O `gaia report` mostra o merge de cada pull request. Nenhum comando conta os achados ainda.
 
 - **O merge** fica nas colunas `merge_commit` e `merged_at` da tarefa, em UTC. Só uma resposta do GitHub que diz `MERGED`
   escreve nelas. Um ajuste tem o mesmo pull request da tarefa anterior, então as duas recebem o mesmo merge: conte pull
