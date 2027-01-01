@@ -660,3 +660,124 @@ fn the_queue_leaves_a_task_with_two_wrong_contracts_to_the_person() {
         assert!(said.contains("#7 of o/r was skipped: its task is waiting"), "{said}");
     }
 }
+
+#[test]
+fn a_new_approval_whose_issue_cannot_be_read_after_the_merge_says_why_and_waits_for_another() {
+    let w = world("queue-unread-issue", READING);
+    ready(&w, "repo", "7 01 a, 8 01 a");
+    assert_eq!(takes(&w, start(&w), NOTHING).0, "7 8");
+    fs::rename(w.path("bin/gh"), w.path("bin/fake-gh")).unwrap();
+    // The list of the issues is read, and then each one of them is not.
+    w.program(
+        "gh",
+        r#"case "$*" in
+  *--paginate*) ;;
+  'api graphql'*) [ ! -e "$FAKE_GH/../unread" ] || { echo 'HTTP 502' >&2; exit 1; } ;;
+esac
+exec fake-gh "$@""#,
+    );
+    w.write("unread", "");
+    ready(&w, "repo", "7 02 new, 8 03 new");
+    let (taken, said) = takes(&w, start(&w), "two tasks failed in a row");
+    assert_eq!(taken, "7 8", "{said}");
+    let told = w.read("told");
+    for n in [7, 8] {
+        assert!(told.contains(&format!("Issue #{n} waits for you: could not see if issue #{n} changed: ")), "{told}");
+    }
+    assert!(told.contains("HTTP 502"), "{told}");
+
+    // GitHub answers again, and the approvals that failed do not begin by themselves.
+    fs::remove_file(w.path("unread")).unwrap();
+    let (taken, said) = takes(&w, start(&w), NOTHING);
+    assert!(taken.is_empty() && said.contains("HTTP 502"), "{said}");
+    for n in [7, 8] {
+        let why = "no task began the last time. To try again, approve it again. could not see if issue";
+        assert!(said.contains(&format!("#{n} of o/r was skipped: {why} #{n} changed: ")), "{said}");
+    }
+    ready(&w, "repo", "7 04 new, 8 03 new");
+    assert_eq!(takes(&w, start(&w), NOTHING).0, "7");
+}
+
+#[test]
+fn a_refused_approval_says_its_old_error_only_until_gaia_run_begins_the_task() {
+    let w = world("queue-refused-run", READING);
+    w.write("repo/gaia.toml", "wrong");
+    w.commit("test: a wrong configuration");
+    ready(&w, "repo", "7 01 a, 8 02 it fails");
+    assert_eq!(takes(&w, start(&w), "two tasks failed in a row").0, "7 8");
+    let refused = |said: &str, n| said.contains(&format!("#{n} of o/r was skipped: no task began the last time"));
+    // This one does not get to begin it either.
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(1));
+    let (taken, said) = takes(&w, start(&w), NOTHING);
+    assert!(taken.is_empty() && refused(&said, 7) && refused(&said, 8), "{said}");
+
+    w.write("repo/gaia.toml", "checks = [\"sh check.sh\"]");
+    w.commit("test: a good configuration");
+    assert_eq!((w.gaia(&["run", "7"]).0, w.gaia(&["run", "8"]).0), (Some(0), Some(1)));
+    let (taken, said) = takes(&w, start(&w), NOTHING);
+    assert!(taken.is_empty() && !said.contains("no task began") && !said.contains("#7"), "{said}");
+    assert!(said.contains("#8 of o/r was skipped: its task is failed"), "{said}");
+    assert_eq!(w.gaia(&["cancel", "8"]).0, Some(0));
+    let (taken, said) = takes(&w, start(&w), NOTHING);
+    assert!(taken.is_empty() && said.contains("#8 of o/r was skipped: its task is cancelled"), "{said}");
+}
+
+#[test]
+fn two_tasks_without_time_or_disk_stop_the_queue_but_not_with_a_pull_request_open() {
+    for (what, open) in [("time", false), ("time", true), ("disk", false), ("disk", true)] {
+        let w = world(&format!("queue-no-{what}-{open}"), READING);
+        ready(&w, "repo", "7 01 a, 8 02 a, 9 03 a");
+        kill(&w, &["run", "7"]);
+        kill(&w, &["run", "8"]);
+        if open {
+            for (file, text) in [("gh/pr", "--head main x"), ("gh/body", ""), ("gh/view", "OPEN")] {
+                w.write(file, text);
+            }
+            sql(&w, "UPDATE tasks SET pr = 'url'");
+        }
+        if what == "time" {
+            agent(&w, READING);
+            sql(&w, "UPDATE tasks SET seconds = 2700");
+        } else {
+            // The first one fills the disk while it writes, and the next ones do not even begin their stage.
+            w.agent("exit 1", "echo 3 > \"$W/state/disk\"; sleep 60");
+        }
+        let (taken, said) = takes(&w, start(&w), if open { "takes issue #9" } else { "the queue stopped" });
+        assert_eq!(taken, if open { "+7 +8 9" } else { "+7 +8" }, "{what}: {said}");
+        assert_eq!(said.contains("two tasks failed in a row"), !open, "{what}: {said}");
+        let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+        let sql = "SELECT group_concat(state || ' ' || kind) FROM tasks WHERE issue IN (7, 8)";
+        let waits = record.query_row(sql, [], |r| r.get::<_, String>(0)).unwrap();
+        assert_eq!(waits, format!("waiting {what},waiting {what}"), "{said}");
+    }
+}
+
+#[test]
+fn a_reading_from_before_the_limit_came_back_does_not_hold_the_queue_when_its_step_ends_after() {
+    let w = world("queue-crosses", "");
+    let limits = r#"[ -e "$W/resets" ] || { at=$(($(date +%s) + 3)); echo $at > "$W/resets"
+echo "{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"status\":\"rejected\",\"rateLimitType\":\"five_hour\",\"resetsAt\":$at}}"; exit; }"#;
+    // Not forever: a test that fails must not leave it behind.
+    let crosses = format!(
+        "{}\necho x > \"$W/writing\"\nfor _ in $(seq 600); do [ ! -s \"$W/resets\" ] || [ $(date +%s) -le $(cat \"$W/resets\") ] || break; sleep 0.05; done",
+        READING.replacen("0.1", "0.9", 1)
+    );
+    let which = "$(grep '^it ' $W/state/runs/$GAIA_RUN/request.md)";
+    let plan = format!("case {which} in *limits*) {limits} ;; *crosses*) {crosses} ;; esac\n{}", answer(CONTRACT));
+    w.agent(&plan, &format!("echo hello > hello.txt\n{}", answer(REPORT)));
+    ready(&w, "repo", "5 01 it limits");
+    ready(&w, "repo", "1 02 it crosses, 2 03 a");
+    let queue = start(&w);
+    until(&w, "writing", "x");
+    let mut other = w.start(&["run", "5"]);
+    until(&w, "said", "takes issue #2");
+    let (taken, said) = takes(&w, queue, NOTHING);
+    assert!(taken == "1 2" && !said.contains("more than 70%"), "{said}");
+    assert_eq!(other.wait().unwrap().code(), Some(0));
+    let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+    let sql = format!(
+        "SELECT five_hour_at < {0} AND unixepoch(ended) > {0} FROM steps WHERE five_hour = 0.9",
+        w.read("resets").trim()
+    );
+    assert!(record.query_row(&sql, [], |r| r.get::<_, bool>(0)).unwrap(), "the step has to cross the reset");
+}

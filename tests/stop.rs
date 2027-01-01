@@ -23,13 +23,14 @@ fn ready(w: &World, many: usize) {
     until(|| fs::read_to_string(w.path("ready")).unwrap_or_default().lines().count() == many);
 }
 
-/// Puts a `gaia` where a program that it calls, with this in its arguments, does not answer, and then calls `gaia stop`,
+/// Puts a `gaia` where a program that it calls, with this in its name and arguments, does not answer, and then calls `gaia stop`,
 /// which forces it to end. With `answers`, the program goes on during the request. Returns what each one said.
 fn stuck(w: &World, args: &[&str], at: &str, answers: bool) -> [String; 2] {
-    let slow = r#"S=$FAKE_GH/../slow; if [ -e "$S" ] && [[ "$*" == *"$(cat "$S")"* ]]; then echo >> "$S-now"
+    let slow = r#"S=$FAKE_GH/../slow; if [ -e "$S" ] && [[ "$0 $*" == *"$(cat "$S")"* ]]; then echo >> "$S-now"
         while [ -e "$S" ] && kill -0 $PPID; do sleep 0.05; done; kill -0 $PPID || exit 1; fi"#;
     w.program("gh", &format!("{slow}\nexec {}/tests/fake/gh \"$@\"", common::project().display()));
-    let _ = ["git", "bash"].map(|name| w.program(name, &format!("{slow}\nPATH=${{PATH#*:}} exec {name} \"$@\"")));
+    let _ =
+        ["git", "bash", "gzip"].map(|name| w.program(name, &format!("{slow}\nPATH=${{PATH#*:}} exec {name} \"$@\"")));
     w.write("slow", at);
     let start = |args: &[&str], limit: &str| {
         let mut c = w.command(args);
@@ -218,12 +219,74 @@ fn a_review_forced_before_its_lock_needs_a_new_output() {
 fn a_gaia_that_ends_by_itself_was_not_stopped() {
     let w = World::new("stop-ended");
     assert_eq!(w.gaia(&["run", "7"]).0, Some(0));
-    for (state, args, why) in [("MERGED", &ADJUST[..], "already merged"), ("CLOSED", &["run", "7"], "was closed")] {
+    let not_recorded = "Issue #7 of o/r ended by itself, with no adjustment recorded";
+    let closed = "Issue #7 of o/r ended by itself: waiting. See: gaia status 7";
+    for (state, args, why, says) in
+        [("MERGED", &ADJUST[..], "already merged", not_recorded), ("CLOSED", &["run", "7"], "was closed", closed)]
+    {
         w.write("gh/state", state);
         let [own, all] = stuck(&w, args, "pr view", true);
-        assert!(own.contains(why) && all.contains("Issue #7 ended by itself"), "{own}\n{all}");
+        assert!(own.contains(why) && all.contains(says), "{own}\n{all}");
         assert!(!all.contains("was stopped") && !all.contains("again"), "{all}");
     }
+}
+
+#[test]
+fn a_task_that_ends_during_the_request_says_its_project_and_its_state() {
+    let w = World::new("stop-ends");
+    let [own, all] = stuck(&w, &["run", "7"], "pr checks", true);
+    assert!(own.contains("is ready to review"), "{own}\n{all}");
+    assert!(all.contains("Issue #7 of o/r ended by itself: done. See: gaia status 7\n"), "{own}\n{all}");
+
+    w.write("gh/issue.json", &world::ISSUE.replace("OPEN", "CLOSED"));
+    let [own, all] = stuck(&w, &["run", "8"], "api graphql", true);
+    assert!(all.contains("Issue #8 of o/r ended by itself, with no task recorded"), "{own}\n{all}");
+    w.write("gh/offline", "");
+    let [own, all] = stuck(&w, &["run", "8"], "repo view", true);
+    let folder = w.path("repo").display().to_string();
+    assert!(all.contains(&format!("Issue #8, in {folder}, ended by itself, with no task recorded")), "{own}\n{all}");
+}
+
+#[test]
+fn a_review_that_ends_during_the_request_was_not_stopped() {
+    let w = World::new("stop-review-ends");
+    w.write("change.diff", CHANGE);
+    let files = "review --base HEAD --diff ../change.diff --request check.sh --contract check.sh --report check.sh";
+    // Its last step, when both answers are there.
+    w.reviewer(&format!("[ -z \"$GAIA_RESUME\" ] || echo destroy_all > \"$W/slow\"\n{}", world::review("[]")));
+    let args = format!("{files} --output ../out.json");
+    let [own, all] = stuck(&w, &args.split(' ').collect::<Vec<_>>(), "nothing yet", true);
+    assert!(own.contains("0 finding(s), 0 blocking"), "{own}\n{all}");
+    assert!(all.contains("The review of files ended by itself\n"), "{own}\n{all}");
+    assert!(!all.contains("starts over") && !w.read("out.json").contains("\"error\""), "{own}\n{all}");
+}
+
+#[test]
+fn a_gaia_forced_after_its_task_says_how_it_ended() {
+    let w = World::new("stop-cleanup");
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(0));
+    // With these after them, the logs of the task are old, and each `gaia` compresses them at its end.
+    let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+    for n in 0..20 {
+        let sql = "INSERT INTO steps (task, stage, attempt, run, gaia, model, effort, outcome, ended)
+                   VALUES (1, 'plan', 1, ?1, '', '', '', 'passed', CURRENT_TIMESTAMP)";
+        record.execute(sql, [format!("later-{n}")]).unwrap();
+    }
+    drop(record);
+    let forced = |args: &[&str], state: &str| {
+        let [own, all] = stuck(&w, args, "gzip -c", false);
+        let how = format!("Issue #7 of o/r ended by itself: {state}. See: gaia status 7\n");
+        let last = own.split_once("gaia: forced to end, because it did not after `gaia stop`. ");
+        assert_eq!(last.unwrap_or_else(|| panic!("{own}")).1, how, "{own}");
+        assert!(all.contains(&how) && !all.contains("gaia run") && !all.contains("was stopped"), "{all}");
+    };
+    let contract = CONTRACT.replace(r#"["hello.txt"]"#, r#"["bye.txt"]"#);
+    w.agent(&answer(&contract), &format!("echo bye > bye.txt\n{}", answer(REPORT)));
+    forced(&ADJUST, "done");
+    // The same again changes nothing.
+    forced(&ADJUST, "waiting");
+    w.write("gh/state", "MERGED");
+    forced(&["run", "7"], "done");
 }
 
 /// Cuts the agent that writes, after these lines of it, with `gaia stop` or by killing `gaia`. Returns the status then, and

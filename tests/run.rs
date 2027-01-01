@@ -770,6 +770,53 @@ fn an_ignored_file_of_the_person_in_the_worktree_is_not_lost_and_a_build_does_no
 }
 
 #[test]
+fn a_folder_ignored_by_its_content_does_not_hold_the_task_unless_git_keeps_something_there() {
+    let w = World::new("run-ignored-content");
+    w.write("repo/.gitignore", ".env\n*.key\n/build/*\n!.gitkeep\nmixed/*\n!mixed/main.c\n*/*.tmp\n");
+    w.write("repo/build/.gitkeep", "");
+    w.write("repo/mixed/main.c", "in Git\n");
+    w.commit("chore: ignore");
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(0));
+    let folder = "state/worktrees/o-r-7";
+    for file in ["build/out", "build/a b\n*", "build/deep/out"] {
+        w.write(&format!("{folder}/{file}"), "made by a build");
+    }
+    for file in ["conf/.env", "conf/a.key", "mixed/notes", "other/a.tmp"] {
+        w.write(&format!("{folder}/{file}"), "mine");
+        let (code, text) = w.gaia(&["cancel", "7"]);
+        assert!(code == Some(3) && text.contains(&format!("gaia did not make: {file}. Save")), "{file}: {text}");
+        assert_eq!(w.read(&format!("{folder}/{file}")), "mine");
+        fs::remove_file(w.path(&format!("{folder}/{file}"))).unwrap();
+    }
+    let (code, text) = w.gaia(&["cancel", "7"]);
+    assert_eq!((code, w.worktrees()), (Some(0), 0), "{text}");
+}
+
+#[test]
+fn what_git_keeps_anywhere_in_a_folder_ignored_by_its_content_makes_a_deep_file_count() {
+    let w = World::new("run-ignored-deep");
+    // Only some files of these folders go to Git. In `out`, there are none. The last pattern is of a folder inside another
+    // one with the same name.
+    let rules = |name: &str| format!("{name}/**\n!{name}/**/\n!{name}/**/*.csv\n");
+    w.write("repo/.gitignore", &(rules("data") + &rules("out")));
+    w.write("repo/data/train.csv", "in Git\n");
+    w.write("repo/lib/.gitignore", &rules("lib"));
+    w.commit("chore: ignore");
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(0));
+    let folder = "state/worktrees/o-r-7";
+    w.write(&format!("{folder}/out/deep/file"), "made by a build");
+    w.write(&format!("{folder}/lib/lib/deep/file"), "made by a build");
+    let mine = format!("{folder}/data/private/notes.txt");
+    w.write(&mine, "mine");
+    let (code, text) = w.gaia(&["cancel", "7"]);
+    assert!(code == Some(3) && text.contains("gaia did not make: data/private/notes.txt. Save"), "{text}");
+    assert_eq!(w.read(&mine), "mine");
+    fs::remove_file(w.path(&mine)).unwrap();
+    let (code, text) = w.gaia(&["cancel", "7"]);
+    assert_eq!((code, w.worktrees()), (Some(0), 0), "{text}");
+}
+
+#[test]
 fn a_merged_pull_request_frees_the_worktree_and_a_missing_project_does_not_block() {
     let w = World::new("run-merged");
     w.gaia(&["run", "7"]);
@@ -1318,6 +1365,14 @@ fn a_correction_that_fails_leaves_the_open_pull_request_to_the_person() {
         assert!(text.contains("The pull request stays open: https://github.com/o/r/pull/9"), "{text}");
     }
     assert_eq!(w.branches(), format!("{BRANCH}\nmain"), "no second pull request");
+    let (_, status) = w.gaia(&["status", "7"]);
+    assert!(status.contains("CI did not pass (checks)") && status.contains("What was still wrong"), "{status}");
+
+    // Someone ran CI again, and it passes without the correction.
+    w.write("gh/checks", PASS);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute execute"), "{text}");
+    assert_eq!(w.git("origin.git", &["show", &format!("{BRANCH}:hello.txt")]), "hello", "it was not sent");
 }
 
 #[test]

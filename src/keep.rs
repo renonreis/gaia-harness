@@ -138,7 +138,7 @@ pub fn lock(state: &Path, name: &str) -> Result<Option<File>> {
             return Ok(None);
         }
         if !said {
-            eprintln!("gaia: waiting for another gaia that is cleaning up what is of this issue");
+            warn!("gaia: waiting for another gaia that is cleaning up what is of this issue");
             said = true;
         }
         thread::sleep(Duration::from_millis(100));
@@ -219,7 +219,7 @@ pub fn discard(
 ) -> Result<()> {
     match untouched(state, record, t) {
         Ok(()) => Repo((&t.folder).into()).remove_worktree(&worktree(state, t), &t.branch)?,
-        Err(why) => eprintln!("{why}"),
+        Err(why) => warn!("{why}"),
     }
     (t.state, t.kind, t.reason) = (state_name.into(), kind.into(), reason.into());
     record.save(t)
@@ -318,7 +318,7 @@ pub fn while_copying<T>(repo: &Repo, base: &str, layer: &Layer, work: impl FnOnc
                     last = Instant::now();
                     if asked {
                         let old = "gaia: the last copy could not be made, and the one before it stays";
-                        let _ = copied.map_err(|why| eprintln!("{old}: {why}"));
+                        let _ = copied.map_err(|why| warn!("{old}: {why}"));
                         return layer.unsaved.store(false, Ordering::Relaxed);
                     }
                 }
@@ -537,7 +537,7 @@ pub fn finished_worktrees(record: &Record, mine: &str) -> Result<()> {
             repo.remove_worktree(&worktree(&state, &t), &t.branch)
         });
         if let Err(why) = removed {
-            eprintln!("The worktree of issue #{} stays: {why}", t.issue);
+            warn!("The worktree of issue #{} stays: {why}", t.issue);
         }
     }
     Ok(())
@@ -713,10 +713,10 @@ pub fn old_logs(state: &Path, record: &Record, mine: &str) {
         Ok(())
     };
     if let Err(e) = all() {
-        eprintln!("gaia: old logs could not be compressed: {e}");
+        warn!("gaia: old logs could not be compressed: {e}");
     }
     if let Some(why) = why {
-        eprintln!("gaia: {stay} old log(s) could not be compressed and stay as they are: {why}");
+        warn!("gaia: {stay} old log(s) could not be compressed and stay as they are: {why}");
     }
 }
 
