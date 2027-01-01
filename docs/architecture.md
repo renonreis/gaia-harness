@@ -137,7 +137,9 @@ flowchart TB
    stopped a content keeps stopping it for the whole task, even if the author hands it in again with another text.
    A review that worked and found something that stops the change ends as `findings`, and one that broke, as `error`.
    If the change passes and decides something that belonged to the person, the task asks before anything is sent. See
-   [ADR 22](adr/0022-the-person-is-asked-once-about-what-was-theirs.md).
+   [ADR 22](adr/0022-the-person-is-asked-once-about-what-was-theirs.md). If the author's round for what the person wants
+   instead fails, or hands in the same content, a yes to each refused decision sends the checked code, without an agent. See
+   [ADR 47](adr/0047-a-yes-after-a-failed-round-sends-the-checked-code.md).
 6. **Publish.** Code computes the risk and refuses secrets and AI attribution, in the title, which is also
    the commit message, and in the text. If there are protected files, it waits for the person. Then it commits,
    pushes and opens the pull request, with hooks turned off.
@@ -204,20 +206,21 @@ the pull request shares with its base. The reasons are in [ADR
 | Memory for the difference | 256 MB, next to the sandbox of the agent | The task fails with the reason, and the next `gaia run` goes on from the last copy. If it was a copy, only the copy is lost |
 | Size of the change | 20 MB | The task stops, before the change reaches this computer |
 | Difference that the reviewer gets | 110,000 bytes, without the content of lock files and of binary files | The task waits, with the checked code kept, and says to split it. Running it again measures it again, without the agent. `gaia review` has the same maximum |
-| What the agent prints | 100 MB | The task stops |
+| What the agent prints | 100 MB | The task stops, except in the review |
 | Correction after CI | 1 | The task waits for the person |
 | Correction after the review | 1, and none for security | The task waits for the person, with the checked code kept. Being cut by time, or by something around the agent such as a change of the model, does not use it. See [ADR 21](adr/0021-what-uses-up-the-round-of-the-author.md) |
-| What the person answers about a decision | 1 | The same, and what was there before is not sent |
+| What the person answers about a decision | 1 | The same, and what was there before is only sent after a yes to each decision that was refused |
 | Usage of the subscription or API key | - | The task pauses and continues when the limit resets, from what was already written. After `gaia stop`, the queue still waits for the limit of the subscription. See [ADR 43](adr/0043-at-the-usage-limit-the-task-pauses.md) |
 
 With a pull request already open, reaching a limit makes the task wait instead: what is on GitHub is for the person to
-continue. A worktree where the person changed something is never replaced or removed without `--force`. A file that Git
+continue. A limit reached in the review, such as the disk of its sandbox or what the agent prints, also makes the task wait, with the
+checked code kept: the next `gaia run` repeats only the review. A worktree where the person changed something is never replaced or removed without `--force`. A file that Git
 ignores counts too, but not a folder that is ignored as a whole, such as `target/`.
 
 | State | Meaning |
 |---|---|
 | `running` or `interrupted` | In progress, or stopped by `gaia stop`, with a last copy made then, or `gaia` died in the middle, with a copy up to about a minute old. `gaia run` continues, and so does the queue, unless `gaia` died twice in it |
-| `waiting` | A question, a permission or something only the person can solve, such as no time, no disk, two wrong contracts, a difference too large to review or a pull request closed without a merge |
+| `waiting` | A question, a permission or something only the person can solve, such as no time, no disk, two wrong contracts, a difference too large to review, a limit reached in the review or a pull request closed without a merge |
 | `paused` | The usage limit of the subscription or API key was reached |
 | `failed` | Something around the agent failed, such as the network. `gaia run` tries the stage again. In the queue, a failure of Docker, GitHub or the server of the project, or an agent that could not reach the API, leaves the task `interrupted` and stops the queue. If it failed because the settings in its change name the variable of the token or API key, trying again fails the same way: with a pull request open, `gaia correct --apply` accepts it |
 | `stopped` | A limit was reached. `gaia run` starts over |
@@ -260,7 +263,7 @@ way, and the record gets it with each answer of the model and at least once a se
 - **What was not said is `unknown`, never zero,** and a total with something missing says so.
 
 The final numbers, when they come, take the place of all these. In a review, which uses the agent twice, the step is the sum of
-both. What the queue decides with, such as the reading of the usage limit, is still only recorded when the agent ends.
+both, except the cost if the two were paid in different ways: it is `unknown`. What the queue decides with, such as the reading of the usage limit, is still only recorded when the agent ends.
 
 ## What was delivered
 The record says which tasks were merged and what their reviews found, so that both can be counted across tasks. `gaia report`

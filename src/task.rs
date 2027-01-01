@@ -9,7 +9,7 @@ use crate::progress::{PREPARING, Waiting};
 use crate::record::{Record, Task, Usage};
 use crate::stop::{Phase, Work};
 use crate::usage::PaidBy;
-use crate::{Kind, Result, Stop, agent, cmd, fail, github, guard, keep, login, person, private, stage, stop};
+use crate::{Kind, Result, Stop, agent, cmd, fail, github, guard, keep, login, person, private, review, stage, stop};
 use std::cell::Cell;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -214,8 +214,12 @@ pub(crate) fn goes_on(record: &Record, t: &Task) -> Result<Option<String>> {
     let may = match t.state.as_str() {
         "running" | "interrupted" => true,
         "paused" => t.resumes_at.is_some_and(|at| at <= now),
-        // A no about security waits for another answer.
-        "waiting" => t.asks && record.questions(t.id)?.iter().all(|q| q.answer.is_some() && !q.refused()),
+        // A no about security waits for another answer, and so does what the author did not change in the round for it.
+        "waiting" => {
+            t.asks
+                && record.questions(t.id)?.iter().all(|q| q.answer.is_some() && !q.refused())
+                && review::still_refused(record, t)?.is_empty()
+        }
         _ => false,
     };
     let run = |why: &str| Some(format!("it {why}. In {}: gaia run {}", t.folder, t.issue));
@@ -454,7 +458,11 @@ impl Harness {
                 }
                 Stop::Waiting(..) | Stop::Refused(_) | Stop::NoSpace(_) | Stop::Time(_) => {
                     let questions = self.record.questions(t.id)?;
-                    t.asks = questions.iter().any(|q| q.answer.is_none() || q.refused());
+                    // From the record, which knows what is in the worktree now.
+                    let saved = self.record.latest(&t.repo, t.issue)?;
+                    let refused = saved.map(|t| review::still_refused(&self.record, &t)).transpose()?;
+                    t.asks = questions.iter().any(|q| q.answer.is_none() || q.refused())
+                        || refused.is_some_and(|all| !all.is_empty());
                     t.state = "waiting".into();
                 }
                 Stop::Limit(kind, _) => {

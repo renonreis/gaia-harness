@@ -219,6 +219,7 @@ impl Layer {
         work: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
         let start = Instant::now();
+        let most = config::step_time(fake_agent().is_some()).unwrap_or(Duration::MAX);
         let (done, reached) = (AtomicBool::new(false), OnceLock::new());
         let (over, reason, patience) = (&done, &reached, config::disk_patience());
         self.measure();
@@ -243,7 +244,7 @@ impl Layer {
                     let saving = asked && self.unsaved.load(Ordering::Relaxed);
                     if asked && !saving {
                         let _ = reason.set(Stop::Asked);
-                    } else if !asked && total >= limit {
+                    } else if !asked && (total >= limit || start.elapsed() >= most) {
                         let _ = reason.set(no_time(limit));
                     }
                     if reason.get().is_some() && !saving {
