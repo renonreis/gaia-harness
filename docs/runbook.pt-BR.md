@@ -101,6 +101,9 @@ ok   cargo test --locked (48 s)
   daquele check, preparo ou espera.
 - **Nenhuma linha nova por alguns minutos:** o agente pode estar pensando ou esperando um comando demorado, que é a última
   linha. O limite de tempo encerra se ele não continuar. Pra encerrar antes disso, use `gaia stop`.
+- **Ninguém lê a saída,** como com Ctrl+S ou um programa que parou de ler: o trabalho continua, e as linhas esperam quem lê.
+  No fim, o `gaia` desiste delas depois de 5 segundos em que a saída não recebe nada. Comandos que só respondem, como o
+  `gaia status`, continuam esperando.
 - **A linha do CI** conta os checks que o `gaia` espera, como estavam na última vez que ele olhou o GitHub. Um cancelado
   conta como falha, e os pulados aparecem à parte, se houver.
 - **Um check cujo tempo não para de crescer** pode ter travado. O limite de tempo encerra, e o `gaia stop` também.
@@ -430,7 +433,11 @@ Rode cada uma em seu terminal. `gaia run`, `gaia correct --apply`, `gaia review`
 ## Parar tudo
 O `gaia stop` funciona de qualquer pasta, diz onde cada issue parou e como continuar, e não começa nada sozinho.
 
-- **"forced to end":** esse `gaia` não respondeu por 1 minuto. Uma tarefa registrada continua da cópia anterior.
+- **"forced to end":** esse `gaia` não respondeu por 1 minuto. Uma tarefa registrada continua da cópia anterior. Se a
+  tarefa já tinha terminado, a mensagem diz como, e o `gaia status <issue>` diz o que fazer.
+- **"ended by itself":** ninguém parou. A mensagem tem o projeto e o estado da tarefa, e o `gaia status <issue>`, na pasta dela,
+  tem o resto. "with no task recorded" ou "with no adjustment recorded" quer dizer que terminou antes disso, e só o terminal
+  dele diz por quê.
 - **"had not started its task", "before it was recorded" ou "starts over":** o `gaia run` não traz de volta. Rode o mesmo
   comando de novo, com outro `--output` se for uma revisão.
 - **"still at work" ou "an earlier version of gaia is at work":** encerre esse no terminal dele e rode `gaia stop` de novo.

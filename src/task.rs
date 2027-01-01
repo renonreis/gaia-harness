@@ -120,8 +120,11 @@ pub fn run(options: Options) -> Result<bool> {
 pub(crate) fn run_in_place(options: Options) -> Result<bool> {
     let h = start(options)?;
     let next = h.after_pull_request();
+    if let Ok(Next::End(t)) = &next {
+        stop::now(|| Ok(()), |w| w.over(t))?;
+    }
     if let Some(why) = keep::merges(&h.record, &h.lock_name())? {
-        eprintln!("gaia: {why}");
+        warn!("gaia: {why}");
     }
     keep::finished_worktrees(&h.record, &h.lock_name())?;
     let t = match next? {
@@ -167,7 +170,7 @@ fn start(options: Options) -> Result<Harness> {
     recover(&h.state, &h.record, "")?;
     (h.name, h.default_branch) = github::repository(&h.repo)?;
     // Before the lock, so that `gaia stop` never sees one of nobody.
-    stop::now(|| Ok(()), |w| w.name = h.lock_name())?;
+    stop::now(|| Ok(()), |w| (w.name, w.repo) = (h.lock_name(), h.name.clone()))?;
     h._lock = keep::lock(&h.state, &h.lock_name())?;
     if h._lock.is_none() {
         return fail(format!("issue #{} is already being worked on; see `gaia status`", h.options.issue));
@@ -175,7 +178,7 @@ fn start(options: Options) -> Result<Harness> {
     // Whoever was cleaning up what is of this issue may have died before the end.
     recover(&h.state, &h.record, &h.lock_name())?;
     if let Some(warning) = github::login_warning(&h.repo, &h.name)? {
-        eprintln!("gaia: {warning}");
+        warn!("gaia: {warning}");
         if login::token().is_some() {
             person::notify(&h.personal, &warning);
         }
@@ -193,7 +196,7 @@ pub(crate) fn recover(state: &Path, record: &Record, mine: &str) -> Result<()> {
         if !record.unfinished()?.iter().any(|(s, ..)| *s == step) {
             continue;
         }
-        eprintln!("gaia was interrupted during run {run}; cleaning up its sandboxes");
+        warn!("gaia was interrupted during run {run}; cleaning up its sandboxes");
         // Without Docker, the step stays open in the record and the cleanup is tried again next time.
         let layer = Layer::new(state, &run, "rust")?;
         layer.destroy_all().map_err(|e| Stop::Around(format!("could not clean up. Is Docker running? {e}")))?;
@@ -292,7 +295,7 @@ impl Harness {
         let before = github::Issue { title: t.title.clone(), body: t.request.clone() };
         match github::changed_issue(&self.repo, &self.name, t.issue, self.ready_label(), &before) {
             Err(Stop::Failed(why) | Stop::Around(why)) => {
-                eprintln!("gaia: could not see if issue #{} changed: {why}", t.issue);
+                warn!("gaia: could not see if issue #{} changed: {why}", t.issue);
                 Ok(None)
             }
             result => result,
@@ -387,6 +390,11 @@ impl Harness {
         })
     }
 
+    /// Records how the task ended. Only the cleanup is left, so nothing after this asks the person to go on with it.
+    fn save_end(&self, t: &Task) -> Result<()> {
+        stop::now(|| self.record.save(t), |w| w.over(t))
+    }
+
     /// Goes through the stages and records how it ended.
     fn finish(&self, t: &mut Task) -> Result<bool> {
         loop {
@@ -406,7 +414,7 @@ impl Harness {
             });
             let Err(stop) = result else {
                 (t.state, t.stage) = ("done".into(), "done".into());
-                self.record.save(t)?;
+                self.save_end(t)?;
                 let pr = t.pr.clone().unwrap_or_default();
                 let how = if t.merge.is_some() { "was merged, so the task is done" } else { "is ready to review" };
                 let text = format!("Issue #{}: the pull request {how}. {pr}", t.issue);
@@ -421,6 +429,7 @@ impl Harness {
                     self.record.save(t)?;
                     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
                     let Some(at) = resumes_at else {
+                        self.save_end(t)?;
                         person::notify(&self.personal, &format!("Issue #{}: the usage limit was reached", t.issue));
                         return Err(stop);
                     };
@@ -453,13 +462,13 @@ impl Harness {
                     let reason = t.reason.clone();
                     // Why it stopped is still worth more than a worktree that could not be removed.
                     if let Err(why) = keep::discard(&self.state, &self.record, t, "stopped", *kind, &reason) {
-                        eprintln!("gaia: the worktree stays: {why}");
+                        warn!("gaia: the worktree stays: {why}");
                     }
                 }
                 // The stage can be tried again: what failed was around the agent.
                 Stop::Failed(_) | Stop::Around(_) | Stop::GaveUp(_) => t.state = "failed".into(),
             }
-            self.record.save(t)?;
+            self.save_end(t)?;
             // The details are in the terminal and in the record.
             let why = match &stop {
                 Stop::Failed(_) | Stop::Around(_) | Stop::GaveUp(_) if t.stage == "review" => {
@@ -482,7 +491,7 @@ impl Harness {
         while t.stage != "done" {
             stop::check()?;
             if let Err(why) = keep::back_up(&self.record) {
-                eprintln!("gaia: {why}");
+                warn!("gaia: {why}");
             }
             match (self.advance_one(t, &rules), &t.pr) {
                 (Err(Stop::Time(why)), pr) => {

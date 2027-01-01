@@ -1,12 +1,16 @@
 //! What the agent is doing, one line for each use of a tool, while it works, and for how long anything else that takes
 //! time has been going on. The events come from the sandbox, so nothing in them may command the terminal, and only the
 //! tool and its target are shown: never a content.
+//! Everything that is said while there is work also goes out from here, so that an output that nobody reads never holds it.
 use crate::layer::fake_agent;
 use crate::task::REPO;
 use crate::usage;
 use serde_json::Value;
+use std::collections::VecDeque;
+use std::io::{self, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -14,9 +18,135 @@ use std::time::{Duration, Instant};
 const COLUMNS: usize = 80;
 /// Between two lines about the same wait.
 const EVERY: Duration = Duration::from_secs(30);
-/// For a line that is being written when the wait ends. More than this, and the terminal is not taking any.
+/// For a line that is being written. More than this, and the terminal is not taking any.
 const LAST_LINE: Duration = Duration::from_millis(100);
 pub(crate) const PREPARING: &str = "Preparing the sandbox";
+/// At the end, for an output that takes nothing. Each piece that it takes starts this again.
+const LAST_PIECES: Duration = Duration::from_secs(5);
+/// Bytes written at once, so that a long text that someone reads slowly is not taken for one that nobody reads.
+const PIECE: usize = 4096;
+
+/// One of the two outputs of this process. While there is work, a thread of its own writes in it, in order.
+struct Output {
+    said: Mutex<Said>,
+    changed: Condvar,
+}
+
+struct Said {
+    /// Whether the thread is there. Without it, each text is written at once, and waits for who reads.
+    apart: bool,
+    /// The first one may be half written.
+    left: VecDeque<Vec<u8>>,
+    /// How many pieces went out.
+    out: u64,
+    /// It took too long once, so nothing waits for it until all that is left goes out.
+    behind: bool,
+}
+
+static OUT: Output = Output::new();
+static ERR: Output = Output::new();
+static FINISHING: AtomicBool = AtomicBool::new(false);
+
+impl Output {
+    const fn new() -> Self {
+        let said = Said { apart: false, left: VecDeque::new(), out: 0, behind: false };
+        Self { said: Mutex::new(said), changed: Condvar::new() }
+    }
+
+    fn said(&self) -> MutexGuard<'_, Said> {
+        self.said.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn start(&'static self, write: fn(&[u8])) {
+        let mut said = self.said();
+        said.apart = thread::Builder::new().spawn(move || self.write_all(write)).is_ok();
+    }
+
+    fn write_all(&self, write: fn(&[u8])) {
+        let mut said = self.said();
+        loop {
+            let Some(piece) = said.left.front_mut().map(std::mem::take) else {
+                said.behind = false;
+                said = self.changed.wait(said).unwrap_or_else(|e| e.into_inner());
+                continue;
+            };
+            drop(said);
+            write(&piece);
+            said = self.said();
+            said.left.pop_front();
+            said.out += 1;
+            self.changed.notify_all();
+        }
+    }
+
+    /// Waits a moment for it to go out, so that the two outputs keep their order in the same terminal.
+    fn say(&self, text: &str, write: fn(&[u8])) {
+        let mut said = self.said();
+        if !said.apart {
+            drop(said);
+            return write(text.as_bytes());
+        }
+        said.left.extend(text.as_bytes().chunks(PIECE).map(<[u8]>::to_vec));
+        self.changed.notify_all();
+        if !said.behind {
+            let waited = self.changed.wait_timeout_while(said, LAST_LINE, |said| !said.left.is_empty());
+            let (mut said, time) = waited.unwrap_or_else(|e| e.into_inner());
+            said.behind |= time.timed_out();
+        }
+    }
+}
+
+// An output that was closed is not an error: what was there to say has nobody to read it.
+fn to_out(text: &[u8]) {
+    let mut out = io::stdout();
+    let _ = out.write_all(text).and_then(|()| out.flush());
+}
+
+fn to_err(text: &[u8]) {
+    let _ = io::stderr().write_all(text);
+}
+
+/// What `say!` uses.
+pub fn out(text: String) {
+    OUT.say(&text, to_out);
+}
+
+/// What `warn!` uses.
+pub fn err(text: String) {
+    ERR.say(&text, to_err);
+}
+
+/// From here on, nothing that is said waits for who reads it. Nothing of it is lost either, until `finish`.
+pub fn never_hold() {
+    OUT.start(to_out);
+    ERR.start(to_err);
+}
+
+/// For the end of this process: waits for what was said to go out, and gives up on an output that takes nothing.
+pub fn finish() {
+    FINISHING.store(true, Ordering::Relaxed);
+    finish_within(Duration::MAX);
+}
+
+pub(crate) fn finishing() -> bool {
+    FINISHING.load(Ordering::Relaxed)
+}
+
+/// The same, for no longer than this.
+pub(crate) fn finish_within(most: Duration) {
+    let start = Instant::now();
+    let (mut before, mut since) = (0, start);
+    loop {
+        let (left, out) = [&OUT, &ERR].map(|o| o.said()).iter().fold((0, 0), |n, s| (n.0 + s.left.len(), n.1 + s.out));
+        if out != before {
+            (before, since) = (out, Instant::now());
+        }
+        if left == 0 || since.elapsed() >= LAST_PIECES || start.elapsed() >= most {
+            return;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
 
 /// Says from time to time, until it is dropped, what is going on and for how long. The lines come from a thread of their
 /// own, which nothing waits for: a terminal that takes no text cannot hold what is going on.

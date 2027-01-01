@@ -102,6 +102,9 @@ ok   cargo test --locked (48 s)
   lines, it counts from the beginning of that check, preparation or wait.
 - **No new line for some minutes:** the agent may be thinking or waiting for a long command, which is the last line. The
   limit of time ends it if it does not go on. To end it before that, use `gaia stop`.
+- **Nobody reads the output,** as with Ctrl+S or a program that stopped reading it: the work goes on, and the lines wait for who
+  reads. At the end, `gaia` gives up on them after 5 seconds in which the output takes nothing. Commands that only answer, such as
+  `gaia status`, still wait.
 - **The line about CI** counts the checks that `gaia` waits for, as of its last look at GitHub. A cancelled one counts as
   failed, and skipped ones appear apart, if there are any.
 - **A check whose time goes on for too long** may be stuck. The limit of time ends it, and so does `gaia stop`.
@@ -430,7 +433,11 @@ Run each one in its own terminal. `gaia run`, `gaia correct --apply`, `gaia revi
 ## Stop everything
 `gaia stop` works from any folder, says where each issue stopped and how to go on, and starts nothing by itself.
 
-- **"forced to end":** that `gaia` did not answer for 1 minute. A recorded task goes on from the copy before.
+- **"forced to end":** that `gaia` did not answer for 1 minute. A recorded task goes on from the copy before. If its
+  task had already ended, the message says how, and `gaia status <issue>` says what is next.
+- **"ended by itself":** nobody stopped it. The message has the project and the state of the task, and `gaia status <issue>`, in its
+  folder, has the rest. "with no task recorded" or "with no adjustment recorded" means that it ended before that, and only its
+  terminal says why.
 - **"had not started its task", "before it was recorded" or "starts over":** `gaia run` does not bring it back. Run the same
   command again, with a new `--output` for a review.
 - **"still at work" or "an earlier version of gaia is at work":** end that one in its terminal and run `gaia stop` again.

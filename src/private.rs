@@ -68,6 +68,6 @@ fn said(path: &Path, result: io::Result<()>) {
         && why.kind() != ErrorKind::NotFound
     {
         let name = cmd::name(&path.to_string_lossy());
-        eprintln!("gaia: other users of this computer may still have access to {name}: {why}");
+        warn!("gaia: other users of this computer may still have access to {name}: {why}");
     }
 }
