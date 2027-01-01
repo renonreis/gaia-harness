@@ -46,7 +46,8 @@ estão pendentes.
 O `gaia correct <issue> "<o quê>" --why "<motivo>" --apply` faz o ajuste no pull request aberto: um contrato novo só sobre
 o ajuste, o mesmo sandbox, a mesma comparação, os mesmos checks e a mesma revisão, e mais um commit. Ele parte do que o pull request tem
 agora no GitHub, então os commits de outras pessoas ficam, e nada é substituído. A tarefa precisa estar esperando ou
-concluída, sem pergunta aberta. Se o pull request recebeu merge, foi fechado, tem conflito ou muda nesse meio-tempo, o
+concluída, sem pergunta aberta. Ele também aceita uma tarefa que falhou porque as configurações na mudança dela citam a
+variável do seu token ou da sua chave de API. Se o pull request recebeu merge, foi fechado, tem conflito ou muda nesse meio-tempo, o
 `gaia` para e explica.
 
 Cada ajuste tem os mesmos limites de tempo, tentativas e linhas da tarefa, também os que você diminuiu no último `gaia run`
@@ -134,15 +135,14 @@ o/r: 9 step(s) of 3 task(s)
   Estimate at API prices, with a subscription: US$ 6.40. Without the cost of 1 step(s).
   Agent: 52 min 7 s, and unknown in 1 step(s). Checks: 11 min 30 s
   Stops:
-    - paused: 1
     - question (contract): 2
+    - usage: 1
   Pull requests: 1
-    - https://github.com/o/r/pull/10 (merge: unknown)
+    - https://github.com/o/r/pull/10 (merge: 3f2a9c1e7b5d4806a1c2e3f4b5d6a7c8e9f01234 at 2026-12-20T14:03:11Z)
 ```
 
-Cobrança, estimativa e custo de origem desconhecida nunca são somados, e o que não foi registrado é `unknown`, nunca zero. O merge de
-todo pull request também aparece como `unknown`, mas só porque este relatório ainda não o mostra: o `gaia` o registra, e o
-`gaia status <issue>` o mostra. O
+Cobrança, estimativa e custo de origem desconhecida nunca são somados, e o que não foi registrado é `unknown`, nunca zero. Cada
+parada tem o tipo que o `gaia status` mostra, e cada pull request o merge que o `gaia` registrou, ou `none seen`. O
 [runbook](docs/runbook.pt-BR.md#ver-o-que-cada-projeto-usou-num-período) explica o que conta e o que cada motivo significa.
 
 ## Documentação
