@@ -95,7 +95,7 @@ flowchart TB
 | Permissions | `src/private.rs` | Keeps the state folder only for its owner. See [Security](#security) |
 | GitHub login | `src/login.rs` | Gives the restricted token to `gh` and to the Git commands that reach GitHub, and to nothing else. See [ADR 45](adr/0045-a-github-token-only-for-gaia.md) |
 | Sandbox driver | `src/layer.rs`, `src/agent.rs` | Calls the layer, limits the time and follows the agent |
-| Progress | `src/progress.rs` | Shows each tool that the agent uses, and its target, while it works. For checks, preparations and waits, says every 30 seconds how long they have taken, from a thread that never holds them |
+| Progress | `src/progress.rs` | Shows each tool that the agent uses, and its target, while it works. For checks, preparations and waits, says every 30 seconds how long they have taken, from a thread that never holds them. While there is work, every message goes out through a thread for each output, so one that nobody reads does not hold the task. At the end, 5 seconds in which it takes nothing discard the rest |
 | Sandbox layer | `sandbox/lib.sh` | Ten operations: `create`, `limits`, `copy_in`, `run_in`, `get_diff`, `disk`, `host_disk`, `measure`, `fits`, `destroy`. The only file that knows Docker. See [ADR 44](adr/0044-the-operations-of-the-sandbox-layer.md) |
 | Escape tests | `sandbox/test.sh`, `sandbox/agent-escape.sh` | Prove the isolation, by script and with a real agent |
 | Versions | `scripts/version.sh` | Installs, saves and rolls back. Adds how long each installation took to `~/.local/state/gaia/installs.log`, a text file apart from the record, which never changes how the installation ends. See [how to read it](runbook.md#compare-how-long-installations-take) |
@@ -183,6 +183,7 @@ the same way before it gets to the folder of the run, whole. The reasons are in 
 agent is writing, destroys its sandboxes and ends as `interrupted`; the attempt does not count, but its time does. What is being
 sent is finished first. One that does not end in 1 minute is forced to, and keeps the copy it had. Nothing new starts meanwhile, and after 2 minutes `gaia stop` fails and says what is still at work.
 The file of each place says how far its `gaia` got, for what the record does not know: a start, an adjustment not recorded yet or a review.
+It also says when the task is over and only the cleanup is left: that `gaia` is still forced to end, but its message says how the task ended.
 It also has the CPUs and memory that this `gaia` started with: they stay the same until it ends, and a second one counts on them.
 
 **Adjustment.** With `gaia correct --apply`, what the person asks for becomes a new task on the same branch, from the

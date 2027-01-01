@@ -97,7 +97,7 @@ flowchart TB
 | Permissões | `src/private.rs` | Mantém a pasta de estado só pro dono. Veja [Segurança](#segurança) |
 | Login no GitHub | `src/login.rs` | Entrega o token restrito ao `gh` e aos comandos do Git que falam com o GitHub, e a mais ninguém. Veja o [ADR 45](adr/0045-a-github-token-only-for-gaia.md) |
 | Motor do sandbox | `src/layer.rs`, `src/agent.rs` | Chama a camada, limita o tempo e acompanha o agente |
-| Progresso | `src/progress.rs` | Mostra cada ferramenta que o agente usa, e o alvo dela, enquanto ele trabalha. Nos checks, preparos e esperas, diz a cada 30 segundos há quanto tempo duram, de uma thread que nunca os segura |
+| Progresso | `src/progress.rs` | Mostra cada ferramenta que o agente usa, e o alvo dela, enquanto ele trabalha. Nos checks, preparos e esperas, diz a cada 30 segundos há quanto tempo duram, de uma thread que nunca os segura. Enquanto há trabalho, toda mensagem sai por uma thread de cada saída, então uma que ninguém lê não segura a tarefa. No fim, 5 segundos sem ela receber nada descartam o resto |
 | Camada do sandbox | `sandbox/lib.sh` | Dez operações: `create`, `limits`, `copy_in`, `run_in`, `get_diff`, `disk`, `host_disk`, `measure`, `fits`, `destroy`. O único arquivo que conhece o Docker. Veja o [ADR 44](adr/0044-the-operations-of-the-sandbox-layer.md) |
 | Testes de fuga | `sandbox/test.sh`, `sandbox/agent-escape.sh` | Provam o isolamento, por script e com um agente de verdade |
 | Versões | `scripts/version.sh` | Instala, guarda e volta. Acrescenta quanto tempo cada instalação levou a `~/.local/state/gaia/installs.log`, um arquivo de texto separado do registro, que nunca muda como a instalação termina. Veja [como ler](runbook.pt-BR.md#comparar-o-tempo-das-instalações) |
@@ -181,6 +181,7 @@ chegar inteiro na pasta da execução. Os motivos estão no [ADR
 cópia se o agente estiver escrevendo, destrói os seus sandboxes e termina como `interrupted`; a tentativa não conta, mas o tempo sim. O que
 está sendo enviado termina antes. Um que não termina em 1 minuto é forçado, e fica com a cópia que tinha. Nada novo começa enquanto isso, e depois de 2 minutos o `gaia stop` falha e diz o que continua em andamento.
 O arquivo de cada vaga diz até onde o seu `gaia` chegou, pro que o registro não sabe: um começo, um ajuste ainda não registrado ou uma revisão.
+Ele também diz quando a tarefa acabou e só falta a limpeza: esse `gaia` ainda é forçado a encerrar, mas a mensagem diz como a tarefa terminou.
 Ele também tem as CPUs e a memória com que esse `gaia` começou: elas não mudam até ele terminar, e um segundo conta com elas.
 
 **Ajuste.** Com `gaia correct --apply`, o que a pessoa pede vira uma tarefa nova na mesma branch, a partir do último
