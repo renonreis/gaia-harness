@@ -1,11 +1,14 @@
 //! Takes a task to a pull request. The code controls the steps, the limits and the publishing; the agent only writes
 //! inside a sandbox.
-/// Like `println!`, but a closed output, as in `gaia status | head`, does not bring the program down.
+/// Like `println!`, but a closed output, as in `gaia status | head`, does not bring the program down, and one that nobody
+/// reads does not hold the work.
 macro_rules! say {
-    ($($text:tt)*) => {{
-        use std::io::Write;
-        let _ = writeln!(std::io::stdout(), $($text)*);
-    }};
+    ($($text:tt)*) => { $crate::progress::out(format!("{}\n", format_args!($($text)*))) };
+}
+
+/// The same in the place of `eprintln!`.
+macro_rules! warn {
+    ($($text:tt)*) => { $crate::progress::err(format!("{}\n", format_args!($($text)*))) };
 }
 
 mod adjust;
@@ -23,7 +26,7 @@ pub mod measure;
 pub mod person;
 mod plan;
 pub mod private;
-mod progress;
+pub mod progress;
 pub mod public;
 mod publish;
 pub mod queue;

@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::process::{Child, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub struct Request<'a> {
     pub sandbox: &'a str,
@@ -76,9 +76,15 @@ impl Events {
             }
             "rate_limit_event" => {
                 let info = &e["rate_limit_info"];
+                let now = SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|now| now.as_secs());
                 let window = |name: &str| info["unifiedWindows"][name]["utilization"].as_f64();
-                self.usage.five_hour = window("five_hour").or(self.usage.five_hour);
-                self.usage.seven_day = window("seven_day").or(self.usage.seven_day);
+                // An event may have only one of them, and the other one stays as old as it is.
+                if let Some(used) = window("five_hour") {
+                    (self.usage.five_hour, self.usage.five_hour_at) = (Some(used), now);
+                }
+                if let Some(used) = window("seven_day") {
+                    (self.usage.seven_day, self.usage.seven_day_at) = (Some(used), now);
+                }
                 if info["status"] == "rejected" {
                     let (resets_at, window) = (info["resetsAt"].as_u64(), info["rateLimitType"].as_str());
                     self.exhausted = Some(resets_at);
@@ -376,7 +382,20 @@ mod tests {
         assert_eq!((e.usage.turns, e.usage.seconds, e.usage.tokens.output), (Some(4), Some(17), Some(1900)));
         assert_eq!(e.usage.tokens.input, None, "what was not reported is not zero");
         assert_eq!((e.usage.five_hour, e.usage.seven_day), (Some(0.18), Some(0.24)));
+        assert!(e.usage.five_hour_at.is_some() && e.usage.five_hour_at <= e.usage.seven_day_at);
         assert_eq!(e.answer.unwrap()["a"][0], "x[2Jy\n", "without codes for the terminal");
+    }
+
+    #[test]
+    fn a_reading_of_one_window_does_not_make_the_other_one_newer() {
+        let event = |windows: &str| {
+            format!(r#"{{"type":"rate_limit_event","rate_limit_info":{{"unifiedWindows":{{{windows}}}}}}}"#)
+        };
+        let mut e = read(&[&event(r#""five_hour":{"utilization":0.9},"seven_day":{"utilization":0.2}"#)]).0;
+        (e.usage.five_hour_at, e.usage.seven_day_at) = (Some(1), Some(1));
+        e.read(&event(r#""seven_day":{"utilization":0.3}"#), MODEL).unwrap();
+        assert_eq!((e.usage.five_hour, e.usage.five_hour_at), (Some(0.9), Some(1)));
+        assert!(e.usage.seven_day == Some(0.3) && e.usage.seven_day_at > Some(1));
     }
 
     #[test]

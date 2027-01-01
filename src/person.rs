@@ -1,9 +1,10 @@
 //! Everything addressed to the person: warnings, questions at the terminal and the status.
 use crate::config::{Personal, Project};
+use crate::github::End;
 use crate::progress::clean as printable;
 use crate::record::{Check, Question, Record, Task, Total};
-use crate::{Kind, Result, cmd, config, fail, git::Repo, github, keep, review, usage};
-use std::io::{self, BufRead, IsTerminal, Write};
+use crate::{Kind, Result, cmd, config, fail, git::Repo, github, keep, progress, review, usage};
+use std::io::{self, BufRead, IsTerminal};
 
 /// Warns that something is waiting. A failure here never gets in the way of the task.
 pub fn notify(personal: &Personal, text: &str) {
@@ -44,8 +45,7 @@ pub fn ask(q: &Question, issue: u64, visual: bool) -> Result<Option<(String, boo
     }
     say!("\n{}\n  Recommendation: {}", q.question, q.recommendation);
     ask_with(q, issue, visual, |text| {
-        print!("{text} (empty leaves it for later): ");
-        io::stdout().flush()?;
+        progress::out(format!("{text} (empty leaves it for later): "));
         let mut line = String::new();
         io::stdin().lock().read_line(&mut line)?;
         Ok(line.trim().to_string())
@@ -166,11 +166,24 @@ fn find(record: &Record, issue: u64) -> Result<Task> {
 pub fn answer(issue: u64, text: &str, instead: Option<&str>, images: bool) -> Result<()> {
     let record = Record::open(&config::state_folder()?)?;
     let t = find(&record, issue)?;
-    // A no about security only makes the task wait, so it can still be accepted, and it comes before the others.
-    let next = || Ok::<_, crate::Stop>(record.questions(t.id)?.into_iter().find(|q| q.refused() || q.answer.is_none()));
+    // A no about security only makes the task wait, so it can still be accepted, and it comes before the others. So can
+    // what the author did not change in the round for it.
+    let next = || {
+        let open = record.questions(t.id)?.into_iter().find(|q| q.refused() || q.answer.is_none());
+        Ok::<_, crate::Stop>(match open {
+            None => review::still_refused(&record, &t)?.into_iter().next(),
+            open => open,
+        })
+    };
     let Some(q) = next()? else {
         return fail(format!("issue #{issue} has no open question"));
     };
+    if q.instead() && (yes(text) != Some(true) || instead.is_some()) {
+        return fail(format!(
+            "this answer was not recorded. The author already had the only round for it.\n  To accept it after all: gaia \
+             answer {issue} yes"
+        ));
+    }
     let visual = visual(&Repo::here()?, &record, &t)?;
     record.answer(q.id, &given(&q, issue, visual, text, instead).or_else(fail)?, images)?;
     say!("Answered: {}", q.question);
@@ -179,6 +192,9 @@ pub fn answer(issue: u64, text: &str, instead: Option<&str>, images: bool) -> Re
     }
     match next()? {
         Some(q) if q.refused() => say!("The task waits. To accept it after all: gaia answer {issue} yes"),
+        Some(q) if q.instead() => {
+            say!("You also refused: {}\n  The task waits. To accept it too: gaia answer {issue} yes", q.question)
+        }
         Some(q) => {
             say!("Next question: {}\n  Recommendation: {}\n{}", q.question, q.recommendation, how(&q, issue, visual))
         }
@@ -202,17 +218,20 @@ pub fn cancel(issue: u64, force: bool) -> Result<()> {
     };
     // It may have gone on while this waited.
     t = find(&record, issue)?;
-    let url = t.pr.clone().unwrap_or_default();
-    if t.pr.is_some() && t.merge.is_none() {
-        match github::merged(&Repo::here()?, &url) {
-            Ok(Some(merge)) => {
+    if let Some(url) = t.pr.clone() {
+        let asked = if t.merge.is_none() { github::end(&Repo::here()?, &url) } else { Ok(None) };
+        match asked {
+            Ok(Some(End::Merged(merge))) => {
                 record.save_merge(&url, &merge)?;
                 t.merge = Some(merge);
             }
-            Ok(None) => (),
-            Err(why) => eprintln!("gaia: could not check if {url} was merged: {why}"),
+            Ok(_) => (),
+            Err(why) => warn!("gaia: could not check if {url} was merged: {why}"),
         }
+    } else if let Err(why) = keep::unsaved_merge(&record, &Repo::here()?, &mut t) {
+        warn!("gaia: could not check if the pull request of the branch {} was merged: {why}", t.branch);
     }
+    let url = t.pr.clone().unwrap_or_default();
     // One that was cancelled before the merge stays cancelled.
     if t.merge.is_some() && t.state != "cancelled" {
         // Before the worktree, which may have work of the person and then stays.
@@ -263,7 +282,7 @@ pub fn clean(yes: bool) -> Result<()> {
             }
             Err(why) => {
                 failed += 1;
-                eprintln!("gaia: {name}: not all of its logs could be deleted: {why}");
+                warn!("gaia: {name}: not all of its logs could be deleted: {why}");
             }
         }
     }

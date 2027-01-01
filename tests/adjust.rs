@@ -21,9 +21,9 @@ fn commits(w: &World) -> String {
 fn push_as_someone_else(w: &World, message: &str) {
     if !w.path("other").exists() {
         w.git("", &["clone", "-q", "origin.git", "other"]);
-        w.git("other", &["config", "user.name", "Other"]);
-        w.git("other", &["config", "user.email", "other@users.noreply.github.com"]);
     }
+    w.git("other", &["config", "user.name", "Other"]);
+    w.git("other", &["config", "user.email", "other@users.noreply.github.com"]);
     w.git("other", &["fetch", "-q"]);
     w.git("other", &["switch", "-qC", "work", &format!("origin/{BRANCH}")]);
     w.write("other/approved.txt", message);
@@ -222,10 +222,17 @@ fn a_commit_that_arrives_right_before_the_push_is_not_replaced_either() {
     w.git("other", &["commit", "-q", "--allow-empty", "-m", "test: late"]);
     // Someone else sends it after gaia looked at the branch, when it is already about to push.
     let git = "PATH=${PATH#*:}\nW=$(dirname \"$0\")/..\ncase \" $* \" in *\" push \"*)\n";
-    w.program("git", &format!("{git}git -C \"$W/other\" push -q origin HEAD:{BRANCH};; esac\nexec git \"$@\""));
+    let late = format!("git -C \"$W/other\" push -q origin HEAD:{BRANCH}");
+    // An editor may fetch by itself. Then a lease on what this clone saw last would let the push replace that commit.
+    let seen = format!("git -C \"$W/repo\" fetch -q origin +refs/heads/{BRANCH}:refs/remotes/origin/{BRANCH}");
+    w.program("git", &format!("{git}{late}; {seen};; esac\nexec git \"$@\""));
     let (code, text) = w.gaia(&ADJUST);
     assert!(code == Some(1) && text.contains("rejected"), "{text}");
     assert_eq!(commits(&w), "feat: say hello | test: first | test: late");
+    // The server refused it, so it is known that it is not there.
+    fs::remove_file(w.path("bin/git")).unwrap();
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert!(code == Some(3) && text.contains("so nothing was sent. Ask for it again"), "{text}");
 }
 
 #[test]
@@ -246,6 +253,126 @@ fn what_never_got_to_the_pull_request_is_not_an_earlier_contract() {
     let request = told(&w, "request.md");
     let earlier = request.split("<earlier_contract>").nth(1).unwrap().split("</earlier_contract>").next().unwrap();
     assert!(earlier.contains("# Say hello") && earlier.contains("# Sent") && !earlier.contains("# Never"), "{earlier}");
+}
+
+/// Someone else writes the branch again: these Git commands run in their copy, and the result replaces what was there.
+fn rewrite(w: &World, commands: &[&[&str]]) {
+    push_as_someone_else(w, "test: theirs");
+    for command in commands {
+        w.git("other", command);
+    }
+    w.git("other", &["push", "-qf", "origin", &format!("HEAD:{BRANCH}")]);
+}
+
+/// The branch on top of a newer commit, which changes the files of every commit after it.
+const REBASE: [&[&str]; 5] = [
+    &["switch", "-qC", "newer", "origin/main"],
+    &["rm", "-q", "README.md"],
+    &["commit", "-qm", "chore: newer"],
+    &["switch", "-q", "work"],
+    &["rebase", "-q", "--onto", "newer", "origin/main"],
+];
+
+#[test]
+fn the_contract_of_an_adjustment_that_left_the_branch_is_not_passed_on() {
+    let squash: [&[&str]; 2] = [&["reset", "-q", "--soft", "origin/main"], &["commit", "-qm", "feat: all of it"]];
+    let drop: [&[&str]; 1] = [&["reset", "-q", "--hard", "HEAD~2"]];
+    // As when a conflict is settled during a rebase: what the commit changes is not the same anymore.
+    let settled = [&REBASE[..], &[&["reset", "-q", "--hard", "HEAD~1"], &["rm", "-q", "docs/adr/README.md"]]].concat();
+    let settled = [&settled[..], &[&["commit", "-q", "--amend", "--no-edit"]]].concat();
+    let drop_last: [&[&str]; 1] = [&["reset", "-q", "--hard", "HEAD~1"]];
+    let squash = [&drop_last[..], &squash].concat();
+    for (name, commands, there) in [
+        ("adjust-taken-out", &drop[..], false),
+        ("adjust-rebased", &REBASE[..], true),
+        ("adjust-settled", &settled[..], true),
+        ("adjust-squashed", &squash[..], true),
+    ] {
+        let w = open(name);
+        let taken = contract().replace("# Say hello", "# Say bye");
+        w.agent(&answer(&taken), &format!("echo bye > bye.txt\n{}", answer(&report())));
+        assert_eq!(w.gaia(&ADJUST).0, Some(0), "{name}");
+        rewrite(&w, commands);
+        w.agent(&answer(&contract()), &format!("echo again > bye.txt\n{}", answer(&report())));
+        let (code, text) = w.gaia(&ADJUST);
+        assert_eq!(code, Some(0), "{name}: {text}");
+        let request = told(&w, "request.md");
+        let earlier = request.split("<earlier_contract>").nth(1).unwrap().split("</earlier_contract>").next().unwrap();
+        assert!(earlier.contains("# Say hello"), "{name}: {earlier}");
+        assert_eq!(earlier.contains("# Say bye"), there, "{name}: {earlier}");
+    }
+}
+
+/// From now on, each push gets to the server and then seems to fail.
+fn push_seems_to_fail(w: &World) {
+    w.program("git", "PATH=${PATH#*:}\ngit \"$@\" || exit\ncase \" $* \" in *\" push \"*) exit 1;; esac");
+}
+
+#[test]
+fn a_push_that_seemed_to_fail_before_the_branch_was_rebased_is_not_said_to_be_missing() {
+    let w = open("adjust-seemed-rebased");
+    push_seems_to_fail(&w);
+    let sent = contract().replace("# Say hello", "# Say bye");
+    w.agent(&answer(&sent), &format!("echo bye > bye.txt\n{}", answer(&report())));
+    assert_eq!(w.gaia(&ADJUST).0, Some(1));
+    fs::remove_file(w.path("bin/git")).unwrap();
+    rewrite(&w, &REBASE);
+    let before = commits(&w);
+    for _ in 0..2 {
+        let (code, text) = w.gaia(&["run", "7"]);
+        assert!(code == Some(3) && text.contains("may have been sent, and may not be there anymore"), "{text}");
+        assert!(text.contains("Look at it before") && !text.contains("nothing was sent"), "{text}");
+        assert_eq!(commits(&w), before);
+    }
+    // It is there, so the next one is told about it.
+    w.agent(&answer(&contract()), &format!("echo again > bye.txt\n{}", answer(&report())));
+    let (code, text) = w.gaia(&ADJUST);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(told(&w, "request.md").contains("# Say bye"));
+
+    // The same before there is a pull request.
+    let w = World::new("adjust-seemed-first");
+    push_seems_to_fail(&w);
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(1));
+    fs::remove_file(w.path("bin/git")).unwrap();
+    rewrite(&w, &REBASE);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert!(code == Some(3) && text.contains("may have sent the change before them. It may not be there"), "{text}");
+    assert!(!text.contains("was not sent"), "{text}");
+}
+
+#[test]
+fn a_branch_rewritten_during_the_work_may_not_have_what_was_there_before() {
+    const GONE: &str = "The branch was rewritten, and may not have the earlier work anymore. Look at it";
+    // During an adjustment.
+    let w = open("adjust-rewritten");
+    w.write("gh/no-edit", "");
+    push_as_someone_else(&w, "test: theirs");
+    w.git("other", &["commit", "-q", "--amend", "-m", "test: another"]);
+    let push = format!("git -C \"$W/other\" push -qf origin HEAD:{BRANCH}");
+    w.agent(&answer(&contract()), &format!("{push}; echo bye > bye.txt\n{}", answer(&report())));
+    let (code, text) = w.gaia(&ADJUST);
+    assert!(code == Some(3) && text.contains("so nothing was sent") && text.contains(GONE), "{text}");
+    assert_eq!(commits(&w), "feat: say hello | test: another");
+
+    // With a correction that could not be sent, when publishing.
+    let w = overtaken("adjust-rewritten-fix", "OPEN");
+    assert!(!w.gaia(&["status", "7"]).1.contains("was rewritten"));
+    rewrite(&w, &[&["reset", "-q", "--hard", "origin/main"], &["commit", "-q", "--allow-empty", "-m", "fix: only"]]);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert!(code == Some(3) && text.contains(NOT_SENT) && text.contains(GONE), "{text}");
+    assert_eq!(commits(&w), "fix: only");
+
+    // And with one that was cut in its review, when CI is looked at again.
+    let w = corrected("adjust-rewritten-cut", "touch \"$W/writing\"; sleep 60");
+    w.kill_while_writing(&["run", "7"]);
+    push_as_someone_else(&w, "fix: theirs");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert!(code == Some(3) && text.contains(CORRECT) && !text.contains("was rewritten"), "{text}");
+    rewrite(&w, &[&["reset", "-q", "--hard", "origin/main"], &["commit", "-q", "--allow-empty", "-m", "fix: only"]]);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert!(code == Some(3) && text.contains(CORRECT) && text.contains(GONE), "{text}");
+    assert_eq!(commits(&w), "fix: only");
 }
 
 #[test]
@@ -509,6 +636,54 @@ fn a_correction_cut_after_it_was_written_looks_at_ci_again_before_any_agent() {
     }
 }
 
+/// The branch goes back to what gaia sent, without the commit that someone else put on top.
+fn take_theirs_out(w: &World) {
+    w.git("other", &["push", "-qf", "origin", &format!("HEAD~1:{BRANCH}")]);
+    assert_eq!(commits(w), "feat: say hello");
+}
+
+#[test]
+fn a_finished_correction_goes_on_once_the_commit_of_someone_else_leaves_the_branch() {
+    let w = corrected("adjust-resumed", "touch \"$W/writing\"; sleep 60");
+    w.kill_while_writing(&["run", "7"]);
+    w.reviewer(&review("[]"));
+    push_as_someone_else(&w, "fix: theirs");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.reviews()), (Some(3), 2), "{text}");
+    take_theirs_out(&w);
+    w.write("gh/checks-next", PASS);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute execute"), "{text}");
+    assert_eq!(w.reviews(), 3, "it was not reviewed yet, so it is before it is sent");
+    assert!(w.git("origin.git", &["ls-tree", "--name-only", BRANCH]).contains("fix.txt"));
+}
+
+#[test]
+fn a_correction_that_did_not_pass_is_not_sent_when_the_commit_of_someone_else_leaves() {
+    let w = World::new("adjust-not-resumed");
+    w.write("gh/checks", &PASS.replace("pass", "fail"));
+    let write = "[ -e hello.txt ] && echo worse > hello.txt || echo hello > hello.txt";
+    w.agent(&answer(CONTRACT), &format!("{write}\n{}", answer(REPORT)));
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(3));
+    push_as_someone_else(&w, "fix: theirs");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert!(code == Some(3) && text.contains(CORRECT), "{text}");
+    take_theirs_out(&w);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str(), w.reviews()), (Some(3), "plan execute execute", 1), "{text}");
+    assert_eq!(w.git("origin.git", &["show", &format!("{BRANCH}:hello.txt")]), "hello");
+}
+
+#[test]
+fn a_cancelled_check_with_a_commit_of_someone_else_only_waits() {
+    let w = settled_by_someone_else("adjust-cancelled");
+    w.write("gh/checks", &PASS.replace("pass", "cancel"));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str(), w.reviews()), (Some(3), "plan execute", 1), "{text}");
+    assert!(text.contains("CI did not pass (checks): ") && !text.contains("did not make"), "{text}");
+    assert_eq!(commits(&w), "feat: say hello | chore: settle the conflict");
+}
+
 #[test]
 fn after_the_correction_was_sent_a_failed_ci_says_the_same_as_before() {
     let w = corrected("adjust-moved-used", ":");
@@ -751,4 +926,52 @@ fn two_wrong_contracts_of_an_adjustment_wait_until_another_one_is_asked_for() {
     w.agent(&answer(&contract()), &format!("echo bye > bye.txt\n{}", answer(&report())));
     let (code, text) = w.gaia(&ADJUST);
     assert_eq!((code, commits(&w).as_str()), (Some(0), "feat: say hello | feat: say bye"), "{text}");
+}
+
+#[test]
+fn an_adjustment_that_makes_the_text_too_long_shows_less_of_the_review_or_waits_before_it_sends() {
+    const LONGEST: usize = 65_536;
+    let finding = |n| {
+        format!(
+            r#"{{"file":"bye.txt","line":1,"severity":"fix","problem":"Number {n}.","case":"C","proof":"read","evidence":"E","security":false}}"#
+        )
+    };
+    let all = review(&format!("[{}]", (1..=5).map(finding).collect::<Vec<_>>().join(",")));
+    let adjusted = |name: &str, before: &str, reviewer: &str| {
+        let w = open(name);
+        w.reviewer(reviewer);
+        w.write("gh/body", before);
+        let (code, text) = w.gaia(&ADJUST);
+        (w, code, text)
+    };
+    let size = |w: &World| w.read("gh/body").chars().count();
+    let (w, ..) = adjusted("adjust-size", "a", &review("[]"));
+    let added = size(&w) - 1;
+
+    let most = "a".repeat(LONGEST - added);
+    let (w, code, text) = adjusted("adjust-size-limit", &most, &review("[]"));
+    assert_eq!((code, size(&w)), (Some(0), LONGEST), "{text}");
+    assert!(w.read("gh/body").starts_with(&most));
+
+    // What was there stays whole, and the review gives way.
+    let before = "a".repeat(LONGEST - added - 300);
+    let (w, code, text) = adjusted("adjust-size-less", &before, &all);
+    assert_eq!(code, Some(0), "{text}");
+    let body = w.read("gh/body");
+    let shown = body.matches("- **Finding").count();
+    assert!(body.starts_with(&before) && size(&w) <= LONGEST && (1..5).contains(&shown), "{shown}");
+    assert!(body.contains(&format!("\n- And {} more.\n", 5 - shown)));
+
+    let over = format!("{most}a");
+    let (w, code, text) = adjusted("adjust-size-over", &over, &review("[]"));
+    assert_eq!(code, Some(3), "{text}");
+    assert!(text.contains("would have 65537 characters, and GitHub accepts 65536"), "{text}");
+    assert!(text.contains("make the text of https://github.com/o/r/pull/9 shorter there"), "{text}");
+    assert_eq!((w.read("gh/body") == over, commits(&w).as_str()), (true, "feat: say hello"), "nothing was sent");
+    // The person makes room, and it goes on without the agent.
+    w.write("gh/body", "Shorter.");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute plan execute"), "{text}");
+    assert!(w.read("gh/body").starts_with("Shorter.\n\n<!-- adjustment after"));
+    assert_eq!(commits(&w), "feat: say hello | feat: say bye");
 }
