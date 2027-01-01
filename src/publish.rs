@@ -97,11 +97,12 @@ impl Harness {
             }
             _ => {
                 let new = worktree.commit(title)?;
-                worktree.push(&self.name, &t.branch, t.head.as_deref())?;
+                self.sending(t, &new, || worktree.push(&self.name, &t.branch, t.head.as_deref()))?;
                 t.head = Some(new);
             }
         }
         self.record.save(t)?;
+        self.repo.sending_is_over(t.id);
         match github::pull_request(&self.repo, &t.branch)? {
             Some((url, state)) if state == "OPEN" => {
                 github::edit_pull_request(&self.repo, &url, title, body)?;
@@ -110,6 +111,21 @@ impl Harness {
             Some((url, state)) => Err(Stop::Waiting(Kind::Other, format!("{url} is {}", state.to_lowercase()))),
             None => github::open_pull_request(&self.repo, &t.base, &t.branch, title, body),
         }
+    }
+
+    /// Sends this commit. Only a server that refused it says that it is not there: after any other failure, it may be.
+    pub(crate) fn sending(&self, t: &Task, commit: &str, push: impl FnOnce() -> Result<()>) -> Result<()> {
+        self.repo.sending(t.id, commit)?;
+        let result = push();
+        if matches!(result, Err(Stop::Failed(_))) {
+            self.repo.sending_is_over(t.id);
+        }
+        result
+    }
+
+    /// Whether the branch, which now ends in `latest`, was written again without the commit that gaia sent.
+    fn rewritten(&self, t: &Task, latest: &str) -> Result<bool> {
+        t.head.as_ref().map_or(Ok(false), |sent| Ok(!self.repo.includes(latest, sent)?))
     }
 
     /// Why nothing is sent over commits of someone else, which end in `latest`, and how the person goes on. The change may
@@ -121,8 +137,12 @@ impl Harness {
         let there = since.lines().any(|line| line == tree);
         let what = if there {
             "on top of the change, which was already sent"
+        } else if self.repo.maybe_sent(t.id, &t.base_commit).is_some() {
+            "and a push that seemed to fail may have sent the change before them. It may not be there anymore. Look at it first"
         } else if t.head.is_some() && !self.unsent(t)? {
             "and may not have the change that was sent before them anymore. Look at it first"
+        } else if self.rewritten(t, latest)? {
+            "so the change was not sent. The branch was rewritten, and may not have the earlier work anymore. Look at it first"
         } else {
             "so the change was not sent"
         };
@@ -216,6 +236,12 @@ impl Harness {
         Ok(saved.tree != Some(self.repo.text(&["rev-parse", &format!("{sent}^{{tree}}")])?))
     }
 
+    /// Whether the last content of the task is a correction that passed the checks.
+    fn corrected(&self, t: &Task) -> Result<bool> {
+        let passed = |title: &str| !title.starts_with("execute ") && title.contains(": passed, ");
+        Ok(self.record.history(t.id)?.iter().any(|s| Some(&s.run) == t.change_run.as_ref() && passed(&s.title)))
+    }
+
     /// Waits for CI, and records for how long, however it ends. It does not count as time of the task: nothing
     /// of ours is running.
     pub(crate) fn ci(&self, t: &mut Task, project: &Project) -> Result<()> {
@@ -281,18 +307,31 @@ impl Harness {
                 let cancelled = failed.iter().any(|c| c.bucket == "cancel");
                 // The correction could not be sent, so the agent is not called for it.
                 if !cancelled && (!used || self.unsent(t)?) && self.moved(t)? {
+                    let look = if self.rewritten(t, &self.repo.fetch(&self.name, &t.branch)?)? {
+                        "\nThe branch was rewritten, and may not have the earlier work anymore. Look at it first."
+                    } else {
+                        ""
+                    };
                     return Err(Stop::Waiting(
                         Kind::Ci,
                         format!(
-                            "CI did not pass ({all}), and the branch {} has commits that gaia did not make: {url}\nTo have the \
+                            "CI did not pass ({all}), and the branch {} has commits that gaia did not make: {url}{look}\nTo have the \
                          correction done on top of them: gaia correct {} \"<what>\" --why \"<reason>\" --apply",
                             t.branch, t.issue
                         ),
                     ));
                 }
+                // Nobody else's commit is in the way anymore. It is reviewed before it is sent, if it was not yet.
+                if used && !cancelled && self.unsent(t)? && self.corrected(t)? {
+                    say!("CI did not pass ({all}), and the correction that was not sent yet goes on");
+                    t.stage = "review".into();
+                    return Ok(());
+                }
                 if used || cancelled {
                     return Err(Stop::Waiting(Kind::Ci, format!("CI did not pass ({all}): {url}")));
                 }
+                // The logs may take a while, and that is not a wait for CI.
+                drop(waiting);
                 say!("CI failed: {all}");
                 let logs = others.iter().map(|c| {
                     let log = match github::failed_log(&self.repo, c) {

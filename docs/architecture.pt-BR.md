@@ -154,7 +154,10 @@ flowchart TB
    visual pulado também espera a pessoa. Antes de chamar o agente por uma falha, também quando a correção foi interrompida
    e continua, na escrita ou na revisão dela, o `gaia` confere se o último commit da branch no GitHub é o que ele enviou.
    Se não é, a correção não poderia ser enviada: o CI é olhado de novo e, se não passou, a tarefa espera e a mensagem diz
-   como pedir a correção por cima desses commits, com um ajuste. Se o CI passa com eles, nada muda.
+   como pedir a correção por cima desses commits, com um ajuste. Se o CI passa com eles, nada muda. Se esses commits
+   saem da branch e o CI continua falhando, uma correção que tinha passado nos checks continua da revisão dela. Uma que
+   não passou nos checks nunca é enviada: cada `gaia run` só olha o CI de novo, sem o agente, e termina a tarefa se ele
+   passou.
    Um pull request sem nenhum check não passa por esperar: a tarefa espera a pessoa, a não ser que `allow_no_ci_checks` no
    `gaia.toml` diga que o projeto não tem CI. Se o `gh pr checks` falha, ou a resposta dele não pode ser lida, a tarefa
    falha, e o próximo `gaia run` consulta de novo. Depois, a pessoa revisa e faz o merge. O próximo `gaia run`, dessa issue ou de outra, vê o merge e termina a tarefa, e a fila também.
@@ -186,7 +189,10 @@ Ele também tem as CPUs e a memória com que esse `gaia` começou: elas não mud
 **Ajuste.** Com `gaia correct --apply`, o que a pessoa pede vira uma tarefa nova na mesma branch, a partir do último
 commit do pull request, e passa pelas etapas 2 a 7. O contrato e a diferença são só do ajuste, e os limites abaixo
 contam do zero em cada um. Publicar põe mais um commit e uma seção no texto do pull request, e para se a branch mudou
-nesse meio-tempo. As regras do projeto vêm do último commit que o pull request tem em comum com a base. Os motivos estão
+nesse meio-tempo. Os contratos dos ajustes anteriores só vão junto se os commits deles estão na branch, também depois de
+um rebase. O commit que está sendo enviado fica em `refs/gaia/sending/`, no seu clone, até se saber que chegou ou foi
+recusado: depois de um push que só pareceu falhar, a mensagem diz que o trabalho pode estar lá. As regras do projeto vêm
+do último commit que o pull request tem em comum com a base. Os motivos estão
 no [ADR 17](adr/0017-an-adjustment-is-a-new-task-on-the-same-branch.md).
 
 | Limite | Padrão | O que acontece ao chegar nele |
@@ -208,7 +214,8 @@ no [ADR 17](adr/0017-an-adjustment-is-a-new-task-on-the-same-branch.md).
 
 Com um pull request já aberto, chegar a um limite faz a tarefa esperar em vez de parar: o que está no GitHub é da pessoa
 pra continuar. Uma worktree em que a pessoa mexeu nunca é trocada nem apagada sem `--force`. Um arquivo que
-o Git ignora também conta, mas não uma pasta ignorada inteira, como `target/`.
+o Git ignora também conta, mas não uma pasta ignorada inteira, como `target/`, ou pelo conteúdo, como `build/*`. No
+segundo caso, o Git só pode guardar ali um `.gitkeep`: com qualquer outra coisa, os arquivos contam.
 
 | Estado | Significado |
 |---|---|
@@ -393,7 +400,7 @@ As camadas de proteção, e o que elas não cobrem, estão na [documentação do
 | O limite de disco é uma conferência a cada segundo, não uma parede | Serve pra acidentes. Um arquivo escondido de propósito pode encher o disco por um tempo, e um sandbox sem resposta também, por até 30 segundos. O espaço livre deste computador é conferido à parte, o tempo todo. O Docker precisa de mais privilégios pra dar tamanho fixo a um volume |
 | Sem um token do GitHub, o `gaia` usa o login da pessoa | Ele avisa toda vez. O [runbook](runbook.pt-BR.md#o-token-do-github) explica como restringir |
 | Uma mudança perigosa num arquivo comum sai como risco médio | Caminhos não explicam a intenção. Uma pessoa lê todo pull request |
-| Um arquivo da pessoa dentro de uma pasta que o Git ignora inteira, como `target/`, se perde com a worktree | Compilações enchem essas pastas, e perguntar por cada uma pararia toda tarefa. Um arquivo ignorado solto faz a tarefa esperar |
+| Um arquivo da pessoa dentro de uma pasta que o Git ignora inteira, como `target/`, ou pelo conteúdo, como `build/*`, se perde com a worktree | Compilações enchem essas pastas, e perguntar por cada uma pararia toda tarefa. Um arquivo ignorado solto faz a tarefa esperar |
 | Um defeito que só existe no macOS pode chegar à `main` | Por enquanto, o CI não testa no macOS; instalar uma versão nele testa. Veja o [ADR 40](adr/0040-ci-tests-only-on-linux.md) |
 | Depois de instalado, o CodeRabbit ainda pode escrever num pull request ou enviar um commit pra branch dele quando uma pessoa digita um comando | Nenhuma opção conhecida desliga esses comandos. O que ele faz sozinho está desligado, ele não é um check obrigatório, e uma pessoa lê todo pull request. Veja o [ADR 35](adr/0035-coderabbit-only-comments.md) |
 | As cópias do registro ficam no mesmo disco que ele | Elas servem pra um registro estragado ou apagado. Perder o disco perde o histórico; o código está no GitHub |

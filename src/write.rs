@@ -24,7 +24,14 @@ impl Harness {
         loop {
             let done = self.record.attempts(t.id, &t.stage)?;
             if done >= limit {
-                let text = format!("{done} attempt(s) were not enough. What was still wrong:\n{}", t.feedback);
+                let mut text = format!("{done} attempt(s) were not enough. What was still wrong:\n{}", t.feedback);
+                // Since then, CI may have passed without the correction. If it did not, nothing else is tried.
+                if t.stage == "fix" && self.continuing.get() {
+                    match self.ci(t, &rules.project) {
+                        Err(Stop::Waiting(Kind::Ci, why)) => text = format!("{why}\n{text}"),
+                        result => return result,
+                    }
+                }
                 return Err(Stop::Limit(Kind::Gate, text));
             }
             if self.outdated(t)? {

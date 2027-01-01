@@ -154,7 +154,10 @@ flowchart TB
    and goes on, in the writing or in its review, `gaia` checks that the latest commit of the branch on GitHub is the one it
    sent. If it is not, the correction could not be sent: CI is looked at again, and if it did not pass, the task waits and
    the message says how to ask for the correction on top of those commits, with an adjustment. If CI passes with them,
-   nothing changes. A pull request without any check does not pass by waiting: the task waits for the person, unless
+   nothing changes. If those commits leave the branch and CI still fails, a correction that had passed the checks goes
+   on from its review. One that did not pass the checks is never sent: each `gaia run` only looks at CI again, without
+   the agent, and ends the task if it passed. A pull request without any check does not pass by waiting: the task waits
+   for the person, unless
    `allow_no_ci_checks` in `gaia.toml` says that the project has no CI. If `gh pr checks` fails, or its answer cannot be read,
    the task fails, and the next `gaia run` looks again. Then the
    person reviews and merges. The next `gaia run`, of that issue or of another one, sees the merge and ends the task, and
@@ -188,7 +191,10 @@ It also has the CPUs and memory that this `gaia` started with: they stay the sam
 **Adjustment.** With `gaia correct --apply`, what the person asks for becomes a new task on the same branch, from the
 latest commit of the pull request, and goes through the stages 2 to 7. The contract and the difference are about the
 adjustment alone, and the limits below count from zero for each one. Publishing adds a commit and a section to the text
-of the pull request, and stops if the branch changed in the meantime. The project's rules come from the last commit that
+of the pull request, and stops if the branch changed in the meantime. The contracts of the earlier adjustments go along
+only if their commits are in the branch, also after a rebase. The commit that is being sent is kept in
+`refs/gaia/sending/`, in your clone, until it is known that it got there or was refused: after a push that only seemed
+to fail, the message says that the work may be there. The project's rules come from the last commit that
 the pull request shares with its base. The reasons are in [ADR
 17](adr/0017-an-adjustment-is-a-new-task-on-the-same-branch.md).
 
@@ -211,7 +217,8 @@ the pull request shares with its base. The reasons are in [ADR
 
 With a pull request already open, reaching a limit makes the task wait instead: what is on GitHub is for the person to
 continue. A worktree where the person changed something is never replaced or removed without `--force`. A file that Git
-ignores counts too, but not a folder that is ignored as a whole, such as `target/`.
+ignores counts too, but not a folder that is ignored as a whole, such as `target/`, or by its content, such as
+`build/*`. In the second case, Git may keep nothing there but one `.gitkeep`: with anything else, the files count.
 
 | State | Meaning |
 |---|---|
@@ -395,7 +402,7 @@ The layers of protection, and what they do not cover, are in the [sandbox docume
 | The disk limit is a check every second, not a wall | It is for accidents. A file hidden on purpose can fill the disk for a while, and so can a sandbox that gives no answer, for up to 30 seconds. The free space of this computer is checked apart, all the time. Docker needs more privileges to give a volume a fixed size |
 | Without a GitHub token, `gaia` uses the person's login | It says so every time. The [runbook](runbook.md#the-github-token) explains how to restrict it |
 | A dangerous change in an ordinary file comes out as medium risk | Paths do not explain intent. A person reads every pull request |
-| A file of the person inside a folder that Git ignores as a whole, such as `target/`, is lost with the worktree | Builds fill these folders, and asking about each one would stop every task. A loose ignored file makes the task wait |
+| A file of the person inside a folder that Git ignores as a whole, such as `target/`, or by its content, such as `build/*`, is lost with the worktree | Builds fill these folders, and asking about each one would stop every task. A loose ignored file makes the task wait |
 | A macOS-only bug can reach `main` | CI does not test on macOS for now; installing a version there does. See [ADR 40](adr/0040-ci-tests-only-on-linux.md) |
 | Once installed, CodeRabbit may still write in a pull request or commit to its branch when a person types a command | No known option turns these commands off. What it does by itself is off, it is not a required check, and a person reads every pull request. See [ADR 35](adr/0035-coderabbit-only-comments.md) |
 | The copies of the record are on the same disk as it | They are for a damaged or deleted record. Losing the disk loses the history; the code is on GitHub |

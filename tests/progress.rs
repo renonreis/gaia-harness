@@ -4,7 +4,7 @@ mod world;
 
 use std::io::{BufRead, BufReader};
 use std::process::Stdio;
-use world::{CONTRACT, REPORT, World, answer, review};
+use world::{CONTRACT, PASS, REPORT, World, answer, review};
 
 /// Shell lines with which the fake agent sends this event.
 fn event(kind: &str, content: &str) -> String {
@@ -202,6 +202,23 @@ fn the_wait_for_ci_counts_the_checks_that_it_waits_for() {
         }
     });
     assert!(text.contains("CI passed: 6 check(s)"), "{text}");
+}
+
+#[test]
+fn the_wait_for_ci_is_over_while_the_log_of_a_failure_comes() {
+    let w = World::new("progress-log");
+    std::fs::copy(w.path("bin/gh"), w.path("bin/gh-fast")).unwrap();
+    let slow = "[ \"$1 $2\" != 'run view' ] || sleep 1.5\nexec \"${0%/*}/gh-fast\" \"$@\"";
+    w.program("gh", slow);
+    w.write("gh/checks", &PASS.replace("pass", "fail"));
+    w.write("gh/checks-next", PASS);
+    let fixed = REPORT.replace(r#""unplanned":[]"#, r#""unplanned":[{"path":"fix.txt","reason":"CI"}]"#);
+    let write = "[ ! -e hello.txt ] || echo fixed > fix.txt; echo hello > hello.txt";
+    w.agent(&answer(CONTRACT), &format!("{write}\n{}", answer(&fixed)));
+    let text = live(&w, "50", |_| ());
+    let (before, after) = text.split_once("CI failed: checks\n").unwrap();
+    let logs = after.split_once("== fix 1").unwrap().0;
+    assert!(!waits(before, "Waiting for CI").is_empty() && waits(logs, "Waiting for CI").is_empty(), "{text}");
 }
 
 #[test]
