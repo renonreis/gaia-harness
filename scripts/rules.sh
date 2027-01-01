@@ -138,10 +138,15 @@ redact() {
     # The inside of a JSON string is searched as what it means: in "\nghp_", the "n" is not a letter before the key. It only
     # changes if something was found. \xff, which is in no UTF-8 text, goes around a character that stays escaped.
     my %short = (n => "\n", t => "\t", r => "\r", b => "\b", f => "\f");
+    my $plain = sub {
+      my ($text) = @_;
+      $text =~ s{\\(?:u([0-9a-fA-F]{4})|(.))}
+        {defined $1 ? hex $1 < 128 ? chr hex $1 : "\xffu$1\xff" : $short{$2} // $2}gse;
+      return $text;
+    };
     my $string = sub {
       my ($raw) = @_;
-      (my $text = $raw) =~ s{\\(?:u([0-9a-fA-F]{4})|(.))}
-        {defined $1 ? hex $1 < 128 ? chr hex $1 : "\xffu$1\xff" : $short{$2} // $2}gse;
+      my $text = $plain->($raw);
       my $new = $clean->($text);
       return $raw if $new eq $text;
       $new =~ s/(["\\])/\\$1/g;
@@ -149,26 +154,65 @@ redact() {
       $new =~ s/\xff(u[0-9a-fA-F]{4})\xff/\\$1/g;
       return $new;
     };
-    # Each string apart, so that nothing goes from one field to the next. A line that was cut is also searched as text.
+    # Strings that follow each other in a list, each with what comes before it, its inside and its last quote. A private key
+    # may have one line in each: the ones that it goes through become a single string, and only then it is taken out.
+    my $strings = sub {
+      my (@start, @joined);
+      my $all = "";
+      for my $s (@_) {
+        $all .= "\n" if @start;
+        push @start, length $all;
+        $all .= $plain->($s->[1]);
+      }
+      while (@_ > 1 && $all =~ /$private/g) {
+        my ($from, $to) = ($-[0], $+[0]);
+        pos($all) = $to = $block->(\$all, $to);
+        $joined[$_] = 1 for grep { $start[$_] > $from && $start[$_] <= $to } 1 .. $#start;
+      }
+      my ($new, $first) = ("", 0);
+      while ($first < @_) {
+        my $last = $first;
+        $last++ while $joined[$last + 1];
+        $new .= $_[$first][0] . "\"" . $string->(join "\\n", map { $_->[1] } @_[$first .. $last]) . $_[$last][2];
+        $first = $last + 1;
+      }
+      return $new;
+    };
+    # Each field and each list apart, so that nothing goes from one to the next. A line that was cut is also searched as text.
     my $event = sub {
       my ($line) = @_;
       my $newline = $line =~ s/(\r?\n)\z// ? $1 : "";
-      my ($new, $whole) = ("", 1);
+      my ($new, $whole, $before) = ("", 1, "");
+      my (@inside, @strings);
+      my $flush = sub {
+        $new .= $strings->(@strings) . $before;
+        ($before, @strings) = ("");
+      };
       pos($line) = 0;
       while (pos $line < length $line) {
         if ($line =~ /\G"/gc) {
           my $from = pos $line;
           1 while $line =~ /\G(?:[^"\\]+|\\.)/gcs;
-          $new .= "\"" . $string->(substr $line, $from, pos($line) - $from);
-          if ($line =~ /\G"/gc) { $new .= "\"" } else { $whole = 0 }
-        } elsif ($line =~ /\G([\s\d\[\]{},:.+\-eE]+|true|false|null)/gc) {
-          $new .= $1;
+          my $raw = substr $line, $from, pos($line) - $from;
+          my $quote = $line =~ /\G"/gc ? "\"" : "";
+          $whole = 0 if !$quote;
+          push @strings, [$before, $raw, $quote];
+          $before = "";
+          $flush->() if !@inside || $inside[-1] ne "[";
+        } elsif ($line =~ /\G([\s\d,:.+\-eE]+|true|false|null)/gc) {
+          $before .= $1;
+        } elsif ($line =~ /\G([\[\]{}])/gc) {
+          my $edge = $1;
+          $flush->();
+          $new .= $edge;
+          if ($edge =~ /[\[{]/) { push @inside, $edge } else { pop @inside }
         } else {
           $line =~ /\G([^"]+)/gc;
-          $new .= $1;
+          $before .= $1;
           $whole = 0;
         }
       }
+      $flush->();
       return ($whole ? $new : $clean->($new)) . $newline;
     };
     # A search that takes too long ends all of it, instead of holding who writes.

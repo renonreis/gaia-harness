@@ -330,7 +330,8 @@ formatos são os que o `rules.sh secrets` recusa num pull request. Veja o [ADR 4
 
 - **Nunca no disco:** o texto vai da memória pra busca, e só a busca grava no log.
 - **Os eventos continuam JSON válido.** Cada texto deles passa pela busca em separado, e uma linha sem chave não muda.
-- **Uma chave privada sai inteira,** com todas as linhas.
+- **Uma chave privada sai inteira,** com todas as linhas, também quando cada linha é um texto da mesma lista num evento. A lista
+  fica com um só marcador no lugar de todas elas.
 - **Se a busca falha,** o log recebe uma linha que diz isso no lugar do resto, e a tarefa continua. Quando faltam eventos, o
   `gaia status` mostra as ferramentas e o contexto como `unknown`.
 - **Fora disso:** o registro, os pedidos, as mudanças e as revisões, o `installs.log`, o que os scripts de `sandbox/` gravam e os

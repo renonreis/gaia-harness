@@ -13,6 +13,8 @@ the model. A key that the agent, a check or an installation printed stayed in th
   the last one, it goes up to what no longer looks like a key.
 - **In the events, each text is searched apart, as what it means.** Each line stays valid JSON, a key after a `\n` is found, and a line
   without keys does not change.
+- **Only a private key goes from one text to the next,** when each of its lines is a text of the same list. One marker takes the place
+  of all of them, so the list gets shorter. Another list or another field is never taken as the rest of it.
 - **If the search fails, a line says so in the place of the rest,** and the task goes on. `gaia status` shows `unknown` for the tools and
   the context of events that are not all there.
 - **Logs that already exist stay as they are.**
@@ -28,4 +30,6 @@ the model. A key that the agent, a check or an installation printed stayed in th
 - What was replaced does not come back, not even with a rollback. The sizes in `gaia status` count the marker, not the key.
 - What `rules.sh secrets` does not recognize stays: another format, or a key right after a letter, a digit or `_`, as in text that was
   escaped twice.
+- A private key that is split between events, objects or lists only loses the part with its first line.
+- Without its last line, a private key also takes the short words right after it that could be its end, in a text or in a list.
 - The record, requests, changes, reviews, `installs.log` and what the scripts in `sandbox/` write are not covered.

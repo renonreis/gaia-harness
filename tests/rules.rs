@@ -327,6 +327,44 @@ fn a_private_key_goes_whole_even_without_its_end() {
     assert_eq!(clean, serde_json::json!({"a": "a\n[removed: private key]\nb", "b": 1}));
 }
 
+/// Each line of the key is a text of a list. Compares what was written, so the text around it has to be the same.
+#[test]
+fn a_private_key_in_a_list_of_an_event_goes_whole() {
+    let (first, last) = (secrets()[7].1.clone(), ["-----END EC PRIVATE", " KEY-----"].concat());
+    let (q, r) = ("Q".repeat(64), "R".repeat(64));
+    let key = [&first, "Proc-Type: 4,ENCRYPTED", "", &q, &r, "Zshort=", &last].map(String::from);
+    let cut = &key[..6];
+    let list = |lines: &[String]| lines.iter().map(|l| format!("\"{l}\"")).collect::<Vec<_>>().join(", ");
+    let ended = |end: &str| list(&key.clone().map(|line| line + end));
+    let (whole, cut) = (list(&key), list(cut));
+    for (text, expected) in [
+        // The whole list, a part of it, and without the last line.
+        (format!(r#"{{"a":[{whole}],"b":1.50}}"#), r#"{"a":["[X]"],"b":1.50}"#),
+        (format!(r#"{{"a":["\u00e9 b", {whole} , "c d"]}}"#), r#"{"a":["\u00e9 b", "[X]" , "c d"]}"#),
+        (format!(r#"{{"a":["x y",{cut},"c d","\/"]}}"#), r#"{"a":["x y","[X]","c d","\/"]}"#),
+        (format!(r#"{{"a":[{cut}]}}"#), r#"{"a":["[X]"]}"#),
+        // Two of them, and each line with its own end.
+        (format!(r#"{{"a":[{whole},"c d",{whole},{cut}]}}"#), r#"{"a":["[X]","c d","[X]","[X]"]}"#),
+        (format!(r#"{{"a":[{},"c d"]}}"#, ended("\\n")), r#"{"a":["[X]\u000a","c d"]}"#),
+        (format!(r#"{{"a":[{},"c d"]}}"#, ended("\\r\\n")), r#"{"a":["[X]\u000d\u000a","c d"]}"#),
+        // Text next to it in the same string, and what is not a text between its lines.
+        (format!(r#"{{"a":["x {first}","{q}","{last} y"]}}"#), r#"{"a":["x [X] y"]}"#),
+        (format!(r#"{{"a":[1,"{first}",2,"{q}",null,"{r}",3,"c d"]}}"#), r#"{"a":[1,"[X]",3,"c d"]}"#),
+        // Another list, another field and a name are not the rest of it, even if they look like it.
+        (format!(r#"{{"a":[{cut}],"b":["{q}"],"c":"{q}"}}"#), &format!(r#"{{"a":["[X]"],"b":["{q}"],"c":"{q}"}}"#)),
+        (format!(r#"{{"a":[["{first}"],"{q}"]}}"#), &format!(r#"{{"a":[["[X]"],"{q}"]}}"#)),
+        (format!(r#"{{"a":[{{"b":"{first}","{q}":1}}]}}"#), &format!(r#"{{"a":[{{"b":"[X]","{q}":1}}]}}"#)),
+    ] {
+        let expected = expected.replace("[X]", "[removed: private key]");
+        let clean = redact("events", &format!("{text}\n"));
+        assert_eq!(clean, format!("{expected}\n"), "{text}");
+        assert!(serde_json::from_str::<serde_json::Value>(&clean).is_ok(), "{clean}");
+    }
+    // A line that was cut in the middle of the key.
+    let text = format!(r#"{{"a":["x y",{cut},"{}"#, "S".repeat(50));
+    assert_eq!(redact("events", &text), r#"{"a":["x y","[removed: private key]"#);
+}
+
 #[test]
 fn an_event_only_changes_where_a_key_was() {
     let key = &secrets()[0].1;
@@ -347,4 +385,6 @@ fn an_event_only_changes_where_a_key_was() {
     }
     let text = r#"{"a":"\u00e9\/\ud83d","b":[1e5,-2,true,false,null],"a":""}"#;
     assert_eq!(redact("events", text), text, "without a key, not even how it is written changes");
+    let text = r#"{"a": [ "one", "\u00e9\/", "", 1.0 ,["two" , {"b":["three","\n"]}], "four"], "c": [] }"#;
+    assert_eq!(redact("events", text), text, "nor in a list");
 }
