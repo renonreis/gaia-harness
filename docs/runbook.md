@@ -135,7 +135,7 @@ one means. What was recorded before the kinds has none.
   left and continues. If the agent was writing, it starts from the last copy: `gaia stop` makes one at that moment, and
   after a crash, or when forced to end, it is up to about a minute old.
 - **"Not included" or "Not all the tokens are included", after the total:** some step did not say its cost or all its tokens, such as
-  one that was cut, so the task used more than the total shows. `gaia status <issue>` says which: what is missing is `unknown`. The
+  one that was cut or a review whose two answers were paid in different ways, so the task used more than the total shows. `gaia status <issue>` says which: what is missing is `unknown`. The
   Console has the whole cost of an API key.
 - **"does not apply, so this attempt starts without it":** the copy of an attempt that was cut could not be used, so the
   work starts over. The copy stays in the folder that the message shows, and there is nothing for you to do.
@@ -234,6 +234,10 @@ one means. What was recorded before the kinds has none.
     leaves the whole question for later.
   - **An answer recorded by an earlier version** does not allow images. If the round ended because of that, ask for the
     image with `gaia correct ... --apply`.
+  - **"what you asked for did not pass" or "what came back is the change that you did not want":** the author's round is over, and the
+    checked code is kept. To send it as it was, accept the decision after all with `gaia answer <issue> yes`, once for each one that
+    you refused, and then `gaia run <issue>`, which calls no agent. Another `--instead` is not recorded. If you still do not want it, start
+    over with `--restart` or, with a pull request open, ask with `gaia correct ... --apply`. A round that only had no time goes on instead.
 - **"the contract came out wrong twice":** nothing was written, and the message says what was wrong. `gaia run <issue>` gives the
   same answer without calling the agent, also after an interruption.
   - **No pull request yet:** make the issue clearer and approve it again, or start over with `--restart`. Both give two new
@@ -250,6 +254,9 @@ one means. What was recorded before the kinds has none.
   the review, with up to 10 more minutes only for it: nothing is written or checked again. If they also end, the task waits
   again, and nothing adds time by itself. Each time uses more tokens, so from the second one on the message
   also says how to start over, or to ask again if a pull request is open, and how to give up.
+- **"... so the review did not end":** it reached another limit, such as the disk of its sandbox or 100 MB of output. The code is written
+  and checked, and it is kept. `gaia run <issue>` repeats only the review, which uses more tokens. If it always ends like this, the
+  message says how to start over, or to ask again if a pull request is open.
 - **"the review did not start":** less than 6 minutes were left, too little for a review to end, so the agent was not called.
   The rest is as above: the checked code is kept, and `gaia run <issue>` gives the review up to 10 minutes. With `--minutes`
   below 6 it does not start then either, and the message says so: run it without that, or with 6 or more.

@@ -134,7 +134,7 @@ um significa. O que foi registrado antes dos tipos não tem nenhum.
   continua. Se o agente estava escrevendo, ele parte da última cópia: o `gaia stop` faz uma na hora, e depois de uma
   queda, ou de um fim forçado, ela é de até cerca de um minuto antes.
 - **"Not included" ou "Not all the tokens are included", depois do total:** alguma etapa não informou o custo ou todos os tokens, como uma
-  que foi cortada, então a tarefa gastou mais do que o total mostra. O `gaia status <issue>` diz qual: o que falta é `unknown`. O
+  que foi cortada ou uma revisão com as duas respostas pagas de formas diferentes, então a tarefa gastou mais do que o total mostra. O `gaia status <issue>` diz qual: o que falta é `unknown`. O
   Console tem o custo inteiro de uma chave de API.
 - **"does not apply, so this attempt starts without it":** a cópia de uma tentativa interrompida não pôde ser usada, e o
   trabalho recomeça. A cópia fica na pasta que a mensagem mostra, e você não precisa fazer nada.
@@ -234,6 +234,10 @@ um significa. O que foi registrado antes dos tipos não tem nenhum.
     uma resposta vazia deixa a pergunta toda pra depois.
   - **Uma resposta gravada por uma versão anterior** não libera imagens. Se a rodada terminou por causa disso, peça a
     imagem com `gaia correct ... --apply`.
+  - **"what you asked for did not pass" ou "what came back is the change that you did not want":** a rodada do autor acabou, e o código
+    checado fica guardado. Pra enviar como estava, aceite a decisão com `gaia answer <issue> yes`, uma vez pra cada uma que você
+    recusou, e depois `gaia run <issue>`, que não chama nenhum agente. Outro `--instead` não é gravado. Se você continua não querendo, recomece
+    com `--restart` ou, com um pull request aberto, peça com `gaia correct ... --apply`. Uma rodada em que só faltou tempo continua.
 - **"the contract came out wrong twice":** nada foi escrito, e a mensagem diz o que estava errado. O `gaia run <issue>` dá a
   mesma resposta sem chamar o agente, também depois de uma interrupção.
   - **Ainda sem pull request:** deixe a issue mais clara e aprove de novo, ou recomece com `--restart`. Os dois dão duas
@@ -250,6 +254,9 @@ um significa. O que foi registrado antes dos tipos não tem nenhum.
   revisão, com até 10 minutos a mais só pra ela: nada é escrito nem checado de novo. Se eles também acabarem, a tarefa volta
   a esperar, e nada soma tempo sozinho. Cada vez gasta mais tokens, então a partir da segunda a mensagem também diz
   como recomeçar, ou pedir de novo se há um pull request aberto, e como desistir.
+- **"... so the review did not end":** ela chegou a outro limite, como o disco do sandbox dela ou 100 MB de saída. O código está escrito e
+  checado, e fica guardado. O `gaia run <issue>` repete só a revisão, o que gasta mais tokens. Se ela sempre termina assim, a mensagem diz
+  como recomeçar, ou pedir de novo se há um pull request aberto.
 - **"the review did not start":** faltavam menos de 6 minutos, pouco pra uma revisão terminar, então o agente não foi
   chamado. O resto é como acima: o código checado fica guardado, e o `gaia run <issue>` dá até 10 minutos pra revisão. Com
   `--minutes` abaixo de 6 ela também não começa, e a mensagem diz isso: rode sem ele, ou com 6 ou mais.

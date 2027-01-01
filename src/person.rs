@@ -162,11 +162,24 @@ fn find(record: &Record, issue: u64) -> Result<Task> {
 pub fn answer(issue: u64, text: &str, instead: Option<&str>, images: bool) -> Result<()> {
     let record = Record::open(&config::state_folder()?)?;
     let t = find(&record, issue)?;
-    // A no about security only makes the task wait, so it can still be accepted, and it comes before the others.
-    let next = || Ok::<_, crate::Stop>(record.questions(t.id)?.into_iter().find(|q| q.refused() || q.answer.is_none()));
+    // A no about security only makes the task wait, so it can still be accepted, and it comes before the others. So can
+    // what the author did not change in the round for it.
+    let next = || {
+        let open = record.questions(t.id)?.into_iter().find(|q| q.refused() || q.answer.is_none());
+        Ok::<_, crate::Stop>(match open {
+            None => review::still_refused(&record, &t)?.into_iter().next(),
+            open => open,
+        })
+    };
     let Some(q) = next()? else {
         return fail(format!("issue #{issue} has no open question"));
     };
+    if q.instead() && (yes(text) != Some(true) || instead.is_some()) {
+        return fail(format!(
+            "this answer was not recorded. The author already had the only round for it.\n  To accept it after all: gaia \
+             answer {issue} yes"
+        ));
+    }
     let visual = visual(&Repo::here()?, &record, &t)?;
     record.answer(q.id, &given(&q, issue, visual, text, instead).or_else(fail)?, images)?;
     say!("Answered: {}", q.question);
@@ -175,6 +188,9 @@ pub fn answer(issue: u64, text: &str, instead: Option<&str>, images: bool) -> Re
     }
     match next()? {
         Some(q) if q.refused() => say!("The task waits. To accept it after all: gaia answer {issue} yes"),
+        Some(q) if q.instead() => {
+            say!("You also refused: {}\n  The task waits. To accept it too: gaia answer {issue} yes", q.question)
+        }
         Some(q) => {
             say!("Next question: {}\n  Recommendation: {}\n{}", q.question, q.recommendation, how(&q, issue, visual))
         }

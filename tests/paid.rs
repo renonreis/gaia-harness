@@ -55,6 +55,38 @@ fn a_task_with_both_shows_the_two_amounts_apart() {
 }
 
 #[test]
+fn a_review_paid_in_two_ways_has_an_unknown_cost_and_never_a_sum() {
+    for (name, first, second, cost) in [
+        ("both", "api_key", "subscription", "Unknown if charged or an estimate, at API prices: unknown."),
+        ("half", "api_key", "", "Unknown if charged or an estimate, at API prices: unknown."),
+        ("same", "api_key", "api_key", "Charged to an API key, about: US$ 0.75."),
+    ] {
+        let w = World::new(&format!("paid-review-{name}"));
+        pays(&w, "subscription", "subscription");
+        // The second cost is of the whole session.
+        let says = |kind: &str, usd: &str| {
+            let paid = if kind.is_empty() { String::new() } else { World::paid_by(kind) };
+            paid + &review("[]").replace("usd\":0", &format!("usd\":{usd}"))
+        };
+        let (one, two) = (says(first, "0.5"), says(second, "0.75"));
+        w.reviewer(&format!("if [ -z \"$GAIA_RESUME\" ]; then\n{one}else\n{two}fi"));
+        let (code, text) = w.gaia(&["run", "7"]);
+        assert_eq!(code, Some(0), "{name}: {text}");
+        let (_, status) = w.gaia(&["status", "7"]);
+        assert!(step(&status, "review 1").contains(cost), "{name}: {status}");
+        let same = name == "same";
+        for text in [&text, &status] {
+            assert!(text.contains("with a subscription: US$ 1.00."), "the other steps: {name}: {text}");
+            assert_eq!(
+                (text.contains("0.75"), text.contains("Not included: 1 use(s)")),
+                (same, !same),
+                "{name}: {text}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_killed_step_still_says_what_paid_for_it() {
     let w = World::new("paid-killed");
     let slow = format!("{}touch \"$W/writing\"; sleep 60", World::paid_by("api_key"));

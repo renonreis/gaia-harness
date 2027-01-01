@@ -3,7 +3,10 @@ mod common;
 mod world;
 
 use std::fs;
-use world::{CONTRACT, PASS, REPORT, World, answer, review};
+use std::process::Stdio;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+use world::{CONTRACT, ISSUE, PASS, REPORT, World, answer, review};
 
 const RUN: [&str; 2] = ["run", "7"];
 const SERIOUS: &str = r#"[{"file":"hello.txt","line":1,"severity":"blocks","problem":"It leaks a name","case":"Read it","proof":"read","evidence":"cat hello.txt","security":false}]"#;
@@ -204,8 +207,13 @@ fn what_was_answered_before_the_pull_request_counts_in_the_fix_of_ci() {
 #[test]
 fn what_the_person_did_not_want_is_never_sent() {
     let undone = "if [ -e fix.txt ]; then rm fix.txt; else echo x > fix.txt; fi";
+    // The same change, with another text about it, which nobody reviewed.
+    let other = answer(&REPORT.replace("It says hello now.", "Nothing to do."));
+    let other = format!("echo '{}'; exit", other.lines().nth(1).unwrap());
+    let gives_up = r#"echo '{"type":"result","subtype":"error_max_turns","is_error":true}'; exit"#;
     for (name, again, why, uses, reviews) in [
-        ("same", "true", "what came back is the change that you did not want", 2, 1),
+        ("same", other.as_str(), "what came back is the change that you did not want", 2, 1),
+        ("gives-up", gives_up, "what you asked for did not pass", 2, 1),
         ("fails", "echo bye > hello.txt", "what you asked for did not pass", 2, 1),
         // It is done, but the correction of what the next review finds takes it out.
         ("undone", undone, "what came back is the change that you did not want", 3, 2),
@@ -218,12 +226,81 @@ fn what_the_person_did_not_want_is_never_sent() {
             let (code, text) = w.gaia(&RUN);
             assert_eq!((code, w.branches().as_str(), w.reviews()), (Some(3), "main", reviews), "{name}: {text}");
             assert!(
-                text.contains(why) && text.contains("The checked code is kept.\nThen start over"),
+                text.contains(why)
+                    && text.contains(
+                        "The checked code is kept.\nTo accept it after all: gaia answer 7 yes\nOr start over"
+                    ),
                 "{name}: {text}"
             );
             assert_eq!(w.log().matches("execute").count(), uses, "{name}: {text}");
         }
+        // The round is over, so another request is not recorded, and only a yes sends what was checked, as it was.
+        for wrong in [&["no"][..], &["no", "--instead", "Say it twice"], &["yes", "--instead", "Say it twice"]] {
+            let (code, text) = w.gaia(&[&["answer", "7"], wrong].concat());
+            assert!(code == Some(1) && text.contains("already had the only round"), "{name}: {wrong:?}: {text}");
+        }
+        assert_eq!((w.gaia(&RUN).0, w.branches().as_str()), (Some(3), "main"), "{name}");
+        let (code, text) = w.gaia(&["answer", "7", "yes"]);
+        assert!(code == Some(0) && text.contains("No more questions. Continue with: gaia run 7"), "{name}: {text}");
+        let (code, text) = w.gaia(&RUN);
+        assert_eq!((code, w.reviews()), (Some(0), reviews), "{name}: {text}");
+        assert_eq!(w.log().matches("execute").count(), uses, "no agent is called: {name}: {text}");
+        assert_eq!(w.git("origin.git", &["show", "gaia/7-say-hello:hello.txt"]), "hello", "{name}");
+        assert!(!w.git("origin.git", &["ls-tree", "--name-only", "gaia/7-say-hello"]).contains("fix.txt"), "{name}");
+        let body = w.read("gh/body");
+        assert!(body.contains("It says hello now.") && !body.contains("Nothing to do."), "{name}: {body}");
+        assert!(w.gaia(&["answer", "7", "yes"]).1.contains("has no open question"), "{name}");
     }
+}
+
+#[test]
+fn each_yes_accepts_only_one_of_the_decisions_that_were_refused() {
+    let w = world("decision-each", "true");
+    w.reviewer(&deciding(&[("It says hello", false), ("It is a file", false)]));
+    answered(&w, &["Say it louder", "Use a folder"]);
+    let (_, text) = w.gaia(&RUN);
+    assert!(text.contains("gaia answer 7 yes, once for each of the 2 decisions that you refused"), "{text}");
+    let (code, text) = w.gaia(&["answer", "7", "yes"]);
+    assert!(code == Some(0) && text.contains("Answered: The change decided this, and it was yours: It says"), "{text}");
+    assert!(text.contains("You also refused: The change decided this, and it was yours: It is a file"), "{text}");
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.branches().as_str()), (Some(3), "main"), "one is still refused: {text}");
+    assert!(text.contains("gaia answer 7 yes\n"), "{text}");
+    assert_eq!(w.gaia(&["answer", "7", "yes"]).0, Some(0));
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.log().as_str(), w.reviews()), (Some(0), "plan execute execute", 1), "{text}");
+}
+
+#[test]
+fn the_queue_sends_what_was_refused_only_after_the_yes() {
+    let w = world("decision-queue", "true");
+    w.write("config/config.toml", &format!("projects = [\"{}\"]\n", w.path("repo").display()));
+    let node = ISSUE.split_once("\"issue\":{").unwrap().1.strip_suffix("}}}").unwrap();
+    let start = "[{\"data\":{\"viewer\":{\"login\":\"me\"},\"repository\":{\"issues\":{\"nodes\":[";
+    w.write("gh/issue-repo.json", &format!("{start}{{\"number\":7,{node}]}}}}}}}}]"));
+    answered(&w, &["Say it louder"]);
+    assert_eq!(w.gaia(&RUN).0, Some(3));
+    // All that the queue says until this, and then it ends.
+    let queue = |until: &str| {
+        let said = fs::File::create(w.path("said")).unwrap();
+        let mut queue = w.command(&["queue"]);
+        queue.stdin(Stdio::null()).stderr(said.try_clone().unwrap()).stdout(said);
+        let (mut queue, start) = (queue.spawn().unwrap(), Instant::now());
+        while !w.read("said").contains(until) && start.elapsed().as_secs() < 30 {
+            sleep(Duration::from_millis(50));
+        }
+        assert_eq!(w.gaia(&["stop"]).0, Some(0));
+        queue.wait().unwrap();
+        let said = w.read("said");
+        assert!(said.contains(until), "{said}");
+        said
+    };
+    let said = queue("was skipped: its task is waiting");
+    assert!(!said.contains("goes on with") && w.branches() == "main", "{said}");
+    assert_eq!(w.gaia(&["answer", "7", "yes"]).0, Some(0));
+    let said = queue("is ready to review");
+    assert!(said.contains("goes on with issue #7") && w.branches().contains("gaia/7"), "{said}");
+    assert_eq!((w.log().as_str(), w.reviews()), ("plan execute execute", 1), "{said}");
 }
 
 #[test]
@@ -233,6 +310,8 @@ fn without_time_for_the_answer_the_task_waits_and_does_it_later() {
     let (code, text) = w.gaia(&["run", "7", "--minutes", "0"]);
     assert_eq!((code, w.log().as_str()), (Some(3), "plan execute"), "{text}");
     assert!(text.contains("no time for what you asked for") && text.contains("To go on: gaia run 7"), "{text}");
+    // The round is still there, so there is nothing to accept yet.
+    assert!(w.gaia(&["answer", "7", "yes"]).1.contains("has no open question"));
     let (code, text) = w.gaia(&RUN);
     assert_eq!((code, w.log().as_str()), (Some(0), "plan execute execute"), "{text}");
 }
