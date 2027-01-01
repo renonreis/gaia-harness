@@ -6,6 +6,9 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 use std::process::{Command, Output};
 
+/// Characters that GitHub accepts in the text of a pull request.
+pub const LONGEST_TEXT: usize = 65_536;
+
 #[derive(PartialEq)]
 pub struct Issue {
     pub title: String,
@@ -195,9 +198,18 @@ fn merge(pr: &Value) -> Option<Merge> {
     Some(Merge { commit: text(&pr["mergeCommit"]["oid"]), at })
 }
 
-/// The merge of a pull request, if there was one. The address is whole, so any folder is good.
-pub fn merged(repo: &Repo, url: &str) -> Result<Option<Merge>> {
-    Ok(merge(&json(&mut gh(repo, &["pr", "view", url, "--json", "state,mergeCommit,mergedAt"]))?))
+/// How a pull request ended.
+#[derive(Debug, Clone, PartialEq)]
+pub enum End {
+    Merged(Merge),
+    /// Without a merge. The person may still open it again.
+    Closed,
+}
+
+/// `None` if the pull request is open. The address is whole, so any folder is good.
+pub fn end(repo: &Repo, url: &str) -> Result<Option<End>> {
+    let pr = json(&mut gh(repo, &["pr", "view", url, "--json", "state,mergeCommit,mergedAt"]))?;
+    Ok(merge(&pr).map(End::Merged).or((pr["state"] == "CLOSED").then_some(End::Closed)))
 }
 
 pub struct PullRequest {

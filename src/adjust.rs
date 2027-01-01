@@ -3,7 +3,7 @@
 use crate::git::Repo;
 use crate::record::{Question, Record, Task};
 use crate::task::Harness;
-use crate::{Kind, Result, Stop, config, fail, github, guard, keep, stage, stop, task};
+use crate::{Kind, Result, Stop, config, fail, github, guard, keep, stop, task};
 use std::time::Duration;
 
 /// Why the layer did not start the agent, in the words of `sandbox/lib.sh`. The change of the task has these settings, so running
@@ -33,9 +33,19 @@ impl Adjustment {
         for q in earlier.iter().map(|t| record.questions(t.id)).collect::<Result<Vec<_>>>()?.concat() {
             answers += &q.told().unwrap_or_default();
         }
-        // An adjustment that never got to the pull request still ends in the commit it started from.
-        let sent = earlier.iter().filter(|t| t.head.as_ref() != Some(&t.base_commit));
-        let contracts = sent.filter_map(Task::contract_text).collect::<Vec<_>>().join("\n\n");
+        let repo = Repo((&t.folder).into());
+        let mut contracts = vec![];
+        for (i, earlier) in earlier.iter().enumerate() {
+            // An adjustment that never got to the pull request still ends in the commit it started from. One that someone
+            // took out of the branch later is not there either.
+            let there = match &earlier.head {
+                Some(head) if *head == earlier.base_commit => false,
+                Some(head) if i > 0 => repo.still_has(&t.base_commit, &earlier.base_commit, head)?,
+                _ => true,
+            };
+            contracts.extend(earlier.contract_text().filter(|_| there));
+        }
+        let contracts = contracts.join("\n\n");
         let risk = last.risk.as_deref().and_then(guard::Risk::read);
         Ok(Some(Self { text, reason, contracts, answers, risk }))
     }
@@ -117,7 +127,7 @@ impl Harness {
     }
 
     /// The pull request, if a new commit can still go into it.
-    fn can_advance(&self, t: &Task, url: &str) -> Result<github::PullRequest> {
+    pub(crate) fn can_advance(&self, t: &Task, url: &str) -> Result<github::PullRequest> {
         let mut seen = 0;
         for left in (0..5).rev() {
             let pr = self.view(url)?;
@@ -142,17 +152,17 @@ impl Harness {
         Err(Stop::Waiting(Kind::Other, format!("GitHub did not say yet if {url} has conflicts. Try again in a minute")))
     }
 
-    /// One more commit in the pull request, and one more section in its text. It can stop at any point and be done again.
+    /// One more commit in the pull request, as `can_advance` saw it, and its text, which already has one more section. It can stop at any point and be done again.
     pub(crate) fn publish_adjustment(
         &self,
         t: &mut Task,
         worktree: &Repo,
         tree: &str,
         title: &str,
-        body: &str,
+        pr: &github::PullRequest,
+        text: &str,
     ) -> Result<String> {
         let url = t.pr.clone().unwrap_or_default();
-        let pr = self.can_advance(t, &url)?;
         let last = t.head.clone().unwrap_or_default();
         let tree_of = |commit: &str| self.repo.text(&["rev-parse", &format!("{commit}^{{tree}}")]);
         let sent = self.repo.remote(&self.name, &t.branch)?.unwrap_or_default();
@@ -170,6 +180,15 @@ impl Harness {
                     self.record.save(t)?;
                     "after the adjustment was sent. Its commit is there, and only the text about it is missing. Ask for \
                      what is still to be done"
+                } else if let Some(tried) = self.repo.maybe_sent(t.id, &last) {
+                    // The next adjustment looks for it in the branch.
+                    t.head = Some(tried);
+                    self.record.save(t)?;
+                    "after a push that seemed to fail, so the adjustment may have been sent, and may not be there anymore. \
+                     Look at it before you ask again"
+                } else if last == t.base_commit && !self.repo.includes(&sent, &last)? {
+                    "while the adjustment was being made, so nothing was sent. The branch was rewritten, and may not have the \
+                     earlier work anymore. Look at it before you ask again"
                 } else if last == t.base_commit {
                     "while the adjustment was being made, so nothing was sent. Ask for it again"
                 } else if since.contains(&last) {
@@ -188,11 +207,12 @@ impl Harness {
             t.head = Some(sent);
         } else if tree_of(&last)? != tree {
             let new = worktree.commit_after(&last, title)?;
-            worktree.push_after(&self.name, &t.branch)?;
+            self.sending(t, &new, || worktree.push_after(&self.name, &t.branch))?;
             t.head = Some(new);
         }
         self.record.save(t)?;
-        github::edit_pull_request(&self.repo, &url, &pr.title, &stage::add_section(&pr.body, &t.base_commit, body))?;
+        self.repo.sending_is_over(t.id);
+        github::edit_pull_request(&self.repo, &url, &pr.title, text)?;
         Ok(url)
     }
 }

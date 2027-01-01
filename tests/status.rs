@@ -398,6 +398,41 @@ fn a_step_that_ended_keeps_the_final_numbers_of_the_agent() {
     assert!(text.starts_with("error") && text.contains(expected), "{text}");
 }
 
+#[test]
+fn a_step_that_ended_in_an_error_keeps_what_the_agent_used() {
+    let used = r#""num_turns":9,"duration_ms":61000,"total_cost_usd":0.5,"usage":{"input_tokens":70,"output_tokens":800,"cache_creation_input_tokens":90,"cache_read_input_tokens":1000}"#;
+    let w = World::new("status-error-result");
+    let error = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"result":"it broke","#;
+    w.agent(&format!("echo '{}'\necho '{error}{used}}}'", turn("m1", 100, &[])), "exit 1");
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(1));
+    assert_eq!(recorded(&w), ["failed", "error", "error", "error"]);
+    let status = w.gaia(&["status", "7"]).1;
+    let step = status.split_once("\nplan 1: error").unwrap_or_else(|| panic!("{status}")).1;
+    let expected = "Agent: 1 min 1 s. Checks: 0 s\n  Unknown if charged or an estimate, at API prices: US$ 0.50. Tokens: 70 in, 800 out; cache: 90 written, 1,000 read. Turns: 9\n";
+    assert!(step.contains(expected), "what it said at the end, and not only its answers: {step}");
+    assert!(step.contains("the agent failed: error_during_execution it broke"), "{step}");
+}
+
+#[test]
+fn a_second_use_cut_before_its_first_answer_keeps_what_the_first_one_used() {
+    let used = r#""num_turns":4,"duration_ms":61000,"usage":{"input_tokens":5,"cache_creation_input_tokens":30,"cache_read_input_tokens":400,"output_tokens":9},"total_cost_usd":0.5"#;
+    let first = review("[]").replace(r#""total_cost_usd":0"#, used);
+    // It is cut by a limit, and then because gaia died.
+    for (name, cut) in [("limit", "touch \"$W/state/used\""), ("killed", "sleep 2.2; touch \"$W/writing\"")] {
+        let w = World::new(&format!("status-second-{name}"));
+        w.reviewer(&format!("if [ -n \"$GAIA_RESUME\" ]; then {cut}; sleep 60; fi\n{first}"));
+        if name == "killed" {
+            w.kill_while_writing(&["run", "7"]);
+        } else {
+            assert_eq!(w.gaia(&["run", "7"]).0, Some(3));
+        }
+        let status = w.gaia(&["status", "7"]).1;
+        let step = status.split_once("\nreview 1: ").unwrap_or_else(|| panic!("{status}")).1;
+        let expected = "at API prices: unknown. Tokens: 5 in, unknown out; cache: 30 written, 400 read. Turns: 4\n";
+        assert!(step.contains("\n  Agent: 1 min ") && step.contains(expected), "{name}: {step}");
+    }
+}
+
 /// Whether a line starts and ends like this, with a time and a duration that were read in between.
 fn has(text: &str, start: &str, end: &str) -> bool {
     text.lines().any(|line| {
@@ -585,4 +620,33 @@ fn the_details_are_the_same_with_compressed_logs_and_unknown_after_they_are_dele
     let after = status();
     assert_eq!(after.matches("- tools: unknown\n").count(), runs.len(), "{after}");
     assert_eq!(after.matches("Context: unknown\n").count(), runs.len(), "{after}");
+}
+
+#[test]
+fn each_answer_shows_if_it_allowed_images_where_ci_compares_them() {
+    let decision = |what: &str| {
+        format!(
+            r#"{{"decision":"{what}","where":"hello.txt:1","person":true,"recommendation":"Ask","security":false}}"#
+        )
+    };
+    let all = [decision("It is blue"), decision("It is big"), decision("It is new")].join(",");
+    for (name, visual) in [("visual", "visual_checks = [\"checks\"]\n"), ("no-visual", "visual_checks = []\n")] {
+        let w = World::new(&format!("status-images-{name}"));
+        w.write("repo/gaia.toml", &format!("checks = [\"sh check.sh\"]\n{visual}"));
+        w.commit("chore: configure the checks");
+        w.git("repo", &["push", "-q", "origin", "HEAD:main"]);
+        w.reviewer(&review("[]").replace(r#""decisions":[]"#, &format!(r#""decisions":[{all}]"#)));
+        assert_eq!(w.gaia(&["run", "7"]).0, Some(3));
+        for answer in [&["no", "--instead", "Add an image", "--images"][..], &["no", "--instead", "Small"], &["yes"]] {
+            let (code, text) = w.gaia(&[&["answer", "7"], answer].concat());
+            assert_eq!(code, Some(0), "{text}");
+        }
+        let (_, status) = w.gaia(&["status", "7"]);
+        let line = "  Lets a correction after CI change images: ";
+        let shown = |answer: &str, allowed: &str| status.contains(&format!("  Answer: {answer}\n{line}{allowed}\n"));
+        let compares = name == "visual";
+        assert_eq!(shown("no. Instead: Add an image", "yes"), compares, "{status}");
+        assert_eq!(shown("no. Instead: Small", "no"), compares, "{status}");
+        assert_eq!(status.matches(line).count(), if compares { 2 } else { 0 }, "not after a yes: {status}");
+    }
 }

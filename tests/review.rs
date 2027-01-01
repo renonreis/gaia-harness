@@ -457,6 +457,66 @@ fn without_time_to_review_the_code_waits_and_only_the_review_gets_more() {
 }
 
 #[test]
+fn a_review_whose_time_ends_while_the_reviewer_works_keeps_the_code_and_gets_more() {
+    let w = World::new("stage-time-during");
+    w.reviewer("touch \"$W/writing\"; sleep 60");
+    w.kill_while_writing(&RUN);
+    fs::remove_file(w.path("writing")).unwrap();
+    // There is time for it to start, and the time ends after the first answer.
+    let first = review("[]");
+    w.reviewer(&format!("if [ -n \"$GAIA_RESUME\" ]; then touch \"$W/writing\"; sleep 60; fi\n{first}"));
+    let output = w.command(&RUN).env("GAIA_STEP_MS", "4000").output().unwrap();
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    assert!(w.path("writing").exists(), "the reviewer was at work: {text}");
+    assert_eq!((output.status.code(), w.branches().as_str(), w.sandboxes()), (Some(3), "main", 0), "{text}");
+    let says =
+        "the time ran out during the review, 1 time(s) so far. The checked code is kept.\nReview it with up to 10";
+    assert!(text.contains(says) && !text.contains("did not start"), "{text}");
+    let (_, status) = w.gaia(&["status", "7"]);
+    for part in ["State: waiting (review)", "\nKind: time\n", "\nreview 1: out of time"] {
+        assert!(status.contains(part), "{part}\n{status}");
+    }
+    w.reviewer(&first);
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.log().as_str(), w.reviews()), (Some(0), "plan execute", 3), "{text}");
+    assert!(text.contains("Up to 10 minute(s) for this review"), "{text}");
+}
+
+#[test]
+fn a_review_that_reaches_another_limit_waits_and_only_it_is_repeated() {
+    for (name, reaches, why, kind) in [
+        ("output", "head -c 105906176 /dev/zero; sleep 60", "the agent printed more than 100 MB", "limit"),
+        ("disk", "touch \"$W/state/used\"; sleep 60", "the sandbox used more than 1 MB of disk", "disk"),
+    ] {
+        let w = World::new(&format!("stage-limit-{name}"));
+        w.reviewer(reaches);
+        let (code, text) = w.gaia(&RUN);
+        assert_eq!((code, w.branches().as_str(), w.worktrees()), (Some(3), "main", 1), "{name}: {text}");
+        let says = format!(
+            "{why}, so the review did not end. The checked code is kept.\nTo repeat only the review: gaia run 7\nOr start over"
+        );
+        assert!(text.contains(&says), "{name}: {text}");
+        let (_, status) = w.gaia(&["status", "7"]);
+        for part in ["State: waiting (review)", &format!("\nKind: {kind}\n"), "\nreview 1: limit"] {
+            assert!(status.contains(part), "{part}\n{status}");
+        }
+        let _ = fs::remove_file(w.path("state/used"));
+        w.reviewer(&review("[]"));
+        let (code, text) = w.gaia(&RUN);
+        assert_eq!((code, w.log().as_str(), w.reviews()), (Some(0), "plan execute", 2), "{name}: {text}");
+    }
+    // With a pull request open, it stays as it was.
+    let w = World::new("stage-limit-open");
+    assert_eq!(w.gaia(&RUN).0, Some(0));
+    writes_and_fixes(&w, "bye");
+    w.reviewer("touch \"$W/state/used\"; sleep 60");
+    let (code, text) = w.gaia(&["correct", "7", "Say bye", "--why", "polite", "--apply"]);
+    assert_eq!(code, Some(3), "{text}");
+    assert_eq!(text.matches("The pull request stays open").count(), 1, "{text}");
+    assert!(text.contains("Or ask for the adjustment again") && !text.contains("--restart"), "{text}");
+}
+
+#[test]
 fn a_review_starts_only_with_six_minutes_left() {
     let w = World::new("stage-six");
     almost_out_of_time(&w, &RUN);

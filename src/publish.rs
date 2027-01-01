@@ -65,22 +65,50 @@ impl Harness {
             say!("Part of what the review found is about security, so none of it goes to the pull request.");
             say!("Read it with: gaia status {}", t.issue);
         }
-        body += &public::section(&review, &self.record.questions(t.id)?, security, level);
+        // Everything about the size is known before any commit leaves.
+        let pr = match &rules.adjustment {
+            Some(_) => Some(self.can_advance(t, t.pr.as_deref().unwrap_or_default())?),
+            None => None,
+        };
+        let whole = |new: &str| match &pr {
+            Some(pr) => stage::add_section(&pr.body, &t.base_commit, new),
+            None => new.to_string(),
+        };
+        let size = |text: &str| text.chars().count();
+        let fits = |section: &str| size(&whole(&format!("{body}{section}"))) <= github::LONGEST_TEXT;
+        body += &public::section(&review, &self.record.questions(t.id)?, security, level, fits);
+        let text = whole(&body);
         t.risk = Some(risk.to_string());
         // Secrets first: the other rules quote what they refuse, and a secret could be in it.
         let title = &report.title;
         for (kind, text) in [("secrets", title), ("secrets", &body), ("title", title), ("text", &body)] {
             guard::rule(kind, text).or_else(|e| fail(format!("the pull request was refused: {e}")))?;
         }
-        let url = if rules.adjustment.is_some() {
-            self.publish_adjustment(t, &worktree, &tree, &report.title, &body)?
-        } else {
-            self.publish_new(t, &worktree, &tree, &report.title, &body)?
+        if size(&text) > github::LONGEST_TEXT {
+            return Err(Stop::Waiting(Kind::Other, self.too_long(t, size(&text), pr.is_some())?));
+        }
+        let url = match &pr {
+            Some(pr) => self.publish_adjustment(t, &worktree, &tree, title, pr, &text)?,
+            None => self.publish_new(t, &worktree, &tree, title, &text)?,
         };
         say!("Pull request: {url} (risk: {risk})");
         report.findings.iter().for_each(|f| say!("Found and not changed: {f}"));
         (t.pr, t.stage) = (Some(url), "ci".into());
         Ok(())
+    }
+
+    /// Why nothing is sent with a text that GitHub would refuse. In an adjustment, most of it is what the pull request
+    /// already had, and only the person may make that shorter.
+    fn too_long(&self, t: &Task, size: usize, adjusting: bool) -> Result<String> {
+        let next = match &t.pr {
+            Some(url) if adjusting => format!("make the text of {url} shorter there, then run: gaia run {}", t.issue),
+            _ => self.way_out(t)?,
+        };
+        Ok(format!(
+            "the text of the pull request would have {size} characters, and GitHub accepts {}, so neither it nor any new \
+             commit was sent.\nTo go on, {next}",
+            github::LONGEST_TEXT
+        ))
     }
 
     fn publish_new(&self, t: &mut Task, worktree: &Repo, tree: &str, title: &str, body: &str) -> Result<String> {
@@ -97,11 +125,12 @@ impl Harness {
             }
             _ => {
                 let new = worktree.commit(title)?;
-                worktree.push(&self.name, &t.branch, t.head.as_deref())?;
+                self.sending(t, &new, || worktree.push(&self.name, &t.branch, t.head.as_deref()))?;
                 t.head = Some(new);
             }
         }
         self.record.save(t)?;
+        self.repo.sending_is_over(t.id);
         match github::pull_request(&self.repo, &t.branch)? {
             Some((url, state)) if state == "OPEN" => {
                 github::edit_pull_request(&self.repo, &url, title, body)?;
@@ -110,6 +139,21 @@ impl Harness {
             Some((url, state)) => Err(Stop::Waiting(Kind::Other, format!("{url} is {}", state.to_lowercase()))),
             None => github::open_pull_request(&self.repo, &t.base, &t.branch, title, body),
         }
+    }
+
+    /// Sends this commit. Only a server that refused it says that it is not there: after any other failure, it may be.
+    pub(crate) fn sending(&self, t: &Task, commit: &str, push: impl FnOnce() -> Result<()>) -> Result<()> {
+        self.repo.sending(t.id, commit)?;
+        let result = push();
+        if matches!(result, Err(Stop::Failed(_))) {
+            self.repo.sending_is_over(t.id);
+        }
+        result
+    }
+
+    /// Whether the branch, which now ends in `latest`, was written again without the commit that gaia sent.
+    fn rewritten(&self, t: &Task, latest: &str) -> Result<bool> {
+        t.head.as_ref().map_or(Ok(false), |sent| Ok(!self.repo.includes(latest, sent)?))
     }
 
     /// Why nothing is sent over commits of someone else, which end in `latest`, and how the person goes on. The change may
@@ -121,8 +165,12 @@ impl Harness {
         let there = since.lines().any(|line| line == tree);
         let what = if there {
             "on top of the change, which was already sent"
+        } else if self.repo.maybe_sent(t.id, &t.base_commit).is_some() {
+            "and a push that seemed to fail may have sent the change before them. It may not be there anymore. Look at it first"
         } else if t.head.is_some() && !self.unsent(t)? {
             "and may not have the change that was sent before them anymore. Look at it first"
+        } else if self.rewritten(t, latest)? {
+            "so the change was not sent. The branch was rewritten, and may not have the earlier work anymore. Look at it first"
         } else {
             "so the change was not sent"
         };
@@ -216,6 +264,12 @@ impl Harness {
         Ok(saved.tree != Some(self.repo.text(&["rev-parse", &format!("{sent}^{{tree}}")])?))
     }
 
+    /// Whether the last content of the task is a correction that passed the checks.
+    fn corrected(&self, t: &Task) -> Result<bool> {
+        let passed = |title: &str| !title.starts_with("execute ") && title.contains(": passed, ");
+        Ok(self.record.history(t.id)?.iter().any(|s| Some(&s.run) == t.change_run.as_ref() && passed(&s.title)))
+    }
+
     /// Waits for CI, and records for how long, however it ends. It does not count as time of the task: nothing
     /// of ours is running.
     pub(crate) fn ci(&self, t: &mut Task, project: &Project) -> Result<()> {
@@ -262,14 +316,30 @@ impl Harness {
             without = 0;
             let failed: Vec<_> = checks.iter().filter(|c| c.bucket == "fail" || c.bucket == "cancel").collect();
             let pending = checks.iter().any(|c| c.bucket == "pending");
+            // Without the comparison, nobody knows if an image changed. Another run of the same check may have done it.
+            let done = |name: &str| checks.iter().any(|c| c.name == name && c.bucket == "pass");
+            let skipped: Vec<_> = checks
+                .iter()
+                .filter(|c| c.bucket == "skipping" && visual.contains(&c.name) && !done(&c.name))
+                .collect();
             if !failed.is_empty() && !pending {
                 let names = |all: &[&Check]| all.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ");
-                let (images, others): (Vec<_>, Vec<_>) = failed.iter().partition(|c| visual.contains(&c.name));
+                let (images, others): (Vec<&Check>, Vec<&Check>) =
+                    failed.iter().partition(|c| visual.contains(&c.name));
                 if others.is_empty() {
+                    // One that failed and was also skipped is already in the message.
+                    let skipped: Vec<_> =
+                        skipped.into_iter().filter(|c| !images.iter().any(|i| i.name == c.name)).collect();
+                    let not_run = match names(&skipped) {
+                        none if none.is_empty() => String::new(),
+                        all => format!(
+                            "\nThis one did not run, so none of its images was compared: {all}. Run it in CI too."
+                        ),
+                    };
                     return Err(Stop::Waiting(
                         Kind::Ci,
                         format!(
-                            "only the visual check did not pass ({}).\n{}\nLook at them in CI and decide; once it passes, run \
+                            "only the visual check did not pass ({}).\n{}{not_run}\nLook at them in CI and decide; once it passes, run \
                          this again: {url}",
                             names(&images),
                             github::images_of(&self.repo, &images)
@@ -281,18 +351,31 @@ impl Harness {
                 let cancelled = failed.iter().any(|c| c.bucket == "cancel");
                 // The correction could not be sent, so the agent is not called for it.
                 if !cancelled && (!used || self.unsent(t)?) && self.moved(t)? {
+                    let look = if self.rewritten(t, &self.repo.fetch(&self.name, &t.branch)?)? {
+                        "\nThe branch was rewritten, and may not have the earlier work anymore. Look at it first."
+                    } else {
+                        ""
+                    };
                     return Err(Stop::Waiting(
                         Kind::Ci,
                         format!(
-                            "CI did not pass ({all}), and the branch {} has commits that gaia did not make: {url}\nTo have the \
+                            "CI did not pass ({all}), and the branch {} has commits that gaia did not make: {url}{look}\nTo have the \
                          correction done on top of them: gaia correct {} \"<what>\" --why \"<reason>\" --apply",
                             t.branch, t.issue
                         ),
                     ));
                 }
+                // Nobody else's commit is in the way anymore. It is reviewed before it is sent, if it was not yet.
+                if used && !cancelled && self.unsent(t)? && self.corrected(t)? {
+                    say!("CI did not pass ({all}), and the correction that was not sent yet goes on");
+                    t.stage = "review".into();
+                    return Ok(());
+                }
                 if used || cancelled {
                     return Err(Stop::Waiting(Kind::Ci, format!("CI did not pass ({all}): {url}")));
                 }
+                // The logs may take a while, and that is not a wait for CI.
+                drop(waiting);
                 say!("CI failed: {all}");
                 let logs = others.iter().map(|c| {
                     let log = match github::failed_log(&self.repo, c) {
@@ -309,10 +392,7 @@ impl Harness {
                 (t.feedback, t.stage) = (logs.collect::<String>() + images, "fix".into());
                 return Ok(());
             }
-            // Without the comparison, nobody knows if an image changed. Another run of the same check may have done it.
-            let done = |name: &str| checks.iter().any(|c| c.name == name && c.bucket == "pass");
-            let skipped = checks.iter().find(|c| c.bucket == "skipping" && visual.contains(&c.name) && !done(&c.name));
-            if let Some(check) = skipped.filter(|_| !pending) {
+            if let Some(check) = skipped.first().filter(|_| !pending) {
                 return Err(Stop::Waiting(
                     Kind::Ci,
                     format!(

@@ -24,7 +24,14 @@ impl Harness {
         loop {
             let done = self.record.attempts(t.id, &t.stage)?;
             if done >= limit {
-                let text = format!("{done} attempt(s) were not enough. What was still wrong:\n{}", t.feedback);
+                let mut text = format!("{done} attempt(s) were not enough. What was still wrong:\n{}", t.feedback);
+                // Since then, CI may have passed without the correction. If it did not, nothing else is tried.
+                if t.stage == "fix" && self.continuing.get() {
+                    match self.ci(t, &rules.project) {
+                        Err(Stop::Waiting(Kind::Ci, why)) => text = format!("{why}\n{text}"),
+                        result => return result,
+                    }
+                }
                 return Err(Stop::Limit(Kind::Gate, text));
             }
             if self.outdated(t)? {
@@ -115,6 +122,23 @@ impl Harness {
     fn keeps_images(&self, t: &Task, rules: &Rules) -> Result<bool> {
         let after_ci = t.stage == "fix" || self.record.attempts(t.id, "fix")? > 0;
         Ok(after_ci && !rules.project.visual_checks.is_empty() && !self.record.images_asked(t.id)?)
+    }
+
+    /// For the last message: why an image that the person asked for may be missing, and how to ask for it. Nothing guesses
+    /// if they asked for one, so it comes after any other thing they wanted, once the author had the round to do it.
+    pub(crate) fn without_images(&self, t: &Task, rules: &Rules) -> Result<String> {
+        let questions = self.record.questions(t.id)?;
+        let done = questions.iter().any(Question::instead) && self.record.attempts(t.id, "revise")? > 0;
+        // With an open question, it is not the last message. A merged pull request gets no adjustment.
+        let goes_on = questions.iter().any(|q| q.answer.is_none()) || t.merge.is_some();
+        if !done || goes_on || !self.keeps_images(t, rules)? {
+            return Ok(String::new());
+        }
+        Ok(format!(
+            "\nIf you asked for an image and it is missing: no answer had --images, and without it a correction after CI changes \
+             no image. To ask for it, from what the pull request has now: gaia correct {} \"...\" --why \"...\" --apply",
+            t.issue
+        ))
     }
 
     /// Compares what was written with what was promised. Everything here reads the change, without running it.

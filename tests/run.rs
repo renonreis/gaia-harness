@@ -646,6 +646,22 @@ fn a_visual_check_without_a_log_does_not_look_like_one_without_images() {
 }
 
 #[test]
+fn a_visual_check_that_was_skipped_is_named_next_to_the_one_that_failed() {
+    let w = World::new("run-visual-skipped");
+    w.write("repo/gaia.toml", "checks = [\"sh check.sh\"]\nvisual_checks = [\"Images\", \"Pages\"]\n");
+    w.commit("chore: name the visual checks");
+    const NOT_RUN: &str = "did not run, so none of its images was compared: Pages.";
+    for (pages, named) in [(&[("Pages", "skipping")][..], true), (&[("Pages", "skipping"), ("Pages", "pass")], false)] {
+        w.write("gh/checks", &checks(&[&[("tests", "pass"), ("Images", "fail")], pages].concat()));
+        let (code, text) = w.gaia(&["run", "7"]);
+        assert_eq!((code, w.log().as_str()), (Some(3), "plan execute"), "{text}");
+        assert!(text.contains("only the visual check did not pass (Images)"), "{text}");
+        assert_eq!(text.contains(NOT_RUN), named, "{text}");
+        assert_eq!(w.gaia(&["status", "7"]).1.contains(NOT_RUN), named);
+    }
+}
+
+#[test]
 fn an_issue_changed_after_the_approval_does_not_run() {
     let w = World::new("run-edited");
     w.write("gh/issue.json", &ISSUE.replace(r#""lastEditedAt":null"#, r#""lastEditedAt":"2026-01-03T00:00:00Z""#));
@@ -751,6 +767,53 @@ fn an_ignored_file_of_the_person_in_the_worktree_is_not_lost_and_a_build_does_no
     fs::remove_file(w.path(&format!("{folder}/conf/.env"))).unwrap();
     w.gaia(&["run", "7"]);
     assert_eq!(w.worktrees(), 0, "the folder of the build does not hold it");
+}
+
+#[test]
+fn a_folder_ignored_by_its_content_does_not_hold_the_task_unless_git_keeps_something_there() {
+    let w = World::new("run-ignored-content");
+    w.write("repo/.gitignore", ".env\n*.key\n/build/*\n!.gitkeep\nmixed/*\n!mixed/main.c\n*/*.tmp\n");
+    w.write("repo/build/.gitkeep", "");
+    w.write("repo/mixed/main.c", "in Git\n");
+    w.commit("chore: ignore");
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(0));
+    let folder = "state/worktrees/o-r-7";
+    for file in ["build/out", "build/a b\n*", "build/deep/out"] {
+        w.write(&format!("{folder}/{file}"), "made by a build");
+    }
+    for file in ["conf/.env", "conf/a.key", "mixed/notes", "other/a.tmp"] {
+        w.write(&format!("{folder}/{file}"), "mine");
+        let (code, text) = w.gaia(&["cancel", "7"]);
+        assert!(code == Some(3) && text.contains(&format!("gaia did not make: {file}. Save")), "{file}: {text}");
+        assert_eq!(w.read(&format!("{folder}/{file}")), "mine");
+        fs::remove_file(w.path(&format!("{folder}/{file}"))).unwrap();
+    }
+    let (code, text) = w.gaia(&["cancel", "7"]);
+    assert_eq!((code, w.worktrees()), (Some(0), 0), "{text}");
+}
+
+#[test]
+fn what_git_keeps_anywhere_in_a_folder_ignored_by_its_content_makes_a_deep_file_count() {
+    let w = World::new("run-ignored-deep");
+    // Only some files of these folders go to Git. In `out`, there are none. The last pattern is of a folder inside another
+    // one with the same name.
+    let rules = |name: &str| format!("{name}/**\n!{name}/**/\n!{name}/**/*.csv\n");
+    w.write("repo/.gitignore", &(rules("data") + &rules("out")));
+    w.write("repo/data/train.csv", "in Git\n");
+    w.write("repo/lib/.gitignore", &rules("lib"));
+    w.commit("chore: ignore");
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(0));
+    let folder = "state/worktrees/o-r-7";
+    w.write(&format!("{folder}/out/deep/file"), "made by a build");
+    w.write(&format!("{folder}/lib/lib/deep/file"), "made by a build");
+    let mine = format!("{folder}/data/private/notes.txt");
+    w.write(&mine, "mine");
+    let (code, text) = w.gaia(&["cancel", "7"]);
+    assert!(code == Some(3) && text.contains("gaia did not make: data/private/notes.txt. Save"), "{text}");
+    assert_eq!(w.read(&mine), "mine");
+    fs::remove_file(w.path(&mine)).unwrap();
+    let (code, text) = w.gaia(&["cancel", "7"]);
+    assert_eq!((code, w.worktrees()), (Some(0), 0), "{text}");
 }
 
 #[test]
@@ -1177,6 +1240,97 @@ fn cancelling_with_the_pull_request_open_cancels() {
 }
 
 #[test]
+fn a_pull_request_closed_again_leaves_the_task_waiting_even_without_a_worktree() {
+    let w = World::new("run-closed-again");
+    w.write("gh/issue-8.json", &ISSUE.replace("OPEN", "CLOSED"));
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(0));
+    let closes = || {
+        w.write("gh/state", "CLOSED");
+        w.gaia(&["run", "8"]);
+        let (_, status) = w.gaia(&["status", "7"]);
+        assert!(status.contains("State: waiting (done)") && status.contains("closed without a merge"), "{status}");
+        assert_eq!(w.worktrees(), 0);
+    };
+    closes();
+    w.write("gh/state", "OPEN");
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(0));
+    assert_eq!(w.worktrees(), 0);
+    assert!(w.gaia(&["status", "7"]).1.contains("State: done (done)"));
+    closes();
+
+    // Opened once more and merged, as the cleanup of another issue sees it.
+    w.write("gh/state", "MERGED");
+    w.gaia(&["run", "8"]);
+    let (_, status) = w.gaia(&["status", "7"]);
+    assert!(status.contains("State: done (done)") && status.contains(MERGE) && !status.contains("Reason"), "{status}");
+}
+
+/// `gaia` dies right after the pull request opens, without time to save its address.
+fn dead_after_opening(name: &str) -> World {
+    let w = World::new(name);
+    w.write("gh/issue-8.json", &ISSUE.replace("OPEN", "CLOSED"));
+    fs::rename(w.path("bin/gh"), w.path("bin/gh-fake")).unwrap();
+    w.program("gh", "\"$0-fake\" \"$@\"; s=$?\n[ \"$1 $2\" != 'pr create' ] || kill -9 $PPID\nexit $s");
+    assert_eq!(w.gaia(&["run", "7"]).0, None, "it was killed");
+    fs::rename(w.path("bin/gh-fake"), w.path("bin/gh")).unwrap();
+    let (_, status) = w.gaia(&["status", "7"]);
+    assert!(w.path("gh/pr").exists() && status.contains("State: interrupted (publish)"), "{status}");
+    assert!(!status.contains("Pull request:"), "{status}");
+    w
+}
+
+#[test]
+fn a_merge_after_a_crash_that_lost_the_address_is_seen() {
+    for (name, args) in [("own", ["run", "7"]), ("other", ["run", "8"]), ("cancel", ["cancel", "7"])] {
+        let w = dead_after_opening(&format!("run-lost-{name}"));
+        w.write("gh/state", "MERGED");
+        w.write("gh/issue.json", &ISSUE.replace("OPEN", "CLOSED"));
+        let (code, text) = w.gaia(&args);
+        assert_eq!(code == Some(0), name != "other", "{text}");
+        assert!(text.contains("the pull request was merged, so the task is done"), "{name}: {text}");
+        let (_, status) = w.gaia(&["status", "7"]);
+        assert!(status.contains("State: done (done)") && status.contains(MERGE), "{name}: {status}");
+        assert!(status.contains("Pull request: https://github.com/o/r/pull/9"), "{name}: {status}");
+        assert_eq!((w.log().as_str(), w.worktrees()), ("plan execute", 0), "{name}");
+    }
+}
+
+#[test]
+fn after_a_crash_a_pull_request_with_other_content_or_still_open_ends_nothing() {
+    for (name, args, state) in [
+        ("own", ["run", "7"], "interrupted (publish)"),
+        ("other", ["run", "8"], "interrupted (publish)"),
+        ("cancel", ["cancel", "7"], "cancelled"),
+    ] {
+        let w = dead_after_opening(&format!("run-lost-content-{name}"));
+        w.git("repo", &["fetch", "-q", "origin"]);
+        w.git("repo", &["switch", "-qc", "other", &format!("origin/{BRANCH}")]);
+        w.git("repo", &["commit", "-q", "--allow-empty", "-m", "feat: something else"]);
+        w.git("repo", &["push", "-q", "origin", &format!("HEAD:{BRANCH}")]);
+        w.write("gh/state", "MERGED");
+        w.write("gh/issue.json", &ISSUE.replace("OPEN", "CLOSED"));
+        let (_, text) = w.gaia(&args);
+        assert!(!text.contains("was merged"), "{name}: {text}");
+        let (_, status) = w.gaia(&["status", "7"]);
+        assert!(status.contains(&format!("State: {state}")) && !status.contains("Merge:"), "{name}: {status}");
+    }
+    // Still open, it goes on as always.
+    let w = dead_after_opening("run-lost-open");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute"), "{text}");
+
+    // Without an answer, it says so, and cancels.
+    let w = dead_after_opening("run-lost-offline");
+    w.write("gh/offline", "");
+    let (code, text) = w.gaia(&["cancel", "7"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(
+        text.contains(&format!("could not check if the pull request of the branch {BRANCH} was merged: ")),
+        "{text}"
+    );
+}
+
+#[test]
 fn the_preferences_reach_only_the_agent_that_plans() {
     let w = World::new("run-preferences");
     w.write("config/preferences.md", "# Mine\n\n- **Paid API:** ask every time.\n");
@@ -1211,6 +1365,14 @@ fn a_correction_that_fails_leaves_the_open_pull_request_to_the_person() {
         assert!(text.contains("The pull request stays open: https://github.com/o/r/pull/9"), "{text}");
     }
     assert_eq!(w.branches(), format!("{BRANCH}\nmain"), "no second pull request");
+    let (_, status) = w.gaia(&["status", "7"]);
+    assert!(status.contains("CI did not pass (checks)") && status.contains("What was still wrong"), "{status}");
+
+    // Someone ran CI again, and it passes without the correction.
+    w.write("gh/checks", PASS);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute execute"), "{text}");
+    assert_eq!(w.git("origin.git", &["show", &format!("{BRANCH}:hello.txt")]), "hello", "it was not sent");
 }
 
 #[test]

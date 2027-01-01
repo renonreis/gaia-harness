@@ -3,6 +3,8 @@
 mod common;
 
 use common::Folder;
+use gaia::Kind;
+use gaia::github::Merge;
 use gaia::record::{Check, Record, Task, Usage};
 use gaia::usage::{PaidBy, Tokens};
 use std::cell::Cell;
@@ -42,6 +44,27 @@ impl Report {
         outcome.iter().for_each(|o| self.record.end_step(step, o, None, "free text").unwrap());
         self.db.execute("UPDATE steps SET started = ?2 WHERE id = ?1", (step, started)).unwrap();
         step
+    }
+
+    /// A step that ended, and the kind that the record has for it.
+    fn ended(&self, t: &Task, outcome: &str, kind: Option<Kind>) -> i64 {
+        let step = self.step(t, DAY, None, &estimate(0.0));
+        self.record.end_step(step, outcome, kind, "free text").unwrap();
+        step
+    }
+
+    /// How the task is now.
+    fn leave(&self, t: &mut Task, state: &str, kind: Option<Kind>) {
+        (t.state, t.kind) = (state.into(), kind);
+        self.record.save(t).unwrap();
+    }
+
+    /// `gaia report` has these stops, and no other.
+    fn stops(&self, expected: &[&str]) {
+        let lines: String = expected.iter().map(|stop| format!("    - {stop}\n")).collect();
+        let text = self.december();
+        let none = if lines.is_empty() { " none" } else { "" };
+        assert!(text.contains(&format!("  Stops:{none}\n{lines}  Pull")), "{expected:?}: {text}");
     }
 
     /// The local time is 3 hours behind UTC, whatever the computer.
@@ -181,8 +204,8 @@ fn stops_are_counted_by_reason_and_a_pull_request_only_once() {
     - question (contract): 1
     - question (protected): 1
   Pull requests: 2
-    - https://github.com/o/r/pull/10 (merge: unknown)
-    - https://github.com/o/r/pull/11 (merge: unknown)
+    - https://github.com/o/r/pull/10 (merge: none seen)
+    - https://github.com/o/r/pull/11 (merge: none seen)
 ";
     assert!(text.ends_with(expected), "{text}");
 }
@@ -234,6 +257,7 @@ fn what_the_record_does_not_have_is_unknown_and_never_zero() {
     let nothing = used(None, None, None);
     let lost = r.task("o/lost", 1, "running", Some("https://github.com/o/lost/pull/1"));
     r.step(&lost, DAY, None, &nothing); // gaia died
+    r.db.execute("UPDATE tasks SET merge_watched = 0", []).unwrap(); // as an earlier version leaves it
     let part = r.task("o/part", 2, "waiting", None);
     r.step(&part, DAY, Some("interrupted"), &used(Some(PaidBy::Subscription), None, None));
     let checked = r.step(&part, DAY, Some("a newer word"), &estimate(1.0));
@@ -256,7 +280,7 @@ o/lost: 1 step(s) of 1 task(s)
   Unknown if charged or an estimate, at API prices: unknown. Without the cost of 1 step(s).
   Agent: unknown. Checks: unknown
   Stops:
-    - unknown: 1
+    - interrupted: 1
   Pull requests: 1
     - https://github.com/o/lost/pull/1 (merge: unknown)
 
@@ -269,6 +293,153 @@ o/part: 3 step(s) of 1 task(s)
   Pull requests: none recorded
 ";
     assert_eq!(r.december(), expected);
+}
+
+#[test]
+fn the_two_kinds_of_question_of_a_review_are_one_stop() {
+    let r = Report::new("report-together");
+    let mut t = r.task("o/r", 7, "waiting", None);
+    r.ended(&t, "passed", None);
+    for kind in ["security", "review", "review"] {
+        r.record.ask(t.id, kind, "A?", "yes").unwrap();
+    }
+    t.asks = true;
+    r.leave(&mut t, "waiting", Some(Kind::Question));
+    r.stops(&["question (review, security): 1"]);
+    // Asked after those had an answer, so it is another stop.
+    for q in r.record.questions(t.id).unwrap() {
+        r.record.answer(q.id, "yes", false).unwrap();
+    }
+    r.record.ask(t.id, "protected", "Send it?", "read it").unwrap();
+    r.stops(&["question (protected): 1", "question (review, security): 1"]);
+}
+
+#[test]
+fn each_stop_has_the_kind_that_gaia_status_shows() {
+    use Kind::*;
+    for (name, stage, outcome, of_step, state, of_task) in [
+        ("finding", "review", Some("findings"), Some(Finding), "waiting", Some(Finding)),
+        ("ci", "execute", Some("passed"), None, "waiting", Some(Ci)),
+        // `gaia` died: in the middle of a step, after its cleanup, and between two steps.
+        ("interrupted", "execute", None, None, "running", None),
+        ("interrupted", "execute", Some("interrupted"), Some(Interrupted), "running", None),
+        ("interrupted", "execute", Some("failed"), Some(Gate), "running", None),
+        // `gaia stop` forced it to end, and its step could not be cleaned up.
+        ("interrupted", "execute", None, None, "interrupted", Some(Interrupted)),
+        // The sandbox could not be destroyed, so the step has no end.
+        ("error", "execute", None, None, "failed", Some(Error)),
+        ("gate", "execute", Some("failed"), Some(Gate), "stopped", Some(Gate)),
+        ("time", "execute", Some("out of time"), Some(Time), "waiting", Some(Time)),
+        ("disk", "execute", Some("limit"), Some(Disk), "stopped", Some(Disk)),
+        ("limit", "review", Some("waiting"), Some(Limit), "waiting", Some(Limit)),
+        ("usage", "plan", Some("paused"), Some(Usage), "paused", Some(Usage)),
+        ("refusal", "plan", Some("refused"), Some(Refusal), "waiting", Some(Refusal)),
+        // The correction had no time, and what stops the task is still the finding.
+        ("finding", "rework", Some("out of time"), Some(Time), "waiting", Some(Finding)),
+    ] {
+        let r = Report::new(&format!("report-kind-{stage}-{state}-{}", outcome.unwrap_or("open").replace(' ', "-")));
+        let mut t = r.task("o/r", 7, "running", None);
+        t.stage = stage.into();
+        match outcome {
+            Some(outcome) => r.ended(&t, outcome, of_step),
+            None => r.step(&t, DAY, None, &estimate(0.0)),
+        };
+        r.leave(&mut t, state, of_task);
+        r.stops(&[&format!("{name}: 1")]);
+        let status =
+            common::gaia(&["status"]).env("GAIA_STATE", &r.folder.0).current_dir(&r.folder.0).output().unwrap();
+        let status = String::from_utf8(status.stdout).unwrap();
+        assert_eq!(status.split_whitespace().nth(2), Some(name), "{status}");
+    }
+}
+
+#[test]
+fn a_correction_that_did_not_work_is_still_the_stop_of_the_finding_after_the_person_goes_on() {
+    use Kind::*;
+    for (outcome, of_step) in
+        [("failed", Gate), ("limit", Limit), ("gave up", Error), ("refused", Refusal), ("out of time", Time)]
+    {
+        let r = Report::new(&format!("report-rework-{}", outcome.replace(' ', "-")));
+        let mut t = r.task("o/r", 7, "running", None);
+        for (stage, outcome, kind) in [("review", "findings", Finding), ("rework", outcome, of_step)] {
+            t.stage = stage.into();
+            r.ended(&t, outcome, Some(kind));
+        }
+        // It waits, then the person starts over, or asks for an adjustment.
+        for (state, kind) in [("waiting", Some(Finding)), ("cancelled", Some(Other)), ("done", None)] {
+            r.leave(&mut t, state, kind);
+            r.stops(&["finding: 1"]);
+        }
+    }
+    let r = Report::new("report-rework-again");
+    let mut t = r.task("o/r", 7, "running", None);
+    t.stage = "rework".into();
+    // What failed around the correction stops the task by itself.
+    r.ended(&t, "paused", Some(Usage));
+    // The person gave it more time.
+    r.ended(&t, "out of time", Some(Time));
+    r.ended(&t, "passed", None);
+    r.leave(&mut t, "done", None);
+    r.stops(&["finding: 1", "usage: 1"]);
+}
+
+#[test]
+fn a_stop_after_another_one_counts_and_giving_up_does_not() {
+    let r = Report::new("report-kinds-after");
+    let mut t = r.task("o/r", 7, "running", None);
+    r.ended(&t, "paused", Some(Kind::Usage));
+    r.ended(&t, "error", Some(Kind::Error));
+    // It ran again, and there was no space before the next step.
+    r.leave(&mut t, "waiting", Some(Kind::Disk));
+    r.stops(&["disk: 1", "error: 1", "usage: 1"]);
+    r.leave(&mut t, "cancelled", Some(Kind::Other));
+    r.stops(&["error: 1", "usage: 1"]);
+    r.ended(&t, "findings", Some(Kind::Finding));
+    r.stops(&["error: 1", "finding: 1", "usage: 1"]);
+}
+
+#[test]
+fn each_pull_request_shows_the_merge_that_the_record_has() {
+    let r = Report::new("report-merge");
+    let url = |n: u64| format!("https://github.com/o/r/pull/{n}");
+    for n in 1..=4 {
+        let t = r.task("o/r", n, "done", Some(&url(n)));
+        r.ended(&t, "passed", None);
+    }
+    let merge = |commit: Option<&str>| Merge { commit: commit.map(String::from), at: "2026-12-11T10:00:00Z".into() };
+    r.record.save_merge(&url(1), &merge(Some("abc123"))).unwrap();
+    r.record.save_merge(&url(2), &merge(None)).unwrap();
+    // As an earlier version leaves the task, which did not look.
+    r.db.execute("UPDATE tasks SET merge_watched = 0 WHERE issue = 4", []).unwrap();
+    let expected = "  Pull requests: 4
+    - https://github.com/o/r/pull/1 (merge: abc123 at 2026-12-11T10:00:00Z)
+    - https://github.com/o/r/pull/2 (merge: unknown commit at 2026-12-11T10:00:00Z)
+    - https://github.com/o/r/pull/3 (merge: none seen)
+    - https://github.com/o/r/pull/4 (merge: unknown)
+";
+    let text = r.december();
+    assert!(text.ends_with(expected), "{text}");
+}
+
+#[test]
+fn a_cut_check_adds_its_time_and_the_one_of_a_dead_gaia_is_unknown() {
+    let r = Report::new("report-cut");
+    let check = |seconds, cut: bool| Check { command: "true".into(), passed: !cut, seconds, cut, ..Check::default() };
+    let t = r.task("o/cut", 7, "waiting", None);
+    let step = r.ended(&t, "out of time", Some(Kind::Time));
+    r.record.add_check(step, &check(3, false)).unwrap();
+    r.record.add_check(step, &check(4, true)).unwrap();
+    for (repo, outcome) in [("o/dead", None), ("o/cleaned", Some(("interrupted", Kind::Interrupted)))] {
+        let t = r.task(repo, 7, "running", None);
+        let step = match outcome {
+            None => r.step(&t, DAY, None, &estimate(0.0)),
+            Some((outcome, kind)) => r.ended(&t, outcome, Some(kind)),
+        };
+        r.record.add_check(step, &check(3, false)).unwrap();
+    }
+    let text = r.december();
+    let checks: Vec<_> = text.lines().filter_map(|l| l.split_once("Checks: ")).map(|(_, checks)| checks).collect();
+    assert_eq!(checks, ["3 s, and unknown in 1 step(s)", "7 s", "3 s, and unknown in 1 step(s)"], "{text}");
 }
 
 #[test]

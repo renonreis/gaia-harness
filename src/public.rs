@@ -12,18 +12,30 @@ const ITEMS: usize = 20;
 /// What it is, in our words, and the texts of the reviewer or of the person about it.
 struct Item(String, Vec<(&'static str, String)>);
 
-/// The section, with the title at `level`. `questions` are the ones of the task. With something about security in any
+/// The section, with the title at `level` and as many items as `fits` accepts; the rest is counted. Who sends it still
+/// has to see if it fits, because it may not even without items. `questions` are the ones of the task. With something about security in any
 /// review, nothing is shown: another review may say the same without the mark, and no rule finds it in other words. The
 /// line is the same as with nothing to show, so it gives no sign.
-pub fn section(review: &Review, questions: &[Question], security: bool, level: &str) -> String {
+pub fn section(
+    review: &Review,
+    questions: &[Question],
+    security: bool,
+    level: &str,
+    fits: impl Fn(&str) -> bool,
+) -> String {
     let all = if security { Vec::new() } else { items(review, questions) };
     let whole: Vec<_> = all.iter().flat_map(|i| &i.1).map(|(_, text)| visible(text)).collect();
-    let more = all.len().saturating_sub(ITEMS);
-    let mut shown = String::from("What a review of this change found, and did not stop it.\n\n");
-    shown += &all.iter().take(ITEMS).map(Item::shown).collect::<String>();
-    if more > 0 {
-        shown += &format!("- And {more} more.\n");
-    }
+    let titled = |text: &str| format!("\n{level} Review\n{text}");
+    let with = |items: usize| {
+        let mut shown = String::from("What a review of this change found, and did not stop it.\n\n");
+        shown += &all.iter().take(items).map(Item::shown).collect::<String>();
+        if all.len() > items {
+            shown += &format!("- And {} more.\n", all.len() - items);
+        }
+        shown
+    };
+    let most = all.len().min(ITEMS);
+    let mut shown = (1..=most).rev().map(with).find(|text| fits(&titled(text))).unwrap_or_else(|| with(0));
     // The whole texts, because half of a secret has no known format, and what is shown, because it is in other lines.
     let refused = [whole.join("\n"), shown.clone()]
         .iter()
@@ -34,7 +46,7 @@ pub fn section(review: &Review, questions: &[Question], security: bool, level: &
     if refused.is_some() || all.is_empty() {
         shown = "Nothing from the review to show here.\n".into();
     }
-    format!("\n{level} Review\n{shown}")
+    titled(&shown)
 }
 
 fn items(review: &Review, questions: &[Question]) -> Vec<Item> {

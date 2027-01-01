@@ -89,7 +89,8 @@ While the agent works, the terminal shows a line for each thing it does, in `gai
 1 min 30 s  Bash cargo test --locked
 ```
 
-Everything else that takes time has a line every 30 seconds, also in a file that gets the output:
+A check, the preparation of the sandbox, and the waits for CI and for the usage limit have a line every 30 seconds, also in
+a file that gets the output:
 
 ```
 30 s  Preparing the sandbox
@@ -104,11 +105,18 @@ ok   cargo test --locked (48 s)
   lines, it counts from the beginning of that check, preparation or wait.
 - **No new line for some minutes:** the agent may be thinking or waiting for a long command, which is the last line. The
   limit of time ends it if it does not go on. To end it before that, use `gaia stop`.
+- **Nobody reads the output,** as with Ctrl+S or a program that stopped reading it: the work goes on, and the lines wait for who
+  reads. At the end, `gaia` gives up on them after 5 seconds in which the output takes nothing. Commands that only answer, such as
+  `gaia status`, still wait.
+- **Waiting for another `gaia`** has no line every 30 seconds. `gaia` says it once, as in "waiting for another gaia that is
+  using the same clone", which lasts up to 5 minutes. `gaia queue` also says only once why it waits, and `gaia stop` says
+  nothing while it waits for the others, for up to about 2 minutes.
 - **The line about CI** counts the checks that `gaia` waits for, as of its last look at GitHub. A cancelled one counts as
   failed, and skipped ones appear apart, if there are any.
 - **A check whose time goes on for too long** may be stuck. The limit of time ends it, and so does `gaia stop`.
 - **A line that ends in `…` was cut** to fit 80 columns. A smaller window breaks it in two. The whole event is in
-  `events.jsonl`, in the [logs of the attempt](#a-task-stopped).
+  `events.jsonl`, in the [logs of the attempt](#a-task-stopped) or, for a `gaia review`, in
+  `~/.local/state/gaia/reviews/runs/<run>`.
 
 ## A task stopped
 ```bash
@@ -137,16 +145,23 @@ one means. What was recorded before the kinds has none.
   left and continues. If the agent was writing, it starts from the last copy: `gaia stop` makes one at that moment, and
   after a crash, or when forced to end, it is up to about a minute old.
 - **"Not included" or "Not all the tokens are included", after the total:** some step did not say its cost or all its tokens, such as
-  one that was cut, so the task used more than the total shows. `gaia status <issue>` says which: what is missing is `unknown`. The
+  one that was cut or a review whose two answers were paid in different ways, so the task used more than the total shows. `gaia status <issue>` says which: what is missing is `unknown`. The
   Console has the whole cost of an API key.
 - **"does not apply, so this attempt starts without it":** the copy of an attempt that was cut could not be used, so the
   work starts over. The copy stays in the folder that the message shows, and there is nothing for you to do.
 - **You merged the pull request while the task was waiting:** the next `gaia run`, of any issue, or the queue sees the merge
   and ends the task as done, even with the issue closed or with commits from someone else. If you closed it without a merge,
-  `gaia run <issue>` explains how to cancel or start over.
+  `gaia run <issue>` explains how to cancel or start over. This also works if `gaia` died right after it opened the pull
+  request, unless someone sent another commit to it before the merge.
+- **A task that was done is `waiting` again:** its pull request was closed without a merge. If you open it again,
+  `gaia run <issue>` goes on. If you merge it, the task ends as done.
+- **"the text of the pull request would have ... characters":** GitHub accepts 65,536, so neither the text nor any new commit
+  was sent. In an adjustment, make the text of the pull request shorter on GitHub and run `gaia run <issue>`: it goes on
+  without calling the agent. In the other cases, do what the message says.
 - **You cancel a task whose pull request was merged:** `gaia cancel <issue>` records it as done, and says so. With "could not
   check if ... was merged", GitHub did not answer and the task was cancelled: if there was a merge, the next `gaia run`
-  records it, but the task stays cancelled.
+  records it, but the task stays cancelled. With "the pull request of the branch ...", its address was not saved, and the
+  next `gaia run` does not look for it.
 - **`Merge:` in `gaia status <issue>`** has the commit and the date, in UTC, as of the last time `gaia` asked GitHub: the status
   works without internet and does not ask. Without the line, no merge was seen. `unknown` is only for a task from an earlier
   version, until GitHub confirms a merge.
@@ -158,16 +173,26 @@ one means. What was recorded before the kinds has none.
   text, then remove and add the label `ready`. `gaia run <issue>` starts a new task from the current base branch and opens
   another pull request. The earlier task stays as done. If the text is the same, nothing starts.
 - **"changed while the adjustment was being made":** someone sent a commit to the pull request, and nothing of the
-  adjustment was sent. Ask for it again with `gaia correct ... --apply`; it starts from the new commit.
+  adjustment was sent. Ask for it again with `gaia correct ... --apply`; it starts from the new commit. If it also says
+  that the branch **was rewritten**, look at it first: what was there before may be gone.
+- **"changed after a push that seemed to fail":** the connection failed while the adjustment was being sent, and then
+  the branch changed. The adjustment may be there, for example under a rebase, or not. Look at the branch, and ask again
+  only for what is missing. The next adjustment gets the contract of this one only if its commit is there.
 - **"has commits that gaia did not make", after CI did not pass:** someone sent a commit to the branch, for example a merge
   to settle a conflict or the "Update branch" button of GitHub. The agent was not called, and those commits stay. Have the
   correction done on top of them with `gaia correct <issue> "<what>" --why "<reason>" --apply`. If you correct it yourself
-  and CI passes, `gaia run <issue>` ends the task.
+  and CI passes, `gaia run <issue>` ends the task. If those commits leave the branch, `gaia run <issue>` goes on with a
+  correction that was ready. If the message says that the branch **was rewritten**, look at it first: what `gaia` sent
+  may be gone.
+- **"CI did not pass" and "attempt(s) were not enough":** the correction did not pass the checks, so it was not sent. If
+  CI failed by chance, run it again on GitHub: once it passes, `gaia run <issue>` ends the task. Until then, it only
+  looks at CI and does not call the agent. To have it corrected again, use `gaia correct ... --apply`.
 - **"has commits that gaia did not make", when publishing:** someone sent a commit to the branch before `gaia` could
   finish, for example while the agent was correcting a failure in CI. The agent may already have been called, and those
   commits stay. The message says if the change **was not sent**, if it **was already sent** and is under those commits,
-  because only the step of the pull request failed, or if the branch **may not have it anymore**, as after a rebase:
-  look at it first. CI passing does not end the task, and `gaia run <issue>` alone gives the same answer while the pull
+  because only the step of the pull request failed, or if the branch **may not have it anymore**, as after a rebase or a
+  push that seemed to fail: look at it first. CI passing does not end the task, and `gaia run <issue>` alone gives the
+  same answer while the pull
   request is open or there is none.
   - **With the pull request open:** `gaia correct <issue> "<what>" --why "<reason>" --apply` starts from those commits.
     A change that was not sent does not go along, so ask for it too. It is in `change.diff`. One that was already sent
@@ -233,10 +258,18 @@ one means. What was recorded before the kinds has none.
   and a yes is still accepted later.
   - **To change an image,** in a project with `visual_checks`: add `--images`, as in
     `gaia answer <issue> no --instead "Add an image" --images`. Without it, a correction after CI cannot change any image,
-    whatever the text says. It is refused without `--instead`. At the terminal, `gaia run` asks it, and an empty answer
-    leaves the whole question for later.
-  - **An answer recorded by an earlier version** does not allow images. If the round ended because of that, ask for the
-    image with `gaia correct ... --apply`.
+    whatever the text says. It is refused without `--instead`. At the terminal, `gaia run` asks it with each answer, and an
+    empty answer leaves the whole question for later. One yes, or one `--images`, counts for the whole task.
+  - **"If you asked for an image and it is missing":** no answer had `--images`, so the correction after CI changed no
+    image. Ask for it with `gaia correct <issue> "..." --why "..." --apply`. This comes at the end after any `--instead`
+    without `--images`, because `gaia` does not guess if the text asks for an image: if it does not, ignore it.
+  - **To see what each answer allowed,** in a project with `visual_checks`: `gaia status <issue>` shows
+    `Lets a correction after CI change images` after each answer with `--instead`. One recorded by an earlier version does
+    not allow them, and shows `no`.
+  - **"what you asked for did not pass" or "what came back is the change that you did not want":** the author's round is over, and the
+    checked code is kept. To send it as it was, accept the decision after all with `gaia answer <issue> yes`, once for each one that
+    you refused, and then `gaia run <issue>`, which calls no agent. Another `--instead` is not recorded. If you still do not want it, start
+    over with `--restart` or, with a pull request open, ask with `gaia correct ... --apply`. A round that only had no time goes on instead.
 - **"the contract came out wrong twice":** nothing was written, and the message says what was wrong. `gaia run <issue>` gives the
   same answer without calling the agent, also after an interruption.
   - **No pull request yet:** make the issue clearer and approve it again, or start over with `--restart`. Both give two new
@@ -253,6 +286,9 @@ one means. What was recorded before the kinds has none.
   the review, with up to 10 more minutes only for it: nothing is written or checked again. If they also end, the task waits
   again, and nothing adds time by itself. Each time uses more tokens, so from the second one on the message
   also says how to start over, or to ask again if a pull request is open, and how to give up.
+- **"... so the review did not end":** it reached another limit, such as the disk of its sandbox or 100 MB of output. The code is written
+  and checked, and it is kept. `gaia run <issue>` repeats only the review, which uses more tokens. If it always ends like this, the
+  message says how to start over, or to ask again if a pull request is open.
 - **"the review did not start":** less than 6 minutes were left, too little for a review to end, so the agent was not called.
   The rest is as above: the checked code is kept, and `gaia run <issue>` gives the review up to 10 minutes. With `--minutes`
   below 6 it does not start then either, and the message says so: run it without that, or with 6 or more.
@@ -267,8 +303,9 @@ one means. What was recorded before the kinds has none.
   <issue>` without it goes on.
 - **"has changes that gaia did not make" or "has files that Git ignores":** you worked in the worktree, and `gaia` does not
   touch it. Send or copy what you want to keep. `gaia cancel <issue> --force` deletes the worktree and its local branch.
-  Folders that Git ignores as a whole, such as `node_modules/`, do not count, and neither does
-  `.DS_Store`: keep nothing of yours in them.
+  Folders that Git ignores as a whole, such as `node_modules/`, or by their content, such as `build/*`, do not count,
+  and neither does `.DS_Store`: keep nothing of yours in them, because it is deleted with the worktree and does not come
+  back. A folder such as `build/*` still counts if Git keeps more there than one `.gitkeep`.
 - **"could not clean up":** start Docker and run it again.
 
 ### It says that other users may still have access to a file
@@ -365,45 +402,35 @@ there; with only `--since`, it goes until today.
 - **Cost:** what was charged to an API key, the estimate with a subscription and what has no known origin are in different lines, never
   added together. `Without the cost of 1 step(s)` means that the amount is missing that one.
 - **Time:** of the agent and of the checks. `unknown in 1 step(s)` means that the real time may be higher. A check that was cut
-  adds the time until then. Its step still appears as `unknown`, because if `gaia` itself died, the check at work left no time.
-- **Stops** come from how each step ended and from the questions. They are not the [kinds](architecture.md#the-kind-of-a-stop) that
-  `gaia status` shows, so the same stop may have [two names](#the-same-stop-in-gaia-status):
+  adds the time until then. If `gaia` itself died, the check at work left no time, so its step appears as `unknown`. So does a step that
+  was cut without a cut check in the record, because an earlier version did not record it.
+- **Stops** have the [kind](architecture.md#the-kind-of-a-stop) that `gaia status` shows:
 
   | Reason | What happened |
   |---|---|
-  | `failed` | The last attempt of the task did not pass, and there was no other one |
-  | `limit`, `out of time`, `no space` | A limit, the time or the disk ended |
-  | `paused` | The usage limit was reached |
-  | `interrupted` | `gaia stop`, or `gaia` died, also between two steps, such as while it waits for CI; or the queue left the task as it was, because something around it failed |
-  | `refused`, `gave up` | The agent refused, or the token of the model was in the change; the agent had nothing to hand in |
-  | `error` | Something failed, such as Docker or the network |
-  | `waiting` | Only you could solve it, such as a difference too large to review |
-  | `question (...)` | It asked you about the contract, protected files, or a decision that the review found (`review` or `security`). Questions asked together count once, even if you answered at once |
-  | `unknown` | The step has no result, or the reason is only a text, such as CI that did not pass. Of these texts, only the one of the current state of the task is known: earlier ones are not counted |
+  | `time`, `disk`, `limit` | The time, the disk or another limit ended |
+  | `usage` | The usage limit was reached |
+  | `gate` | The contract, the checks or a rule of `gaia` did not pass, and there was no other attempt |
+  | `ci` | CI did not pass, did not end or did not start |
+  | `finding` | The review found something that stops the change. A correction that did not pass, or did not get to its end because of a limit, the time or the agent, is part of this stop, also after you start over |
+  | `question (...)` | It asked you about the contract, protected files, or a decision that the review found (`review` or `security`). Questions asked together count once, even if you answered at once: `question (review, security)` has both kinds |
+  | `question` | What came back after your answer was still the change that you did not want |
+  | `refusal` | The agent refused, or the token of the model was in the change |
+  | `interrupted` | `gaia stop`, or `gaia` died, in the middle of a step or between two, such as while it waits for CI |
+  | `error` | Something failed, such as Docker or the network, or the agent had nothing to hand in |
+  | `other` | Anything else, such as a conflict or a closed pull request |
+  | `unknown` | The record does not say why |
 
+- **Stops from before the kinds** keep the name of how the step ended, because nothing guesses the kind: `failed`, `limit`,
+  `out of time`, `no space`, `paused`, `refused`, `gave up`, `error` or `waiting`. If the reason was only a text, it is `unknown`.
+- **A stop between two steps,** such as CI that did not pass, is only known while it is the current state of the task: earlier ones are
+  not counted. Giving up with `gaia cancel` is not a stop.
 - **`Still at work`:** a step that did not end yet. It is not a stop, and its cost and time are still `unknown`.
 - **Pull requests** are the ones of the tasks with a step in the period, each one once, also with adjustments. They may have been opened before
   it: the date is not recorded.
-- **`merge: unknown`:** this command does not show the merge yet, and it does not ask GitHub. `gaia status <issue>` shows the one that
-  `gaia` recorded, or open the link.
-
-### The same stop in `gaia status`
-`gaia status <issue>` has both names: how the step ended, in its first line, such as `execute 1: out of time`, and its `Kind`. The list of
-`gaia status` only has the kind of the task.
-
-| `gaia report` | Kind in `gaia status` |
-|---|---|
-| `out of time` | `time` |
-| `no space` | `disk` |
-| `limit` | `limit`, or `disk` if a sandbox used too much |
-| `paused` | `usage` |
-| `failed` | `gate`, or `finding` in a review |
-| `refused` | `refusal` |
-| `gave up`, `error` | `error` |
-| `interrupted` | `interrupted`, or `error` if the queue left the task as it was |
-| `waiting` | The one of what you have to solve, such as `limit` for a difference too large to review |
-| `question (...)` | `question` |
-| `unknown` | Often a known one, such as `ci` when CI did not pass: the report does not read the kinds |
+- **`merge:`** has the commit and the time, in UTC, of the merge in the record. This command does not ask GitHub: a merge appears
+  after a `gaia run` or the queue sees it. `none seen` means that no merge was seen until now, and `unknown` is only for a task
+  from an earlier version, until GitHub confirms a merge.
 
 ## Try the reviewer alone
 Everything it reads is in files, and so is the result. It works on the same kinds of project as a task:
@@ -426,7 +453,8 @@ gaia review --base <commit or folder> --diff change.diff --request request.md --
   An answer that was cut, as when the time ends, has the time, turns and tokens read until then, and `null` in what is not known.
 
 It uses the subscription, or the [API key you ask for](#use-an-api-key-in-one-run), the limits and the place of a task: it runs next to one, but not next to two or to another review. It does not reach GitHub or open the
-record of the tasks. Its own files are in `~/.local/state/gaia/reviews`, also [what it used of this computer](#see-what-a-task-used-of-this-computer).
+record of the tasks. Its logs are in `~/.local/state/gaia/reviews/runs/<run>`, and not in the folder of the logs of the tasks. They include
+[what it used of this computer](#see-what-a-task-used-of-this-computer). If it does not fail, `logs` in the `--output` file has that folder.
 
 ## The queue
 `gaia queue` goes on with the started tasks and then runs the new issues with `ready`, from the one labeled first, in the `projects` of your [`config.toml`](configuration.md). It works until `gaia stop`, and does not start with the computer. Before a rollback, take `projects` out: the earlier version refuses it.
@@ -435,12 +463,12 @@ record of the tasks. Its own files are in `~/.local/state/gaia/reviews`, also [w
 - **"3 things wait for you":** no new issue starts while 3 tasks have a pull request without a merge, a question or a failure, old ones too. One without a pull request that is at work in another terminal does not count. Merge, answer, or give up with `gaia cancel <issue>`, in its folder. An approval that failed before its task counts until you approve it again or remove the label.
 - **"was cut twice":** `gaia` died twice in that task, also by Ctrl+C or in `gaia run`. See why, then use `gaia run <issue>`. `gaia stop` does not count.
 - **"is from an earlier version":** its lower limits are not known. Use `gaia run <issue>` once, with them if you want.
-- **It waits** without issues, and while the last reading says that more than 70% of the 5 hour window or 85% of the weekly one is used. A reading counts for 5 hours or 7 days. Without one, a single task starts, unless a usage limit already came back before. With `GAIA_KEYCHAIN` or next to another queue, it does not start.
-- **"the usage limit was reached, until it comes back":** nothing starts or goes on before that time, also if you stop the queue and start it again. `gaia run <issue>` does not wait for it, and does not release the queue. When the 5 hour limit comes back, its old reading does not count anymore, but the weekly one still does. What an API key reached does not hold the queue.
-- **It stops** after two failures in a row, as without internet (no listed project can be read), and when the usage limit has no known time to come back. A question, a secret in the issue or an open pull request that needs you does not count as a failure.
+- **It waits** without issues, and while the last reading says that more than 70% of the 5 hour window or 85% of the weekly one is used. A reading counts for 5 hours or 7 days from when it came, even if its step ended later. Without one, a single task starts, unless a usage limit already came back before. With `GAIA_KEYCHAIN` or next to another queue, it does not start.
+- **"the usage limit was reached, until it comes back":** nothing starts or goes on before that time, also if you stop the queue and start it again. `gaia run <issue>` does not wait for it, and does not release the queue. When the 5 hour limit comes back, its old reading does not count anymore, even if its step ended after that, but the weekly one still does. What an API key reached does not hold the queue.
+- **It stops** after two failures in a row, as without internet (no listed project can be read), and when the usage limit has no known time to come back. A task without time or disk counts as a failure if it has no pull request, and so does an issue that could not be read. A question, a secret in the issue or an open pull request that needs you does not count as a failure.
 - **"its task was left as it was":** Docker, GitHub or the server of the project failed, or the agent could not reach the API, as without internet. It was not the task, so the queue stopped. Solve what the message says and start the queue again: it goes on with that task. If it always stops there, give up on it with `gaia cancel <issue>`, in its folder.
 - **"the agent could not reach the API":** it did not connect, the connection dropped or the wait ran out. In the queue, start it again when the connection is back. After `gaia run`, the task is `failed`: run it again. An error that the API answered, such as a 503, fails the task in both.
-- **"was skipped":** the message says why. Go on with a task that failed, or whose pause has no known end, with `gaia run <issue>`, in its folder. If no task began, approve it again: remove and add the label.
+- **"was skipped":** the message says why. Go on with a task that failed, or whose pause has no known end, with `gaia run <issue>`, in its folder. If no task began, as when GitHub did not let the issue be read, approve it again: remove and add the label. Or use `gaia run <issue>`: once it begins the task, the queue does not repeat the old error.
 
 ## Two at the same time
 Run each one in its own terminal. `gaia run`, `gaia correct --apply`, `gaia review` and `gaia queue`, even while it only waits, take one of two places;
@@ -456,8 +484,14 @@ Run each one in its own terminal. `gaia run`, `gaia correct --apply`, `gaia revi
 ## Stop everything
 `gaia stop` works from any folder, says where each issue stopped and how to go on, and starts nothing by itself.
 
-- **"forced to end":** that `gaia` did not answer for 1 minute. A recorded task goes on from the copy before.
-- **"had not started its task", "before it was recorded" or "starts over":** `gaia run` does not bring it back. Run the same
+- **"forced to end":** that `gaia` did not answer for 1 minute. A recorded task goes on from the copy before. If its
+  task had already ended, the message says how, and `gaia status <issue>` says what is next.
+- **"ended by itself":** nobody stopped it. The message has the project and the state of the task, and `gaia status <issue>`, in its
+  folder, has the rest. "with no task recorded" or "with no adjustment recorded" means that it ended before that, and only its
+  terminal says why.
+- **"had not started its task":** run the same command again. If it was `gaia run`, it starts the task, or goes on with the one
+  that was there.
+- **"before it was recorded" or "starts over":** an adjustment or a review, which `gaia run` does not bring back. Run the same
   command again, with a new `--output` for a review.
 - **"still at work" or "an earlier version of gaia is at work":** end that one in its terminal and run `gaia stop` again.
 
@@ -488,24 +522,39 @@ begins or while the queue waits, if the last copy is from 24 hours ago or more. 
 UTC. Without `gaia` in use there is no new copy, and all of them are on the same disk: losing it loses everything.
 
 Going back loses what came after the copy: newer tasks leave the history, and the others return to the stage where they
-were. First run `gaia stop`, and go on only if nothing is still at work. Then choose a copy:
+were. First run `gaia stop`, and go on only if nothing is still at work.
+
+**If `gaia stop` fails because the record is damaged,** as with "file is not a database" or "database disk image is malformed", it
+asked every `gaia` to stop, but does not say if they all did. Do not move anything yet. Look for the ones that are left
+(**not tested** on macOS):
+
+```bash
+ps -A -ww -o pid= -o args= | grep '[g]aia'
+```
+
+Each line has the number of a process and its command. The ones to end are those whose command is `gaia`, with or without a folder
+before it, such as `gaia run 12` or `gaia queue`. End each one with Ctrl+C in its terminal, or with `kill <number>`, and run the
+command above again. Go on only when none of them is left, and start no other `gaia` until the copy is in place.
+
+Then choose a copy:
 
 ```bash
 ls ~/.local/state/gaia/backups
 ```
 
 Put its name in the place of `<copy>`. The current record is kept in a new folder, `before-restore-…`. Its `-wal` and `-shm`
-files have to go together, because they would damage the restored one:
+files have to go together, because they would damage the restored one. `mv` fails if there is no record anymore, and that is fine.
+`cp -n` does not write over a record that is still there:
 
 ```bash
 cd ~/.local/state/gaia
 OLD=$(mktemp -d before-restore-XXXXXX)
-mv gaia.db* "$OLD"/              # fails if there is no record anymore, and that is fine
-cp -n "backups/<copy>" gaia.db   # does not write over a record that is still there
+mv gaia.db* "$OLD"/
+cp -n "backups/<copy>" gaia.db
 ```
 
-`gaia status` has to show the tasks. A test runs these commands on Linux; on macOS they were **not tested** by hand. To undo it, run
-`gaia stop`, move the `gaia.db*` files out of the way and bring back the ones in `before-restore-…`.
+`gaia status` has to show the tasks. A test runs these commands on Linux; on macOS they were **not tested** by hand. To undo it, stop
+everything in the same way, move the `gaia.db*` files out of the way and bring back the ones in `before-restore-…`.
 
 - **Before `gaia run` or `gaia queue`:** look at GitHub for pull requests that the copy does not know. Take `ready` out of
   their issues, or `gaia` may do that work again. Worktrees and branches from after the copy are still there too.
@@ -610,6 +659,8 @@ gh run list --branch <branch>
   gh run cancel <run-id>
   gh run rerun <run-id> --failed
   ```
+- **"This one did not run", next to a visual check that failed:** CI skipped it, so none of its images was compared. Run it
+  too before you decide.
 - **The pull request has conflicts:** CI does not start, and `gaia` says which files conflict. Merge the base into the branch,
   solve them and push. Then do what the message says: run `gaia run <issue>` again, or ask for the adjustment again.
 - **"no CI check showed up":** GitHub listed no check for about 30 minutes, and none is required. If the project has CI, see
