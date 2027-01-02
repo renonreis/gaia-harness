@@ -88,9 +88,9 @@ flowchart TB
 | Instruções | `stages/` | O que o agente lê em cada etapa |
 | Conferência do contrato | `src/stage.rs` | Compara o que foi prometido com o que foi escrito |
 | Guardas | `src/guard.rs` | Textos, segredos, caminhos protegidos e risco. Grava os logs de uma execução, [sem as chaves que conhece](#o-que-fica-fora-dos-logs) |
-| Registro | `src/record.rs` | Um arquivo SQLite pra todos os projetos: tarefas, com os limites que a pessoa diminuiu e quantas vezes cada uma foi cortada, tentativas, o [tipo de cada parada](#o-tipo-de-uma-parada), custo e o que pagou por ele, o limite de uso que cada tentativa atingiu e quando ele volta, o que os sandboxes dela usaram deste computador, [cada check e cada espera pelo CI](#como-os-checks-e-o-ci-são-registrados), perguntas, correções, o merge de cada pull request e o que cada revisão achou (veja [o que foi entregue](#o-que-foi-entregue)). Também faz e confere uma [cópia de si mesmo](#cópias-do-registro) |
+| Registro | `src/record.rs` | Um arquivo SQLite pra todos os projetos: tarefas, com os limites que a pessoa diminuiu e quantas vezes cada uma foi cortada, tentativas, o [tipo de cada parada](#o-tipo-de-uma-parada), custo e o que pagou por ele, o limite de uso que cada tentativa atingiu e quando ele volta, o que os sandboxes dela usaram deste computador, [cada check e cada espera pelo CI](#como-os-checks-e-o-ci-são-registrados), [cada espera pela pessoa](#como-as-esperas-pela-pessoa-são-registradas), perguntas, correções, o merge de cada pull request e o que cada revisão achou (veja [o que foi entregue](#o-que-foi-entregue)). Também faz e confere uma [cópia de si mesmo](#cópias-do-registro) |
 | Uso | `src/usage.rs` | Tempo, turnos, tokens, custo e ferramentas de cada etapa, pelo que o Claude Code informa. Pra uma que foi cortada, veja [abaixo](#o-que-uma-etapa-cortada-usou). Cobrança e estimativa nunca são somadas. Dos eventos já registrados, também quanto o contexto cresceu depois de cada turno, que é exato, e uma estimativa do que cada comando trouxe pra ele. Nela, uma imagem pesa pelos pixels, e sem eles fica `unknown` |
-| Relatório | `src/report.rs` | Custo, tempo, paradas e pull requests de cada projeto num período, só pelo registro. Cada parada tem o seu [tipo](#o-tipo-de-uma-parada), e uma de antes dos tipos mantém o nome do resultado. Ele não interpreta os textos dos motivos, e não consulta o GitHub sobre um merge. Veja [como ler](runbook.pt-BR.md#ver-o-que-cada-projeto-usou-num-período) |
+| Relatório | `src/report.rs` | Custo, tempo, esperas pela pessoa, paradas e pull requests de cada projeto num período, só pelo registro. Cada parada tem o seu [tipo](#o-tipo-de-uma-parada), e uma de antes dos tipos mantém o nome do resultado. Ele não interpreta os textos dos motivos, e não consulta o GitHub sobre um merge. Veja [como ler](runbook.pt-BR.md#ver-o-que-cada-projeto-usou-num-período) |
 | Testes que falharam | `src/checks.rs` | Lê os nomes dos testes que falharam do que um check imprimiu |
 | Medidas | `src/measure.rs` | CPU, memória e disco de cada sandbox e proxy, de cada check e de cada comando longo do agente. Veja [como é medido](#o-que-uma-etapa-usa-deste-computador) |
 | Retenção | `src/keep.rs` | Cópias do projeto e do registro, worktrees e as travas do que está em andamento. Comprime logs antigos, e só os apaga quando a pessoa pede. Veja [por quanto tempo os logs ficam](#por-quanto-tempo-os-logs-ficam) |
@@ -313,6 +313,23 @@ tarefas. O `gaia report` mostra o merge de cada pull request. Nenhum comando con
   essa não pode ganhar outra. O número do formato não mudou: uma versão anterior ainda lê e grava no registro, e ignora as tabelas
   novas.
 - **Fica aqui.** Só o `gaia status <issue>` mostra.
+
+## Como as esperas pela pessoa são registradas
+- **O que é uma espera:** uma tarefa que fica `waiting`, `failed` ou `stopped`, ou uma pergunta no terminal, que não para a tarefa. O `gaia stop`,
+  uma queda, o limite de uso, o CI rodando e a fila não são esperas pela pessoa. O CI que não passou é.
+- **O que é guardado:** o motivo, que é o [tipo da parada](#o-tipo-de-uma-parada) com os tipos das perguntas dela, como em
+  `question (protected)`, o início e o fim.
+- **Quando ela termina:** com a última resposta que faltava, com a próxima execução que avançou, ou quando a tarefa é cancelada, recomeçada, ajustada
+  ou vista com merge. Uma execução avança quando uma tentativa ou uma espera pelo CI começa. Uma que para antes disso, pelo mesmo motivo, deixa
+  a mesma espera em andamento. Um não sobre segurança continua esperando, porque a tarefa não segue sem um sim.
+- **É gravada junto com o estado,** em `save`, `answer` e `save_merge` do `src/record.rs`, então uma queda nunca deixa um sem o
+  outro. Ela não decide nada.
+- **Fica numa tabela própria,** `person_waits`, e em duas colunas da tarefa. O número do formato não mudou: uma versão anterior
+  ainda abre o registro, e ignora tudo isso.
+- **O que não se sabe** continua assim. `waits_seen` diz como esta versão deixou a tarefa. Se uma versão anterior mexeu nela depois disso, ou a
+  começou, as esperas dela são `unknown` até esta versão continuar a tarefa, e uma que estava em andamento fica com o fim `unknown`. Assim,
+  nenhuma que terminou parece em andamento.
+- **Fica aqui.** Só o `gaia report` e o `gaia status <issue>` mostram.
 
 ## O que uma etapa usa deste computador
 Enquanto uma etapa trabalha, a operação `measure` pergunta ao Docker, pelo socket dele neste computador, o que cada sandbox daquela

@@ -15,7 +15,7 @@ project folder:
 gaia run 12                    # takes issue 12 to a pull request; run it again to continue
 gaia queue                     # goes on with started tasks, then runs the new approved issues of the projects you listed
 gaia status                    # every task; with a number, the details of one
-gaia report                    # cost, time, stops and pull requests of each project in the last 30 days
+gaia report                    # cost, time, stops, waits for you and pull requests of each project in the last 30 days
 gaia answer 12 "keep the data" # answers a question that stopped the task
 gaia correct 12 "rename the flag to --quiet" --why "clearer for beginners" --apply
 gaia stop                      # stops everything at work on this computer and keeps what was written
@@ -125,14 +125,16 @@ read them.
 The [runbook](docs/runbook.md#old-logs) says how to read a compressed log.
 
 ### What each project used in a period
-`gaia report --since 2026-12-01 --until 2026-12-31` shows, for each project, the cost, the time, why its tasks stopped and their pull
-requests. Without dates, it is the last 30 days. It works from any folder and only reads the record:
+`gaia report --since 2026-12-01 --until 2026-12-31` shows, for each project, the cost, the time, how long its tasks waited for you,
+why they stopped and their pull requests. Without dates, it is the last 30 days. It works from any folder and only reads the record:
 
 ```
 o/r: 9 step(s) of 3 task(s)
   Charged to an API key, about: US$ 0.75.
   Estimate at API prices, with a subscription: US$ 6.40. Without the cost of 1 step(s).
   Agent: 52 min 7 s, and unknown in 1 step(s). Checks: 11 min 30 s
+  Waited for you: 1 d 2 h 10 min (1 still going on, counted until now)
+    - question (contract): 1 d 2 h 10 min (1 still going on, counted until now)
   Stops:
     - question (contract): 2
     - usage: 1
@@ -141,7 +143,9 @@ o/r: 9 step(s) of 3 task(s)
 ```
 
 A charge, an estimate and a cost of unknown origin are never added together, and what was not recorded is `unknown`, never zero. Each
-stop has the kind that `gaia status` shows, and each pull request the merge that `gaia` recorded, or `none seen`. The
+stop has the kind that `gaia status` shows, and each pull request the merge that `gaia` recorded, or `none seen`. A wait
+for you goes from when the task stopped until your last missing answer, or until the next run that got somewhere. `gaia status <issue>`
+shows each one of a task. Waits from before `gaia` recorded them are `unknown`. The
 [runbook](docs/runbook.md#see-what-each-project-used-in-a-period) says what counts and what each reason means.
 
 ## Documentation

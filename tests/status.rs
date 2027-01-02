@@ -650,3 +650,47 @@ fn each_answer_shows_if_it_allowed_images_where_ci_compares_them() {
         assert_eq!(status.matches(line).count(), if compares { 2 } else { 0 }, "not after a yes: {status}");
     }
 }
+
+#[test]
+fn each_wait_for_the_person_shows_its_reason_and_if_it_goes_on() {
+    let w = World::new("status-waited");
+    let asks = CONTRACT.replace(r#""questions":[]"#, r#""questions":[{"question":"Go?","recommendation":"No"}]"#);
+    w.agent(&answer(&asks), "exit 1");
+    let waits = || {
+        let (code, text) = w.gaia(&["status", "7"]);
+        assert_eq!(code, Some(0), "{text}");
+        text.lines().filter(|l| l.contains("for you")).map(String::from).collect::<Vec<_>>()
+    };
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(3));
+    let open = |line: &str, reason: &str| {
+        let times = line.strip_prefix(&format!("Wait for you: {reason}, started 20"));
+        assert!(
+            times.is_some_and(|t| t.contains(", still going on, duration until now ") && t.ends_with(" s")),
+            "{line}"
+        );
+    };
+    let ended = |line: &str, reason: &str| {
+        let times = line.strip_prefix(&format!("Wait for you: {reason}, started 20"));
+        assert!(times.is_some_and(|t| t.contains(", ended 20") && t.contains(", duration ")), "{line}");
+    };
+    let all = waits();
+    assert_eq!(all.len(), 1, "{all:?}");
+    open(&all[0], "question (contract)");
+    // The answer ends it, before any other run.
+    assert_eq!(w.gaia(&["answer", "7", "Yes"]).0, Some(0));
+    ended(&waits()[0], "question (contract)");
+
+    // CI that did not pass also waits for the person.
+    w.write("gh/checks", &PASS.replace("pass", "cancel"));
+    w.agent(&answer(CONTRACT), &format!("echo hello > hello.txt\n{}", answer(REPORT)));
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(3));
+    let all = waits();
+    assert_eq!(all.len(), 2, "{all:?}");
+    ended(&all[0], "question (contract)");
+    open(&all[1], "ci");
+
+    // As the version before this left it.
+    let db = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+    db.execute_batch("DELETE FROM person_waits; UPDATE tasks SET waits_seen = NULL").unwrap();
+    assert_eq!(waits(), ["Waits for you: unknown"]);
+}

@@ -2,7 +2,7 @@
 use crate::config::{Personal, Project};
 use crate::github::End;
 use crate::progress::clean as printable;
-use crate::record::{Check, Question, Record, Task, Total};
+use crate::record::{Check, Question, Record, Task, Total, Unknown};
 use crate::{Kind, Result, cmd, config, fail, git::Repo, github, keep, progress, review, usage};
 use std::io::{self, BufRead, IsTerminal};
 
@@ -185,7 +185,12 @@ pub fn answer(issue: u64, text: &str, instead: Option<&str>, images: bool) -> Re
         ));
     }
     let visual = visual(&Repo::here()?, &record, &t)?;
-    record.answer(q.id, &given(&q, issue, visual, text, instead).or_else(fail)?, images)?;
+    let given = given(&q, issue, visual, text, instead).or_else(fail)?;
+    record.together(|| {
+        record.answer(q.id, &given, images)?;
+        // Also if it waited because of what the author did not change, which has a reason of its own.
+        if next()?.is_none() { record.end_person_wait(t.id) } else { Ok(()) }
+    })?;
     say!("Answered: {}", q.question);
     if visual && instead.is_some() && !images {
         say!("Without --images, this answer does not let a correction after CI change an image.");
@@ -339,6 +344,37 @@ fn check(record: &Record, c: &Check) -> Result<()> {
     Ok(())
 }
 
+/// How long something waited for the person, which may be days.
+pub fn waited(seconds: u64) -> String {
+    let (days, hours, minutes) = (seconds / 86400, seconds / 3600 % 24, seconds / 60 % 60);
+    match (days, hours) {
+        (0, 0) => usage::time(seconds),
+        (0, _) => format!("{hours} h {minutes} min"),
+        _ => format!("{days} d {hours} h {minutes} min"),
+    }
+}
+
+/// Each time that a task, or this part of it, waited for the person.
+fn person_waits(record: &Record, t: &Task, of: &str) -> Result<()> {
+    let (waits, unknown) = record.person_waits(t.id)?;
+    match unknown {
+        Unknown::None => (),
+        Unknown::Until(at) => say!("\nWaits for you{of} until {}: unknown", record.clock(Some(at))?),
+        Unknown::All if waits.is_empty() => say!("\nWaits for you{of}: unknown"),
+        Unknown::All => say!("\nOther waits for you{of}: unknown"),
+    }
+    for w in waits {
+        let (started, took) = (record.clock(Some(w.started))?, w.seconds.map_or("unknown".into(), waited));
+        let end = if w.goes_on {
+            format!("still going on, duration until now {took}")
+        } else {
+            format!("ended {}, duration {took}", record.clock(w.ended)?)
+        };
+        say!("\nWait for you{of}: {}, started {started}, {end}", w.reason);
+    }
+    Ok(())
+}
+
 pub fn status(issue: Option<u64>) -> Result<()> {
     let state = config::state_folder()?;
     let record = Record::open(&state)?;
@@ -428,6 +464,7 @@ pub fn status(issue: Option<u64>) -> Result<()> {
                 let took = wait.seconds.map_or("unknown".into(), usage::time);
                 say!("\nWait for CI{of}: started {}, duration {took}", record.clock(wait.started)?);
             }
+            person_waits(&record, part, &of)?;
         }
         total(&record, t.id)?;
         return Ok(());

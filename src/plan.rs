@@ -81,6 +81,8 @@ impl Harness {
         for q in self.record.questions(t.id)?.iter().filter(|q| q.kind == kind && q.answer.is_none()) {
             let visual = person::visual(&self.repo, &self.record, t)?;
             let asks = !self.options.unattended;
+            // Also while the question is at the terminal, where the task has not stopped.
+            self.record.start_question_wait(t.id)?;
             let Some((answer, images)) = asks.then(|| person::ask(q, t.issue, visual)).transpose()?.flatten() else {
                 return Err(Stop::Waiting(
                     Kind::Question,
