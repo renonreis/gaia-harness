@@ -681,6 +681,8 @@ impl Harness {
         layer.build()?;
         drop(preparing);
         let step = self.record.start_step(t, attempt, &run, self.model(), self.effort())?;
+        // Only now: without time, disk or Docker, the task still waits for the same thing.
+        self.record.went_on(t.id)?;
         let (saver, id) = (Record::open(&self.state)?, t.id);
         let save = move |s| drop(saver.save_seconds(id, s));
         let keeper = Record::open(&self.state)?;

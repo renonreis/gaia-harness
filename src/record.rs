@@ -6,6 +6,7 @@ use crate::measure::Measures;
 use crate::usage::{PaidBy, Tokens};
 use crate::{Kind, Result, fail, person, private};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, Transaction, TransactionBehavior, params};
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -91,6 +92,21 @@ const DETAILS: &str = "CREATE TABLE IF NOT EXISTS check_details (
 /// step is what is known. The number of the format stays here too: an earlier version neither reads nor changes it.
 const READINGS: &str = "ALTER TABLE steps ADD COLUMN five_hour_at INTEGER;
   ALTER TABLE steps ADD COLUMN seven_day_at INTEGER";
+
+/// Each wait for the person, in seconds since 1970. Its state is `open`, `ended`, `tried` if a run began at its end and got nowhere
+/// yet, or `unknown` if an earlier version ended it, and then nobody knows when. `waits_seen` is how the version that records
+/// the waits left the task, as in `SIGNED`: if it is not like that now, an earlier one changed it, and what happened to its
+/// waits is not known, which is until `waits_unknown_until` once this version goes on with it. The number of the format stays
+/// here too: an earlier version neither reads nor changes any of it.
+const PERSON_WAITS: &str = "CREATE TABLE IF NOT EXISTS person_waits (
+    id INTEGER PRIMARY KEY, task INTEGER NOT NULL REFERENCES tasks, reason TEXT NOT NULL, started INTEGER NOT NULL,
+    ended INTEGER, state TEXT NOT NULL);
+  ALTER TABLE tasks ADD COLUMN waits_seen TEXT;
+  ALTER TABLE tasks ADD COLUMN waits_unknown_until INTEGER";
+
+/// Of a row of `tasks`: what changes each time any version writes something that may start or end a wait for the person.
+const SIGNED: &str = "(updated || '/' || coalesce(merged_at, '') || '/' ||
+  coalesce((SELECT max(answered) FROM questions WHERE task = tasks.id), ''))";
 
 #[derive(Debug, Clone, Default)]
 pub struct Task {
@@ -186,6 +202,11 @@ impl Question {
         self.kind == "review" || self.kind == "security"
     }
 
+    /// The task cannot go on before another answer.
+    fn holds(&self) -> bool {
+        self.answer.is_none() || self.refused()
+    }
+
     fn declined(&self, kind: &str) -> bool {
         self.kind == kind && self.answer.as_deref().is_some_and(|a| person::yes(a) != Some(true))
     }
@@ -223,6 +244,31 @@ pub struct Wait {
     /// In seconds since 1970.
     pub started: Option<u64>,
     pub seconds: Option<u64>,
+}
+
+/// One time that a task waited for the person.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PersonWait {
+    pub task: i64,
+    /// The kind of the stop, and the kinds of the questions in parentheses, as in `question (protected)`.
+    pub reason: String,
+    /// In seconds since 1970.
+    pub started: u64,
+    /// `None` if it goes on, or if it is not known.
+    pub ended: Option<u64>,
+    pub goes_on: bool,
+    /// Until now, if it goes on. `None` if it is not known.
+    pub seconds: Option<u64>,
+}
+
+/// Which waits for the person of a task are not in the record.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Unknown {
+    None,
+    /// In seconds since 1970. The ones after it are there.
+    Until(u64),
+    /// An earlier version was the last one to change the task.
+    All,
 }
 
 /// One attempt of a stage, with what it consumed.
@@ -458,7 +504,8 @@ impl Record {
                     && has(db, "tasks", "kind")?
                     && has(db, "questions", "images")?
                     && has(db, "ci_waits", "seconds")?
-                    && has(db, "steps", "seven_day_at")?,
+                    && has(db, "steps", "seven_day_at")?
+                    && has(db, "tasks", "waits_unknown_until")?,
             )
         };
         if version(&db)? != 2 || !whole(&db)? {
@@ -500,6 +547,9 @@ impl Record {
             if !has(&change, "steps", "seven_day_at")? {
                 change.execute_batch(READINGS)?;
             }
+            if !has(&change, "tasks", "waits_unknown_until")? {
+                change.execute_batch(PERSON_WAITS)?;
+            }
             change.commit()?;
         }
         Ok(Self { db, path })
@@ -536,13 +586,18 @@ impl Record {
     }
 
     pub fn add_task(&self, t: &mut Task) -> Result<()> {
-        self.db.execute(
-            "INSERT INTO tasks (repo, issue, title, request, state, stage, folder, base, base_commit, branch, merge_watched)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1)",
-            params![t.repo, t.issue, t.title, t.request, t.state, t.stage, t.folder, t.base, t.base_commit, t.branch],
-        )?;
-        t.id = self.db.last_insert_rowid();
-        self.save(t)
+        self.joined(|| {
+            self.db.execute(
+                "INSERT INTO tasks (repo, issue, title, request, state, stage, folder, base, base_commit, branch, merge_watched)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1)",
+                params![
+                    t.repo, t.issue, t.title, t.request, t.state, t.stage, t.folder, t.base, t.base_commit, t.branch
+                ],
+            )?;
+            t.id = self.db.last_insert_rowid();
+            self.sign(t.id)?;
+            self.save(t)
+        })
     }
 
     /// Puts an adjustment after the task whose pull request it changes. The text goes with it, as one step.
@@ -569,8 +624,28 @@ impl Record {
         Ok(s.query_map(params![t.repo, t.issue, t.branch, t.id], task)?.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Everything that changes during a task, except the time and the tree, which have their own writers.
+    /// Everything that changes during a task, except the time and the tree, which have their own writers. A wait for the person
+    /// starts and ends with the state, so that the record never has one without the other.
     pub fn save(&self, t: &Task) -> Result<()> {
+        self.joined(|| {
+            self.catch_up(t.id)?;
+            let before: Option<String> =
+                self.db.query_row("SELECT state FROM tasks WHERE id = ?1", [t.id], |r| r.get(0)).optional()?;
+            self.write(t)?;
+            match t.state.as_str() {
+                // The same state again is not another stop: the person may have answered, and nothing ran yet.
+                "waiting" | "failed" | "stopped" if before.as_ref() != Some(&t.state) => {
+                    self.start_person_wait(t.id, t.kind)?;
+                }
+                "running" => self.try_to_go_on(t.id)?,
+                "done" | "cancelled" => self.end_person_wait(t.id)?,
+                _ => (),
+            }
+            self.sign(t.id)
+        })
+    }
+
+    fn write(&self, t: &Task) -> Result<()> {
         self.db.execute(
             "UPDATE tasks SET state = ?2, stage = ?3, reason = ?4, contract = ?5, report = ?6, risk = ?7, feedback = ?8,
              change_run = ?9, approved_tree = ?10, head = ?11, pr = ?12, resumes_at = ?13,
@@ -595,9 +670,15 @@ impl Record {
 
     /// Only with what GitHub said. An adjustment has the pull request of the task before it, so it is of all of them.
     pub fn save_merge(&self, url: &str, merge: &Merge) -> Result<()> {
-        let sql = "UPDATE tasks SET merge_commit = coalesce(?2, merge_commit), merged_at = ?3 WHERE pr = ?1";
-        self.db.execute(sql, params![url, merge.commit, merge.at])?;
-        Ok(())
+        self.joined(|| {
+            let mut s = self.db.prepare("SELECT id FROM tasks WHERE pr = ?1")?;
+            let tasks = s.query_map([url], |r| r.get(0))?.collect::<rusqlite::Result<Vec<i64>>>()?;
+            tasks.iter().try_for_each(|task| self.catch_up(*task))?;
+            let sql = "UPDATE tasks SET merge_commit = coalesce(?2, merge_commit), merged_at = ?3 WHERE pr = ?1";
+            self.db.execute(sql, params![url, merge.commit, merge.at])?;
+            // Also of a task that stays `stopped`: there is nothing left for the person to do.
+            tasks.iter().try_for_each(|task| self.end_person_wait(*task).and_then(|()| self.sign(*task)))
+        })
     }
 
     /// Everything that the review of this run found, in the place of what was known of it before.
@@ -833,6 +914,7 @@ impl Record {
 
     /// Without its end until `end_ci_wait`, so that one that was cut does not look like a short one.
     pub fn start_ci_wait(&self, task: i64) -> Result<i64> {
+        self.went_on(task)?;
         self.db.execute("INSERT INTO ci_waits (task, started) VALUES (?1, unixepoch())", [task])?;
         Ok(self.db.last_insert_rowid())
     }
@@ -852,6 +934,124 @@ impl Record {
             all.push(Wait::default());
         }
         Ok(all)
+    }
+
+    /// Before this version changes a task: if an earlier one did it last, what happened to its waits is not known.
+    fn catch_up(&self, task: i64) -> Result<()> {
+        let sql =
+            format!("UPDATE tasks SET waits_unknown_until = unixepoch() WHERE id = ?1 AND waits_seen IS NOT {SIGNED}");
+        if self.db.execute(&sql, [task])? > 0 {
+            let sql = "UPDATE person_waits SET state = CASE state WHEN 'open' THEN 'unknown' ELSE 'ended' END
+                       WHERE task = ?1 AND state IN ('open', 'tried')";
+            self.db.execute(sql, [task])?;
+        }
+        Ok(())
+    }
+
+    /// After this version changes a task.
+    fn sign(&self, task: i64) -> Result<()> {
+        self.db.execute(&format!("UPDATE tasks SET waits_seen = {SIGNED} WHERE id = ?1"), [task])?;
+        Ok(())
+    }
+
+    /// The task needs the person from now on, unless it already did. If the last run got nowhere and stopped for the same
+    /// reason, it is still the same wait.
+    fn start_person_wait(&self, task: i64, kind: Option<Kind>) -> Result<()> {
+        let open = "SELECT EXISTS (SELECT 1 FROM person_waits WHERE task = ?1 AND state = 'open')";
+        if self.db.query_row(open, [task], |r| r.get(0))? {
+            return Ok(());
+        }
+        let mut reason = kind.map_or("unknown", Kind::name).to_string();
+        if kind == Some(Kind::Question) {
+            let about = self.questions(task)?.into_iter().filter(|q| q.holds() || q.declined("protected"));
+            let about: BTreeSet<_> = about.map(|q| q.kind).collect();
+            if !about.is_empty() {
+                reason += &format!(" ({})", about.into_iter().collect::<Vec<_>>().join(", "));
+            }
+        }
+        let same = "UPDATE person_waits SET state = 'open', ended = NULL WHERE state = 'tried' AND reason = ?2
+                    AND id = (SELECT max(id) FROM person_waits WHERE task = ?1)";
+        if self.db.execute(same, params![task, reason])? == 0 {
+            let new = "INSERT INTO person_waits (task, reason, started, state) VALUES (?1, ?2, unixepoch(), 'open')";
+            self.db.execute(new, params![task, reason])?;
+        }
+        Ok(())
+    }
+
+    /// The same for a question that is asked now, before anyone knows if there will be an answer.
+    pub fn start_question_wait(&self, task: i64) -> Result<()> {
+        self.joined(|| {
+            self.catch_up(task)?;
+            self.start_person_wait(task, Some(Kind::Question))?;
+            self.sign(task)
+        })
+    }
+
+    /// A run begins, which ends the wait if it goes on. One for an answer that is still missing does not end like this.
+    fn try_to_go_on(&self, task: i64) -> Result<()> {
+        let asks = self.questions(task)?.iter().any(Question::holds);
+        let sql = "UPDATE person_waits SET state = 'tried', ended = unixepoch()
+                   WHERE task = ?1 AND state = 'open' AND NOT (?2 AND reason LIKE 'question (%')";
+        self.db.execute(sql, params![task, asks])?;
+        Ok(())
+    }
+
+    /// The run got somewhere, so stopping after this is another wait.
+    pub fn went_on(&self, task: i64) -> Result<()> {
+        self.db.execute("UPDATE person_waits SET state = 'ended' WHERE task = ?1 AND state = 'tried'", [task])?;
+        Ok(())
+    }
+
+    /// Nothing is left for the person to do before the task goes on, or it is over.
+    pub fn end_person_wait(&self, task: i64) -> Result<()> {
+        let sql = "UPDATE person_waits SET state = 'ended', ended = coalesce(ended, unixepoch())
+                   WHERE task = ?1 AND state IN ('open', 'tried')";
+        self.db.execute(sql, [task])?;
+        Ok(())
+    }
+
+    fn person_waits_where(&self, which: &str, values: impl rusqlite::Params) -> Result<Vec<PersonWait>> {
+        let sql = format!(
+            "SELECT w.task, w.reason, w.started, w.ended, w.state = 'open' AND waits_seen IS {SIGNED},
+                    max(coalesce(w.ended, unixepoch()) - w.started, 0)
+             FROM person_waits w JOIN tasks ON tasks.id = w.task WHERE {which} ORDER BY w.id"
+        );
+        let wait = |r: &Row| {
+            let (ended, goes_on): (Option<u64>, bool) = (r.get(3)?, r.get(4)?);
+            let seconds = if goes_on || ended.is_some() { Some(r.get(5)?) } else { None };
+            Ok(PersonWait { task: r.get(0)?, reason: r.get(1)?, started: r.get(2)?, ended, goes_on, seconds })
+        };
+        let mut s = self.db.prepare(&sql)?;
+        Ok(s.query_map(values, wait)?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Every recorded wait of a task for the person, and which ones are missing.
+    pub fn person_waits(&self, task: i64) -> Result<(Vec<PersonWait>, Unknown)> {
+        let sql = format!("SELECT waits_seen IS {SIGNED}, waits_unknown_until FROM tasks WHERE id = ?1");
+        let unknown = self.db.query_row(&sql, [task], |r| {
+            Ok(match (r.get(0)?, r.get(1)?) {
+                (false, _) => Unknown::All,
+                (true, Some(until)) => Unknown::Until(until),
+                (true, None) => Unknown::None,
+            })
+        })?;
+        Ok((self.person_waits_where("w.task = ?1", [task])?, unknown))
+    }
+
+    /// The waits of every project that started in these days, as `counted` has the steps.
+    pub fn person_waits_in(&self, since: &str, until: &str) -> Result<Vec<PersonWait>> {
+        self.person_waits_where("date(w.started, 'unixepoch', 'localtime') BETWEEN ?1 AND ?2", [since, until])
+    }
+
+    /// Tasks with a step in these days after which a wait may be missing.
+    pub fn unknown_person_waits_in(&self, since: &str, until: &str) -> Result<BTreeSet<i64>> {
+        let sql = format!(
+            "SELECT DISTINCT tasks.id FROM tasks JOIN steps s ON s.task = tasks.id
+             WHERE date(s.started, 'localtime') BETWEEN ?1 AND ?2
+             AND (waits_seen IS NOT {SIGNED} OR unixepoch(s.started) <= waits_unknown_until)"
+        );
+        let mut s = self.db.prepare(&sql)?;
+        Ok(s.query_map([since, until], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
     }
 
     /// For the person: a time of the record as the clock of this computer shows it.
@@ -918,9 +1118,15 @@ impl Record {
 
     /// All that `work` writes, or nothing: a crash in the middle leaves none of it.
     pub fn together(&self, work: impl FnOnce() -> Result<()>) -> Result<()> {
-        let all = self.db.unchecked_transaction()?;
+        // Whoever reads before it writes would fail, and not wait, if another gaia wrote in between.
+        let all = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
         work()?;
         Ok(all.commit()?)
+    }
+
+    /// The same, as a part of what is already being written together, if something is.
+    fn joined(&self, work: impl FnOnce() -> Result<()>) -> Result<()> {
+        if self.db.is_autocommit() { self.together(work) } else { work() }
     }
 
     pub fn questions(&self, task: i64) -> Result<Vec<Question>> {
@@ -928,11 +1134,21 @@ impl Record {
         Ok(s.query_map([task], question)?.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// `images`: the person asked for a change to the images, and said so apart from the text.
+    /// `images`: the person asked for a change to the images, and said so apart from the text. The last answer that was missing
+    /// ends the wait for it.
     pub fn answer(&self, question: i64, answer: &str, images: bool) -> Result<()> {
-        let sql = "UPDATE questions SET answer = ?2, images = ?3, answered = CURRENT_TIMESTAMP WHERE id = ?1";
-        self.db.execute(sql, params![question, answer, images])?;
-        Ok(())
+        self.joined(|| {
+            let task = self.db.query_row("SELECT task FROM questions WHERE id = ?1", [question], |r| r.get(0))?;
+            self.catch_up(task)?;
+            let sql = "UPDATE questions SET answer = ?2, images = ?3, answered = CURRENT_TIMESTAMP WHERE id = ?1";
+            self.db.execute(sql, params![question, answer, images])?;
+            if !self.questions(task)?.iter().any(Question::holds) {
+                let sql = "UPDATE person_waits SET state = 'ended', ended = unixepoch()
+                           WHERE task = ?1 AND state = 'open' AND reason LIKE 'question (%'";
+                self.db.execute(sql, [task])?;
+            }
+            self.sign(task)
+        })
     }
 
     /// Whether the person asked for a change to the images in any answer of this task.

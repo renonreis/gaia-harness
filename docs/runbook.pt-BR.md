@@ -45,6 +45,9 @@ Antes de voltar, termine ou cancele todas as tarefas que o `gaia status` não mo
 antiga não conhece todas as etapas, respostas e resultados de uma mais nova, e poderia enviar o que você não aceitou. Os tipos das
 paradas continuam no registro e não aparecem.
 
+As esperas por você também ficam no registro, e a versão antiga as ignora. Numa tarefa em que ela mexer, elas ficam `unknown` quando você
+voltar pra mais nova.
+
 Os merges e os achados das revisões ficam no registro, e a versão antiga os ignora. Uma tarefa que ela começar fica com o
 merge `unknown` quando você voltar pra mais nova, até o GitHub confirmar.
 
@@ -343,6 +346,27 @@ das etapas, uma linha cada: outro `gaia run` é outra espera. As horas são as d
 Depois de [voltar pra uma versão anterior](#voltar-pra-versão-anterior), esses detalhes continuam no registro e não aparecem. O que aquela
 versão rodar fica `unknown` depois.
 
+## Ver quanto uma tarefa esperou por você
+```bash
+gaia status <issue>
+```
+
+Depois das esperas pelo CI vem uma linha pra cada vez que a tarefa esperou por você:
+
+```
+Wait for you: question (contract), started 2026-12-31 10:03:20, ended 2026-12-31 12:13:20, duration 2 h 10 min
+
+Wait for you: ci, started 2026-12-31 12:30:00, still going on, duration until now 45 min 12 s
+```
+
+- **Ela termina** com a sua última resposta que faltava, ou quando o próximo `gaia run` começa uma tentativa ou olha o CI. Cancelar, recomeçar, um
+  ajuste ou um merge que o `gaia` vê também a encerram. Uma execução que para antes disso, pelo mesmo motivo, não.
+- **Depois de um não sobre segurança** ela continua: a tarefa só segue com um sim, ou se você recomeçar.
+- **`Waits for you: unknown`:** a versão que rodou a tarefa não registrava isso. Com `until` e um horário, as que vieram depois estão registradas.
+- **`ended unknown`:** uma versão anterior a encerrou, depois que você [voltou pra ela](#voltar-pra-versão-anterior).
+
+O `gaia report` [soma todas](#ver-o-que-cada-projeto-usou-num-período).
+
 ## Ver o que uma tarefa usou deste computador
 ```bash
 gaia status <issue>
@@ -394,7 +418,7 @@ gaia report                                         # os últimos 30 dias, com h
 gaia report --since 2026-12-01 --until 2026-12-31   # os dois dias incluídos
 ```
 
-Ele funciona de qualquer pasta e mostra todo projeto do registro com uma etapa no período. Só com `--until`, o período são os 30 dias que
+Ele funciona de qualquer pasta e mostra todo projeto do registro com uma etapa, ou uma espera por você, no período. Só com `--until`, o período são os 30 dias que
 terminam ali; só com `--since`, ele vai até hoje.
 
 - **O que conta** é cada etapa que começou nesses dias, no horário local deste computador. Uma etapa que passa da meia-noite conta inteira no
@@ -404,6 +428,12 @@ terminam ali; só com `--since`, ele vai até hoje.
 - **Tempo:** do agente e dos checks. `unknown in 1 step(s)` quer dizer que o tempo real pode ser maior. Um check cortado soma
   o tempo até ali. Se o próprio `gaia` morreu, o check em andamento não deixou tempo, então a etapa dele aparece como `unknown`. Uma etapa
   cortada sem um check cortado no registro também, porque uma versão anterior não registrava isso.
+- **`Waited for you`** é quanto as tarefas esperaram por uma resposta, ou por algo que só você resolve, como uma falha, um limite ou o CI que não
+  passou. Depois vem cada motivo, como nas paradas abaixo. Cada espera conta inteira no dia em que começou, então uma aberta antes do período não
+  aparece. Tarefas que esperaram ao mesmo tempo são somadas. Veja [cada espera de uma tarefa](#ver-quanto-uma-tarefa-esperou-por-você).
+  - **`still going on, counted until now`:** essas esperas ainda não terminaram, então o número cresce cada vez que você olha.
+  - **`unknown in 1 task(s)`:** parte das esperas dela não foi registrada, porque uma versão anterior a rodou. Não é zero.
+  - **Fica de fora:** a espera pelo CI, pelo limite de uso e pela fila, e o tempo depois do `gaia stop` ou de o `gaia` morrer.
 - **As paradas (`Stops`)** têm o [tipo](architecture.pt-BR.md#o-tipo-de-uma-parada) que o `gaia status` mostra:
 
   | Motivo | O que aconteceu |

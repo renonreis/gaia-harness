@@ -1,4 +1,4 @@
-# 48. Protected files may wait at the merge
+# 49. Protected files may wait at the merge
 
 **Status:** accepted, 2027-01-02
 

@@ -4,7 +4,7 @@ mod world;
 
 use common::{Folder, project};
 use gaia::github::Merge;
-use gaia::record::{Check, Record, Task, Usage, Wait};
+use gaia::record::{Check, PersonWait, Record, Task, Unknown, Usage, Wait};
 use gaia::usage::Tokens;
 use gaia::{Kind, keep};
 use std::fs;
@@ -409,4 +409,166 @@ fn a_record_from_before_the_details_loses_nothing_and_still_serves_that_version(
     // A detail that cannot be read does not take the result with it.
     db.execute("UPDATE check_details SET started = 'x', exit_code = 'x', failed_tests = '{'", []).unwrap();
     assert_eq!(record.history(t.id).unwrap()[2].checks, [known("first", true), known("three", false)]);
+}
+
+/// The reason of each wait of the task for the person, and how it is: `open`, `ended` or `unknown`.
+fn person_waits(record: &Record, t: &Task) -> Vec<(String, &'static str)> {
+    let how = |w: &PersonWait| match (w.goes_on, w.ended, w.seconds) {
+        (true, None, Some(_)) => "open",
+        (false, Some(ended), Some(seconds)) if ended - w.started == seconds => "ended",
+        (false, None, None) => "unknown",
+        _ => panic!("{w:?}"),
+    };
+    record.person_waits(t.id).unwrap().0.iter().map(|w| (w.reason.clone(), how(w))).collect()
+}
+
+fn leave(record: &Record, t: &mut Task, state: &str, kind: Option<Kind>) {
+    (t.state, t.kind) = (state.into(), kind);
+    record.save(t).unwrap();
+}
+
+/// Another task, which just stopped for this.
+fn stopped(record: &Record, issue: u64, state: &str, kind: Kind) -> Task {
+    let pr = Some(format!("url-{issue}"));
+    let mut t = Task { repo: "o/r".into(), issue, state: "running".into(), pr, ..Task::default() };
+    record.add_task(&mut t).unwrap();
+    leave(record, &mut t, state, Some(kind));
+    t
+}
+
+#[test]
+fn a_wait_for_the_person_ends_with_the_last_answer_or_with_a_run_that_goes_on() {
+    let folder = Folder::new("record-person");
+    let record = Record::open(&folder.0).unwrap();
+    let is = |t: &Task, expected: &[(&str, &str)]| {
+        let found = person_waits(&record, t);
+        assert_eq!(found.iter().map(|(reason, how)| (reason.as_str(), *how)).collect::<Vec<_>>(), expected);
+    };
+    let mut t = stopped(&record, 1, "failed", Kind::Error);
+    let first = record.person_waits(t.id).unwrap().0[0].started;
+    // A run that gets nowhere, as without Docker, is not the end of it, and neither is saving the same state again.
+    leave(&record, &mut t, "running", None);
+    leave(&record, &mut t, "failed", Some(Kind::Error));
+    record.save(&t).unwrap();
+    is(&t, &[("error", "open")]);
+    assert_eq!(record.person_waits(t.id).unwrap().0[0].started, first);
+    // One that gets somewhere is, also if it fails again.
+    leave(&record, &mut t, "running", None);
+    record.went_on(t.id).unwrap();
+    leave(&record, &mut t, "failed", Some(Kind::Error));
+    is(&t, &[("error", "ended"), ("error", "open")]);
+    // Neither `gaia stop`, nor a pause, nor a crash waits for the person.
+    for state in ["interrupted", "paused"] {
+        leave(&record, &mut t, "running", None);
+        record.went_on(t.id).unwrap();
+        leave(&record, &mut t, state, Some(Kind::Usage));
+        is(&t, &[("error", "ended"), ("error", "ended")]);
+    }
+
+    let mut t = Task { repo: "o/r".into(), issue: 2, state: "running".into(), ..Task::default() };
+    record.add_task(&mut t).unwrap();
+    for kind in ["security", "review"] {
+        record.ask(t.id, kind, "A?", "yes").unwrap();
+    }
+    leave(&record, &mut t, "waiting", Some(Kind::Question));
+    let ids: Vec<_> = record.questions(t.id).unwrap().iter().map(|q| q.id).collect();
+    for (id, answer, how) in [(ids[1], "yes", "open"), (ids[0], "no", "open"), (ids[0], "yes", "ended")] {
+        record.answer(id, answer, false).unwrap();
+        // Another run does not answer it.
+        if how == "open" {
+            leave(&record, &mut t, "running", None);
+            leave(&record, &mut t, "waiting", Some(Kind::Question));
+        }
+        is(&t, &[("question (review, security)", how)]);
+    }
+    // `gaia run` saves the task before it starts, and that is not another wait.
+    record.save(&t).unwrap();
+    is(&t, &[("question (review, security)", "ended")]);
+
+    // At the terminal, the task waits while the question is there, and never stops.
+    let mut t = Task { repo: "o/r".into(), issue: 6, state: "running".into(), ..Task::default() };
+    record.add_task(&mut t).unwrap();
+    record.ask(t.id, "contract", "A?", "yes").unwrap();
+    record.start_question_wait(t.id).unwrap();
+    record.save(&t).unwrap();
+    is(&t, &[("question (contract)", "open")]);
+    record.answer(record.questions(t.id).unwrap()[0].id, "yes", false).unwrap();
+    is(&t, &[("question (contract)", "ended")]);
+
+    // Giving up, starting over and a merge end it, also for a task that stays stopped.
+    for (issue, state) in [(3, "cancelled"), (4, "done")] {
+        let mut t = stopped(&record, issue, "stopped", Kind::Gate);
+        is(&t, &[("gate", "open")]);
+        leave(&record, &mut t, state, None);
+        is(&t, &[("gate", "ended")]);
+    }
+    let t = stopped(&record, 5, "stopped", Kind::Limit);
+    record.save_merge("url-5", &Merge { commit: None, at: "2026-01-05T10:00:00Z".into() }).unwrap();
+    is(&t, &[("limit", "ended")]);
+    assert_eq!(record.person_waits(t.id).unwrap().1, Unknown::None);
+}
+
+#[test]
+fn a_record_from_before_the_waits_for_the_person_loses_nothing_and_still_serves_that_version() {
+    let folder = Folder::new("record-person-before");
+    work(&folder, "o/r", 3);
+    let db = rusqlite::Connection::open(folder.0.join("gaia.db")).unwrap();
+    // What this version added is taken away.
+    db.execute_batch(
+        "DROP TABLE person_waits; ALTER TABLE tasks DROP COLUMN waits_seen;
+         ALTER TABLE tasks DROP COLUMN waits_unknown_until; UPDATE tasks SET state = 'waiting' WHERE issue = 1",
+    )
+    .unwrap();
+    let all = |table: &str| -> Vec<String> {
+        let mut s = db.prepare(&format!("SELECT * FROM {table} ORDER BY 1")).unwrap();
+        let columns = s.column_count();
+        let row = |r: &rusqlite::Row| -> rusqlite::Result<Vec<rusqlite::types::Value>> {
+            (0..columns).map(|i| r.get(i)).collect()
+        };
+        let rows = s.query_map([], |r| Ok(format!("{:?}", row(r)?))).unwrap();
+        rows.map(Result::unwrap).collect()
+    };
+    let before = ["tasks", "steps", "checks"].map(all);
+    let record = Record::open(&folder.0).unwrap();
+    for (table, before) in ["tasks", "steps", "checks"].into_iter().zip(before) {
+        let now = all(table);
+        assert_eq!(now.len(), before.len());
+        for (now, before) in now.iter().zip(&before) {
+            assert!(now.starts_with(before.trim_end_matches(']')), "{now}: {before}");
+        }
+    }
+    let format: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+    assert_eq!(format, 2, "an earlier version refuses any other number");
+    let mut old = record.latest("o/r", 1).unwrap().unwrap();
+    assert_eq!(record.person_waits(old.id).unwrap(), (vec![], Unknown::All), "never none");
+
+    // What comes after this version goes on with it is known.
+    leave(&record, &mut old, "running", None);
+    leave(&record, &mut old, "waiting", Some(Kind::Ci));
+    assert!(matches!(record.person_waits(old.id).unwrap().1, Unknown::Until(_)));
+    assert_eq!(person_waits(&record, &old), [("ci".to_string(), "open")]);
+
+    // Back to the version before. It writes as it always did: a new task, the end of a wait, an answer and a merge.
+    let asks = stopped(&record, 7, "waiting", Kind::Question);
+    record.ask(asks.id, "contract", "A?", "yes").unwrap();
+    let merged = stopped(&record, 8, "stopped", Kind::Gate);
+    db.execute_batch(
+        "INSERT INTO tasks (repo, issue, title, request, state, stage, folder, base, base_commit, branch)
+         VALUES ('o/r', 9, '', '', 'done', 'done', '', '', '', '');
+         UPDATE tasks SET state = 'done', updated = '2030-01-01 00:00:00' WHERE issue = 1;
+         UPDATE questions SET answer = 'yes', answered = '2030-01-01 00:00:00';
+         UPDATE tasks SET merged_at = '2030-01-01T00:00:00Z' WHERE issue = 8",
+    )
+    .unwrap();
+
+    // And again to this one: nothing that ended goes on, and nobody guesses when it ended.
+    let record = Record::open(&folder.0).unwrap();
+    assert_eq!(record.person_waits(record.latest("o/r", 9).unwrap().unwrap().id).unwrap(), (vec![], Unknown::All));
+    for (mut t, reason) in [(old, "ci"), (asks, "question"), (merged, "gate")] {
+        let ended = [(reason.to_string(), "unknown")];
+        assert_eq!(person_waits(&record, &t), ended);
+        // It stays so once this version changes the task.
+        leave(&record, &mut t, "running", None);
+        assert_eq!(person_waits(&record, &t), ended);
+    }
 }

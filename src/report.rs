@@ -1,6 +1,6 @@
-//! What each project used in a period, why its tasks stopped and what they delivered. It only reads the record: it calls
-//! neither the agent nor GitHub. What the record does not have is shown as unknown, never as zero.
-use crate::record::{Counted, Question, Record, Task};
+//! What each project used in a period, why its tasks stopped, how long they waited for the person and what they delivered.
+//! It only reads the record: it calls neither the agent nor GitHub. What the record does not have is shown as unknown, never as zero.
+use crate::record::{Counted, PersonWait, Question, Record, Task};
 use crate::usage::{self, PaidBy};
 use crate::{Kind, Result, config, keep, person};
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,6 +17,8 @@ pub fn show(since: Option<&str>, until: Option<&str>) -> Result<()> {
     let (since, until) = record.period(since, until)?;
     let steps = record.counted(&since, &until)?;
     let questions = record.asked()?;
+    let waits = record.person_waits_in(&since, &until)?;
+    let unknown_waits = record.unknown_person_waits_in(&since, &until)?;
     // After the steps, so that each one has its task.
     let tasks: BTreeMap<i64, Task> = record.tasks()?.into_iter().map(|t| (t.id, t)).collect();
     let mut projects: BTreeMap<&str, Vec<(&Counted, &Task)>> = BTreeMap::new();
@@ -24,6 +26,10 @@ pub fn show(since: Option<&str>, until: Option<&str>) -> Result<()> {
         if let Some(t) = tasks.get(&step.task) {
             projects.entry(&t.repo).or_default().push((step, t));
         }
+    }
+    // Such as one whose pull request was closed long after its last step.
+    for t in waits.iter().filter_map(|w| tasks.get(&w.task)) {
+        projects.entry(&t.repo).or_default();
     }
     say!("Steps that started from {since} to {until}, in local time");
     if projects.is_empty() {
@@ -36,6 +42,9 @@ pub fn show(since: Option<&str>, until: Option<&str>) -> Result<()> {
         let agent = time(steps.iter().map(|(s, _)| (s.seconds.unwrap_or(0), s.seconds.is_some())));
         let checks = time(steps.iter().map(|(s, _)| (s.checks, checks_known(s))));
         say!("  Agent: {agent}. Checks: {checks}");
+        let of_it = |task: &i64| tasks.get(task).is_some_and(|t| t.repo == repo);
+        let waits: Vec<_> = waits.iter().filter(|w| of_it(&w.task)).collect();
+        waited(&waits, unknown_waits.iter().copied().filter(of_it).collect()).iter().for_each(|line| say!("  {line}"));
         let at_work = |s: &Counted, t: &Task| s.last && s.outcome.is_none() && !keep::is_free(&state, t);
         let (working, ended): (Vec<_>, Vec<_>) = steps.iter().partition(|(s, t)| at_work(s, t));
         if !working.is_empty() {
@@ -91,6 +100,37 @@ fn time(all: impl Iterator<Item = (u64, bool)>) -> String {
         (0, _) => UNKNOWN.into(),
         _ => format!("{}, and {UNKNOWN} in {missing} step(s)", usage::time(seconds)),
     }
+}
+
+/// How long the tasks waited for the person, in all and for each reason. `unknown` are the tasks that may have waits that are
+/// not in the record.
+fn waited(waits: &[&PersonWait], mut unknown: BTreeSet<i64>) -> Vec<String> {
+    unknown.extend(waits.iter().filter(|w| w.seconds.is_none()).map(|w| w.task));
+    let time = |waits: &[&PersonWait], missing: usize, of: &str| {
+        let known: Vec<_> = waits.iter().filter_map(|w| w.seconds).collect();
+        let time = person::waited(known.iter().sum());
+        let mut text = match (known.len(), missing) {
+            (_, 0) => time,
+            (0, _) => format!("{UNKNOWN} in {missing} {of}"),
+            _ => format!("{time}, and {UNKNOWN} in {missing} {of}"),
+        };
+        let now = waits.iter().filter(|w| w.goes_on).count();
+        if now > 0 {
+            text += &format!(" ({now} still going on, counted until now)");
+        }
+        text
+    };
+    if waits.is_empty() && unknown.is_empty() {
+        return vec!["Waited for you: none".into()];
+    }
+    let mut lines = vec![format!("Waited for you: {}", time(waits, unknown.len(), "task(s)"))];
+    let mut reasons: BTreeMap<&str, Vec<&PersonWait>> = BTreeMap::new();
+    waits.iter().for_each(|w| reasons.entry(&w.reason).or_default().push(w));
+    for (reason, waits) in reasons {
+        let missing = waits.iter().filter(|w| w.seconds.is_none()).count();
+        lines.push(format!("  - {reason}: {}", time(&waits, missing, "wait(s)")));
+    }
+    lines
 }
 
 /// Whether the record has the time of all the checks that ran. One that was cut is there, with its time until then, and is

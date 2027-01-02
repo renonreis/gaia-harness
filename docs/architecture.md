@@ -86,9 +86,9 @@ flowchart TB
 | Instructions | `stages/` | What the agent reads in each stage |
 | Contract checks | `src/stage.rs` | Compares what was promised with what was written |
 | Guards | `src/guard.rs` | Texts, secrets, protected paths and risk. Writes the logs of a run, [without the keys that it knows](#what-stays-out-of-the-logs) |
-| Record | `src/record.rs` | One SQLite file for every project: tasks, with the limits that the person lowered and how many times each was cut, attempts, the [kind of each stop](#the-kind-of-a-stop), cost and what paid for it, the usage limit that each attempt reached and when it comes back, what its sandboxes used of this computer, [each check and each wait for CI](#how-the-checks-and-ci-are-recorded), questions, corrections, the merge of each pull request and what each review found (see [what was delivered](#what-was-delivered)). It also makes and checks a [copy of itself](#copies-of-the-record) |
+| Record | `src/record.rs` | One SQLite file for every project: tasks, with the limits that the person lowered and how many times each was cut, attempts, the [kind of each stop](#the-kind-of-a-stop), cost and what paid for it, the usage limit that each attempt reached and when it comes back, what its sandboxes used of this computer, [each check and each wait for CI](#how-the-checks-and-ci-are-recorded), [each wait for the person](#how-the-waits-for-the-person-are-recorded), questions, corrections, the merge of each pull request and what each review found (see [what was delivered](#what-was-delivered)). It also makes and checks a [copy of itself](#copies-of-the-record) |
 | Usage | `src/usage.rs` | Time, turns, tokens, cost and tools of each stage, from what Claude Code reports. For one that was cut, see [below](#what-a-cut-step-used). A charge and an estimate are never added together. From the events already recorded, also how much the context grew after each turn, which is exact, and an estimate of what each command brought into it. There, an image weighs by its pixels, and is `unknown` without them |
-| Report | `src/report.rs` | Cost, time, stops and pull requests of each project in a period, only from the record. Each stop has its [kind](#the-kind-of-a-stop), and one from before the kinds keeps the name of its outcome. It does not interpret the texts of the reasons, and does not ask GitHub about a merge. See [how to read it](runbook.md#see-what-each-project-used-in-a-period) |
+| Report | `src/report.rs` | Cost, time, waits for the person, stops and pull requests of each project in a period, only from the record. Each stop has its [kind](#the-kind-of-a-stop), and one from before the kinds keeps the name of its outcome. It does not interpret the texts of the reasons, and does not ask GitHub about a merge. See [how to read it](runbook.md#see-what-each-project-used-in-a-period) |
 | Failed tests | `src/checks.rs` | Reads the names of the tests that failed from what a check printed |
 | Measures | `src/measure.rs` | CPU, memory and disk of each sandbox and proxy, of each check and of each long command of the agent. See [how it is measured](#what-a-step-uses-of-this-computer) |
 | Retention | `src/keep.rs` | Copies of the project and of the record, worktrees, and the locks of what is at work. Compresses old logs, and deletes them only when the person asks. See [how long logs are kept](#how-long-logs-are-kept) |
@@ -145,10 +145,13 @@ flowchart TB
    chose to be asked [at the merge](#protected-files-at-the-merge). Then it commits,
    pushes and opens the pull request, with hooks turned off.
    What the agent decided on its own comes at the top of the text, after the summary and the line that closes the issue
-   and before the risk, so that the person reads it first. Without decisions, that section is left out.
-   The text ends with what the review of that content found. If a part is about security, it shows none of it, and the
-   terminal says so. See [ADR 23](adr/0023-the-pull-request-shows-the-review-as-data.md).
-   It shows at most 20 items and counts the rest. GitHub accepts 65,536 characters in the text. Near that, the new review
+   and before the risk, so that the person reads it first. Before it, in the same section, come the decisions for the
+   person that only the review found and nobody asked about. Without either, that section is left out. In an adjustment,
+   all this is in its own section. See [ADR 48](adr/0048-decisions-for-the-person-come-first.md).
+   The text ends with the rest of what the review of that content found. If a part is about security, neither place shows
+   anything of the review, and the terminal says so. See [ADR 23](adr/0023-the-pull-request-shows-the-review-as-data.md).
+   The two places show at most 20 items together, and the end counts the rest.
+   GitHub accepts 65,536 characters in the text. Near that, the new review
    shows fewer items, and what the pull request already had stays whole. If the text still does not fit, the task waits
    before any commit is sent.
 7. **CI.** If the pull request has conflicts with its base, CI does not start: instead of waiting for it, the task waits
@@ -246,7 +249,7 @@ will also be possible, but only when the person asks for it or accepts a suggest
 
 ### Protected files at the merge
 With `ask_protected = "merge"` in `gaia.toml`, the files that the project lists in `protected` do not stop a task before it is sent. See
-[ADR 48](adr/0048-protected-files-may-wait-at-the-merge.md), and the [runbook](runbook.md#protected-files-at-the-merge) for how to turn it on.
+[ADR 49](adr/0049-protected-files-may-wait-at-the-merge.md), and the [runbook](runbook.md#protected-files-at-the-merge) for how to turn it on.
 
 - **The fixed list of `src/guard.rs` still waits before it is sent,** and so does everything without the option.
 - **The mark** is a comment that nobody sees and the list of the files, at the top of the text of the pull request. An adjustment adds its
@@ -332,6 +335,22 @@ shows the merge of each pull request. No command counts the findings yet.
   that one may not get another. The number of the format did not change: an earlier version still reads and writes the record, and ignores the
   new tables.
 - **It stays here.** Only `gaia status <issue>` shows it.
+
+## How the waits for the person are recorded
+- **What is a wait:** a task that ends up `waiting`, `failed` or `stopped`, or a question at the terminal, which does not stop the task. `gaia stop`, a
+  crash, the usage limit, CI at work and the queue are not waits for the person. CI that did not pass is.
+- **What is kept:** the reason, which is the [kind of the stop](#the-kind-of-a-stop) with the kinds of its questions, as in
+  `question (protected)`, the start and the end.
+- **When it ends:** with the last answer that was missing, with the next run that got somewhere, or when the task is given up, started over,
+  adjusted or seen as merged. A run gets somewhere when an attempt or a wait for CI starts. One that stops before that, for the same reason, leaves
+  the same wait going on. A no about security still waits, because the task cannot go on without a yes.
+- **It is written together with the state,** in `save`, `answer` and `save_merge` of `src/record.rs`, so a crash never leaves one without
+  the other. It decides nothing.
+- **It is in a table of its own,** `person_waits`, and in two columns of the task. The number of the format did not change: an earlier version
+  still opens the record, and ignores all of it.
+- **What is not known** stays so. `waits_seen` says how this version left the task. If an earlier version changed it after that, or started it,
+  its waits are `unknown` until this version goes on with it, and one that was going on has an `unknown` end. So none that ended seems to go on.
+- **It stays here.** Only `gaia report` and `gaia status <issue>` show it.
 
 ## What a step uses of this computer
 While a step works, the operation `measure` asks Docker, through its socket on this computer, what each sandbox of that run
@@ -449,7 +468,7 @@ The layers of protection, and what they do not cover, are in the [sandbox docume
 | The disk limit is a check every second, not a wall | It is for accidents. A file hidden on purpose can fill the disk for a while, and so can a sandbox that gives no answer, for up to 30 seconds. The free space of this computer is checked apart, all the time. Docker needs more privileges to give a volume a fixed size |
 | Without a GitHub token, `gaia` uses the person's login | It says so every time. The [runbook](runbook.md#the-github-token) explains how to restrict it |
 | A dangerous change in an ordinary file comes out as medium risk | Paths do not explain intent. A person reads every pull request |
-| With `ask_protected = "merge"`, the code is on GitHub and runs in CI before the person looks at it | Only a project that chooses it, and never for the fixed list. CI may give its secrets to a script that the change touches. See [ADR 48](adr/0048-protected-files-may-wait-at-the-merge.md) |
+| With `ask_protected = "merge"`, the code is on GitHub and runs in CI before the person looks at it | Only a project that chooses it, and never for the fixed list. CI may give its secrets to a script that the change touches. See [ADR 49](adr/0049-protected-files-may-wait-at-the-merge.md) |
 | Who can add labels can approve protected files, and who can edit the text of the pull request can take the mark off | They already have access to the repository. The agent has none, and `gaia` does neither |
 | A file of the person inside a folder that Git ignores as a whole, such as `target/`, or by its content, such as `build/*`, is lost with the worktree | Builds fill these folders, and asking about each one would stop every task. A loose ignored file makes the task wait |
 | A macOS-only bug can reach `main` | CI does not test on macOS for now; installing a version there does. See [ADR 40](adr/0040-ci-tests-only-on-linux.md) |

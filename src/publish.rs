@@ -18,8 +18,20 @@ pub(crate) struct Draft {
     /// Names the content of the worktree.
     pub tree: String,
     pub risk: guard::Risk,
+    /// Why it has that risk.
+    pub reasons: Vec<String>,
+    pub contract: stage::Contract,
     pub report: stage::Report,
+    /// Without anything from the review, which reads it.
     pub body: String,
+}
+
+/// The text about the change, up to the section of the review.
+fn text(t: &Task, rules: &Rules, c: &stage::Contract, r: &stage::Report, risk: guard::Risk, why: &[String]) -> String {
+    match rules.adjustment {
+        Some(_) => stage::adjustment(c, r, risk, why),
+        None => stage::pull_request(t.issue, c, r, risk, why),
+    }
 }
 
 impl Harness {
@@ -35,16 +47,13 @@ impl Harness {
             guard::risk(&files, &worktree.added(&t.base_commit)?, &rules.project.sensitive, &rules.project.protected);
         let before = rules.adjustment.as_ref().and_then(|a| a.risk);
         let risk = risk.max(contract.risk).max(before.unwrap_or(guard::Risk::Low));
-        let body = match rules.adjustment {
-            Some(_) => stage::adjustment(&contract, &report, risk, &reasons),
-            None => stage::pull_request(t.issue, &contract, &report, risk, &reasons),
-        };
-        Ok(Draft { worktree, files, tree, risk, report, body })
+        let body = text(t, rules, &contract, &report, risk, &reasons);
+        Ok(Draft { worktree, files, tree, risk, reasons, contract, report, body })
     }
 
     /// Commit, push and pull request. It can stop at any point and be done again.
     pub(crate) fn publish(&self, t: &mut Task, rules: &Rules) -> Result<()> {
-        let Draft { worktree, files, tree, risk, report, mut body } = self.draft(t, rules)?;
+        let Draft { worktree, files, tree, risk, reasons, contract, report, .. } = self.draft(t, rules)?;
         // Whatever brought the task here, nothing leaves without a review of exactly this content.
         let Some(reviewed) = self.reviewed(t, &tree)? else {
             t.stage = "review".into();
@@ -79,8 +88,14 @@ impl Harness {
             stage::marked(&text, &merge)
         };
         let size = |text: &str| text.chars().count();
-        let fits = |section: &str| size(&whole(&format!("{body}{section}"))) <= github::LONGEST_TEXT;
-        body += &public::section(&review, &self.record.questions(t.id)?, security, level, fits);
+        // What only the review found for the person to decide comes before what the agent decided.
+        let written = |shown: &public::Shown| {
+            let decisions = [shown.first.as_slice(), &report.decisions].concat();
+            let report = stage::Report { decisions, ..report.clone() };
+            text(t, rules, &contract, &report, risk, &reasons) + &shown.section
+        };
+        let fits = |shown: &public::Shown| size(&whole(&written(shown))) <= github::LONGEST_TEXT;
+        let body = written(&public::shown(&review, &self.record.questions(t.id)?, security, level, fits));
         let text = whole(&body);
         t.risk = Some(risk.to_string());
         // Secrets first: the other rules quote what they refuse, and a secret could be in it.
