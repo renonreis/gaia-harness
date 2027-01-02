@@ -145,10 +145,14 @@ flowchart TB
    commit, e no texto. Se houver arquivos protegidos, espera a pessoa. Depois faz o commit, o push e
    abre o pull request, com os hooks desligados.
    O que o agente decidiu sozinho fica no topo do texto, depois do resumo e da linha que fecha a issue e antes do risco,
-   pra pessoa ler primeiro. Sem decisões, essa seção não aparece.
-   O texto termina com o que a revisão daquele conteúdo achou. Se uma parte é de segurança, ele não mostra nada dela, e o
-   terminal avisa. Veja o [ADR 23](adr/0023-the-pull-request-shows-the-review-as-data.md).
-   Ele mostra no máximo 20 itens e conta o resto. O GitHub aceita 65.536 caracteres no texto. Perto disso, a revisão nova
+   pra pessoa ler primeiro. Antes disso, na mesma seção, vêm as decisões da pessoa que só a revisão achou e que ninguém
+   perguntou. Sem nenhuma das duas, essa seção não aparece. Num ajuste, tudo isso fica na seção dele. Veja o
+   [ADR 48](adr/0048-decisions-for-the-person-come-first.md).
+   O texto termina com o resto do que a revisão daquele conteúdo achou. Se uma parte é de segurança, nenhum dos dois
+   lugares mostra nada da revisão, e o terminal avisa. Veja o
+   [ADR 23](adr/0023-the-pull-request-shows-the-review-as-data.md).
+   Os dois lugares mostram no máximo 20 itens somados, e o fim conta o resto.
+   O GitHub aceita 65.536 caracteres no texto. Perto disso, a revisão nova
    mostra menos itens, e o que o pull request já tinha fica inteiro. Se o texto ainda não couber, a tarefa espera antes de
    enviar qualquer commit.
 7. **CI.** Se o pull request tem conflito com a base, o CI não começa: em vez de esperar por ele, a tarefa espera a

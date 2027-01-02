@@ -138,11 +138,10 @@ fn after_a_fix_of_ci_or_an_adjustment_it_is_about_what_was_sent_then() {
     let (code, text) = w.gaia(&RUN);
     assert_eq!((code, w.reviews()), (Some(0), 2), "{text}");
     let body = section(&w);
-    for part in
-        ["It says hello (hello.txt:1). Keep it? `\n  - Answer: ` yes `", "for the person, not asked:** ` It is new `"]
-    {
-        assert!(body.contains(part), "{part}\n{body}");
-    }
+    let asked = "It says hello (hello.txt:1). Keep it? `\n  - Answer: ` yes `";
+    assert!(body.contains(asked) && !body.contains("It is new"), "{body}");
+    let all = w.read("gh/body");
+    assert!(all.contains("\n\n## Decisions\n- **Decision for the person, not asked:** ` It is new `\n"), "{all}");
     assert!(body.contains("The second") && !body.contains("The first"), "{body}");
 
     // The text that is there now is the person's.
@@ -235,4 +234,131 @@ fn a_new_pull_request_over_the_limit_of_github_shows_less_of_the_review_or_waits
     assert!(body.ends_with(&format!("\n- And {} more.\n", 21 - shown)), "{body}");
     let one = body.split("- **Finding").nth(1).unwrap().chars().count();
     assert!(size(&w) + one + 10 > LONGEST, "another one would fit: {body}");
+}
+
+/// A review with these findings, decisions and numbers of the decisions that the text does not have.
+fn deciding(findings: &str, decisions: &[String], undeclared: &str) -> String {
+    review(findings)
+        .replace(r#""decisions":[]"#, &format!(r#""decisions":[{}]"#, decisions.join(",")))
+        .replace(r#""undeclared":[]"#, &format!(r#""undeclared":[{undeclared}]"#))
+}
+
+/// The text after a task that asked about one decision, and whose fix of CI had this second review.
+fn after_asking(name: &str, second: &str, report: &str) -> (World, String) {
+    let w = fixed(name, &deciding("[]", &[decision("It says hello", true)], ""), second);
+    let contract = CONTRACT.replace(r#"["hello.txt"]"#, r#"["hello.txt","fix.txt"]"#);
+    let write = format!("[ ! -e hello.txt ] || echo x > fix.txt; echo hello > hello.txt\n{}", answer(report));
+    w.agent(&answer(&contract), &write);
+    assert_eq!(w.gaia(&RUN).0, Some(3));
+    assert_eq!(w.gaia(&["answer", "7", "yes"]).0, Some(0));
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!((code, w.reviews()), (Some(0), 2), "{text}");
+    (w, text)
+}
+
+const ASKED: &str = "- **Asked to the person:** ` The change decided this, and it was yours: It says hello (hello.txt:1). \
+                     Keep it? `\n  - Answer: ` yes `\n";
+
+#[test]
+fn decisions_that_nobody_asked_about_come_first_and_only_once() {
+    let decisions = [decision("It is new", true), decision("It is a file", false), decision("It is @short", true)];
+    let second = deciding(&format!("[{}]", finding("It may be slow")), &decisions, "2,3");
+    let report = REPORT.replace(r#""decisions":[]"#, r#""decisions":["Of the agent"]"#);
+    let (w, _) = after_asking("public-top", &second, &report);
+    let body = w.read("gh/body");
+    let place = "\n  - Where: ` hello.txt:1 `\n";
+    let top = format!(
+        "It says hello now.\n\nCloses #7.\n\n## Decisions\n\
+         - **Decision for the person, not asked:** ` It is new `{place}\
+         - **Decision for the person, not asked and not in the rest of the text:** ` It is @\u{200b}short `{place}\
+         - Of the agent\n\n## Risk\n"
+    );
+    assert!(body.starts_with(&top), "{body}");
+    let rest = format!(
+        "\n## Review\nWhat a review of this change found, and did not stop it.\n\n{ASKED}\
+         - **Decision that is not in the text above:** ` It is a file `{place}\
+         - **Finding, minor, read in the code:** ` It may be slow `{place}  - Case: ` Read it `\n  - Evidence: ` cat hello.txt `\n"
+    );
+    assert_eq!(section(&w), rest);
+}
+
+/// An adjustment that fails in CI once, so that its second review finds what nobody asked about. What the first one asks
+/// has its answer.
+fn adjusted(name: &str, second: &str) -> World {
+    let w = World::new(name);
+    assert_eq!(w.gaia(&RUN).0, Some(0));
+    w.write("gh/body", "Edited.\n");
+    w.write("gh/checks", &PASS.replace("pass", "fail"));
+    w.write("gh/checks-next", PASS);
+    let contract = CONTRACT.replace(r#"["hello.txt"]"#, r#"["bye.txt","fix.txt"]"#);
+    let write = format!("[ ! -e bye.txt ] || echo x > fix.txt; echo bye > bye.txt\n{}", answer(REPORT));
+    w.agent(&answer(&contract), &write);
+    let first = deciding("[]", &[decision("It says bye", true)], "");
+    w.reviewer(&format!("if [ -e fix.txt ]; then\n{second}else\n{first}fi"));
+    let (code, text) = w.gaia(&["correct", "7", "Say bye", "--why", "polite", "--apply"]);
+    assert_eq!(code, Some(3), "{text}");
+    assert_eq!(w.gaia(&["answer", "7", "yes"]).0, Some(0));
+    let (code, text) = w.gaia(&RUN);
+    assert_eq!(code, Some(0), "{text}");
+    w
+}
+
+#[test]
+fn in_an_adjustment_they_are_at_the_top_of_its_section() {
+    let w = adjusted("public-top-adjusted", &deciding("[]", &[decision("It is new", true)], ""));
+    let body = w.read("gh/body");
+    let (before, new) = body.split_once("## Adjustment: ").unwrap();
+    assert!(before.starts_with("Edited.\n") && !before.contains("It is new"), "{body}");
+    let top = "feat: say hello\nIt says hello now.\n\n### Decisions\n- **Decision for the person, not asked:** ` It is new `\n  \
+               - Where: ` hello.txt:1 `\n\n### Risk\n";
+    assert!(new.starts_with(top), "{body}");
+    assert_eq!(body.matches("It is new").count(), 1, "{body}");
+}
+
+#[test]
+fn with_security_or_a_secret_neither_place_shows_anything() {
+    let token = format!("ghp_{}", "a1".repeat(20));
+    let new = decision("It is new", true);
+    for (name, second, why) in [
+        ("finding", deciding(&format!("[{{{SECRET}}}]"), std::slice::from_ref(&new), ""), "about security"),
+        ("decision", deciding("[]", &[new.replace("\"security\":false", "\"security\":true")], ""), "about security"),
+        ("token", deciding("[]", &[new.clone(), decision(&token, true)], ""), "FORBIDDEN (secret)"),
+        ("text", deciding(&format!("[{}]", finding("Written by codex")), &[new], ""), "FORBIDDEN (AI attribution)"),
+    ] {
+        let (w, text) = after_asking(&format!("public-top-{name}"), &second, REPORT);
+        assert_eq!(section(&w), NOTHING, "{name}");
+        let body = w.read("gh/body");
+        assert!(body.starts_with("It says hello now.\n\nCloses #7.\n\n## Risk\n"), "{name}: {body}");
+        assert!(text.contains(why), "{name}: {text}");
+    }
+}
+
+/// Decisions for the person with these numbers.
+fn numbered(count: usize) -> Vec<String> {
+    (1..=count).map(|n| decision(&format!("Number {n}."), true)).collect()
+}
+
+#[test]
+fn both_places_share_the_limits_and_what_is_cut_is_counted() {
+    // The answer of the person is the first of the twenty.
+    for (count, left) in [(19, ""), (20, "- And 1 more.\n"), (21, "- And 2 more.\n")] {
+        let (w, _) = after_asking(&format!("public-top-{count}"), &deciding("[]", &numbered(count), ""), REPORT);
+        let body = w.read("gh/body");
+        assert_eq!(body.matches("- **Decision for the person").count(), 19, "{body}");
+        let expected =
+            format!("\n## Review\nWhat a review of this change found, and did not stop it.\n\n{ASKED}{left}");
+        assert_eq!(section(&w), expected);
+    }
+
+    // Near the limit of GitHub, both places count.
+    let (w, _) = after_asking("public-top-room", &deciding("[]", &numbered(1), ""), REPORT);
+    let long = "é".repeat(LONGEST - size(&w) - 200);
+    let report = REPORT.replace("It says hello now.", &format!("It says hello now.{long}"));
+    let (w, _) = after_asking("public-top-less", &deciding("[]", &numbered(10), ""), &report);
+    let body = w.read("gh/body");
+    let shown = body.matches("- **Decision for the person").count();
+    assert!((1..10).contains(&shown) && size(&w) <= LONGEST, "{shown} in {}", size(&w));
+    assert!(section(&w).ends_with(&format!("{ASKED}- And {} more.\n", 10 - shown)), "{}", section(&w));
+    let one = body.split("- **Decision for the person").nth(1).unwrap().split("\n\n").next().unwrap().chars().count();
+    assert!(size(&w) + one + 30 > LONGEST, "another one would fit");
 }
