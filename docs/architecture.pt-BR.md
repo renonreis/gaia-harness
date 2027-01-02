@@ -144,6 +144,8 @@ flowchart TB
 6. **Publicar.** O código calcula o risco e recusa segredos e atribuição a IA, no título, que também é a mensagem do
    commit, e no texto. Se houver arquivos protegidos, espera a pessoa. Depois faz o commit, o push e
    abre o pull request, com os hooks desligados.
+   O que o agente decidiu sozinho fica no topo do texto, depois do resumo e da linha que fecha a issue e antes do risco,
+   pra pessoa ler primeiro. Sem decisões, essa seção não aparece.
    O texto termina com o que a revisão daquele conteúdo achou. Se uma parte é de segurança, ele não mostra nada dela, e o
    terminal avisa. Veja o [ADR 23](adr/0023-the-pull-request-shows-the-review-as-data.md).
    Ele mostra no máximo 20 itens e conta o resto. O GitHub aceita 65.536 caracteres no texto. Perto disso, a revisão nova
@@ -195,9 +197,10 @@ Ele também tem as CPUs e a memória com que esse `gaia` começou: elas não mud
 **Ajuste.** Com `gaia correct --apply`, o que a pessoa pede vira uma tarefa nova na mesma branch, a partir do último
 commit do pull request, e passa pelas etapas 2 a 7. O contrato e a diferença são só do ajuste, e os limites abaixo
 contam do zero em cada um. Publicar põe mais um commit e uma seção no texto do pull request, e para se a branch mudou
-nesse meio-tempo. Os contratos dos ajustes anteriores só vão junto se os commits deles estão na branch, também depois de
-um rebase. O commit que está sendo enviado fica em `refs/gaia/sending/`, no seu clone, até se saber que chegou ou foi
-recusado: depois de um push que só pareceu falhar, a mensagem diz que o trabalho pode estar lá. As regras do projeto vêm
+nesse meio-tempo. Nessa seção, as decisões do ajuste vêm depois do resumo e antes do risco dele.
+Os contratos dos ajustes anteriores só vão junto se os commits deles estão na branch, também depois de um rebase.
+O commit que está sendo enviado fica em `refs/gaia/sending/`, no seu clone, até se saber que chegou ou foi recusado:
+depois de um push que só pareceu falhar, a mensagem diz que o trabalho pode estar lá. As regras do projeto vêm
 do último commit que o pull request tem em comum com a base. Os motivos estão
 no [ADR 17](adr/0017-an-adjustment-is-a-new-task-on-the-same-branch.md).
 

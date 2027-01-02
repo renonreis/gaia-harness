@@ -298,18 +298,19 @@ pub fn report_problems(r: &Report) -> Vec<String> {
 /// contract, the answers about it, the cost and the logs stay on this computer.
 pub fn pull_request(issue: u64, c: &Contract, r: &Report, risk: Risk, reasons: &[String]) -> String {
     let cell = |t: &str| t.replace('|', "\\|").replace('\n', " ");
-    let mut all = format!("{}\n\nCloses #{issue}.\n\n## Risk\n**{risk}** (expected: {})\n\n", r.summary.trim(), c.risk);
+    let section = |title: &str, items: &[String]| match items {
+        [] => String::new(),
+        _ => format!("\n## {title}\n{}", items.iter().map(|i| format!("- {i}\n")).collect::<String>()),
+    };
+    let mut all = format!("{}\n\nCloses #{issue}.\n", r.summary.trim());
+    // First, so that the person reads what the agent decided before the rest.
+    all += &section("Decisions", &r.decisions);
+    all += &format!("\n## Risk\n**{risk}** (expected: {})\n\n", c.risk);
     all += &reasons.iter().map(|x| format!("- {x}\n")).collect::<String>();
     all += "\n## Criteria\n| Criterion | Test |\n|---|---|\n";
     all += &r.criteria.iter().map(|p| format!("| {} | {} |\n", cell(&p.criterion), cell(&p.test))).collect::<String>();
-    let mut section = |title: &str, items: Vec<String>| {
-        if !items.is_empty() {
-            all +=
-                &format!("\n## {title}\n{}\n", items.iter().map(|i| format!("- {i}")).collect::<Vec<_>>().join("\n"));
-        }
-    };
-    section("Decisions", r.decisions.clone());
-    section("Outside the plan", r.unplanned.iter().map(|u| format!("`{}`: {}", u.path, u.reason)).collect());
+    let unplanned: Vec<_> = r.unplanned.iter().map(|u| format!("`{}`: {}", u.path, u.reason)).collect();
+    all += &section("Outside the plan", &unplanned);
     all
 }
 
@@ -451,6 +452,49 @@ mod tests {
         assert!(body.contains("\nsecond\n") && !body.contains("feat: a") && body.ends_with("A note."), "{body}");
         let body = add_section(&body, "def", "third");
         assert!(body.contains("second") && body.ends_with("third\n<!-- end of adjustment -->\n"), "{body}");
+    }
+
+    fn decided() -> Report {
+        let unplanned = vec![Unplanned { path: "src/b.rs".into(), reason: "needed".into() }];
+        Report { decisions: vec!["first".into(), "second".into()], unplanned, ..report() }
+    }
+
+    #[test]
+    fn the_decisions_come_before_the_risk() {
+        assert_eq!(
+            pull_request(1, &contract(), &decided(), Risk::High, &["r".into()]),
+            "S\n\nCloses #1.\n\n## Decisions\n- first\n- second\n\n## Risk\n**high** (expected: low)\n\n- r\n\n\
+             ## Criteria\n| Criterion | Test |\n|---|---|\n| a | t |\n\n## Outside the plan\n- `src/b.rs`: needed\n"
+        );
+    }
+
+    #[test]
+    fn the_decisions_of_an_adjustment_come_before_its_risk() {
+        let text = adjustment(&contract(), &decided(), Risk::High, &["r".into()]);
+        assert_eq!(
+            text,
+            "## Adjustment: feat: a\nS\n\n### Decisions\n- first\n- second\n\n### Risk\n**high** (expected: low)\n\n\
+             - r\n\n### Criteria\n| Criterion | Test |\n|---|---|\n| a | t |\n\n\
+             ### Outside the plan\n- `src/b.rs`: needed\n"
+        );
+        let before = pull_request(1, &contract(), &decided(), Risk::Low, &[]);
+        let body = add_section(&before, "abc", &text);
+        assert!(body.starts_with(before.trim_end()), "what was there stays as it was: {body}");
+    }
+
+    #[test]
+    fn without_decisions_there_is_no_title_for_them() {
+        let none = Report { decisions: vec![], ..decided() };
+        assert_eq!(
+            pull_request(1, &contract(), &none, Risk::High, &["r".into()]),
+            "S\n\nCloses #1.\n\n## Risk\n**high** (expected: low)\n\n- r\n\n\
+             ## Criteria\n| Criterion | Test |\n|---|---|\n| a | t |\n\n## Outside the plan\n- `src/b.rs`: needed\n"
+        );
+        assert_eq!(
+            adjustment(&contract(), &none, Risk::High, &["r".into()]),
+            "## Adjustment: feat: a\nS\n\n### Risk\n**high** (expected: low)\n\n- r\n\n\
+             ### Criteria\n| Criterion | Test |\n|---|---|\n| a | t |\n\n### Outside the plan\n- `src/b.rs`: needed\n"
+        );
     }
 
     #[test]
