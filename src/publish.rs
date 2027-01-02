@@ -1,5 +1,5 @@
 //! The last stages: commit, push, pull request and CI. The agent takes no part in them.
-use crate::config::Project;
+use crate::config::{AskProtected, Project};
 use crate::git::{Changed, Repo};
 use crate::github::Check;
 use crate::progress::Waiting;
@@ -57,7 +57,8 @@ impl Harness {
             t.stage = "review".into();
             return Ok(());
         }
-        self.allow_protected(t, &guard::protected(&files, &rules.project.protected), &tree)?;
+        let (before, merge) = guard::protected(&files, &rules.project);
+        self.allow_protected(t, &before, &tree)?;
         // Of the review of exactly this content. The reviewer had the rest of the text to compare.
         let level = if rules.adjustment.is_some() { "###" } else { "##" };
         let security = self.about_security(t)?;
@@ -70,9 +71,12 @@ impl Harness {
             Some(_) => Some(self.can_advance(t, t.pr.as_deref().unwrap_or_default())?),
             None => None,
         };
-        let whole = |new: &str| match &pr {
-            Some(pr) => stage::add_section(&pr.body, &t.base_commit, new),
-            None => new.to_string(),
+        let whole = |new: &str| {
+            let text = match &pr {
+                Some(pr) => stage::add_section(&pr.body, &t.base_commit, new),
+                None => new.to_string(),
+            };
+            stage::marked(&text, &merge)
         };
         let size = |text: &str| text.chars().count();
         let fits = |section: &str| size(&whole(&format!("{body}{section}"))) <= github::LONGEST_TEXT;
@@ -80,18 +84,36 @@ impl Harness {
         let text = whole(&body);
         t.risk = Some(risk.to_string());
         // Secrets first: the other rules quote what they refuse, and a secret could be in it.
-        let title = &report.title;
-        for (kind, text) in [("secrets", title), ("secrets", &body), ("title", title), ("text", &body)] {
+        let (title, mark) = (&report.title, &stage::marked("", &merge));
+        for (kind, text) in [
+            ("secrets", title),
+            ("secrets", &body),
+            ("secrets", mark),
+            ("title", title),
+            ("text", &body),
+            ("text", mark),
+        ] {
             guard::rule(kind, text).or_else(|e| fail(format!("the pull request was refused: {e}")))?;
         }
         if size(&text) > github::LONGEST_TEXT {
             return Err(Stop::Waiting(Kind::Other, self.too_long(t, size(&text), pr.is_some())?));
         }
         let url = match &pr {
-            Some(pr) => self.publish_adjustment(t, &worktree, &tree, title, pr, &text)?,
+            Some(pr) => {
+                // Before the commit: if the rest fails after the push, the check still holds what was sent.
+                let marked = stage::marked(&pr.body, &merge);
+                if marked != pr.body {
+                    let url = t.pr.as_deref().unwrap_or_default();
+                    github::edit_pull_request(&self.repo, url, &pr.title, &marked)?;
+                }
+                self.publish_adjustment(t, &worktree, &tree, title, pr, &text)?
+            }
             None => self.publish_new(t, &worktree, &tree, title, &text)?,
         };
         say!("Pull request: {url} (risk: {risk})");
+        if !merge.is_empty() {
+            say!("It changes protected files, which wait for you at the merge: {}", merge.join(", "));
+        }
         report.findings.iter().for_each(|f| say!("Found and not changed: {f}"));
         (t.pr, t.stage) = (Some(url), "ci".into());
         Ok(())
@@ -124,6 +146,13 @@ impl Harness {
                 return Err(Stop::Waiting(Kind::Other, self.not_ours(t, &sent, tree)?));
             }
             _ => {
+                // The mark goes before the commit, as in an adjustment. The pull request may be there after a failed CI.
+                if stage::is_marked(body)
+                    && let Some((url, state)) = github::pull_request(&self.repo, &t.branch)?
+                    && state == "OPEN"
+                {
+                    github::edit_pull_request(&self.repo, &url, title, body)?;
+                }
                 let new = worktree.commit(title)?;
                 self.sending(t, &new, || worktree.push(&self.name, &t.branch, t.head.as_deref()))?;
                 t.head = Some(new);
@@ -281,6 +310,7 @@ impl Harness {
 
     fn wait_for_ci(&self, t: &mut Task, project: &Project) -> Result<()> {
         let visual = &project.visual_checks;
+        let approval = (project.ask_protected == AskProtected::Merge).then_some(stage::APPROVAL_CHECK);
         let url = t.pr.clone().unwrap_or_default();
         say!("Waiting for CI");
         let waiting = Waiting::on("Waiting for CI");
@@ -301,20 +331,42 @@ impl Harness {
                 without = 0;
                 continue; // The checks may be of an older commit too.
             }
-            let checks = github::checks(&self.repo, &url, &self.name, [&t.base, &self.default_branch], visual)?;
+            let branches = [t.base.as_str(), &self.default_branch];
+            let checks = github::checks(&self.repo, &url, &self.name, branches, visual, approval)?;
             waiting.now(format!("Waiting for CI: {}", count(&checks)));
-            // No check is required, visual or on the list. Waiting longer never turns that into a pass.
-            if checks.is_empty() {
+            // This one only says that the person did not approve the protected files yet: there is nothing to correct.
+            let marked = stage::is_marked(&pr.body);
+            let to_approve = |c: &Check| marked && approval == Some(c.name.as_str()) && c.bucket == "fail";
+            let waits = checks.iter().any(to_approve);
+            // Passing says nothing about the code either.
+            let settled =
+                |c: &Check| approval == Some(c.name.as_str()) && (c.bucket == "pass" || c.bucket == "skipping");
+            let about_code = checks.iter().filter(|c| !to_approve(c) && !settled(c)).count();
+            let say_what_waits = || {
+                if waits {
+                    say!(
+                        "Only `{}` did not pass, because it waits for you. Read the protected files, and then add the label \
+                         `{}` to the pull request, or remove it and add it again",
+                        stage::APPROVAL_CHECK,
+                        stage::APPROVAL_LABEL
+                    );
+                }
+            };
+            // No check is required, visual or on the list. Waiting longer never turns that into a pass. The one about the
+            // approval ends at once, when the others may not have started.
+            if about_code == 0 {
                 without += 1;
                 if project.allow_no_ci_checks && without >= LOOKS_WITHOUT_CHECKS {
                     say!("No CI check to wait for, and `allow_no_ci_checks` in gaia.toml allows it");
+                    say_what_waits();
                     t.stage = "done".into();
                     return Ok(());
                 }
                 continue;
             }
             without = 0;
-            let failed: Vec<_> = checks.iter().filter(|c| c.bucket == "fail" || c.bucket == "cancel").collect();
+            let failed: Vec<_> =
+                checks.iter().filter(|c| (c.bucket == "fail" || c.bucket == "cancel") && !to_approve(c)).collect();
             let pending = checks.iter().any(|c| c.bucket == "pending");
             // Without the comparison, nobody knows if an image changed. Another run of the same check may have done it.
             let done = |name: &str| checks.iter().any(|c| c.name == name && c.bucket == "pass");
@@ -403,7 +455,8 @@ impl Harness {
                 ));
             }
             if !pending && failed.is_empty() {
-                say!("CI passed: {} check(s)", checks.len());
+                say!("CI passed: {} check(s)", about_code);
+                say_what_waits();
                 t.stage = "done".into();
                 return Ok(());
             }

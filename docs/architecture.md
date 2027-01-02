@@ -100,7 +100,7 @@ flowchart TB
 | Escape tests | `sandbox/test.sh`, `sandbox/agent-escape.sh` | Prove the isolation, by script and with a real agent |
 | Versions | `scripts/version.sh` | Installs, saves and rolls back. Adds how long each installation took to `~/.local/state/gaia/installs.log`, a text file apart from the record, which never changes how the installation ends. See [how to read it](runbook.md#compare-how-long-installations-take) |
 | Commit and PR rules | `scripts/rules.sh` | Used by `gaia`, by the Git hook and by CI |
-| CI | `.github/workflows/` | `ci.yml` tests the code and warns about a document that changed without its pair; `rules.yml` checks titles, texts and commits |
+| CI | `.github/workflows/` | `ci.yml` tests the code and warns about a document that changed without its pair; `rules.yml` checks titles, texts and commits, and the approval of [protected files](#protected-files-at-the-merge) |
 | CodeRabbit | `.coderabbit.yaml` | **Planned:** an external service that only comments on pull requests, once the maintainer installs its app. See [ADR 35](adr/0035-coderabbit-only-comments.md) |
 
 ## Flow of a task
@@ -141,7 +141,8 @@ flowchart TB
    instead fails, or hands in the same content, a yes to each refused decision sends the checked code, without an agent. See
    [ADR 47](adr/0047-a-yes-after-a-failed-round-sends-the-checked-code.md).
 6. **Publish.** Code computes the risk and refuses secrets and AI attribution, in the title, which is also
-   the commit message, and in the text. If there are protected files, it waits for the person. Then it commits,
+   the commit message, and in the text. If there are protected files, it waits for the person, or marks the pull request, if the project
+   chose to be asked [at the merge](#protected-files-at-the-merge). Then it commits,
    pushes and opens the pull request, with hooks turned off.
    What the agent decided on its own comes at the top of the text, after the summary and the line that closes the issue
    and before the risk, so that the person reads it first. Without decisions, that section is left out.
@@ -166,7 +167,8 @@ flowchart TB
    the agent, and ends the task if it passed. A pull request without any check does not pass by waiting: the task waits
    for the person, unless
    `allow_no_ci_checks` in `gaia.toml` says that the project has no CI. If `gh pr checks` fails, or its answer cannot be read,
-   the task fails, and the next `gaia run` looks again. Then the
+   the task fails, and the next `gaia run` looks again. If only the approval of
+   [protected files](#protected-files-at-the-merge) is missing, the task ends and says so, without the agent. Then the
    person reviews and merges. The next `gaia run`, of that issue or of another one, sees the merge and ends the task, and
    so does the queue. The one of that issue sees it before it looks at the issue. A merge during the wait for CI ends the
    task at once, without the agent.
@@ -237,10 +239,24 @@ ignores counts too, but not a folder that is ignored as a whole, such as `target
 | `paused` | The usage limit of the subscription or API key was reached |
 | `failed` | Something around the agent failed, such as the network. `gaia run` tries the stage again. In the queue, a failure of Docker, GitHub or the server of the project, or an agent that could not reach the API, leaves the task `interrupted` and stops the queue. If it failed because the settings in its change name the variable of the token or API key, trying again fails the same way: with a pull request open, `gaia correct --apply` accepts it |
 | `stopped` | A limit was reached. `gaia run` starts over |
-| `done` or `cancelled` | Pull request open with CI passing, or without checks in a project that allows it, already merged, or closed without a merge and followed by a new task; or given up |
+| `done` or `cancelled` | Pull request open with CI passing, or with only the approval of protected files missing, or without checks in a project that allows it, already merged, or closed without a merge and followed by a new task; or given up |
 
 **Planned:** publishing after the merge. More than one agent on the same task
 will also be possible, but only when the person asks for it or accepts a suggestion. The default stays at one.
+
+### Protected files at the merge
+With `ask_protected = "merge"` in `gaia.toml`, the files that the project lists in `protected` do not stop a task before it is sent. See
+[ADR 48](adr/0048-protected-files-may-wait-at-the-merge.md), and the [runbook](runbook.md#protected-files-at-the-merge) for how to turn it on.
+
+- **The fixed list of `src/guard.rs` still waits before it is sent,** and so does everything without the option.
+- **The mark** is a comment that nobody sees and the list of the files, at the top of the text of the pull request. An adjustment adds its
+  files to the list. In a pull request that is already open, the mark goes before the commit.
+- **The check** is the job `protected` of `rules.yml`, with `scripts/rules.sh protected`. It comes from the base branch, only reads, and
+  runs nothing from the pull request. In a marked one, it only passes in the run started by adding the label `protected-approved`. Any other event, such as
+  a new commit, an edit or another label, runs it again and it fails, even with the label still there.
+- **It does not count as CI for `gaia`.** If no other check shows up, the pull request is one without checks, approved or not.
+  If it is the only one that GitHub requires, the others count too.
+- **`gaia` never adds the label and never merges.**
 
 ### The kind of a stop
 Next to its text, each stop has a kind, in the task and in the attempt that it ended, so that they can be counted. It decides
@@ -406,6 +422,7 @@ The layers of protection, and what they do not cover, are in the [sandbox docume
   host. Git attributes are ignored too: they could run a filter from the person's configuration or hide a file from the
   comparison. The project's rules are read from the base branch, not from the change.
 - **The pull request is not trusted.** The workflow that checks commits comes from `main`, not from the pull request.
+  The one that looks for the approval of protected files is in the same file, and cannot write.
 - **`main` is protected:** squashed pull requests only, up to date with `main`, with the required checks passing and
   no exceptions for administrators.
 - **Secrets** stay in the macOS Keychain or in a file outside the repository. An API key is used only
@@ -432,6 +449,8 @@ The layers of protection, and what they do not cover, are in the [sandbox docume
 | The disk limit is a check every second, not a wall | It is for accidents. A file hidden on purpose can fill the disk for a while, and so can a sandbox that gives no answer, for up to 30 seconds. The free space of this computer is checked apart, all the time. Docker needs more privileges to give a volume a fixed size |
 | Without a GitHub token, `gaia` uses the person's login | It says so every time. The [runbook](runbook.md#the-github-token) explains how to restrict it |
 | A dangerous change in an ordinary file comes out as medium risk | Paths do not explain intent. A person reads every pull request |
+| With `ask_protected = "merge"`, the code is on GitHub and runs in CI before the person looks at it | Only a project that chooses it, and never for the fixed list. CI may give its secrets to a script that the change touches. See [ADR 48](adr/0048-protected-files-may-wait-at-the-merge.md) |
+| Who can add labels can approve protected files, and who can edit the text of the pull request can take the mark off | They already have access to the repository. The agent has none, and `gaia` does neither |
 | A file of the person inside a folder that Git ignores as a whole, such as `target/`, or by its content, such as `build/*`, is lost with the worktree | Builds fill these folders, and asking about each one would stop every task. A loose ignored file makes the task wait |
 | A macOS-only bug can reach `main` | CI does not test on macOS for now; installing a version there does. See [ADR 40](adr/0040-ci-tests-only-on-linux.md) |
 | Once installed, CodeRabbit may still write in a pull request or commit to its branch when a person types a command | No known option turns these commands off. What it does by itself is off, it is not a required check, and a person reads every pull request. See [ADR 35](adr/0035-coderabbit-only-comments.md) |

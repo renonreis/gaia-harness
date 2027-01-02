@@ -1755,3 +1755,174 @@ fn after_two_wrong_contracts_running_it_again_does_not_call_the_agent() {
     let (code, text) = w.gaia(&["run", "7", "--restart"]);
     assert_eq!((code, w.log().as_str()), (Some(0), "plan plan plan plan plan execute"), "{text}");
 }
+
+/// A project that protects `scripts/` and is asked about it at the merge, or only when the task says so. The agent also
+/// writes these files.
+fn protecting(name: &str, option: &str, files: &[&str]) -> World {
+    let w = World::new(name);
+    w.write("repo/gaia.toml", &format!("checks = [\"sh check.sh\"]\nprotected = [\"scripts/\"]\n{option}"));
+    w.commit("chore: protect the scripts");
+    let contract = CONTRACT.replace(r#"["hello.txt"]"#, &format!("{:?}", [&["hello.txt"], files].concat()));
+    let write = |f: &&str| format!("mkdir -p \"$(dirname {f})\"; echo 'ask_protected = \"merge\"' >> {f}\n");
+    let write = files.iter().map(write).collect::<String>();
+    w.agent(&answer(&contract), &format!("echo hello > hello.txt\n{write}{}", answer(REPORT)));
+    w
+}
+
+const AT_THE_MERGE: &str = "ask_protected = \"merge\"\n";
+
+#[test]
+fn without_the_option_on_the_base_branch_every_protected_file_waits_before_it_is_sent() {
+    for (name, option) in [("default", ""), ("sending", "ask_protected = \"sending\"\n")] {
+        let w = protecting(&format!("run-ask-{name}"), option, &["scripts/a.sh"]);
+        let (code, text) = w.gaia(&["run", "7"]);
+        assert!(code == Some(3) && text.contains("touches protected files: scripts/a.sh. Send it?"), "{text}");
+        assert_eq!(w.branches(), "main");
+        w.gaia(&["answer", "7", "yes"]);
+        let (code, text) = w.gaia(&["run", "7"]);
+        assert_eq!(code, Some(0), "{text}");
+        assert!(w.read("gh/body").starts_with("It says hello now."), "without a mark");
+    }
+    // The task turns it on for itself.
+    let w = protecting("run-ask-itself", "", &["gaia.toml", "scripts/a.sh"]);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert!(code == Some(3) && text.contains("touches protected files: gaia.toml, scripts/a.sh. Send it?"), "{text}");
+    assert_eq!(w.branches(), "main");
+}
+
+#[test]
+fn with_the_option_a_file_of_the_project_goes_straight_to_a_marked_pull_request() {
+    let w = protecting("run-merge", AT_THE_MERGE, &["scripts/a.sh"]);
+    w.write("gh/checks", &checks(&[("checks", "pass"), ("protected", "fail")]));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute"), "the agent is not called for it: {text}");
+    for part in
+        ["wait for you at the merge: scripts/a.sh", "CI passed: 1 check(s)", "add the label `protected-approved`"]
+    {
+        assert!(text.contains(part), "{part}\n{text}");
+    }
+    let body = w.read("gh/body");
+    let (top, rest) = body.split_once("\n<!-- end of protected files -->\n\n").unwrap();
+    assert!(top.starts_with("<!-- gaia: protected files -->\n") && top.ends_with("\n\n- `scripts/a.sh`"), "{body}");
+    assert!(rest.starts_with("It says hello now.\n\nCloses #7."), "{body}");
+    assert!(body.contains("**high** (expected: low)"), "{body}");
+    // The fake GitHub refuses any other command, such as a merge.
+    assert!(!w.read("gh/pr").contains("label") && !w.path("gh/edits").exists(), "{}", w.read("gh/pr"));
+}
+
+#[test]
+fn with_the_option_a_file_of_the_fixed_list_still_waits_before_it_is_sent() {
+    let w = protecting("run-merge-fixed", AT_THE_MERGE, &["AGENTS.md", "scripts/a.sh"]);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert!(code == Some(3) && text.contains("touches protected files: AGENTS.md. Send it?"), "{text}");
+    assert_eq!(w.branches(), "main");
+    w.gaia(&["answer", "7", "yes"]);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute"), "{text}");
+    let top = w.read("gh/body").split_once("<!-- end").unwrap().0.to_string();
+    assert!(top.contains("- `scripts/a.sh`") && !top.contains("AGENTS.md"), "{top}");
+}
+
+#[test]
+fn with_the_option_a_secret_in_a_protected_file_is_still_not_sent() {
+    let w = protecting("run-merge-secret", AT_THE_MERGE, &["scripts/a.sh"]);
+    let key = ["gh", "p_", &"a1".repeat(18)].concat();
+    let write = format!("echo hello > hello.txt; mkdir -p scripts; echo {key} > scripts/a.sh\n{}", answer(REPORT));
+    w.agent(&answer(&CONTRACT.replace("hello.txt", "hello.txt\",\"scripts/a.sh")), &write);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert!(code == Some(4) && !text.contains(&key), "{text}");
+    assert_eq!(w.branches(), "main");
+}
+
+#[test]
+fn a_correction_after_ci_is_about_the_other_checks_and_is_marked_before_it_is_sent() {
+    let w = protecting("run-merge-fix", AT_THE_MERGE, &["scripts/a.sh"]);
+    w.write("gh/checks", &checks(&[("checks", "fail"), ("protected", "fail")]));
+    w.write("gh/checks-next", &checks(&[("checks", "pass"), ("protected", "fail")]));
+    // Only the correction touches the protected file, and the connection fails when its text is sent.
+    let write = "if [ -e hello.txt ]; then mkdir -p scripts; echo x > scripts/a.sh; touch \"$W/gh/no-edit\"; fi";
+    let both = CONTRACT.replace("hello.txt", "hello.txt\",\"scripts/a.sh");
+    w.agent(&answer(&both), &format!("{write}\necho hello > hello.txt\n{}", answer(REPORT)));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(1), "plan execute execute"), "{text}");
+    assert!(w.git("origin.git", &["ls-tree", BRANCH, "scripts"]).is_empty(), "not without the mark");
+
+    fs::remove_file(w.path("gh/no-edit")).unwrap();
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute execute"), "{text}");
+    assert!(!w.git("origin.git", &["ls-tree", BRANCH, "scripts"]).is_empty());
+    assert!(w.read("gh/body").starts_with("<!-- gaia: protected files -->\n"), "{}", w.read("gh/body"));
+}
+
+#[test]
+fn a_check_called_protected_is_an_ordinary_one_without_the_mark() {
+    for (name, option) in [("off", ""), ("on", AT_THE_MERGE)] {
+        let w = protecting(&format!("run-unmarked-{name}"), option, &[]);
+        w.write("gh/checks", &checks(&[("protected", "fail")]));
+        let (code, text) = w.gaia(&["run", "7"]);
+        assert!(code != Some(0) && text.contains("CI failed: protected"), "{text}");
+        assert!(w.log().starts_with("plan execute execute"), "{}", w.log());
+    }
+}
+
+#[test]
+fn the_log_of_the_approval_check_does_not_go_to_the_agent() {
+    let w = protecting("run-merge-log", AT_THE_MERGE, &["scripts/a.sh"]);
+    w.write("gh/checks", &checks(&[("checks", "fail"), ("protected", "fail")]));
+    w.gaia(&["run", "7"]);
+    let request = fs::read_to_string(w.runs(false).pop().unwrap().join("request.md")).unwrap();
+    assert!(request.contains("CI check `checks` failed") && !request.contains("CI check `protected`"), "{request}");
+}
+
+#[test]
+fn the_missing_approval_never_looks_like_a_ci_that_passed() {
+    // It is the only one that is required, and the others still count.
+    let only =
+        r#"[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"protected"}]}}]"#;
+    let w = protecting("run-merge-early", AT_THE_MERGE, &["scripts/a.sh"]);
+    w.write("gh/rules", only);
+    let early = checks(&[("protected", "fail")]);
+    let pending = checks(&[("protected", "fail"), ("checks", "pending")]);
+    let end = checks(&[("protected", "fail"), ("checks", "pass")]);
+    w.write("gh/checks", &format!("{early}\n{early}\n{pending}\n{end}\n"));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, looks(&w)), (Some(0), 4), "{text}");
+    assert!(text.contains("CI passed: 1 check(s)") && text.contains("Only `protected` did not pass"), "{text}");
+
+    // No other one ever shows up.
+    let w = protecting("run-merge-alone", AT_THE_MERGE, &["scripts/a.sh"]);
+    w.write("gh/checks", &early);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert!(code == Some(3) && text.contains("no CI check showed up") && !text.contains("CI passed"), "{text}");
+    let w = protecting("run-merge-no-ci", &format!("{AT_THE_MERGE}allow_no_ci_checks = true\n"), &["scripts/a.sh"]);
+    w.write("gh/checks", &early);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, looks(&w)), (Some(0), 7), "{text}");
+    assert!(text.contains("No CI check to wait for") && text.contains("Only `protected` did not pass"), "{text}");
+}
+
+#[test]
+fn the_approval_that_passed_is_not_a_ci_that_passed() {
+    // With the label, and in a pull request without protected files.
+    for (name, files) in [("approved", &["scripts/a.sh"][..]), ("unmarked", &[])] {
+        for bucket in ["pass", "skipping"] {
+            let w = protecting(&format!("run-merge-{name}-{bucket}"), AT_THE_MERGE, files);
+            w.write("gh/checks", &checks(&[("protected", bucket)]));
+            let (code, text) = w.gaia(&["run", "7"]);
+            assert!(code == Some(3) && text.contains("no CI check showed up") && !text.contains("CI passed"), "{text}");
+            w.write("gh/checks", &checks(&[("protected", bucket), ("checks", "pass")]));
+            let (code, text) = w.gaia(&["run", "7"]);
+            assert!(code == Some(0) && text.contains("CI passed: 1 check(s)"), "{text}");
+        }
+    }
+    let w = protecting("run-merge-pass-no-ci", &format!("{AT_THE_MERGE}allow_no_ci_checks = true\n"), &[]);
+    w.write("gh/checks", &checks(&[("protected", "pass")]));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, looks(&w)), (Some(0), 7), "{text}");
+    assert!(text.contains("No CI check to wait for") && !text.contains("did not pass"), "{text}");
+    // Without the option, it is a check like any other.
+    let w = protecting("run-merge-pass-off", "", &[]);
+    w.write("gh/checks", &checks(&[("protected", "pass")]));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert!(code == Some(0) && text.contains("CI passed: 1 check(s)"), "{text}");
+}

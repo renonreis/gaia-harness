@@ -32,6 +32,17 @@ impl Limits {
     }
 }
 
+/// When the person is asked about what the project protects. What `gaia` protects by itself is always asked about before.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AskProtected {
+    /// Before the change is sent.
+    #[default]
+    Sending,
+    /// In the pull request, where a check holds the merge.
+    Merge,
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Project {
@@ -52,6 +63,8 @@ pub struct Project {
     pub sensitive: Vec<String>,
     /// Paths that are not sent without asking, besides the ones `gaia` already protects.
     pub protected: Vec<String>,
+    /// When the person is asked about the files in `protected`.
+    pub ask_protected: AskProtected,
     pub limits: Limits,
 }
 

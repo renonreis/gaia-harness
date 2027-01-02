@@ -54,7 +54,7 @@ come back.
 Take out the settings that the older version does not know, because it refuses the whole file:
 
 - **In your [`config.toml`](configuration.md):** `cpus`, `memory` and `projects`.
-- **In the `gaia.toml` of each project:** `allow_no_ci_checks`. The file is read from the base branch, so the change has to be there.
+- **In the `gaia.toml` of each project:** `allow_no_ci_checks` and `ask_protected`. The file is read from the base branch, so the change has to be there.
 
 A version from before the [compressed logs](#old-logs) does not read them, and `gaia status <issue>` shows their tools and context as
 `unknown`. Nothing is lost. To have them back as they were:
@@ -647,6 +647,46 @@ With it, `gaia` reaches only the repositories you choose. Without it, `gaia` use
 `gaia` gives it only to `gh` and to the Git commands that reach GitHub. Those go over HTTPS, even if `origin` uses SSH, and your
 Git configuration does not change.
 
+## Protected files at the merge
+With `ask_protected = "merge"`, a change to the files in `protected` goes to a pull request without a question, and the check
+`protected` holds the merge until you approve it. **What is lost:** the code is on GitHub, and runs in CI, before you look at it. If CI
+gives secrets to a script that is in `protected`, think twice.
+
+### Turn it on
+In this order, because **nothing holds the merge before step 3:**
+
+1. Have the check on the default branch: `.github/workflows/rules.yml` and `scripts/rules.sh`. In another project, copy the job `protected`, with the
+   events at the top of the file, and the script. If an Actions policy limits `pull_request_target`, allow that file.
+2. Create the label:
+
+   ```bash
+   gh label create protected-approved --description "The protected files of this pull request were read"
+   ```
+3. Require the check `protected` on the base branch: on GitHub, in Settings > Rules > Rulesets, under "Require status checks to pass". In a
+   pull request that was already open, it only starts after an event, such as a new commit or an edit.
+4. Put `ask_protected = "merge"` in `gaia.toml`, on the base branch. It is for the tasks that start after that.
+
+To turn it off, take out the option first. Approve or close the pull requests that are marked, and only then stop requiring the check.
+
+### Approve
+Read the files of the list, at the top of the pull request, in its latest commit. Then add the label. `gaia` never does it:
+
+```bash
+gh pr edit <number> --add-label protected-approved
+```
+
+- **The check fails and the label is there:** a new commit, an edit of the title or the text, or another label came after it. Read what
+  changed, remove the label and add it again:
+
+  ```bash
+  gh pr edit <number> --remove-label protected-approved
+  gh pr edit <number> --add-label protected-approved
+  ```
+- **"Only `protected` did not pass, because it waits for you":** the task is done. What is missing is your approval and the merge.
+- **The task still asks before sending:** the file is on the fixed list, such as `.github/`, `gaia.toml` or `AGENTS.md`, or the task started before the option.
+- **Who can approve:** anyone who can add labels in the repository. Who can edit the text can also take the mark off.
+- **A pull request that `gaia` did not open has no mark,** so this check passes in it.
+
 ## CI is stuck
 ```bash
 gh pr checks <number>
@@ -663,7 +703,8 @@ gh run list --branch <branch>
   too before you decide.
 - **The pull request has conflicts:** CI does not start, and `gaia` says which files conflict. Merge the base into the branch,
   solve them and push. Then do what the message says: run `gaia run <issue>` again, or ask for the adjustment again.
-- **"no CI check showed up":** GitHub listed no check for about 30 minutes, and none is required. If the project has CI, see
+- **"no CI check showed up":** GitHub listed no check for about 30 minutes, and none is required. The one of
+  [protected files](#protected-files-at-the-merge) does not count, even if it passed. If the project has CI, see
   why it did not start, for example with `gh run list`, and run `gaia run <issue>` again. If it has none, set
   `allow_no_ci_checks = true` in `gaia.toml`, on the base branch. It is only for new tasks: to end this one, review and
   merge the pull request, then run `gaia run <issue>`.
@@ -687,6 +728,7 @@ gh pr checks <number>
 | A required name that no job reports | The job was renamed, or the branch predates the rename | Update the branch. If the name changed on `main`, change it in the ruleset too |
 | `rules` fails before starting | The Actions policy does not allow `pull_request_target` in that file | Check the file in the policy, with the commands below |
 | `rules` fails because of the title or text | The rule worked | Fix the title or text. The check runs again by itself |
+| `protected` fails | The pull request changes protected files, and nobody approved its latest version | Read them and [approve](#approve) |
 
 ```bash
 gh api 'repos/{owner}/{repo}/actions/policies' --jq '.policies[] | "\(.id) \(.name)"'

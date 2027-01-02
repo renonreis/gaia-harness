@@ -451,3 +451,58 @@ fn an_event_only_changes_where_a_key_was() {
     let text = r#"{"a": [ "one", "\u00e9\/", "", 1.0 ,["two" , {"b":["three","\n"]}], "four"], "c": [] }"#;
     assert_eq!(redact("events", text), text, "nor in a list");
 }
+
+/// As in the workflow: the text of the pull request, and what happened to it.
+#[test]
+fn only_adding_the_label_approves_a_marked_pull_request() {
+    let check = |text: &str, action: &str, label: &str| {
+        let mut c = Command::new(project().join("scripts/rules.sh"));
+        let output = run(c.args(["protected", action, label]), text);
+        assert!(matches!(output.status.code(), Some(0 | 1)), "{output:?}");
+        output.status.success()
+    };
+    let marked = gaia::stage::marked("Text.\n", &["scripts/a.sh".into()]);
+    let edited = format!("Note.\r\n{}", marked.replace('\n', "\r\n"));
+    for text in [&marked, &edited] {
+        assert!(!check(text, "opened", ""), "without the approval");
+        assert!(check(text, "labeled", "protected-approved"));
+        // Each one of these after the approval, with the label still there.
+        for (action, label) in [
+            ("synchronize", ""),
+            ("edited", ""),
+            ("reopened", ""),
+            ("labeled", "bug"),
+            ("labeled", "protected-approved-not"),
+            ("unlabeled", "bug"),
+            ("unlabeled", "protected-approved"),
+        ] {
+            assert!(!check(text, action, label), "{action} {label}");
+        }
+        assert!(check(text, "labeled", "protected-approved"), "added again");
+    }
+    for action in ["opened", "synchronize", "labeled"] {
+        assert!(check("Text.\n", action, "") && check("", action, ""), "not marked");
+    }
+}
+
+#[test]
+fn the_check_of_the_protected_files_cannot_write_or_run_the_pull_request() {
+    let all = fs::read_to_string(project().join(".github/workflows/rules.yml")).unwrap();
+    assert!(
+        all.contains("types: [opened, edited, synchronize, reopened, labeled, unlabeled]"),
+        "each one runs it again"
+    );
+    assert!(all.contains("  pull_request_target:\n"), "from the base branch");
+    assert!(!all.contains(": write") && !all.contains("write-all") && !all.contains("secrets."));
+    let job = all.split_once("\n  protected:\n").unwrap().1;
+    assert!(
+        job.contains("permissions:\n      contents: read\n") && job.contains("persist-credentials: false"),
+        "{job}"
+    );
+    // Only the text and the event come from the pull request, as variables, and only one line runs.
+    for line in job.lines().filter(|l| l.contains("${{")) {
+        assert!(["TEXT:", "ACTION:", "LABEL:"].iter().any(|name| line.trim().starts_with(name)), "{line}");
+    }
+    assert!(!job.contains("ref:") && !job.contains("git fetch") && job.matches("run:").count() == 1, "{job}");
+    assert!(job.contains(r#"run: printf '%s' "$TEXT" | scripts/rules.sh protected "$ACTION" "$LABEL""#), "{job}");
+}

@@ -6,6 +6,8 @@
 #   rules.sh secrets < text        rejects keys and tokens with a known format; does not repeat them
 #   rules.sh redact [events] < log  puts a marker in the place of each of them; "events" keeps each line valid JSON
 #   rules.sh pairs <range>         warns about a document that changed without its version in the other language
+#   rules.sh protected <action> <label>  < text of the PR    fails if gaia marked protected files and this event, of
+#                                  GitHub, is not the person adding the label that approves them
 #   rules.sh merge <PR number>     run before merging: checks what GitHub is going to record
 set -euo pipefail
 
@@ -281,6 +283,20 @@ pairs() {
   done <<< "$changed"
 }
 
+# Only the event of adding the label approves, and not the label being there: so a new commit, an edit of the text or anything
+# else takes the approval away, and nothing has to write to the PR. The mark is the one in src/stage.rs.
+protected() {
+  local body; body=$(cat)
+  if [[ $body != *"<!-- gaia: protected files -->"* ]]; then
+    echo "no protected files marked"
+  elif [ "$1" = labeled ] && [ "$2" = protected-approved ]; then
+    echo "protected files approved"
+  else
+    echo "PROTECTED files wait for approval. Read them, then add the label \"protected-approved\", or remove it and add it again" >&2
+    return 1
+  fi
+}
+
 # On squash, GitHub adds co-authors on its own when the commit author and the account e-mail differ.
 # CI cannot see that text before the merge, and rejecting the message requires the Enterprise plan.
 merge() {
@@ -313,6 +329,7 @@ case "${1:-}" in
   redact) redact "${2:-text}" ;;
   commits) shift; commits "$@" ;;
   pairs) pairs "${2:?range required}" ;;
+  protected) protected "${2:?action required}" "${3:-}" ;;
   merge) merge "${2:?PR number required}" ;;
-  *) sed -n '2,9s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,11s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 esac

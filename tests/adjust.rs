@@ -975,3 +975,46 @@ fn an_adjustment_that_makes_the_text_too_long_shows_less_of_the_review_or_waits_
     assert!(w.read("gh/body").starts_with("Shorter.\n\n<!-- adjustment after"));
     assert_eq!(commits(&w), "feat: say hello | feat: say bye");
 }
+
+#[test]
+fn an_adjustment_adds_its_protected_files_to_the_top_before_its_commit() {
+    let w = World::new("adjust-protected");
+    w.write(
+        "repo/gaia.toml",
+        "checks = [\"sh check.sh\"]\nprotected = [\"scripts/\", \"bye.txt\"]\nask_protected = \"merge\"\n",
+    );
+    w.commit("chore: ask at the merge");
+    let first = CONTRACT.replace("hello.txt", "hello.txt\",\"scripts/a.sh");
+    w.agent(
+        &answer(&first),
+        &format!("echo hello > hello.txt; mkdir -p scripts; echo a > scripts/a.sh\n{}", answer(REPORT)),
+    );
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(0), "{text}");
+    w.agent(&answer(&contract()), &format!("echo bye > bye.txt\n{}", answer(&report())));
+
+    // Without the mark, nothing would hold the commit at the merge.
+    w.write("gh/no-edit", "");
+    let (code, text) = w.gaia(&ADJUST);
+    assert_eq!((code, commits(&w).as_str()), (Some(1), "feat: say hello"), "{text}");
+    fs::remove_file(w.path("gh/no-edit")).unwrap();
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute plan execute"), "{text}");
+    assert_eq!(commits(&w), "feat: say hello | feat: say bye");
+
+    let body = w.read("gh/body");
+    assert!(body.starts_with("<!-- gaia: protected files -->\n"), "{body}");
+    assert!(
+        body.contains("\n\n- `scripts/a.sh`\n- `bye.txt`\n<!-- end of protected files -->\n\nIt says hello"),
+        "{body}"
+    );
+    assert_eq!((body.matches("## Protected files").count(), body.matches("## Adjustment").count()), (1, 1), "{body}");
+    assert!(!w.read("gh/edits").contains("label"), "gaia never approves");
+
+    // One that touches none of them leaves the mark there.
+    let other = |text: String| text.replace("bye.txt", "later.txt");
+    w.agent(&answer(&other(contract())), &format!("echo later > later.txt\n{}", answer(&report())));
+    let (code, text) = w.gaia(&ADJUST);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(w.read("gh/body").starts_with(body.split_once("It says").unwrap().0), "{}", w.read("gh/body"));
+}

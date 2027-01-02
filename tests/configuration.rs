@@ -103,3 +103,15 @@ fn a_size_that_is_zero_or_invalid_starts_nothing() {
     }
     assert!(!w.path("state/created").exists() && !w.path("log").exists());
 }
+
+#[test]
+fn the_person_is_asked_about_protected_files_before_sending_unless_the_project_says_otherwise() {
+    use gaia::config::{AskProtected, Project};
+    let read = |text: &str| Project::parse(Some(text), true).map(|p| p.ask_protected);
+    assert_eq!(read("").unwrap(), AskProtected::Sending);
+    assert_eq!(read("ask_protected = \"sending\"").unwrap(), AskProtected::Sending);
+    assert_eq!(read("ask_protected = \"merge\"").unwrap(), AskProtected::Merge);
+    for wrong in ["\"Merge\"", "\"never\"", "true", "\"\""] {
+        assert!(read(&format!("ask_protected = {wrong}")).is_err(), "{wrong}");
+    }
+}

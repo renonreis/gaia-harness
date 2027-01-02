@@ -331,6 +331,44 @@ pub fn add_section(body: &str, name: &str, section: &str) -> String {
     }
 }
 
+/// What `scripts/rules.sh protected` looks for in the text of a pull request. Both have to stay the same.
+const MARK: &str = "<!-- gaia: protected files -->";
+const END_OF_MARK: &str = "\n<!-- end of protected files -->";
+/// The CI check that fails while a marked pull request has no approval, and the label with which the person gives it.
+pub const APPROVAL_CHECK: &str = "protected";
+pub const APPROVAL_LABEL: &str = "protected-approved";
+
+pub fn is_marked(body: &str) -> bool {
+    body.contains(MARK)
+}
+
+/// Puts these protected files at the top of the text of a pull request, next to the ones that are already there. The
+/// rest stays as it was.
+pub fn marked(body: &str, files: &[String]) -> String {
+    if files.is_empty() {
+        return body.into();
+    }
+    let parts = body.split_once(MARK).and_then(|(before, rest)| {
+        let (list, after) = rest.split_once(END_OF_MARK)?;
+        Some((list, format!("{before}{}", after.trim_start_matches('\n'))))
+    });
+    let (list, rest) = parts.unwrap_or_else(|| ("", body.into()));
+    let mut lines: Vec<String> = list.lines().filter(|l| l.starts_with("- `")).map(String::from).collect();
+    for f in files {
+        // The agent chose the name, which must not end the code and become a mention or a link.
+        let line = format!("- `{}`", f.replace('`', "'"));
+        if !lines.contains(&line) {
+            lines.push(line);
+        }
+    }
+    format!(
+        "{MARK}\n## Protected files\nNobody was asked about these files before this was sent. Read what changes in them, and \
+         then add the label `{APPROVAL_LABEL}`. A new commit, an edit or another label takes the approval away: remove the \
+         label and add it again.\n\n{}{END_OF_MARK}\n\n{rest}",
+        lines.join("\n")
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -452,6 +490,33 @@ mod tests {
         assert!(body.contains("\nsecond\n") && !body.contains("feat: a") && body.ends_with("A note."), "{body}");
         let body = add_section(&body, "def", "third");
         assert!(body.contains("second") && body.ends_with("third\n<!-- end of adjustment -->\n"), "{body}");
+    }
+
+    #[test]
+    fn the_protected_files_are_at_the_top_and_each_one_only_once() {
+        let files = |all: &[&str]| all.iter().map(|f| f.to_string()).collect::<Vec<_>>();
+        assert_eq!(marked("Text.\n", &[]), "Text.\n");
+        let first = marked("Text.\n", &files(&["scripts/a.sh"]));
+        assert!(
+            first.starts_with(MARK)
+                && first.ends_with("\n\n- `scripts/a.sh`\n<!-- end of protected files -->\n\nText.\n")
+        );
+        assert!(is_marked(&first) && !is_marked("Text.\n"));
+        assert_eq!(marked(&first, &files(&["scripts/a.sh"])), first, "the same");
+        assert_eq!(marked(&first, &[]), first, "the mark stays");
+        // The person wrote above it.
+        let second = marked(&format!("Note.\n\n{first}"), &files(&["scripts/b.sh"]));
+        assert!(second.starts_with(MARK) && second.ends_with("-->\n\nNote.\n\nText.\n"), "{second}");
+        assert!(
+            second.contains("\n- `scripts/a.sh`\n- `scripts/b.sh`\n") && second.matches(MARK).count() == 1,
+            "{second}"
+        );
+        // A name cannot end the list or the code.
+        let odd = marked("Text.", &files(&["scripts/<!-- end of protected files -->`@x`"]));
+        assert!(
+            odd.contains("-->'@x'`\n<!-- end") && marked(&odd, &files(&["scripts/b.sh"])).contains("'@x'`\n- `"),
+            "{odd}"
+        );
     }
 
     fn decided() -> Report {
