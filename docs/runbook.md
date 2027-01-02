@@ -45,6 +45,9 @@ Before going back, finish or cancel every task that `gaia status` does not show 
 does not know all the stages, answers and outcomes of a newer one, and could send what you did not accept. The kinds of the stops
 stay in the record and are not shown.
 
+The waits for you stay in the record too, and the older version ignores them. For a task that it changes, they are `unknown` when you come back to
+the newer one.
+
 The merges and the findings of the reviews stay in the record, and the older version ignores them. A task that it starts has
 its merge as `unknown` when you come back to the newer one, until GitHub confirms it.
 
@@ -343,6 +346,27 @@ steps, one line each: another `gaia run` is another wait. The times are the ones
 After [going back to an earlier version](#go-back-to-the-previous-version), these details stay in the record and are not shown. What that version
 runs is `unknown` later.
 
+## See how long a task waited for you
+```bash
+gaia status <issue>
+```
+
+After the waits for CI comes one line for each time that the task waited for you:
+
+```
+Wait for you: question (contract), started 2026-12-31 10:03:20, ended 2026-12-31 12:13:20, duration 2 h 10 min
+
+Wait for you: ci, started 2026-12-31 12:30:00, still going on, duration until now 45 min 12 s
+```
+
+- **It ends** with your last missing answer, or when the next `gaia run` starts an attempt or looks at CI. Canceling, starting over, an adjustment or
+  a merge that `gaia` sees also end it. A run that stops before that, for the same reason, does not.
+- **After a no about security** it still goes on: the task only continues with a yes, or if you start over.
+- **`Waits for you: unknown`:** the version that ran it did not record this. With `until` and a time, the ones after it are recorded.
+- **`ended unknown`:** an earlier version ended it, after you [went back to it](#go-back-to-the-previous-version).
+
+`gaia report` [adds them up](#see-what-each-project-used-in-a-period).
+
 ## See what a task used of this computer
 ```bash
 gaia status <issue>
@@ -394,7 +418,7 @@ gaia report                                         # the last 30 days, today in
 gaia report --since 2026-12-01 --until 2026-12-31   # both days included
 ```
 
-It works from any folder and shows every project of the record with a step in the period. With only `--until`, the period is the 30 days that end
+It works from any folder and shows every project of the record with a step, or a wait for you, in the period. With only `--until`, the period is the 30 days that end
 there; with only `--since`, it goes until today.
 
 - **What counts** is each step that started in these days, in the local time of this computer. A step that goes past midnight counts whole on
@@ -404,6 +428,12 @@ there; with only `--since`, it goes until today.
 - **Time:** of the agent and of the checks. `unknown in 1 step(s)` means that the real time may be higher. A check that was cut
   adds the time until then. If `gaia` itself died, the check at work left no time, so its step appears as `unknown`. So does a step that
   was cut without a cut check in the record, because an earlier version did not record it.
+- **`Waited for you`** is how long the tasks waited for an answer, or for anything only you can solve, such as a failure, a limit or CI that did
+  not pass. Then comes each reason, as in the stops below. Each wait counts whole on the day it started, so one that started before the period does not
+  appear. Tasks that waited at the same time add up. See [each wait of a task](#see-how-long-a-task-waited-for-you).
+  - **`still going on, counted until now`:** those waits did not end yet, so the number grows each time you look.
+  - **`unknown in 1 task(s)`:** part of its waits was not recorded, because an earlier version ran it. It is not zero.
+  - **Not here:** the waits for CI, for the usage limit and for the queue, and the time after `gaia stop` or after `gaia` died.
 - **Stops** have the [kind](architecture.md#the-kind-of-a-stop) that `gaia status` shows:
 
   | Reason | What happened |

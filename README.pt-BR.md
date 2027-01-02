@@ -15,7 +15,7 @@ pasta do projeto:
 gaia run 12                    # leva a issue 12 até um pull request; rode de novo pra continuar
 gaia queue                     # continua as tarefas começadas e depois roda as issues novas aprovadas dos projetos que você listou
 gaia status                    # todas as tarefas; com um número, os detalhes de uma
-gaia report                    # custo, tempo, paradas e pull requests de cada projeto nos últimos 30 dias
+gaia report                    # custo, tempo, paradas, esperas por você e pull requests de cada projeto nos últimos 30 dias
 gaia answer 12 "keep the data" # responde a uma pergunta que parou a tarefa
 gaia correct 12 "rename the flag to --quiet" --why "clearer for beginners" --apply
 gaia stop                      # para tudo o que está em andamento neste computador e guarda o que foi escrito
@@ -126,14 +126,16 @@ A leitura é feita por fora, mais ou menos uma vez por segundo, então um pico m
 O [runbook](docs/runbook.pt-BR.md#logs-antigos) diz como ler um log comprimido.
 
 ### O que cada projeto usou num período
-O `gaia report --since 2026-12-01 --until 2026-12-31` mostra, por projeto, o custo, o tempo, por que as tarefas pararam e os pull
-requests delas. Sem datas, são os últimos 30 dias. Ele funciona de qualquer pasta e só lê o registro:
+O `gaia report --since 2026-12-01 --until 2026-12-31` mostra, por projeto, o custo, o tempo, quanto as tarefas esperaram por
+você, por que elas pararam e os pull requests delas. Sem datas, são os últimos 30 dias. Ele funciona de qualquer pasta e só lê o registro:
 
 ```
 o/r: 9 step(s) of 3 task(s)
   Charged to an API key, about: US$ 0.75.
   Estimate at API prices, with a subscription: US$ 6.40. Without the cost of 1 step(s).
   Agent: 52 min 7 s, and unknown in 1 step(s). Checks: 11 min 30 s
+  Waited for you: 1 d 2 h 10 min (1 still going on, counted until now)
+    - question (contract): 1 d 2 h 10 min (1 still going on, counted until now)
   Stops:
     - question (contract): 2
     - usage: 1
@@ -142,7 +144,9 @@ o/r: 9 step(s) of 3 task(s)
 ```
 
 Cobrança, estimativa e custo de origem desconhecida nunca são somados, e o que não foi registrado é `unknown`, nunca zero. Cada
-parada tem o tipo que o `gaia status` mostra, e cada pull request o merge que o `gaia` registrou, ou `none seen`. O
+parada tem o tipo que o `gaia status` mostra, e cada pull request o merge que o `gaia` registrou, ou `none seen`. Uma
+espera por você vai de quando a tarefa parou até a sua última resposta que faltava, ou até a próxima execução que avançou. O
+`gaia status <issue>` mostra cada uma de uma tarefa. Esperas de antes de o `gaia` registrar isso são `unknown`. O
 [runbook](docs/runbook.pt-BR.md#ver-o-que-cada-projeto-usou-num-período) explica o que conta e o que cada motivo significa.
 
 ## Documentação

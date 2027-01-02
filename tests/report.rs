@@ -112,12 +112,14 @@ fn projects_are_apart_and_only_steps_that_started_in_these_local_days_count() {
 o/one: 3 step(s) of 1 task(s)
   Estimate at API prices, with a subscription: US$ 7.00.
   Agent: 30 s. Checks: 0 s
+  Waited for you: none
   Stops: none
   Pull requests: none recorded
 
 o/two: 1 step(s) of 1 task(s)
   Estimate at API prices, with a subscription: US$ 0.25.
   Agent: 10 s. Checks: 0 s
+  Waited for you: none
   Stops: none
   Pull requests: none recorded
 ";
@@ -273,12 +275,14 @@ fn what_the_record_does_not_have_is_unknown_and_never_zero() {
 o/charged: 1 step(s) of 1 task(s)
   Charged to an API key, about: unknown. Without the cost of 1 step(s).
   Agent: 5 s. Checks: 0 s
+  Waited for you: none
   Stops: none
   Pull requests: none recorded
 
 o/lost: 1 step(s) of 1 task(s)
   Unknown if charged or an estimate, at API prices: unknown. Without the cost of 1 step(s).
   Agent: unknown. Checks: unknown
+  Waited for you: none
   Stops:
     - interrupted: 1
   Pull requests: 1
@@ -287,6 +291,7 @@ o/lost: 1 step(s) of 1 task(s)
 o/part: 3 step(s) of 1 task(s)
   Estimate at API prices, with a subscription: US$ 2.00. Without the cost of 1 step(s).
   Agent: 20 s, and unknown in 1 step(s). Checks: 3 s, and unknown in 2 step(s)
+  Waited for you: none
   Stops:
     - interrupted: 1
     - unknown: 2
@@ -469,4 +474,79 @@ fn it_only_reads_and_calls_nobody() {
     assert!(output.status.success() && output.stderr.is_empty(), "{output:?}");
     assert!(before == all(), "the record is the same");
     assert!(!r.folder.0.join("runs").exists(), "no run started");
+}
+
+impl Report {
+    /// The task waited for the person from this time in UTC, for these seconds. Without them, it still does.
+    fn waited(&self, t: &mut Task, kind: Kind, started: &str, seconds: Option<u64>) {
+        self.leave(t, "running", None);
+        self.record.went_on(t.id).unwrap();
+        self.leave(t, "waiting", Some(kind));
+        let last = "id = (SELECT max(id) FROM person_waits)";
+        self.db.execute(&format!("UPDATE person_waits SET started = unixepoch(?1) WHERE {last}"), [started]).unwrap();
+        if let Some(seconds) = seconds {
+            self.record.end_person_wait(t.id).unwrap();
+            self.db.execute(&format!("UPDATE person_waits SET ended = started + ?1 WHERE {last}"), [seconds]).unwrap();
+        }
+    }
+}
+
+#[test]
+fn the_time_waited_for_the_person_is_shown_for_each_project_and_reason() {
+    let r = Report::new("report-waited");
+    let (mut one, mut two) = (r.task("o/one", 7, "running", None), r.task("o/two", 7, "running", None));
+    r.step(&one, DAY, Some("passed"), &estimate(0.0));
+    r.step(&two, DAY, Some("passed"), &estimate(0.0));
+    r.waited(&mut one, Kind::Ci, "2026-12-01 02:59:59", Some(50_000)); // still November here
+    r.waited(&mut one, Kind::Ci, "2026-12-01 03:00:00", Some(40));
+    r.waited(&mut one, Kind::Ci, "2026-12-10 12:00:00", Some(3600));
+    // Whole on the day it started, also if it ends after the period.
+    r.waited(&mut one, Kind::Error, "2027-01-01 02:59:59", Some(2 * 86400 + 60));
+    r.waited(&mut one, Kind::Error, "2027-01-01 03:00:00", Some(50_000));
+    r.record.ask(two.id, "protected", "Send it?", "read it").unwrap();
+    r.waited(&mut two, Kind::Question, DAY, Some(61));
+    // Without a step in the period, such as when its pull request is closed later.
+    let mut late = r.task("o/late", 7, "running", None);
+    r.waited(&mut late, Kind::Other, DAY, Some(5));
+    let text = r.december();
+    for (project, waited) in [
+        ("o/one: 1 step(s) of 1 task(s)", "2 d 1 h 1 min\n    - ci: 1 h 0 min\n    - error: 2 d 0 h 1 min"),
+        ("o/two: 1 step(s) of 1 task(s)", "1 min 1 s\n    - question (protected): 1 min 1 s"),
+        ("o/late: 0 step(s) of 0 task(s)", "5 s\n    - other: 5 s"),
+    ] {
+        let part = text.split("\n\n").find(|part| part.starts_with(project)).unwrap_or_else(|| panic!("{text}"));
+        assert!(part.contains(&format!("\n  Waited for you: {waited}\n  Stops:")), "{text}");
+    }
+}
+
+#[test]
+fn a_wait_that_goes_on_counts_until_now_and_one_from_before_is_unknown() {
+    let r = Report::new("report-waiting");
+    let now = |ago: &str| -> String { r.db.query_row("SELECT datetime('now', ?1)", [ago], |r| r.get(0)).unwrap() };
+    let waited = |repo: &str| {
+        let (_, text) = r.gaia(&[]);
+        let part = text.split("\n\n").find(|part| part.starts_with(repo)).unwrap_or_else(|| panic!("{text}"));
+        part.split_once("  Waited for you: ").unwrap().1.split_once("\n  Stops:").unwrap().0.to_string()
+    };
+    let (mut open, mut old) = (r.task("o/open", 7, "running", None), r.task("o/old", 7, "running", None));
+    for t in [&open, &old] {
+        r.step(t, &now("-4 days"), Some("passed"), &estimate(0.0));
+    }
+    r.waited(&mut open, Kind::Ci, &now("-4 days"), Some(3600));
+    r.waited(&mut open, Kind::Ci, &now("-3 days"), None);
+    let going = "(1 still going on, counted until now)";
+    assert_eq!(waited("o/open"), format!("3 d 1 h 0 min {going}\n    - ci: 3 d 1 h 0 min {going}"));
+    r.record.end_person_wait(open.id).unwrap();
+    assert!(!waited("o/open").contains("going on"));
+
+    // As the version before this left it.
+    r.db.execute("UPDATE tasks SET state = 'waiting', waits_seen = NULL WHERE id = ?1", [old.id]).unwrap();
+    assert_eq!(waited("o/old"), "unknown in 1 task(s)");
+    // It goes on with this one, and what comes now is known.
+    r.waited(&mut old, Kind::Gate, &now("-60 seconds"), Some(7));
+    assert_eq!(waited("o/old"), "7 s, and unknown in 1 task(s)\n    - gate: 7 s");
+    // Back to the version before, which ends a wait and does not say so.
+    r.waited(&mut old, Kind::Disk, &now("-50 seconds"), None);
+    r.db.execute("UPDATE tasks SET state = 'done', updated = '2030-01-01 00:00:00' WHERE id = ?1", [old.id]).unwrap();
+    assert_eq!(waited("o/old"), "7 s, and unknown in 1 task(s)\n    - disk: unknown in 1 wait(s)\n    - gate: 7 s");
 }

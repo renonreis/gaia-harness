@@ -521,3 +521,54 @@ fn an_answer_about_the_contract_starts_the_count_of_wrong_ones_again() {
         }
     }
 }
+
+/// The reason of each wait for the person, and how it is in the record.
+fn waits(w: &World) -> String {
+    let record = rusqlite::Connection::open(w.path("state/gaia.db")).unwrap();
+    let sql = "SELECT coalesce(group_concat(reason || ' ' || state, '; ' ORDER BY id), '') FROM person_waits";
+    record.query_row(sql, [], |r| r.get(0)).unwrap()
+}
+
+#[test]
+fn the_wait_for_the_person_ends_when_they_answer_or_the_task_goes_on() {
+    let w = world("decision-waits", "true");
+    w.reviewer(&deciding(&[("It opens a door", true), ("It says hello", false)]));
+    assert_eq!(w.gaia(&RUN).0, Some(3));
+    let question = "question (review, security)";
+    assert_eq!(waits(&w), format!("{question} open"));
+    // A no about security still waits, and so does the other question. Running it again does not change that.
+    for answer in [&["no"][..], &["yes"]] {
+        assert_eq!(w.gaia(&[&["answer", "7"], answer].concat()).0, Some(0));
+        assert_eq!(w.gaia(&RUN).0, Some(3));
+        assert_eq!(waits(&w), format!("{question} open"));
+    }
+    assert_eq!(w.gaia(&["answer", "7", "no", "--instead", "Say it louder"]).0, Some(0));
+    assert_eq!(waits(&w), format!("{question} ended"));
+    // The author did not do it, and only a yes sends what was checked.
+    for _ in 0..2 {
+        assert_eq!(w.gaia(&RUN).0, Some(3));
+        assert_eq!(waits(&w), format!("{question} ended; question open"));
+    }
+    assert_eq!(w.gaia(&["answer", "7", "yes"]).0, Some(0));
+    assert_eq!(waits(&w), format!("{question} ended; question ended"));
+    assert_eq!(w.gaia(&RUN).0, Some(0));
+    assert_eq!(waits(&w), format!("{question} ended; question ended"));
+}
+
+#[test]
+fn the_wait_after_a_failure_ends_only_with_a_run_that_gets_somewhere_or_with_the_end_of_the_task() {
+    let w = world("decision-waits-failure", "true");
+    w.reviewer(&review("[]"));
+    w.write("state/docker-down", "");
+    for _ in 0..2 {
+        assert_ne!(w.gaia(&RUN).0, Some(0));
+        assert_eq!(waits(&w), "error open");
+    }
+    fs::remove_file(w.path("state/docker-down")).unwrap();
+    w.write("gh/checks", &PASS.replace("pass", "cancel"));
+    assert_eq!(w.gaia(&RUN).0, Some(3));
+    assert_eq!(waits(&w), "error ended; ci open");
+    w.write("gh/state", "MERGED");
+    assert_eq!(w.gaia(&RUN).0, Some(0));
+    assert_eq!(waits(&w), "error ended; ci ended");
+}

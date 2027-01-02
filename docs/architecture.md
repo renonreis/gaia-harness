@@ -86,9 +86,9 @@ flowchart TB
 | Instructions | `stages/` | What the agent reads in each stage |
 | Contract checks | `src/stage.rs` | Compares what was promised with what was written |
 | Guards | `src/guard.rs` | Texts, secrets, protected paths and risk. Writes the logs of a run, [without the keys that it knows](#what-stays-out-of-the-logs) |
-| Record | `src/record.rs` | One SQLite file for every project: tasks, with the limits that the person lowered and how many times each was cut, attempts, the [kind of each stop](#the-kind-of-a-stop), cost and what paid for it, the usage limit that each attempt reached and when it comes back, what its sandboxes used of this computer, [each check and each wait for CI](#how-the-checks-and-ci-are-recorded), questions, corrections, the merge of each pull request and what each review found (see [what was delivered](#what-was-delivered)). It also makes and checks a [copy of itself](#copies-of-the-record) |
+| Record | `src/record.rs` | One SQLite file for every project: tasks, with the limits that the person lowered and how many times each was cut, attempts, the [kind of each stop](#the-kind-of-a-stop), cost and what paid for it, the usage limit that each attempt reached and when it comes back, what its sandboxes used of this computer, [each check and each wait for CI](#how-the-checks-and-ci-are-recorded), [each wait for the person](#how-the-waits-for-the-person-are-recorded), questions, corrections, the merge of each pull request and what each review found (see [what was delivered](#what-was-delivered)). It also makes and checks a [copy of itself](#copies-of-the-record) |
 | Usage | `src/usage.rs` | Time, turns, tokens, cost and tools of each stage, from what Claude Code reports. For one that was cut, see [below](#what-a-cut-step-used). A charge and an estimate are never added together. From the events already recorded, also how much the context grew after each turn, which is exact, and an estimate of what each command brought into it. There, an image weighs by its pixels, and is `unknown` without them |
-| Report | `src/report.rs` | Cost, time, stops and pull requests of each project in a period, only from the record. Each stop has its [kind](#the-kind-of-a-stop), and one from before the kinds keeps the name of its outcome. It does not interpret the texts of the reasons, and does not ask GitHub about a merge. See [how to read it](runbook.md#see-what-each-project-used-in-a-period) |
+| Report | `src/report.rs` | Cost, time, waits for the person, stops and pull requests of each project in a period, only from the record. Each stop has its [kind](#the-kind-of-a-stop), and one from before the kinds keeps the name of its outcome. It does not interpret the texts of the reasons, and does not ask GitHub about a merge. See [how to read it](runbook.md#see-what-each-project-used-in-a-period) |
 | Failed tests | `src/checks.rs` | Reads the names of the tests that failed from what a check printed |
 | Measures | `src/measure.rs` | CPU, memory and disk of each sandbox and proxy, of each check and of each long command of the agent. See [how it is measured](#what-a-step-uses-of-this-computer) |
 | Retention | `src/keep.rs` | Copies of the project and of the record, worktrees, and the locks of what is at work. Compresses old logs, and deletes them only when the person asks. See [how long logs are kept](#how-long-logs-are-kept) |
@@ -319,6 +319,22 @@ shows the merge of each pull request. No command counts the findings yet.
   that one may not get another. The number of the format did not change: an earlier version still reads and writes the record, and ignores the
   new tables.
 - **It stays here.** Only `gaia status <issue>` shows it.
+
+## How the waits for the person are recorded
+- **What is a wait:** a task that ends up `waiting`, `failed` or `stopped`, or a question at the terminal, which does not stop the task. `gaia stop`, a
+  crash, the usage limit, CI at work and the queue are not waits for the person. CI that did not pass is.
+- **What is kept:** the reason, which is the [kind of the stop](#the-kind-of-a-stop) with the kinds of its questions, as in
+  `question (protected)`, the start and the end.
+- **When it ends:** with the last answer that was missing, with the next run that got somewhere, or when the task is given up, started over,
+  adjusted or seen as merged. A run gets somewhere when an attempt or a wait for CI starts. One that stops before that, for the same reason, leaves
+  the same wait going on. A no about security still waits, because the task cannot go on without a yes.
+- **It is written together with the state,** in `save`, `answer` and `save_merge` of `src/record.rs`, so a crash never leaves one without
+  the other. It decides nothing.
+- **It is in a table of its own,** `person_waits`, and in two columns of the task. The number of the format did not change: an earlier version
+  still opens the record, and ignores all of it.
+- **What is not known** stays so. `waits_seen` says how this version left the task. If an earlier version changed it after that, or started it,
+  its waits are `unknown` until this version goes on with it, and one that was going on has an `unknown` end. So none that ended seems to go on.
+- **It stays here.** Only `gaia report` and `gaia status <issue>` show it.
 
 ## What a step uses of this computer
 While a step works, the operation `measure` asks Docker, through its socket on this computer, what each sandbox of that run
