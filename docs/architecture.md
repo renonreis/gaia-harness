@@ -143,6 +143,8 @@ flowchart TB
 6. **Publish.** Code computes the risk and refuses secrets and AI attribution, in the title, which is also
    the commit message, and in the text. If there are protected files, it waits for the person. Then it commits,
    pushes and opens the pull request, with hooks turned off.
+   What the agent decided on its own comes at the top of the text, after the summary and the line that closes the issue
+   and before the risk, so that the person reads it first. Without decisions, that section is left out.
    The text ends with what the review of that content found. If a part is about security, it shows none of it, and the
    terminal says so. See [ADR 23](adr/0023-the-pull-request-shows-the-review-as-data.md).
    It shows at most 20 items and counts the rest. GitHub accepts 65,536 characters in the text. Near that, the new review
@@ -197,7 +199,8 @@ It also has the CPUs and memory that this `gaia` started with: they stay the sam
 **Adjustment.** With `gaia correct --apply`, what the person asks for becomes a new task on the same branch, from the
 latest commit of the pull request, and goes through the stages 2 to 7. The contract and the difference are about the
 adjustment alone, and the limits below count from zero for each one. Publishing adds a commit and a section to the text
-of the pull request, and stops if the branch changed in the meantime. The contracts of the earlier adjustments go along
+of the pull request, and stops if the branch changed in the meantime. In that section, the decisions of the
+adjustment come after its summary and before its risk. The contracts of the earlier adjustments go along
 only if their commits are in the branch, also after a rebase. The commit that is being sent is kept in
 `refs/gaia/sending/`, in your clone, until it is known that it got there or was refused: after a push that only seemed
 to fail, the message says that the work may be there. The project's rules come from the last commit that
