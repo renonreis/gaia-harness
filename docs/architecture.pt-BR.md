@@ -79,7 +79,7 @@ flowchart TB
 
 | Parte | Onde | Papel |
 |---|---|---|
-| Tarefa | `src/task.rs` | Pega a issue, passa pelas etapas e registra como cada uma terminou |
+| Tarefa | `src/task.rs` | Pega a issue, passa pelas etapas e registra como cada uma terminou. O [modelo e o esforço](configuration.pt-BR.md) de um passo são escolhidos uma vez, pela etapa dele: o registro, o agente e a verificação de que o modelo não mudou recebem os mesmos. Tudo o que escreve código de novo usa os da escrita |
 | Fila | `src/queue.rs` | Continua uma tarefa começada, ou escolhe a próxima issue aprovada dos projetos listados se menos de 3 coisas esperam a pessoa. Não dá mais tempo e não pergunta. Veja o [ADR 29](adr/0029-a-queue-starts-approved-issues.md) e o [ADR 30](adr/0030-the-queue-goes-on-with-started-tasks.md). Sem a API, mantém a tarefa e para: [ADR 37](adr/0037-without-the-api-the-queue-keeps-the-task.md). Não começa nada antes da volta de um limite de uso, mesmo depois de parada: [ADR 31](adr/0031-the-queue-remembers-the-usage-limit.md) |
 | Etapas | `src/plan.rs`, `src/write.rs`, `src/publish.rs` | Contrato; código e checks; pull request e CI |
 | Ajuste | `src/adjust.rs` | Começa uma tarefa a partir de um pull request já aberto e põe mais um commit nele |
@@ -465,7 +465,7 @@ As camadas de proteção, e o que elas não cobrem, estão na [documentação do
 | O agente consegue ler o token ou a chave de API do modelo | O Claude Code precisa dele. Ele só entra durante a tarefa, e a rede é restrita. Na dúvida, revogue |
 | Os contêineres dividem o kernel com o computador do Docker | Uma máquina virtual por sandbox isolaria mais. Veja o [ADR 1](adr/0001-docker-behind-a-replaceable-layer.md) |
 | O proxy filtra por nome, e o domínio do modelo fica em servidores compartilhados | Risco baixo: nos testes, só outro site do mesmo provedor foi alcançado |
-| Uma recusa do modelo termina a execução | O Claude Code trocaria de modelo sozinho. Isso está desligado, então o modelo do registro é o que respondeu |
+| Uma recusa do modelo termina a execução | O Claude Code trocaria de modelo sozinho. Isso está desligado, então o modelo do registro, que é o daquela etapa, é o que respondeu |
 | O limite de disco é uma conferência a cada segundo, não uma parede | Serve pra acidentes. Um arquivo escondido de propósito pode encher o disco por um tempo, e um sandbox sem resposta também, por até 30 segundos. O espaço livre deste computador é conferido à parte, o tempo todo. O Docker precisa de mais privilégios pra dar tamanho fixo a um volume |
 | Sem um token do GitHub, o `gaia` usa o login da pessoa | Ele avisa toda vez. O [runbook](runbook.pt-BR.md#o-token-do-github) explica como restringir |
 | Uma mudança perigosa num arquivo comum sai como risco médio | Caminhos não explicam a intenção. Uma pessoa lê todo pull request |

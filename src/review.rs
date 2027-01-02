@@ -791,14 +791,15 @@ impl Harness {
         let minutes = all.saturating_sub(start.elapsed()).as_secs() / 60;
         // Without the advice about the sandbox: it is about commands, and the reviewer has none.
         let (instructions, schema) = (REVIEW.replace("@MINUTES@", &minutes.to_string()), schema());
+        let (model, effort) = self.model_and_effort();
         let mut ask = |text: &str, session: Option<&str>| {
             let request = agent::Request {
                 sandbox: NAME,
                 text,
                 instructions: &instructions,
                 schema: &schema,
-                model: self.model(),
-                effort: self.effort(),
+                model,
+                effort,
                 tools: stage::REVIEW_TOOLS,
                 resume: session,
             };
@@ -895,6 +896,7 @@ fn review(f: &Files, change: &[u8], told: &str, report: &str, uses: &mut Vec<Usa
         found => found?,
     };
     let h = task::open(task::Options::default(), repo, state)?;
+    h.role.set(config::Role::Review);
     let t = Task { base_commit, ..Task::default() };
     let rules = h.rules(&t)?;
     keep::seen(&h.repo, &t.base_commit, change, "Review that part yourself, and give a change without it")?;

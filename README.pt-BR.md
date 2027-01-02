@@ -60,7 +60,7 @@ Todo `gaia run` termina com o tempo total, os tokens e o custo deles. Ele diz se
 valor (`Charged to an API key`) ou se ele é só uma estimativa, com assinatura (`Estimate at API prices`). Os dois numa tarefa aparecem
 à parte, nunca somados. Uma etapa de antes de o `gaia` registrar isso é `Unknown`: ele não adivinha. O pull request não mostra custo.
 
-O `gaia status <issue>` mostra o mesmo por etapa, com os turnos dela, e também cada ferramenta, comando, ferramenta MCP, skill e busca na web:
+O `gaia status <issue>` mostra o mesmo por etapa, com o modelo, o esforço e os turnos dela, e também cada ferramenta, comando, ferramenta MCP, skill e busca na web:
 quantas vezes, por quanto tempo e quanto devolveu.
 
 Uma etapa interrompida, que falhou sem resultado ou que ficou sem tempo mostra o que se sabia até ali: o tempo que o `gaia` mediu, e os turnos e os
@@ -201,7 +201,7 @@ Cada `install` acrescenta uma linha a `~/.local/state/gaia/installs.log` com o t
 
 - **O projeto,** em `gaia.toml`. Ele é lido da branch base, então uma tarefa não consegue mudar as próprias regras.
 - **Você,** em `~/.config/gaia/`, fora deste repositório. Sem essa pasta, tudo funciona com padrões neutros.
-  - **`config.toml`:** as suas opções, como o modelo, os limites e os domínios que você permite.
+  - **`config.toml`:** as suas opções, como o modelo e o esforço de cada etapa, os limites e os domínios que você permite.
   - **`preferences.md`:** o que você já decidiu, qualquer que seja o projeto. O agente que planeja segue e não pergunta
     de novo.
   - **`golden-paths/`:** um arquivo por stack, como `rust.md`. O agente recebe só os que o projeto usa.

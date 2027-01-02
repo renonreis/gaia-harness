@@ -17,8 +17,12 @@
 ## `config.toml`: the personal file, in `~/.config/gaia/`
 The same folder may have `preferences.md` and `golden-paths/`, explained in the [README](../README.md#configuration).
 
-- `model = "claude-opus-5-6"`: model the agent uses. Default: the one in the example.
-- `effort = "high"`: how much the model thinks, as in the `--effort` option of Claude Code. Default: `medium`.
+- `model = "claude-opus-5-6"`: model the agent uses in every stage that does not have its own. It cannot be empty. Default: the one in the example.
+- `effort = "high"`: how much the model thinks, as in the `--effort` option of Claude Code, in every stage that does not have its own. It cannot be empty. Default: `medium`.
+- The model and the effort of one stage. Each one that is not set comes from `model` or `effort`, above. They cannot be empty. `gaia status <issue>` shows what each step used. A change is for the next command. An earlier version of `gaia` refuses these options.
+  - `plan.model = "claude-opus-5-6"` and `plan.effort = "medium"`: who writes the contract.
+  - `write.model = "claude-opus-5-6"` and `write.effort = "medium"`: who writes the code, also when it goes back to be written again after the checks, the review, an answer of yours or CI.
+  - `review.model = "claude-opus-5-6"` and `review.effort = "medium"`: who reviews, in a task and in [`gaia review`](runbook.md#try-the-reviewer-alone).
 - `contract_language = "Portuguese"`: language of the contract and its questions. Default: the language of the issue.
 - `ready_label = "approved"`: label that marks an issue as ready. Default: `ready`.
 - `allow_domains = ["example.com"]`: domains a project may use if it asks for them. Default: none.
