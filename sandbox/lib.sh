@@ -57,7 +57,7 @@ create() {
 # or memory than Docker has: a limit that is never reached is not one. Docker takes less than 0.01 of a CPU or 6 MB as
 # an error.
 sizes() {
-  local all total bytes
+  local all total bytes cpus memory
   awk -v c="$CPUS" 'BEGIN { exit !(c ~ /^([0-9]+\.?[0-9]*|\.[0-9]+)$/ && c + 0 >= 0.01) }' ||
     die "invalid CPUs for a sandbox: '$CPUS'. It has to be a number above zero, such as 4"
   bytes=$(awk -v m="$MEMORY" 'BEGIN { m = tolower(m); if (m !~ /^[0-9]+(\.[0-9]+)? ?[kmgtp]?i?b?$/) exit 1
@@ -67,14 +67,21 @@ sizes() {
   read -r all total <<< "$(docker info --format '{{.NCPU}} {{.MemTotal}}')"
   number "$all" && [ "$all" -gt 0 ] || die "Docker did not say how many CPUs it has"
   number "$total" && [ "$total" -gt 0 ] || die "Docker did not say how much memory it has"
+  # Only `gaia` reads `config.toml`, and it says that it is the one that calls.
+  cpus="Set GAIA_CPUS=$all" memory="Set GAIA_MEMORY=$((total / 1048576))m or less"
+  if [ "${GAIA_CALLER:-}" = gaia ]; then
+    cpus="Put \`cpus = $all\` in your config.toml, or lower GAIA_CPUS if it is set"
+    memory="Put \`memory = \"$((total / 1048576))m\"\` or less in your config.toml, or lower GAIA_MEMORY if it is set"
+  fi
   awk -v c="$CPUS" -v all="$all" 'BEGIN { exit !(c + 0 <= all) }' ||
-    die "Docker has $all CPUs, and a sandbox is set to take $CPUS. Put \`cpus = $all\` in your config.toml, or lower GAIA_CPUS if it is set, or give Docker more CPUs"
+    die "Docker has $all CPUs, and a sandbox is set to take $CPUS. $cpus, or give Docker more CPUs"
   [ "$bytes" -le "$total" ] ||
-    die "Docker has $((total / 1048576)) MB of memory, and a sandbox is set to take $MEMORY. Put \`memory = \"$((total / 1048576))m\"\` or less in your config.toml, or lower GAIA_MEMORY if it is set, or give Docker more memory"
+    die "Docker has $((total / 1048576)) MB of memory, and a sandbox is set to take $MEMORY. $memory, or give Docker more memory"
 }
 
-# CPUs and memory of a sandbox, from the same values that `create` uses. Inside it, tools show the whole machine.
-limits() { echo "$CPUS $MEMORY"; }
+# CPUs, memory and MB of disk of a sandbox, from the same values that `create` and `disk` use. Inside it, tools show the
+# whole machine.
+limits() { echo "$CPUS $MEMORY $DISK"; }
 
 # Without the protections in place, everything stops. Checks what Docker applied, not what was requested.
 verify() {
@@ -265,22 +272,92 @@ megabytes() {
   case ${BASH_REMATCH[2]} in [gG]) echo $((n * 1024)) ;; *) echo $n ;; esac
 }
 
+# The sandbox goes first, so that nothing about its proxy delays its end.
 destroy() {
-  docker rm -fv "$N-$1" "$N-$1-proxy" >/dev/null 2>&1
+  docker rm -fv "$N-$1" >/dev/null 2>&1
+  end_proxy "$N-$1-proxy"
   docker network rm "$N-$1-internal" "$N-$1-egress" >/dev/null 2>&1; true
 }
 
 # Cleans up only what this run created. Fails if it cannot see or remove everything, as when Docker is down.
 destroy_all() {
-  local c n
-  c=$(docker ps -aq --filter "label=$PREFIX=$RUN") || return 1
+  local all c n
+  all=$(docker ps -a --filter "label=$PREFIX=$RUN" --format '{{.Names}}') || return 1
+  c=$(grep -v -- '-proxy$' <<< "$all")
   [ -z "$c" ] || docker rm -fv $c >/dev/null 2>&1
+  for c in $(grep -- '-proxy$' <<< "$all"); do end_proxy "$c"; done
   n=$(docker network ls -q --filter "label=$PREFIX=$RUN") || return 1
   [ -z "$n" ] || docker network rm $n >/dev/null 2>&1
   [ -z "$(docker ps -aq --filter "label=$PREFIX=$RUN"; docker network ls -q --filter "label=$PREFIX=$RUN")" ]
 }
 
+# end_proxy <container>: removes it. What was tried through it would be lost with it, so that goes to `sites.log`, next to the
+# logs: a line for each sandbox, result, how many times and site. It never fails, and it is only for the person.
+end_proxy() {
+  local tried; tried=$(at_most 5 docker logs "$1" 2>/dev/null </dev/null | count_sites) || tried+=$'\ncut'
+  # Two may remove it at the same time, and Docker only gives the name back to one of them.
+  [ -z "$(docker rm -fv "$1" 2>/dev/null)" ] || keep_sites "${1#"$N-"}" "$tried"
+}
+# Reads the log of a proxy, without the package gateway, and writes `<result> <count> <site>`. Only the name and the port of a site
+# stay: a whole address may have anything in it. The first refusal of example.com is the one that `verify` asks for.
+count_sites() {
+  perl -e '
+    my ($own, $more, %count, @sites) = (1, 0);
+    while (<STDIN>) {
+      my ($at, $how, $method, $site) = split " ";
+      next unless defined $site && $at =~ /^\d+$/ && $how =~ m{^([A-Z_]+)/\d+$};
+      my $result = $1 =~ /DENIED/ ? "refused" : "allowed";
+      if ($method ne "CONNECT") { $site =~ m{^http://([^/?\#]+)}i or next; $site = $1 }
+      $site =~ s/.*\@//;
+      $site .= ":80" if $site !~ /:\d+$/;
+      $site = lc substr $site, 0, 300; $site =~ s/[^a-z0-9_.:\[\]-]/?/g;
+      if ($own && $result eq "refused" && $site eq "example.com:443") { $own = 0; next }
+      my $one = "$result $site";
+      if (!$count{$one}) {
+        if (@sites >= 1000) { $more++; next }
+        push @sites, $one;
+      }
+      $count{$one}++;
+    }
+    for (@sites) { my ($result, $site) = split " "; print "$result $count{$_} $site\n" }
+    print "more $more\n" if $more;'
+}
+# keep_sites <proxy> <what count_sites wrote>: the agent chooses the names that it asks for, so a key may be in one. What is part of
+# the secret of this run goes, also in pieces or in lower case, and so does any part of 20 characters or more, before the search
+# that every log goes through.
+keep_sites() {
+  local rules=$HERE/rules.sh text secret=''
+  [ -n "$2" ] && [ -d "$STATE" ] || return 0
+  [ -e "$rules" ] || rules=$HERE/../scripts/rules.sh
+  # The fake agent never gets the real one.
+  [ -n "${GAIA_FAKE_AGENT:-}" ] || [ ! -s "$STATE/paid-by" ] || secret=expected
+  text=$(printf '%s\n' "$2" | perl -e "$NAMES" "$1" "$secret" 3< <([ -z "$secret" ] || token) | bash "$rules" redact 2>/dev/null) ||
+    text="${1%-proxy}: the search for keys failed, so its sites were not written here"
+  (umask 077; printf '%s\n' "$text" >> "$STATE/sites.log") 2>/dev/null; true
+}
+NAMES='
+  my ($sandbox, $expected) = @ARGV; $sandbox =~ s/-proxy$//;
+  open my $f, "<&=", 3 or die; my $secret = lc(<$f> // ""); $secret =~ s/[^a-z0-9]//g;
+  while (<STDIN>) {
+    my ($result, $count, $site) = split " " or next;
+    if ($result eq "cut") { print "$sandbox: the log of its proxy could not be read to the end\n"; next }
+    if ($result eq "more") { print "$sandbox: $count more, to other sites\n"; next }
+    my ($name, $port) = $site =~ /^(.*):(\d+)$/;
+    (my $plain = $name) =~ s/[^a-z0-9]//g;
+    if (length $secret >= 8) {
+      $name = "[removed: part of the token or API key]" if grep { index($secret, substr $plain, $_, 8) >= 0 } 0 .. length($plain) - 8;
+    } elsif ($expected) { $name = "[removed: the token or API key could not be read to look for it]" }
+    $name =~ s/[^.:\[\]]{20,}/[removed: long part]/g if $name !~ /^\[removed/;
+    print "$sandbox $result $count $name:$port\n";
+  }'
+
 # --- helpers ---
+
+# at_most <seconds> <command...>: ends it for real, also when it ignores the alarm of `within`.
+at_most() {
+  perl -e 'my $s = shift; my $p = fork // exit 1; if (!$p) { exec @ARGV; exit 127 }
+    $SIG{ALRM} = sub { kill KILL => $p }; alarm $s; waitpid $p, 0; exit($? & 127 ? 124 : $? >> 8)' "$@"
+}
 
 within() { perl -e 'alarm shift; exec @ARGV' "$@"; }   # <seconds> <command...>
 # Without the settings and hooks of the project, as `gaia` does.

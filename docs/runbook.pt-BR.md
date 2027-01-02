@@ -75,6 +75,8 @@ chmod -R go+rX ~/.local/state/gaia/reviews/layer   # só existe se você usou o 
 Os outros usuários continuam sem alcançá-los, porque a pasta acima segue fechada. O próximo comando de uma versão mais nova
 os fecha de novo.
 
+Uma versão anterior ao [`sites.log`](#ver-que-sites-o-agente-tentou) não escreve mais nenhum, e mantém os que já existem.
+
 As cópias do registro em `backups/` ficam depois da volta. Uma versão anterior a elas não faz novas nem apaga nenhuma.
 
 ## Está trabalhando ou travou?
@@ -122,7 +124,7 @@ gaia run <issue>         # continua, com mais tempo se ele tinha acabado; recome
 ```
 
 Os registros de cada tentativa estão em `~/.local/state/gaia/runs/<run>`: `events.jsonl` tem o que o agente fez,
-`change.diff` o que ele escreveu, `check-*.log` os checks, `review.json` o que o revisor achou, e `measure-errors.txt` por que algo não pôde ser medido.
+`change.diff` o que ele escreveu, `check-*.log` os checks, `review.json` o que o revisor achou, `sites.log` [os sites tentados](#ver-que-sites-o-agente-tentou), e `measure-errors.txt` por que algo não pôde ser medido.
 O nome de um [log antigo](#logs-antigos) termina em `.gz`.
 
 - **`[removed: ...]` num log:** havia ali uma chave de formato conhecido, e o marcador diz o tipo dela. Ela nunca foi gravada no log
@@ -209,7 +211,8 @@ um significa. O que foi registrado antes dos tipos não tem nenhum.
   arquivo muito grande no projeto.
 - **"Docker has ... CPUs, and a sandbox is set to take ...":** nada foi criado, e o `gaia` não diminui sozinho. Ponha o
   número que a mensagem mostra em `cpus`, no seu [`config.toml`](configuration.pt-BR.md), ou dê mais CPUs ao Docker. Se
-  `GAIA_CPUS` estiver definida, ela vem antes do arquivo. Depois rode de novo.
+  `GAIA_CPUS` estiver definida, ela vem antes do arquivo. Depois rode de novo. Os scripts de `sandbox/` não leem o arquivo, e a
+  mensagem deles diz a variável a definir.
 - **"Docker has ... MB of memory, and a sandbox is set to take ...":** o mesmo, com `memory` e `GAIA_MEMORY`. O Docker informa
   um pouco menos do que você deu a ele, então um com 6 GB não aceita um sandbox de `6g`. O número da mensagem é toda a
   memória do Docker: um menor deixa um pouco pro próprio Docker e pros outros contêineres.
@@ -354,13 +357,36 @@ cada comando longo do agente.
 - **`unknown`:** nada foi lido. Não é zero. Um sandbox que durou menos de um ou dois segundos pode não ser visto, e a memória de um
   check curto também não. Se tudo está `unknown` numa etapa nova, veja o `measure-errors.txt` nos registros da tentativa.
 - **`at least`:** uma parte não foi lida, e o fim da linha diz qual: sandboxes `not measured`, ou quanto tempo ficou `without a reading`.
-- **`not measured`:** um comando do agente que levou menos de 10 segundos, ou que rodou ao mesmo tempo que outro.
+  A CPU do `agent-diff` e do `agent-copy`, e o total que as inclui, sempre dizem isso: não se sabe o que eles usaram depois da última leitura.
+- **`not measured`:** um comando do agente que levou menos de 10 segundos, ou que rodou ao mesmo tempo que outro. Um que está
+  `in the background` não tem fim conhecido, então conta como rodando até o agente terminar, e os que vêm depois não rodaram sozinhos.
 - **"Docker has no socket on this computer":** o Docker em uso está em outro, e só um local é medido. A tarefa não é
   afetada.
 - **Um `gaia review`** não tem tarefa: as últimas linhas dizem onde está o `measures.json` dele, com a CPU em milissegundos e o resto em bytes.
 
 Se uma medição falha, a tarefa segue sem ela. Depois de voltar pra uma versão anterior, os números continuam no registro e não
 aparecem.
+
+## Ver que sites o agente tentou
+```bash
+cat ~/.local/state/gaia/runs/<run>/sites.log      # o `gaia status <issue>` mostra a execução de cada tentativa
+```
+
+```
+agent allowed 41 api.anthropic.com:443
+agent refused 2 docs.rs:443
+```
+
+Cada linha tem o sandbox, o resultado, quantas vezes e o site com a porta. Ela é escrita quando o sandbox é destruído, também por um limite ou
+pelo `gaia stop`. Fica só neste computador, e nenhum comando a mostra.
+
+- **`refused`:** o site não está na lista do projeto, ou a porta não é a 443. O agente não chegou nele. Pra liberar um, ponha em
+  `domains` no `gaia.toml` e em `allow_domains` no seu [`config.toml`](configuration.pt-BR.md). O Claude Code também tenta alguns sozinho.
+- **`allowed`:** foi liberado, mesmo que o site não tenha respondido.
+- **Sem o arquivo:** nada foi tentado, o log é [antigo](#logs-antigos) e termina em `.gz`, ou a versão que rodou ainda não o escrevia.
+- **`[removed: ...]` num nome:** ele tinha uma parte do token ou de uma chave, ou era longo demais. Se era o seu token ou a sua chave, o agente
+  tentou pôr isso no nome de um site: olhe o `events.jsonl`, e revogue.
+- **"the log of its proxy could not be read to the end":** pode ter havido mais sites. O Docker não respondeu em 5 segundos.
 
 ## Ver o que cada projeto usou num período
 ```bash

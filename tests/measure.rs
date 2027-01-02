@@ -60,8 +60,11 @@ fn docker(mut client: UnixStream, number: usize) {
 
 #[test]
 fn the_layer_reads_from_outside_and_starts_nothing_in_a_sandbox() {
-    let folder = Folder::new("measure-layer");
-    let (socket, called) = (folder.0.join("s"), folder.0.join("called"));
+    // As in a checkout with a long path. The one of a socket has at most about 100 characters, so it stays out of there.
+    let folder = Folder::new(&format!("measure-layer-{}", "long".repeat(40)));
+    let short = Folder(format!("/tmp/gaia-{}", std::process::id()).into());
+    fs::create_dir(&short.0).unwrap();
+    let (socket, called) = (short.0.join("s"), folder.0.join("called"));
     let program = format!(
         "#!/bin/bash\necho \"$*\" >> '{}'\n[ \"$1 $2\" = 'context inspect' ] && echo 'unix://{}'\n",
         called.display(),

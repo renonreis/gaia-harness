@@ -36,13 +36,27 @@ fn the_instructions_have_the_sizes_of_the_sandbox() {
     let told = include_str!("../stages/sandbox.md");
     let tmp = between(layer, "--read-only \\\n    --tmpfs /tmp:size=", "m ");
     assert!(told.contains(&format!("`/tmp` is small:** {tmp} MB")), "{told}");
-    let disk: u32 = between(layer, "GAIA_DISK:-", "}").parse().unwrap();
-    assert!(told.contains(&format!("the {} GB of disk", disk / 1024)), "{told}");
+    for (set, disk) in [("", "5 GB"), ("3072", "3 GB"), ("1500", "1500 MB")] {
+        let mut c = std::process::Command::new("bash");
+        c.args(["-c", ". sandbox/lib.sh; limits"]).current_dir(env!("CARGO_MANIFEST_DIR")).env("GAIA_DISK", set);
+        let limits = String::from_utf8(c.output().unwrap().stdout).unwrap();
+        let limits: Vec<_> = limits.split_whitespace().map(String::from).collect();
+        let told = gaia::stage::sandbox(&limits.try_into().unwrap());
+        assert!(
+            told.contains(&format!("counts toward the {disk} of disk of this sandbox")) && !told.contains('@'),
+            "{told}"
+        );
+    }
 }
 
 /// What `limits` says and what `create` asks of Docker, or why it refuses. This stands in for a Docker with
 /// `all`: its CPUs and its memory, in bytes.
 fn create(stack: &str, all: &str, cpus: &str, memory: &str) -> (String, String) {
+    create_for("gaia", stack, all, cpus, memory)
+}
+
+/// The same, when `caller` is empty, as the scripts in `sandbox/` do it.
+fn create_for(caller: &str, stack: &str, all: &str, cpus: &str, memory: &str) -> (String, String) {
     let script = r#". sandbox/lib.sh; verify() { :; }
         docker() { if [ "$1" = info ]; then echo "$ALL"; else echo "docker $*" >&2; fi; }
         limits; create x """#;
@@ -50,6 +64,7 @@ fn create(stack: &str, all: &str, cpus: &str, memory: &str) -> (String, String) 
     c.args(["-c", script]).current_dir(env!("CARGO_MANIFEST_DIR"));
     // Empty is the same as not set.
     c.env("GAIA_STACK", stack).env("ALL", all).env("GAIA_CPUS", cpus).env("GAIA_MEMORY", memory);
+    c.env("GAIA_CALLER", caller).env("GAIA_DISK", "");
     let output = c.output().unwrap();
     let [told, asked] = [output.stdout, output.stderr].map(|t| String::from_utf8(t).unwrap());
     (told.trim().into(), asked)
@@ -61,7 +76,7 @@ fn the_agent_is_told_the_limits_its_container_gets() {
         for (cpus, memory, expected) in [("", "", "4 6g"), ("3", "1234m", "3 1234m"), ("1.5", "1.5g", "1.5 1.5g")] {
             let (told, asked) = create(stack, "4 8589934592", cpus, memory);
             let (cpus, memory) = expected.split_once(' ').unwrap();
-            assert_eq!(told, expected, "{stack}");
+            assert_eq!(told, format!("{expected} 5120"), "{stack}");
             assert!(asked.contains(&format!("--cpus {cpus} --memory {memory} --memory-swap {memory} ")), "{asked}");
         }
     }
@@ -90,6 +105,23 @@ fn a_limit_that_is_zero_or_invalid_is_refused_before_anything_is_created() {
         let all = if all.is_empty() { String::new() } else { format!("{all} 8589934592") };
         let (_, asked) = create("rust", &all, cpus, memory);
         assert!(asked.contains(why) && !asked.contains("docker "), "{cpus} {memory}: {asked}");
+    }
+}
+
+#[test]
+fn a_docker_that_is_too_small_says_what_the_one_who_called_can_change() {
+    for (all, for_gaia, for_scripts) in [
+        ("2 8589934592", "Put `cpus = 2` in your config.toml, or lower GAIA_CPUS if", "Set GAIA_CPUS=2, or give"),
+        (
+            "4 4105699328",
+            "Put `memory = \"3915m\"` or less in your config.toml, or lower GAIA_MEMORY if",
+            "Set GAIA_MEMORY=3915m or less, or give",
+        ),
+    ] {
+        let (_, asked) = create_for("gaia", "rust", all, "", "");
+        assert!(asked.contains(for_gaia) && !asked.contains(for_scripts), "{asked}");
+        let (_, asked) = create_for("", "rust", all, "", "");
+        assert!(asked.contains(for_scripts) && !asked.contains("config.toml"), "{asked}");
     }
 }
 

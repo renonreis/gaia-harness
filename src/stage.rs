@@ -180,8 +180,12 @@ pub fn execute_instructions(language: &str, limits: Effective, checks: &[String]
 }
 
 /// The limits come from the layer that creates the sandbox, so that the text never says something else.
-pub fn sandbox((cpus, memory): &(String, String)) -> String {
-    SANDBOX.replace("@CPUS@", cpus).replace("@MEMORY@", memory)
+pub fn sandbox([cpus, memory, disk]: &[String; 3]) -> String {
+    let disk = match disk.parse::<u64>() {
+        Ok(mb) if mb > 0 && mb.is_multiple_of(1024) => format!("{} GB", mb / 1024),
+        _ => format!("{disk} MB"),
+    };
+    SANDBOX.replace("@CPUS@", cpus).replace("@MEMORY@", memory).replace("@DISK@", &disk)
 }
 
 /// Tells whoever reviews an adjustment what the texts about it are.

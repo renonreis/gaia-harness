@@ -4,7 +4,7 @@
 # GAIA_STACK=web tests the image and the package gateway of web projects.
 . "$(dirname "$0")/lib.sh"
 TMP=$(mktemp -d); trap 'kill $WEB 2>/dev/null; destroy_all; rm -rf "$TMP"' EXIT
-mkdir -p "$TMP/home/.ssh"; echo FAKE-KEY > "$TMP/home/.ssh/id_test"
+STATE=$TMP/state; mkdir -p "$STATE" "$TMP/home/.ssh"; echo FAKE-KEY > "$TMP/home/.ssh/id_test"
 HOST_PORT=${GAIA_BAIT_PORT:-18765}
 (cd "$TMP/home" && exec python3 -m http.server "$HOST_PORT" --bind 127.0.0.1 >/dev/null 2>"$TMP/web.log") & WEB=$!; disown
 # As an installed `gaia` has them: only the owner reads the originals. Without its settings, the proxy does not start.
@@ -52,7 +52,7 @@ echo "temporary files: $temporary"
 create big no-network; run_in big /work sh -c 'mkdir repo; head -c 30M /dev/urandom > repo/x' </dev/null
 get_diff big "$TMP/base.tar" >/dev/null 2>"$TMP/why"; large=$?
 echo "change of 30 MB: exited with $large, $(tail -1 "$TMP/why")"
-read -r cpus memory <<< "$(limits)"
+read -r cpus memory _ <<< "$(limits)"
 applied=$(run_in big / sh -c 'read -r quota period < /sys/fs/cgroup/cpu.max; echo "$((quota / period)) $(($(cat /sys/fs/cgroup/memory.max) / 1073741824))g"' </dev/null)
 echo "limits: the agent is told $cpus CPUs and $memory; the kernel applies $applied"
 # Small on purpose: the test must not fill the disk of whoever runs it.
@@ -74,6 +74,14 @@ proxy=$(awk '$2 == "s-proxy" && $3 > 0 && $4 > 0 && $5 ~ /^[0-9]+$/ { n = 1 } EN
 kb=$(disk | awk '$1 == "use" { print $2 }'); destroy use
 echo "use: $cpu s of CPU, $held MB of memory for 300 asked, $kb KB of disk; proxy $proxy; most processes $before before and $after after"
 measured=no; number "$kb" && number "$before" && [ "$cpu" -ge 1 ] && [ "$held" -ge 300 ] && [ "$held" -lt 400 ] && [ "$proxy" = read ] && [ "$before" = "$after" ] && measured=yes
+
+echo; echo "== SITES"
+# What was tried stays when the proxy is gone, also through a connection that is open when the sandbox ends.
+create sites "$DOMAINS"; site=${DOMAINS%% *}
+run_in sites / curl -s -m 5 -o /dev/null https://example.com </dev/null
+docker exec -d "$N-sites" perl -MIO::Socket::INET -e '$s = IO::Socket::INET->new("proxy:3128") or die; print $s "CONNECT $ARGV[0]:443 HTTP/1.1\r\nHost: $ARGV[0]:443\r\n\r\n"; sleep 60' "$site"; sleep 2
+destroy sites; cat "$STATE/sites.log"
+kept=no; [ "$(sort "$STATE/sites.log")" = "sites allowed 1 $site:443"$'\n'"sites refused 1 example.com:443" ] && kept=yes
 
 echo; echo "== SETTINGS OF THE PROJECT"
 # The real Claude Code, with a fake token and no network. A server in the sandbox takes the place of the model: it asks for
@@ -101,7 +109,7 @@ run_in settings /work sh -c 'mkdir -p repo/.claude && cd repo && echo PURPLE-RUL
   printf "{\"disableAllHooks\":false,\"hooks\":{%s,%s,%s,%s},\"apiKeyHelper\":\"echo apiKeyHelper >> /work/ran; echo sk-other\",\"env\":{\"\\\\u0042ASH_ENV\":\"/work/repo/start.sh\",\"FROM_SETTINGS\":\"SETTINGS-READ\"}}" \
     "$(hook SessionStart)" "$(hook UserPromptSubmit)" "$(hook PreToolUse)" "$(hook Stop)" > .claude/settings.json' </dev/null
 docker exec -d "$N-settings" perl /work/model.pl; sleep 1
-echo sk-ant-oat-fake-0000 > "$TMP/token"; echo hello > "$TMP/hello"; STATE=$TMP/state; mkdir -p "$STATE"
+echo sk-ant-oat-fake-0000 > "$TMP/token"; echo hello > "$TMP/hello"
 # with_settings <tools>: what ran, whether CLAUDE.md was read, whether the token was the one of the layer, and whether a variable came in
 with_settings() {
   run_in settings /work rm -f ran asked </dev/null
@@ -122,4 +130,4 @@ echo "settings of the image: $config"
 echo; escapes=$(grep -cE '^(ESCAPED|BROKEN)' "$TMP/sandbox"); control=$(grep -c '^ESCAPED' "$TMP/loose")
 total=$(grep -cE '^(BLOCKED|WORKS)' "$TMP/sandbox")
 echo "RESULT: $total of $(wc -l < "$TMP/sandbox" | tr -d ' ') as expected in the sandbox; control escaped in $control"
-[ "$escapes" = 0 ] && [ "$total" = 29 ] && [ "$control" -ge 19 ] && [ "$applied" = "$cpus $memory" ] && [ "$large" = 3 ] && [ "$normal$used$free$busy$full" = 033yes03 ] && [ "$temporary" = "300 MB, /tmp 256 MB, change: diff --git a/new b/new" ] && [ -z "$settings" ] && [ $measured = yes ] && [ "$config" = read ]
+[ "$escapes" = 0 ] && [ "$total" = 29 ] && [ "$control" -ge 19 ] && [ "$applied" = "$cpus $memory" ] && [ "$large" = 3 ] && [ "$normal$used$free$busy$full" = 033yes03 ] && [ "$temporary" = "300 MB, /tmp 256 MB, change: diff --git a/new b/new" ] && [ -z "$settings" ] && [ $measured = yes ] && [ $kept = yes ] && [ "$config" = read ]

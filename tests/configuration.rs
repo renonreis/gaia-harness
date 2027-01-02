@@ -49,8 +49,8 @@ fn a_task_and_its_review_get_the_cpus_and_memory_of_the_person() {
     // Saved while the task is at work, so it is only for the next one.
     let change = "echo 'cpus = 9' > \"$W/config/config.toml\"";
     w.agent(&answer(CONTRACT), &format!("{change}\n{CHANGE}\n{}", answer(REPORT)));
-    let (code, text) = w.gaia(&["run", "7"]);
-    assert_eq!(code, Some(0), "{text}");
+    let o = w.command(&["run", "7"]).env("GAIA_DISK", "2048").output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let all = sizes(&w, "state");
     for name in ["agent", "checks", "review"] {
         assert!(all.iter().any(|one| one.starts_with(name)), "{name}: {all:?}");
@@ -61,6 +61,7 @@ fn a_task_and_its_review_get_the_cpus_and_memory_of_the_person() {
     for run in runs {
         let told = fs::read_to_string(run.join("instructions.md")).unwrap();
         assert!(told.contains("It has 3 CPUs and 5g of memory"), "{told}");
+        assert!(told.contains("it counts toward the 2 GB of disk of this sandbox"), "{told}");
     }
 }
 
