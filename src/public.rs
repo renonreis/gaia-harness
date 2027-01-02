@@ -9,44 +9,60 @@ use crate::review::Review;
 const LONG: usize = 400;
 const ITEMS: usize = 20;
 
+/// How the name of a decision for the top of the text starts.
+const NOT_ASKED: &str = "Decision for the person, not asked";
+
 /// What it is, in our words, and the texts of the reviewer or of the person about it.
 struct Item(String, Vec<(&'static str, String)>);
 
-/// The section, with the title at `level` and as many items as `fits` accepts; the rest is counted. Who sends it still
-/// has to see if it fits, because it may not even without items. `questions` are the ones of the task. With something about security in any
-/// review, nothing is shown: another review may say the same without the mark, and no rule finds it in other words. The
-/// line is the same as with nothing to show, so it gives no sign.
-pub fn section(
+/// What the pull request shows of a review, in its two places.
+pub struct Shown {
+    /// The decisions for the person that nobody asked about, one text each, to go before the ones of the agent.
+    pub first: Vec<String>,
+    /// The section with the rest, for the end of the text.
+    pub section: String,
+}
+
+/// Both places, with the title of the section at `level` and as many items, counted together, as `fits` accepts; the
+/// section counts the rest. Who sends it still has to see if it fits, because it may not even without items.
+/// `questions` are the ones of the task. With something about security in any review, nothing is shown: another review may
+/// say the same without the mark, and no rule finds it in other words. The line is the same as with nothing to show, so
+/// it gives no sign.
+pub fn shown(
     review: &Review,
     questions: &[Question],
     security: bool,
     level: &str,
-    fits: impl Fn(&str) -> bool,
-) -> String {
+    fits: impl Fn(&Shown) -> bool,
+) -> Shown {
     let all = if security { Vec::new() } else { items(review, questions) };
     let whole: Vec<_> = all.iter().flat_map(|i| &i.1).map(|(_, text)| visible(text)).collect();
     let titled = |text: &str| format!("\n{level} Review\n{text}");
     let with = |items: usize| {
-        let mut shown = String::from("What a review of this change found, and did not stop it.\n\n");
-        shown += &all.iter().take(items).map(Item::shown).collect::<String>();
+        let (first, rest): (Vec<_>, Vec<_>) = all.iter().take(items).partition(|i| i.0.starts_with(NOT_ASKED));
+        let mut text = String::from("What a review of this change found, and did not stop it.\n\n");
+        text += &rest.iter().map(|i| format!("- {}\n", i.shown())).collect::<String>();
         if all.len() > items {
-            shown += &format!("- And {} more.\n", all.len() - items);
+            text += &format!("- And {} more.\n", all.len() - items);
+        } else if rest.is_empty() {
+            text = "Nothing else from the review to show here.\n".into();
         }
-        shown
+        Shown { first: first.into_iter().map(Item::shown).collect(), section: titled(&text) }
     };
     let most = all.len().min(ITEMS);
-    let mut shown = (1..=most).rev().map(with).find(|text| fits(&titled(text))).unwrap_or_else(|| with(0));
+    let mut shown = (1..=most).rev().map(with).find(&fits).unwrap_or_else(|| with(0));
     // The whole texts, because half of a secret has no known format, and what is shown, because it is in other lines.
-    let refused = [whole.join("\n"), shown.clone()]
+    let refused = [whole.join("\n"), shown.first.join("\n") + &shown.section]
         .iter()
         .find_map(|text| ["text", "secrets"].iter().find_map(|kind| guard::rule(kind, text).err()));
     if let Some(why) = &refused {
         say!("What the review found does not go to the pull request: {why}");
     }
     if refused.is_some() || all.is_empty() {
-        shown = "Nothing from the review to show here.\n".into();
+        let section = titled("Nothing from the review to show here.\n");
+        shown = Shown { first: Vec::new(), section };
     }
-    titled(&shown)
+    shown
 }
 
 fn items(review: &Review, questions: &[Question]) -> Vec<Item> {
@@ -61,8 +77,8 @@ fn items(review: &Review, questions: &[Question]) -> Vec<Item> {
     for (d, n) in review.decisions.iter().zip(1..) {
         let left = d.person && !asked.iter().any(|q| q.question == d.question());
         let what = match (left, review.undeclared.contains(&n)) {
-            (true, true) => "Decision for the person, not asked and not in the text above",
-            (true, false) => "Decision for the person, not asked",
+            (true, true) => &format!("{NOT_ASKED} and not in the rest of the text"),
+            (true, false) => NOT_ASKED,
             (false, true) => "Decision that is not in the text above",
             (false, false) => continue,
         };
@@ -83,13 +99,14 @@ fn items(review: &Review, questions: &[Question]) -> Vec<Item> {
 }
 
 impl Item {
+    /// As an item of a list, without its mark.
     fn shown(&self) -> String {
-        let mut all = format!("- **{}:**", self.0);
+        let mut all = format!("**{}:**", self.0);
         for (name, text) in self.1.iter().filter(|(_, text)| !text.trim().is_empty()) {
             let name = if name.is_empty() { String::new() } else { format!("\n  - {name}:") };
             all += &format!("{name} {}", inert(text));
         }
-        all + "\n"
+        all
     }
 }
 
@@ -132,6 +149,21 @@ fn inert(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_section_that_only_had_decisions_for_the_top_says_that_nothing_else_is_left() {
+        let review: Review = serde_json::from_value(serde_json::json!({
+            "findings": [], "undeclared": [], "false_claims": [], "withdrawn": [],
+            "decisions": [{"decision": "D", "where": "a:1", "person": true, "recommendation": "R", "security": false}]
+        }))
+        .unwrap();
+        let all = shown(&review, &[], false, "##", |_| true);
+        assert_eq!(all.first, ["**Decision for the person, not asked:** ` D `\n  - Where: ` a:1 `"]);
+        assert_eq!(all.section, "\n## Review\nNothing else from the review to show here.\n");
+        // Without room for it, it is counted.
+        let none = shown(&review, &[], false, "##", |_| false);
+        assert!(none.first.is_empty() && none.section.ends_with("\n- And 1 more.\n"), "{}", none.section);
+    }
 
     #[test]
     fn a_text_of_the_reviewer_does_nothing() {
