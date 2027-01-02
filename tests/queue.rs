@@ -5,7 +5,7 @@ mod world;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 use std::{fs, fs::File};
-use world::{CONTRACT, ISSUE, REPORT, World, answer};
+use world::{CONTRACT, ISSUE, REPORT, World, answer, sized};
 
 const READING: &str = r#"echo '{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.1},"seven_day":{"utilization":0.1}}}}'"#;
 const NOTHING: &str = "there is no new issue";
@@ -158,6 +158,27 @@ fn a_question_does_not_block_two_failures_stop_it_and_only_a_new_approval_may_br
     let skipped = |n, why| said.contains(&format!("#{n} of o/r was skipped: {why}"));
     assert!(skipped(2, "its task is failed") && skipped(4, "its task is stopped"), "{said}");
     assert!(skipped(6, "its task is cancelled") && skipped(7, "unreadable could not be read"), "{said}");
+}
+
+#[test]
+fn a_task_that_looks_too_large_waits_and_the_next_issue_starts() {
+    let w = world("queue-split", READING);
+    let large = answer(&sized(CONTRACT, 900));
+    let request = "$W/state/runs/$GAIA_RUN/request.md";
+    let plan = format!("{READING}\nif grep -q '^it is large' {request}; then\n{large}else\n{}fi", answer(CONTRACT));
+    w.agent(&plan, &format!("echo hello > hello.txt\n{}", answer(REPORT)));
+    ready(&w, "repo", "1 01 it is large, 2 02 it is large, 3 03 a");
+    let (taken, said) = takes(&w, start(&w), NOTHING);
+    assert_eq!(taken, "1 2 3", "{said}");
+    assert_eq!(w.log(), "plan plan plan execute", "only the small one is written");
+    assert!(w.read("told").contains("#1 waiting: This task looks too large"), "{}", w.read("told"));
+
+    // After the answers, one goes on from its contract and the other one is over, and does not count as waiting.
+    assert_eq!(w.gaia(&["answer", "1", "whole"]).0, Some(0));
+    assert_eq!(w.gaia(&["answer", "2", "split"]).0, Some(0));
+    let (taken, said) = takes(&w, start(&w), NOTHING);
+    assert_eq!((taken.as_str(), w.log().as_str()), ("+1", "plan plan plan execute execute"), "{said}");
+    assert!(said.contains("#2 of o/r was skipped: its task is cancelled"), "{said}");
 }
 
 #[test]

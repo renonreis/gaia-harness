@@ -112,7 +112,10 @@ flowchart TB
    vira pergunta, e a tarefa espera a resposta, quando contradiz a issue, muda a aparência ou o comportamento de outra
    coisa, ou é cara de desfazer. As outras ficam escritas no contrato. Os documentos que têm de mudar aparecem pelo
    nome. O agente conhece o limite de linhas alteradas. Quando estima que a tarefa não cabe, o contrato avisa e sugere
-   como dividir; é só um aviso, e a tarefa continua. Um contrato que sai errado volta pro agente uma vez. As tentativas
+   como dividir; é só um aviso, e a tarefa continua. Separada desse limite, uma estimativa acima de `split_above` faz a
+   tarefa perguntar, uma vez e antes de qualquer outra pergunta, se deve ser dividida ou seguir inteira. Inteira, ela segue
+   com o mesmo contrato. Dividida, ela termina com as partes sugeridas, que a pessoa abre como issues. Veja o
+   [ADR 50](adr/0050-a-task-that-looks-too-large-asks-first.md) (em inglês). Um contrato que sai errado volta pro agente uma vez. As tentativas
    são contadas pelo registro, então rodar de novo não dá outras, e a resposta a uma pergunta do contrato reinicia a
    contagem.
 3. **Escrever.** Num sandbox novo, já com os pacotes instalados se o projeto usa pnpm, o agente escreve
@@ -202,7 +205,8 @@ Ele também tem as CPUs e a memória com que esse `gaia` começou: elas não mud
 
 **Ajuste.** Com `gaia correct --apply`, o que a pessoa pede vira uma tarefa nova na mesma branch, a partir do último
 commit do pull request, e passa pelas etapas 2 a 7. O contrato e a diferença são só do ajuste, e os limites abaixo
-contam do zero em cada um. Publicar põe mais um commit e uma seção no texto do pull request, e para se a branch mudou
+contam do zero em cada um. Um que parece grande demais também pergunta, e dividir encerra só o ajuste: ele fica `done`, e o pull
+request continua aberto e aceita outro. Publicar põe mais um commit e uma seção no texto do pull request, e para se a branch mudou
 nesse meio-tempo. Nessa seção, as decisões do ajuste vêm depois do resumo e antes do risco dele.
 Os contratos dos ajustes anteriores só vão junto se os commits deles estão na branch, também depois de um rebase.
 O commit que está sendo enviado fica em `refs/gaia/sending/`, no seu clone, até se saber que chegou ou foi recusado:
@@ -216,6 +220,7 @@ no [ADR 17](adr/0017-an-adjustment-is-a-new-task-on-the-same-branch.md).
 | Tentativas | 3 | A tarefa para e mostra o que continuava errado |
 | Contratos errados | 2, contados pelo registro, desde a última resposta a uma pergunta do contrato | A tarefa espera, e rodar de novo não chama o agente. `--restart`, ou a issue alterada e aprovada de novo, dá novas tentativas. Com um pull request aberto, é outro ajuste que dá |
 | Linhas alteradas | 750, sem os arquivos de lock | A tarefa para |
+| Linhas que o plano estima | 400, ou o que o `split_above` diz no `config.toml` | A tarefa espera antes de escrever qualquer código, e só a resposta `whole` a deixa seguir. Uma estimativa que falta, ou alta demais sem pelo menos duas partes, é um contrato errado |
 | Disco | 5 GB por sandbox, ou o que `GAIA_DISK` diz, em MB, que é o que o agente lê, e 10 GB livres neste computador, ou 20 para começar uma segunda tarefa | Um sandbox acima do limite para a tarefa, menos o de uma cópia, em que só a cópia se perde. Com menos que isso livre neste computador, a tarefa espera, com a última cópia do trabalho, e não chama o agente antes de haver espaço. Sem resposta sobre um sandbox por 30 segundos, ela para, e rodar de novo continua da mesma etapa |
 | CPUs e memória | 4 CPUs e 6 GB por sandbox, em projetos Rust e web, ou o que o `config.toml` diz | Um comando acima da memória é encerrado. Zero, um valor inválido ou mais CPUs ou memória do que o Docker tem é recusado antes de criar o sandbox, e a mensagem diz o que mudar: o `config.toml` no `gaia`, e as variáveis `GAIA_*` nos scripts de `sandbox/`. Uma segunda tarefa só começa se couber junto com a primeira, contada com a memória com que a primeira começou |
 | Memória da diferença | 256 MB, ao lado do sandbox do agente | A tarefa falha com o motivo, e o próximo `gaia run` parte da última cópia. Se era uma cópia, só ela se perde |
@@ -236,11 +241,11 @@ segundo caso, o Git só pode guardar ali um `.gitkeep`: com qualquer outra coisa
 | Estado | Significado |
 |---|---|
 | `running` ou `interrupted` | Em andamento, ou parada pelo `gaia stop`, com uma última cópia feita na hora, ou o `gaia` morreu no meio, com uma cópia de até cerca de um minuto antes. `gaia run` continua, e a fila também, a não ser que o `gaia` tenha morrido duas vezes nela |
-| `waiting` | Uma pergunta, uma permissão ou algo que só a pessoa resolve, como falta de tempo ou de disco, dois contratos errados, uma diferença grande demais pra revisar, um limite atingido na revisão ou um pull request fechado sem merge |
+| `waiting` | Uma pergunta, também sobre o tamanho, uma permissão ou algo que só a pessoa resolve, como falta de tempo ou de disco, dois contratos errados, uma diferença grande demais pra revisar, um limite atingido na revisão ou um pull request fechado sem merge |
 | `paused` | O limite de uso da assinatura ou da chave de API foi atingido |
 | `failed` | Algo em volta do agente falhou, como a rede. `gaia run` tenta a etapa de novo. Na fila, uma falha do Docker, do GitHub ou do servidor do projeto, ou um agente que não alcançou a API, deixa a tarefa `interrupted` e para a fila. Se ela falhou porque as configurações na mudança dela citam a variável do token ou da chave de API, tentar de novo falha do mesmo jeito: com um pull request aberto, o `gaia correct --apply` a aceita |
 | `stopped` | Chegou a um limite. `gaia run` recomeça |
-| `done` ou `cancelled` | Pull request aberto com o CI passando, ou só sem a aprovação dos arquivos protegidos, ou sem checks em um projeto que permite isso, já mesclado, ou fechado sem merge e seguido de uma nova tarefa; ou desistência |
+| `done` ou `cancelled` | Pull request aberto com o CI passando, ou só sem a aprovação dos arquivos protegidos, ou sem checks em um projeto que permite isso, já mesclado, ou fechado sem merge e seguido de uma nova tarefa; ou desistência, ou encerrada pra ser dividida |
 
 **Planejado:** a publicação depois do merge. Também vai dar pra usar mais de um
 agente na mesma tarefa, mas só quando a pessoa pedir ou aceitar uma sugestão. O padrão continua sendo um.

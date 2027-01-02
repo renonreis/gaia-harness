@@ -35,6 +35,18 @@ pub struct Contract {
     pub questions: Vec<Asked>,
     pub rollback: String,
     pub success_signal: String,
+    /// Changed lines that the plan estimates. `None` in a contract from an earlier version.
+    pub lines: Option<u64>,
+    /// How to split the task, if it looks too large.
+    #[serde(default)]
+    pub parts: Vec<Part>,
+}
+
+/// A part of a task that looks too large, ready to become an issue.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Part {
+    pub title: String,
+    pub text: String,
 }
 
 impl Contract {
@@ -52,6 +64,28 @@ impl Contract {
         let docs = self.docs.iter().map(|d| format!("- {d}\n")).collect::<String>();
         let docs = if docs.is_empty() { "- none\n".into() } else { docs };
         format!("{}\n\nFiles that may change:\n{files}\nDocuments that have to change:\n{docs}", self.contract.trim())
+    }
+
+    /// Every suggested part, whole, for the person to copy.
+    pub fn parts(&self) -> String {
+        let all = self.parts.len();
+        let part = |(p, n): (&Part, usize)| format!("Part {n} of {all}: {}\n\n{}", p.title.trim(), p.text.trim());
+        self.parts.iter().zip(1..).map(part).collect::<Vec<_>>().join("\n\n")
+    }
+
+    /// What the person is asked when the estimate is over the number.
+    pub fn about_size(&self, split_above: u64) -> String {
+        let titles: String = self
+            .parts
+            .iter()
+            .zip(1..)
+            .map(|(p, n)| format!("\n  {n}. {}", p.title.trim().replace('\n', " ")))
+            .collect();
+        format!(
+            "This task looks too large: the plan estimates {} changed lines, and `split_above` is {split_above}. Split it \
+             into these parts, or go on whole?{titles}",
+            self.lines.unwrap_or_default()
+        )
     }
 }
 
@@ -132,7 +166,9 @@ pub fn contract_schema() -> String {
         ("docs_reason", text.clone()),
         ("questions", list(object(&[("question", text.clone()), ("recommendation", text.clone())]))),
         ("rollback", text.clone()),
-        ("success_signal", text),
+        ("success_signal", text.clone()),
+        ("lines", json!({"type": "integer"})),
+        ("parts", list(object(&[("title", text.clone()), ("text", text)]))),
     ])
     .to_string()
 }
@@ -150,9 +186,16 @@ pub fn report_schema() -> String {
     .to_string()
 }
 
-pub fn plan_instructions(limits: Effective, language: Option<&str>, standards: &str, preferences: &str) -> String {
-    let plan = PLAN.replace("@LINES@", &limits.lines.to_string());
-    let mut all = format!("{plan}\n{PLAN_OUTPUT}");
+pub fn plan_instructions(
+    limits: Effective,
+    split_above: u64,
+    language: Option<&str>,
+    standards: &str,
+    preferences: &str,
+) -> String {
+    let mut all = format!("{PLAN}\n{PLAN_OUTPUT}")
+        .replace("@LINES@", &limits.lines.to_string())
+        .replace("@SPLIT@", &split_above.to_string());
     if let Some(language) = language {
         all += &format!("\n**Language of the contract:** {language}, whatever the language of the request.\n");
     }
@@ -257,6 +300,20 @@ pub fn contract_problems(c: &Contract, questions: &[Question], records: Option<&
         check(!recorded, &format!("an expensive decision was answered: add its record in {folder} to `docs`"));
     }
     all
+}
+
+/// What is missing to ask the person about the size. Nothing is asked up to `split_above`, or if it is `None`.
+pub fn size_problems(c: &Contract, split_above: Option<u64>) -> Vec<String> {
+    let whole = |p: &Part| !p.title.trim().is_empty() && !p.text.trim().is_empty();
+    match (c.lines, split_above) {
+        (None, _) => vec!["`lines` is missing: estimate how many lines will change".into()],
+        (Some(lines), Some(most)) if lines > most && (c.parts.len() < 2 || !c.parts.iter().all(whole)) => {
+            vec![format!(
+                "{lines} changed lines are more than {most}: `parts` needs at least two parts, each with a title and a text"
+            )]
+        }
+        _ => vec![],
+    }
 }
 
 /// What is missing between what was promised and what was written. With any of these, the checks do not even run.
@@ -376,7 +433,7 @@ mod tests {
     fn contract() -> Contract {
         serde_json::from_value(json!({"contract": "# T\n\n## Questions\nNone.", "risk": "low", "criteria": ["a"],
             "files": ["src/a.rs", "tests/"], "docs": ["README.md"], "docs_reason": "", "questions": [],
-            "rollback": "", "success_signal": ""}))
+            "rollback": "", "success_signal": "", "lines": 400}))
         .unwrap()
     }
 
@@ -426,6 +483,22 @@ mod tests {
         let none = Contract { docs: vec![], ..contract() };
         assert_eq!(none.shown(), none.contract);
         assert!(none.to_carry_out().ends_with("have to change:\n- none\n"));
+    }
+
+    #[test]
+    fn a_contract_over_the_number_needs_the_parts_to_suggest() {
+        let part = |title: &str, text: &str| Part { title: title.into(), text: text.into() };
+        assert!(size_problems(&contract(), Some(400)).is_empty(), "up to the number, nothing is asked");
+        let large = Contract { lines: Some(401), ..contract() };
+        for parts in [vec![], vec![part("A", "Do A.")], vec![part("A", "Do A."), part("B", " ")]] {
+            assert_eq!(size_problems(&Contract { parts, ..large.clone() }, Some(400)).len(), 1);
+        }
+        assert!(size_problems(&large, None).is_empty(), "the person already answered");
+        let split = Contract { parts: vec![part("A", "Do A."), part("B", "Do B.")], ..large };
+        assert!(size_problems(&split, Some(400)).is_empty());
+        assert_eq!(split.parts(), "Part 1 of 2: A\n\nDo A.\n\nPart 2 of 2: B\n\nDo B.");
+        // Without the estimate, nobody knows if the person has to be asked.
+        assert_eq!(size_problems(&Contract { lines: None, ..contract() }, None).len(), 1);
     }
 
     #[test]

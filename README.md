@@ -17,6 +17,7 @@ gaia queue                     # goes on with started tasks, then runs the new a
 gaia status                    # every task; with a number, the details of one
 gaia report                    # cost, time, stops, waits for you and pull requests of each project in the last 30 days
 gaia answer 12 "keep the data" # answers a question that stopped the task
+gaia answer 12 split           # ends a task that looks too large and shows its parts; `whole` goes on with it
 gaia correct 12 "rename the flag to --quiet" --why "clearer for beginners" --apply
 gaia stop                      # stops everything at work on this computer and keeps what was written
 gaia cancel 12
@@ -36,6 +37,9 @@ reset, a line every 30 seconds says for how long. The one about CI also counts t
   are fewer, or the time ends there, the checked code is kept, and running the task again continues from the review.
 - **It uses your Claude subscription.** To pay for one run with an API key instead, ask for it: `GAIA_KEYCHAIN=<item> gaia run 12`.
   The [runbook](docs/runbook.md#use-an-api-key-in-one-run) explains how.
+- **A task that looks too large asks before it writes.** When the plan estimates more than 400 changed lines, or your
+  `split_above`, you choose: split it into the suggested parts, which you open as issues, or go on whole from the same
+  contract. The [runbook](docs/runbook.md#a-task-stopped) explains both.
 - **`gaia queue` does not wait for your answers:** it goes on to the next issue, and comes back to a task after you answer it. With 3 things
   waiting for you, such as open pull requests, it takes no new issue. See the [runbook](docs/runbook.md#the-queue).
 - The task stops at a limit, and waits when a decision is yours or when time or disk ends. Nothing is merged.

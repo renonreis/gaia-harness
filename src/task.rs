@@ -6,7 +6,7 @@ use crate::git::{Release, Repo, applied};
 use crate::layer::{self, Layer};
 use crate::measure::Measures;
 use crate::progress::{PREPARING, Waiting};
-use crate::record::{Record, Task, Usage};
+use crate::record::{Question, Record, Task, Usage};
 use crate::stop::{Phase, Work};
 use crate::usage::PaidBy;
 use crate::{Kind, Result, Stop, agent, cmd, fail, github, guard, keep, login, person, private, review, stage, stop};
@@ -425,6 +425,13 @@ impl Harness {
             });
             let stop = match result {
                 Err(stop) => stop,
+                // Nothing is left to write, and a later `gaia run` of a split adjustment says the same again.
+                Ok(_) if self.record.questions(t.id)?.iter().any(Question::splits) => {
+                    let text = person::split(t)?;
+                    self.save_end(t)?;
+                    say!("\n{text}");
+                    return Ok(false);
+                }
                 Ok(images) => {
                     (t.state, t.stage) = ("done".into(), "done".into());
                     self.save_end(t)?;

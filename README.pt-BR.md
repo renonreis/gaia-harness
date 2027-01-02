@@ -17,6 +17,7 @@ gaia queue                     # continua as tarefas começadas e depois roda as
 gaia status                    # todas as tarefas; com um número, os detalhes de uma
 gaia report                    # custo, tempo, paradas, esperas por você e pull requests de cada projeto nos últimos 30 dias
 gaia answer 12 "keep the data" # responde a uma pergunta que parou a tarefa
+gaia answer 12 split           # encerra uma tarefa que parece grande demais e mostra as partes; `whole` segue com ela
 gaia correct 12 "rename the flag to --quiet" --why "clearer for beginners" --apply
 gaia stop                      # para tudo o que está em andamento neste computador e guarda o que foi escrito
 gaia cancel 12
@@ -38,6 +39,9 @@ estão pendentes.
   menos, ou se o tempo acabar nela, o código checado fica guardado, e rodar a tarefa de novo continua da revisão.
 - **Ele usa a sua assinatura do Claude.** Pra pagar uma execução com uma chave de API, peça: `GAIA_KEYCHAIN=<item> gaia run 12`.
   O [runbook](docs/runbook.pt-BR.md#usar-uma-chave-de-api-numa-execução) explica como.
+- **Uma tarefa que parece grande demais pergunta antes de escrever.** Quando o plano estima mais de 400 linhas alteradas, ou
+  o seu `split_above`, você escolhe: dividir nas partes sugeridas, que você abre como issues, ou seguir inteira com o mesmo
+  contrato. O [runbook](docs/runbook.pt-BR.md#uma-tarefa-parou) explica as duas.
 - **O `gaia queue` não espera as suas respostas:** ele segue pra próxima issue, e volta a uma tarefa depois que você responde. Com 3
   coisas esperando você, como pull requests abertos, ele não pega issue nova. Veja o [runbook](docs/runbook.pt-BR.md#a-fila).
 - A tarefa para quando chega a um limite, e espera quando a decisão é sua ou quando acaba o tempo ou o disco. Nada recebe merge.

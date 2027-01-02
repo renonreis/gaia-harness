@@ -56,7 +56,7 @@ come back.
 
 Take out the settings that the older version does not know, because it refuses the whole file:
 
-- **In your [`config.toml`](configuration.md):** `cpus`, `memory` and `projects`.
+- **In your [`config.toml`](configuration.md):** `cpus`, `memory`, `projects` and `split_above`.
 - **In the `gaia.toml` of each project:** `allow_no_ci_checks` and `ask_protected`. The file is read from the base branch, so the change has to be there.
 
 A version from before the [compressed logs](#old-logs) does not read them, and `gaia status <issue>` shows their tools and context as
@@ -273,6 +273,16 @@ one means. What was recorded before the kinds has none.
     checked code is kept. To send it as it was, accept the decision after all with `gaia answer <issue> yes`, once for each one that
     you refused, and then `gaia run <issue>`, which calls no agent. Another `--instead` is not recorded. If you still do not want it, start
     over with `--restart` or, with a pull request open, ask with `gaia correct ... --apply`. A round that only had no time goes on instead.
+- **"This task looks too large":** the plan estimates more changed lines than your [`split_above`](configuration.md), and no code was
+  written. It is asked once per task, before the other questions of the contract, and only these two answers are recorded:
+  - **`gaia answer <issue> split`,** which is what it recommends, ends the task at once and shows the parts, each with a title and
+    a text. `gaia` creates no issue: open them yourself, or leave one part in this issue and approve it again. `gaia status <issue>`
+    shows them again.
+  - **`gaia answer <issue> whole`** and then `gaia run <issue>` go on from the same contract, without planning again. If the
+    contract has other questions, they come next, and their answers still make a new one.
+  - **In an adjustment,** `split` ends only the adjustment. The pull request stays open and as it was: ask for one part at a
+    time with `gaia correct ... --apply`.
+  - **If it asks too often or too little,** change `split_above`. The estimate is of the agent, and can be wrong.
 - **"the contract came out wrong twice":** nothing was written, and the message says what was wrong. `gaia run <issue>` gives the
   same answer without calling the agent, also after an interruption.
   - **No pull request yet:** make the issue clearer and approve it again, or start over with `--restart`. Both give two new
@@ -443,7 +453,7 @@ there; with only `--since`, it goes until today.
   | `gate` | The contract, the checks or a rule of `gaia` did not pass, and there was no other attempt |
   | `ci` | CI did not pass, did not end or did not start |
   | `finding` | The review found something that stops the change. A correction that did not pass, or did not get to its end because of a limit, the time or the agent, is part of this stop, also after you start over |
-  | `question (...)` | It asked you about the contract, protected files, or a decision that the review found (`review` or `security`). Questions asked together count once, even if you answered at once: `question (review, security)` has both kinds |
+  | `question (...)` | It asked you about the contract, its size (`size`), protected files, or a decision that the review found (`review` or `security`). Questions asked together count once, even if you answered at once: `question (review, security)` has both kinds, and so does `question (contract, size)` |
   | `question` | What came back after your answer was still the change that you did not want |
   | `refusal` | The agent refused, or the token of the model was in the change |
   | `interrupted` | `gaia stop`, or `gaia` died, in the middle of a step or between two, such as while it waits for CI |

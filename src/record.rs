@@ -180,7 +180,7 @@ fn text(limits: Option<Limits>) -> Option<String> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Question {
     pub id: i64,
-    /// `contract`, `protected`, or about a decision that the review found: `review`, or `security` if it is a secret.
+    /// `contract`, `size`, `protected`, or about a decision that the review found: `review`, or `security` if it is a secret.
     pub kind: String,
     pub question: String,
     pub recommendation: String,
@@ -200,6 +200,11 @@ impl Question {
     /// About a decision that the review found.
     pub fn found(&self) -> bool {
         self.kind == "review" || self.kind == "security"
+    }
+
+    /// The person did not say, in so many words, that a task that looks too large goes on whole.
+    pub fn splits(&self) -> bool {
+        self.kind == "size" && self.answer.as_deref().is_some_and(|a| a != "whole")
     }
 
     /// The task cannot go on before another answer.

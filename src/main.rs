@@ -46,7 +46,7 @@ enum Command {
         #[arg(long, value_name = "DATE")]
         until: Option<String>,
     },
-    /// Answers the first open question of a task
+    /// Answers the first open question of a task. If it looks too large, the answer is `split` or `whole`
     Answer {
         issue: u64,
         answer: String,

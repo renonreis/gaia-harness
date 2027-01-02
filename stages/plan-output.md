@@ -12,6 +12,11 @@ other fields repeat parts of it for the program, which checks them:
 - `questions`: the same questions as in the text, with your recommendation. With none, leave it empty.
 - `rollback` and `success_signal`: required when the risk is high; otherwise, empty. How to undo the change after it
   is in use, and how to know that it worked. For high risk, add both to the text under "Decided".
+- `lines`: how many added and removed lines you estimate for the whole change, counted as under "Size". Always a number.
+- `parts`: with more than @SPLIT@ in `lines`, how to split the request: at least two parts, in the order to do them. Each one
+  makes sense alone, and together they cover the whole request. `title` and `text` are ready to become an issue, in the
+  language of the contract: what the person wants, how to check it and what is left for the other parts. Otherwise, leave
+  it empty.
 
 **An expensive decision becomes a decision record in the same pull request.** If the person already answered one, and
 the project keeps records (for example, in `docs/adr/`), include the new file in `docs`. If the answer was not to do

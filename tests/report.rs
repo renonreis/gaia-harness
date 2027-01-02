@@ -320,6 +320,23 @@ fn the_two_kinds_of_question_of_a_review_are_one_stop() {
 }
 
 #[test]
+fn the_size_and_the_other_questions_of_a_contract_are_one_stop() {
+    let r = Report::new("report-size");
+    let mut t = r.task("o/r", 7, "waiting", None);
+    r.ended(&t, "passed", None);
+    r.record.ask(t.id, "size", "Split it?", "split").unwrap();
+    t.asks = true;
+    r.leave(&mut t, "waiting", Some(Kind::Question));
+    r.stops(&["question (size): 1"]);
+    r.record.ask(t.id, "contract", "Blue?", "yes").unwrap();
+    r.record.answer(r.record.questions(t.id).unwrap()[0].id, "whole", false).unwrap();
+    r.stops(&["question (contract, size): 1"]);
+    // As when the person splits it, which is not another stop.
+    r.leave(&mut t, "cancelled", Some(Kind::Other));
+    r.stops(&["question (contract, size): 1"]);
+}
+
+#[test]
 fn each_stop_has_the_kind_that_gaia_status_shows() {
     use Kind::*;
     for (name, stage, outcome, of_step, state, of_task) in [

@@ -164,11 +164,14 @@ fn kind(step: &Counted) -> Option<Kind> {
 /// Why the task stopped at this step or right after it, by the kinds that the record has. What an earlier version recorded
 /// without a kind keeps the name of its outcome. An attempt that did not pass and had another one after it is not a stop.
 fn reasons(step: &Counted, t: &Task, died: bool, asked: &[&Question]) -> BTreeSet<String> {
-    // The two kinds of a review are asked together, so they are one stop. So are more questions of any one kind.
+    // The two kinds of a review are asked together, so they are one stop, and so are the two of a contract. So are more
+    // questions of any one kind.
     let (found, others): (Vec<&Question>, Vec<_>) = asked.iter().partition(|q| q.found());
+    let (planned, others): (Vec<&Question>, Vec<_>) =
+        others.into_iter().partition(|q| q.kind == "contract" || q.kind == "size");
     let mut all: BTreeSet<String> = others.iter().map(|q| format!("question ({})", q.kind)).collect();
-    if !found.is_empty() {
-        let kinds: BTreeSet<_> = found.iter().map(|q| q.kind.as_str()).collect();
+    for together in [found, planned].iter().filter(|all| !all.is_empty()) {
+        let kinds: BTreeSet<_> = together.iter().map(|q| q.kind.as_str()).collect();
         all.insert(format!("question ({})", kinds.into_iter().collect::<Vec<_>>().join(", ")));
     }
     let now = if step.last { stopped_now(step, t, died, asked) } else { None };

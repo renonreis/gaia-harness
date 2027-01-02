@@ -83,6 +83,8 @@ pub struct Personal {
     /// Folders of the projects whose issues `gaia queue` takes. Without any, it does not start.
     pub projects: Vec<String>,
     pub limits: Limits,
+    /// Changed lines above which a planned task asks if it should be split. Only here, and apart from `limits.lines`.
+    pub split_above: Option<u64>,
     /// Of each sandbox. Only here: the computer is of the person, not of the project.
     pub cpus: Option<u32>,
     pub memory: Option<String>,
@@ -139,6 +141,10 @@ impl Personal {
         }
         p.folder = Some(folder);
         Ok(p)
+    }
+
+    pub fn split_above(&self) -> u64 {
+        self.split_above.unwrap_or(400)
     }
 
     /// `GAIA_CPUS` and `GAIA_MEMORY` come first. The layer checks them, because it can also be used without `gaia`.
@@ -318,7 +324,7 @@ mod tests {
         for wrong in ["", "g", "0g", "00m", "06g", "-1g", "1.5g", "6", "6 g", "6gb", "6t", "9999999999g", "٣g"] {
             assert!(!is_memory(wrong), "{wrong}");
         }
-        for option in ["cpus = 4", "memory = \"6g\""] {
+        for option in ["cpus = 4", "memory = \"6g\"", "split_above = 9"] {
             assert!(Project::parse(Some(option), true).is_err(), "a project does not choose it: {option}");
         }
     }

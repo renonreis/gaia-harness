@@ -3,7 +3,7 @@ mod common;
 mod world;
 
 use std::fs;
-use world::{CONTRACT, ISSUE, PASS, REPORT, World, answer, review};
+use world::{CONTRACT, ISSUE, PASS, REPORT, World, answer, review, sized};
 
 const BRANCH: &str = "gaia/7-say-hello";
 const ADJUST: [&str; 6] = ["correct", "7", "Also say bye", "--why", "it is polite", "--apply"];
@@ -132,7 +132,7 @@ fn who_plans_an_adjustment_is_told_the_line_limit_too() {
     let plan = fs::read_to_string(runs[runs.len() - 2].join("instructions.md")).unwrap();
     assert!(plan.contains("# Plan\n") && plan.contains("# Adjustment\n"), "{plan}");
     assert!(plan.contains("at most **49 added and removed lines**, tests and documents included"), "{plan}");
-    assert!(plan.contains("For an `<adjustment>`, count\nonly what it changes"), "{plan}");
+    assert!(plan.contains("For an\n`<adjustment>`, count only what it changes"), "{plan}");
 }
 
 #[test]
@@ -502,6 +502,34 @@ fn a_question_about_the_adjustment_waits_and_gaia_run_continues_it() {
     );
     let earlier = request.split("<earlier_contract>").nth(1).unwrap();
     assert_eq!(earlier.matches("# Say hello").count(), 2, "{request}");
+}
+
+#[test]
+fn a_large_adjustment_asks_and_splitting_it_leaves_the_pull_request_open_to_others() {
+    let w = open("adjust-split");
+    let before = w.read("gh/body");
+    w.agent(&answer(&sized(&contract(), 900)), &format!("echo bye > bye.txt\n{}", answer(&report())));
+    let (code, text) = w.gaia(&ADJUST);
+    assert_eq!((code, w.log().as_str()), (Some(3), "plan execute plan"), "{text}");
+    assert!(text.contains("the plan estimates 900 changed lines"), "{text}");
+    let (code, text) = w.gaia(&["answer", "7", "split"]);
+    assert_eq!(code, Some(0), "{text}");
+    for part in ["/pull/9", "Ask for one part at a time: gaia correct 7", "Part 2 of 2: Say lo"] {
+        assert!(text.contains(part), "{part}\n{text}");
+    }
+    assert!(w.gaia(&["status", "7"]).1.contains("State: done"));
+    // Running it again neither starts over nor says that the adjustment is ready.
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert!(code == Some(0) && text.contains("Part 1 of 2: Say hel") && !text.contains("is ready to review"), "{text}");
+    assert_eq!((w.log().as_str(), commits(&w).as_str()), ("plan execute plan", "feat: say hello"));
+    assert_eq!((w.read("gh/body"), w.worktrees()), (before, 1), "the pull request is as it was");
+
+    // One part, which is large too, and this time goes on whole.
+    assert_eq!(w.gaia(&ADJUST).0, Some(3), "another adjustment is another task, so it asks");
+    assert_eq!(w.gaia(&["answer", "7", "whole"]).0, Some(0));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute plan plan execute"), "{text}");
+    assert_eq!(commits(&w), "feat: say hello | feat: say bye");
 }
 
 #[test]
