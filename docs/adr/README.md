@@ -53,6 +53,7 @@ changes, a new record replaces the old one and says so.
 | [46](0046-keys-stay-out-of-the-logs.md) | Keys with a known format stay out of the logs |
 | [47](0047-a-yes-after-a-failed-round-sends-the-checked-code.md) | A yes after a failed round sends the checked code (replaces part of 22) |
 | [48](0048-decisions-for-the-person-come-first.md) | Decisions for the person come first in the pull request (replaces part of 23) |
+| [49](0049-protected-files-may-wait-at-the-merge.md) | Protected files may wait at the merge |
 
 **Format:** context, decision, alternatives and consequences, in up to one page. Only list alternatives that were
 really considered.

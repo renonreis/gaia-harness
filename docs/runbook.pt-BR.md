@@ -56,7 +56,7 @@ Uma versão anterior aos [marcadores nos logs](#uma-tarefa-parou) volta a gravar
 Tire as opções que a versão antiga não conhece, porque ela recusa o arquivo inteiro:
 
 - **No seu [`config.toml`](configuration.pt-BR.md):** `cpus`, `memory` e `projects`.
-- **No `gaia.toml` de cada projeto:** `allow_no_ci_checks`. O arquivo é lido da branch base, então a mudança tem de estar nela.
+- **No `gaia.toml` de cada projeto:** `allow_no_ci_checks` e `ask_protected`. O arquivo é lido da branch base, então a mudança tem de estar nela.
 
 Uma versão anterior aos [logs comprimidos](#logs-antigos) não os lê, e o `gaia status <issue>` mostra as ferramentas e o contexto deles
 como `unknown`. Nada se perde. Pra ter os logs de volta como eram:
@@ -678,6 +678,46 @@ O `gaia` avisa quando faltam 14 dias ou menos. Pra trocar o token, repita os pas
 O `gaia` só entrega o token ao `gh` e aos comandos do Git que falam com o GitHub. Eles vão por HTTPS, mesmo que o `origin` use
 SSH, e a sua configuração do Git não muda.
 
+## Arquivos protegidos no merge
+Com `ask_protected = "merge"`, uma mudança nos arquivos de `protected` vai pra um pull request sem pergunta, e o check `protected`
+segura o merge até você aprovar. **O que se perde:** o código fica no GitHub, e roda no CI, antes de você olhar. Se o CI dá segredos a um
+script que está em `protected`, pense duas vezes.
+
+### Ligar
+Nesta ordem, porque **nada segura o merge antes do passo 3:**
+
+1. Tenha o check na branch padrão: `.github/workflows/rules.yml` e `scripts/rules.sh`. Em outro projeto, copie o job `protected`, com os
+   eventos do topo do arquivo, e o script. Se uma política do Actions limita o `pull_request_target`, permita esse arquivo.
+2. Crie a etiqueta:
+
+   ```bash
+   gh label create protected-approved --description "The protected files of this pull request were read"
+   ```
+3. Exija o check `protected` na branch base: no GitHub, em Settings > Rules > Rulesets, em "Require status checks to pass". Num pull request
+   que já estava aberto, ele só começa depois de um evento, como um commit novo ou uma edição.
+4. Ponha `ask_protected = "merge"` no `gaia.toml`, na branch base. Vale pras tarefas que começarem depois disso.
+
+Pra desligar, tire a opção primeiro. Aprove ou feche os pull requests marcados, e só então deixe de exigir o check.
+
+### Aprovar
+Leia os arquivos da lista, no topo do pull request, no último commit dele. Depois ponha a etiqueta. O `gaia` nunca faz isso:
+
+```bash
+gh pr edit <number> --add-label protected-approved
+```
+
+- **O check falha e a etiqueta está lá:** um commit novo, uma edição do título ou do texto, ou outra etiqueta veio depois dela. Leia o que
+  mudou, tire a etiqueta e ponha de novo:
+
+  ```bash
+  gh pr edit <number> --remove-label protected-approved
+  gh pr edit <number> --add-label protected-approved
+  ```
+- **"Only `protected` did not pass, because it waits for you":** a tarefa terminou. O que falta é a sua aprovação e o merge.
+- **A tarefa ainda pergunta antes do envio:** o arquivo é da lista fixa, como `.github/`, `gaia.toml` ou `AGENTS.md`, ou a tarefa começou antes da opção.
+- **Quem pode aprovar:** qualquer pessoa que possa pôr etiquetas no repositório. Quem pode editar o texto também pode tirar a marca.
+- **Um pull request que o `gaia` não abriu não tem a marca,** então esse check passa nele.
+
 ## O CI travou
 ```bash
 gh pr checks <number>
@@ -694,7 +734,8 @@ gh run list --branch <branch>
   Rode esse também antes de decidir.
 - **O pull request tem conflitos:** o CI não começa, e o `gaia` diz quais arquivos conflitam. Faça o merge da base na branch,
   resolva e envie. Depois faça o que a mensagem diz: rode `gaia run <issue>` de novo, ou peça o ajuste outra vez.
-- **"no CI check showed up":** o GitHub não listou nenhum check por cerca de 30 minutos, e nenhum é obrigatório. Se o projeto
+- **"no CI check showed up":** o GitHub não listou nenhum check por cerca de 30 minutos, e nenhum é obrigatório. O de
+  [arquivos protegidos](#arquivos-protegidos-no-merge) não conta, mesmo que tenha passado. Se o projeto
   tem CI, veja por que ele não começou, por exemplo com `gh run list`, e rode `gaia run <issue>` de novo. Se não tem, ponha
   `allow_no_ci_checks = true` no `gaia.toml`, na branch base. Só vale pra tarefas novas: pra terminar esta, revise e faça o
   merge do pull request, depois rode `gaia run <issue>`.
@@ -718,6 +759,7 @@ gh pr checks <number>
 | Um nome exigido que nenhum job informa | O job mudou de nome, ou a branch é de antes da troca | Atualize a branch. Se o nome mudou na `main`, mude também na regra |
 | O `rules` falha antes de começar | A política do Actions não permite `pull_request_target` nesse arquivo | Confira o arquivo na política, com os comandos abaixo |
 | O `rules` falha por causa do título ou do texto | A regra funcionou | Corrija o título ou o texto. O check roda de novo sozinho |
+| O `protected` falha | O pull request muda arquivos protegidos, e ninguém aprovou a última versão dele | Leia os arquivos e [aprove](#aprovar) |
 
 ```bash
 gh api 'repos/{owner}/{repo}/actions/policies' --jq '.policies[] | "\(.id) \(.name)"'

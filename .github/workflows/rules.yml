@@ -1,14 +1,14 @@
-# Title, text and commits of the PR, and whatever reaches main.
+# Title, text and commits of the PR, its protected files, and whatever reaches main.
 #
 # Uses pull_request_target so that a PR cannot change its own rule: the workflow and the script come from
 # the target branch. The PR commits are only read as data; nothing from it is executed.
 #
-# The `rules` job name is a required check on main, and the repository only allows pull_request_target in this
-# file. Renaming either one requires changing those settings too.
+# The `rules` job name is a required check on main, and so is `protected` where gaia.toml has `ask_protected = "merge"`.
+# The repository only allows pull_request_target in this file. Renaming any of them requires changing those settings too.
 name: rules
 on:
   pull_request_target:
-    types: [opened, edited, synchronize, reopened]
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
   push:
     branches: [main]
 permissions:
@@ -45,3 +45,22 @@ jobs:
         env:
           COMMIT: ${{ github.sha }}
         run: scripts/rules.sh commits "$COMMIT"
+
+  # Passes only in the run started by adding the label: any other event in the PR runs it again, and takes the approval away.
+  # That is why no event may be skipped here or above.
+  protected:
+    if: github.event_name == 'pull_request_target'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Approval of the protected files
+        env:
+          TEXT: ${{ github.event.pull_request.body }}
+          ACTION: ${{ github.event.action }}
+          LABEL: ${{ github.event.label.name }}
+        run: printf '%s' "$TEXT" | scripts/rules.sh protected "$ACTION" "$LABEL"

@@ -102,7 +102,7 @@ flowchart TB
 | Testes de fuga | `sandbox/test.sh`, `sandbox/agent-escape.sh` | Provam o isolamento, por script e com um agente de verdade |
 | Versões | `scripts/version.sh` | Instala, guarda e volta. Acrescenta quanto tempo cada instalação levou a `~/.local/state/gaia/installs.log`, um arquivo de texto separado do registro, que nunca muda como a instalação termina. Veja [como ler](runbook.pt-BR.md#comparar-o-tempo-das-instalações) |
 | Regras de commit e PR | `scripts/rules.sh` | Usadas pelo `gaia`, pelo hook do Git e pelo CI |
-| CI | `.github/workflows/` | `ci.yml` testa o código e avisa quando um documento muda sem o par; `rules.yml` confere títulos, textos e commits |
+| CI | `.github/workflows/` | `ci.yml` testa o código e avisa quando um documento muda sem o par; `rules.yml` confere títulos, textos e commits, e a aprovação dos [arquivos protegidos](#arquivos-protegidos-no-merge) |
 | CodeRabbit | `.coderabbit.yaml` | **Planejado:** um serviço externo que só comenta nos pull requests, depois que o mantenedor instalar o aplicativo dele. Veja o [ADR 35](adr/0035-coderabbit-only-comments.md) |
 
 ## Fluxo de uma tarefa
@@ -142,7 +142,8 @@ flowchart TB
    falha, ou devolve o mesmo conteúdo, um sim pra cada decisão recusada envia o código checado, sem agente. Veja o
    [ADR 47](adr/0047-a-yes-after-a-failed-round-sends-the-checked-code.md).
 6. **Publicar.** O código calcula o risco e recusa segredos e atribuição a IA, no título, que também é a mensagem do
-   commit, e no texto. Se houver arquivos protegidos, espera a pessoa. Depois faz o commit, o push e
+   commit, e no texto. Se houver arquivos protegidos, espera a pessoa, ou marca o pull request, se o projeto escolheu a
+   pergunta [no merge](#arquivos-protegidos-no-merge). Depois faz o commit, o push e
    abre o pull request, com os hooks desligados.
    O que o agente decidiu sozinho fica no topo do texto, depois do resumo e da linha que fecha a issue e antes do risco,
    pra pessoa ler primeiro. Antes disso, na mesma seção, vêm as decisões da pessoa que só a revisão achou e que ninguém
@@ -171,7 +172,8 @@ flowchart TB
    passou.
    Um pull request sem nenhum check não passa por esperar: a tarefa espera a pessoa, a não ser que `allow_no_ci_checks` no
    `gaia.toml` diga que o projeto não tem CI. Se o `gh pr checks` falha, ou a resposta dele não pode ser lida, a tarefa
-   falha, e o próximo `gaia run` consulta de novo. Depois, a pessoa revisa e faz o merge. O próximo `gaia run`, dessa issue ou de outra, vê o merge e termina a tarefa, e a fila também.
+   falha, e o próximo `gaia run` consulta de novo. Se só falta a aprovação dos
+   [arquivos protegidos](#arquivos-protegidos-no-merge), a tarefa termina e avisa, sem o agente. Depois, a pessoa revisa e faz o merge. O próximo `gaia run`, dessa issue ou de outra, vê o merge e termina a tarefa, e a fila também.
    O dessa issue vê o merge antes de olhar a issue. Um merge durante a espera pelo CI termina a tarefa na hora, sem o agente.
 8. **Mais trabalho na mesma issue.** Com o pull request mesclado ou fechado, o `gaia run` compara o título e o texto da
    issue, se ela está aberta, com os do registro. Se mudaram e a pessoa aprovou de novo, uma tarefa nova começa da base
@@ -238,10 +240,25 @@ segundo caso, o Git só pode guardar ali um `.gitkeep`: com qualquer outra coisa
 | `paused` | O limite de uso da assinatura ou da chave de API foi atingido |
 | `failed` | Algo em volta do agente falhou, como a rede. `gaia run` tenta a etapa de novo. Na fila, uma falha do Docker, do GitHub ou do servidor do projeto, ou um agente que não alcançou a API, deixa a tarefa `interrupted` e para a fila. Se ela falhou porque as configurações na mudança dela citam a variável do token ou da chave de API, tentar de novo falha do mesmo jeito: com um pull request aberto, o `gaia correct --apply` a aceita |
 | `stopped` | Chegou a um limite. `gaia run` recomeça |
-| `done` ou `cancelled` | Pull request aberto com o CI passando, ou sem checks em um projeto que permite isso, já mesclado, ou fechado sem merge e seguido de uma nova tarefa; ou desistência |
+| `done` ou `cancelled` | Pull request aberto com o CI passando, ou só sem a aprovação dos arquivos protegidos, ou sem checks em um projeto que permite isso, já mesclado, ou fechado sem merge e seguido de uma nova tarefa; ou desistência |
 
 **Planejado:** a publicação depois do merge. Também vai dar pra usar mais de um
 agente na mesma tarefa, mas só quando a pessoa pedir ou aceitar uma sugestão. O padrão continua sendo um.
+
+### Arquivos protegidos no merge
+Com `ask_protected = "merge"` no `gaia.toml`, os arquivos que o projeto lista em `protected` não param a tarefa antes do envio. Veja o
+[ADR 49](adr/0049-protected-files-may-wait-at-the-merge.md) (em inglês), e o [runbook](runbook.pt-BR.md#arquivos-protegidos-no-merge) pra
+saber como ligar.
+
+- **A lista fixa de `src/guard.rs` continua esperando antes do envio,** e sem a opção tudo espera.
+- **A marca** é um comentário que ninguém vê e a lista dos arquivos, no topo do texto do pull request. Um ajuste põe os arquivos dele na
+  lista. Num pull request já aberto, a marca vai antes do commit.
+- **O check** é o job `protected` do `rules.yml`, com `scripts/rules.sh protected`. Ele vem da branch base, só lê, e não roda nada do pull
+  request. Num marcado, só passa na execução iniciada por pôr a etiqueta `protected-approved`. Qualquer outro evento, como um commit novo, uma
+  edição ou outra etiqueta, roda o check de novo e ele falha, mesmo com a etiqueta ainda lá.
+- **Ele não conta como CI pro `gaia`.** Se nenhum outro check aparece, o pull request é um sem checks, aprovado ou não. Se ele é o
+  único que o GitHub exige, os outros também contam.
+- **O `gaia` nunca põe a etiqueta e nunca faz merge.**
 
 ### O tipo de uma parada
 Junto do texto, cada parada tem um tipo, na tarefa e na tentativa que ela encerrou, pra que dê pra contar. Ele não decide nada:
@@ -424,6 +441,7 @@ As camadas de proteção, e o que elas não cobrem, estão na [documentação do
   rodam no computador. Os atributos do Git também são ignorados: eles poderiam rodar um filtro da configuração da pessoa
   ou esconder um arquivo da comparação. As regras do projeto são lidas da branch base, não da mudança.
 - **O pull request não é confiável.** O workflow que confere os commits vem da `main`, não do pull request.
+  O que procura a aprovação dos arquivos protegidos está no mesmo arquivo, e não pode escrever.
 - **A `main` é protegida:** só pull requests com squash, atualizados com a `main`, com os checks obrigatórios passando e
   sem exceção pra administradores.
 - **Segredos** ficam no Keychain do macOS ou num arquivo fora do repositório. Uma chave de API só é usada
@@ -451,6 +469,8 @@ As camadas de proteção, e o que elas não cobrem, estão na [documentação do
 | O limite de disco é uma conferência a cada segundo, não uma parede | Serve pra acidentes. Um arquivo escondido de propósito pode encher o disco por um tempo, e um sandbox sem resposta também, por até 30 segundos. O espaço livre deste computador é conferido à parte, o tempo todo. O Docker precisa de mais privilégios pra dar tamanho fixo a um volume |
 | Sem um token do GitHub, o `gaia` usa o login da pessoa | Ele avisa toda vez. O [runbook](runbook.pt-BR.md#o-token-do-github) explica como restringir |
 | Uma mudança perigosa num arquivo comum sai como risco médio | Caminhos não explicam a intenção. Uma pessoa lê todo pull request |
+| Com `ask_protected = "merge"`, o código fica no GitHub e roda no CI antes de a pessoa olhar | Só num projeto que escolhe isso, e nunca pra lista fixa. O CI pode dar os segredos dele a um script que a mudança altera. Veja o [ADR 49](adr/0049-protected-files-may-wait-at-the-merge.md) |
+| Quem pode pôr etiquetas pode aprovar arquivos protegidos, e quem pode editar o texto do pull request pode tirar a marca | Essas pessoas já têm acesso ao repositório. O agente não tem nenhum, e o `gaia` não faz nem um nem outro |
 | Um arquivo da pessoa dentro de uma pasta que o Git ignora inteira, como `target/`, ou pelo conteúdo, como `build/*`, se perde com a worktree | Compilações enchem essas pastas, e perguntar por cada uma pararia toda tarefa. Um arquivo ignorado solto faz a tarefa esperar |
 | Um defeito que só existe no macOS pode chegar à `main` | Por enquanto, o CI não testa no macOS; instalar uma versão nele testa. Veja o [ADR 40](adr/0040-ci-tests-only-on-linux.md) |
 | Depois de instalado, o CodeRabbit ainda pode escrever num pull request ou enviar um commit pra branch dele quando uma pessoa digita um comando | Nenhuma opção conhecida desliga esses comandos. O que ele faz sozinho está desligado, ele não é um check obrigatório, e uma pessoa lê todo pull request. Veja o [ADR 35](adr/0035-coderabbit-only-comments.md) |

@@ -1,4 +1,5 @@
 //! What is checked by code before anything leaves this computer: texts, secrets, protected paths and risk.
+use crate::config::{AskProtected, Project};
 use crate::git::Changed;
 use crate::{Result, cmd, fail, private};
 use serde::{Deserialize, Serialize};
@@ -194,10 +195,14 @@ fn any<S: AsRef<str>>(rules: &[S], path: &str) -> bool {
     rules.iter().any(|r| covers(r.as_ref(), path))
 }
 
-/// Files that are not sent before the person looks at them, ready to be shown.
-pub fn protected(files: &[Changed], project: &[String]) -> Vec<String> {
-    let files = files.iter().map(|f| &f.path);
-    files.filter(|p| any(&PROTECTED, p) || any(project, p)).map(|p| cmd::name(p)).collect()
+/// The protected files, ready to be shown: first the ones that are not sent before the person looks at them, and then the
+/// ones that are, and wait at the merge. What is on the list of `gaia` never waits only there.
+pub fn protected(files: &[Changed], project: &Project) -> (Vec<String>, Vec<String>) {
+    let all = files.iter().map(|f| &f.path).filter(|p| any(&PROTECTED, p) || any(&project.protected, p));
+    let (before, merge): (Vec<_>, Vec<_>) =
+        all.partition(|p| project.ask_protected == AskProtected::Sending || any(&PROTECTED, p));
+    let shown = |all: Vec<&String>| all.into_iter().map(|p| cmd::name(p)).collect();
+    (shown(before), shown(merge))
 }
 
 /// Generated files do not count: nobody reads them line by line.
@@ -313,7 +318,7 @@ mod tests {
 
     #[test]
     fn the_files_with_the_gates_of_this_project_wait_for_the_person() {
-        let project: crate::config::Project = toml::from_str(include_str!("../gaia.toml")).unwrap();
+        let project: Project = toml::from_str(include_str!("../gaia.toml")).unwrap();
         for path in [
             "sandbox/lib.sh",
             "scripts/rules.sh",
@@ -328,8 +333,29 @@ mod tests {
             "src/task.rs",
             "src/agent.rs",
         ] {
-            assert_eq!(protected(&[file("README.md"), file(path)], &project.protected), [path]);
+            assert_eq!(protected(&[file("README.md"), file(path)], &project), (vec![path.into()], vec![]));
         }
+    }
+
+    #[test]
+    fn the_option_never_lets_the_fixed_list_wait_only_at_the_merge() {
+        let mut project: Project = toml::from_str("protected = [\"scripts/\", \"docs/AGENTS.md\"]").unwrap();
+        let fixed = [
+            ".github/workflows/ci.yml",
+            ".githooks/commit-msg",
+            "web/.claude/settings.json",
+            "docs/AGENTS.md",
+            "scripts/CLAUDE.md",
+            "GAIA.toml",
+            "deploy/run.sh",
+            ".gitmodules",
+        ]
+        .map(String::from);
+        let files: Vec<_> = fixed.iter().map(|p| file(p)).chain([file("scripts/a.sh"), file("src/a.rs")]).collect();
+        let all = [&fixed[..], &["scripts/a.sh".into()]].concat();
+        assert_eq!(protected(&files, &project), (all, vec![]));
+        project.ask_protected = AskProtected::Merge;
+        assert_eq!(protected(&files, &project), (fixed.to_vec(), vec!["scripts/a.sh".into()]));
     }
 
     #[test]

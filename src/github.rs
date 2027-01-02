@@ -285,20 +285,29 @@ fn reported(output: &Output) -> Result<Vec<Check>> {
 
 /// The checks that count: the ones the base branch requires. If it requires none, as when it is another pull request,
 /// the ones the default branch requires. If nothing is required anywhere, all of them. The ones in `also` always count.
-pub fn checks(repo: &Repo, url: &str, name: &str, branches: [&str; 2], also: &[String]) -> Result<Vec<Check>> {
+/// The one named `approval` says nothing about the code, so requiring only that one is the same as requiring none.
+pub fn checks(
+    repo: &Repo,
+    url: &str,
+    name: &str,
+    branches: [&str; 2],
+    also: &[String],
+    approval: Option<&str>,
+) -> Result<Vec<Check>> {
     let output = cmd::run(&mut gh(repo, &["pr", "checks", url, "--json", "name,bucket,link"]), b"");
     let all = around(output.and_then(|o| reported(&o)))?;
 
-    let mut names = vec![];
+    let mut names: Vec<String> = vec![];
+    let none = |names: &[String]| names.iter().all(|n| Some(n.as_str()) == approval);
     for branch in branches {
-        if names.is_empty() {
+        if none(&names) {
             let rules = json(&mut gh(repo, &["api", &format!("repos/{name}/rules/branches/{branch}")]))?;
             let older = json(&mut gh(repo, &["api", &format!("repos/{name}/branches/{branch}")]))?;
-            names = required(&rules, &older);
+            names.extend(required(&rules, &older));
         }
     }
-    if names.is_empty() {
-        names = all.iter().map(|c| c.name.clone()).collect();
+    if none(&names) {
+        names.extend(all.iter().map(|c| c.name.clone()));
     }
     names.extend_from_slice(also);
     Ok(only(all, &names))
