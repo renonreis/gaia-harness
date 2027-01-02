@@ -144,10 +144,13 @@ flowchart TB
    the commit message, and in the text. If there are protected files, it waits for the person. Then it commits,
    pushes and opens the pull request, with hooks turned off.
    What the agent decided on its own comes at the top of the text, after the summary and the line that closes the issue
-   and before the risk, so that the person reads it first. Without decisions, that section is left out.
-   The text ends with what the review of that content found. If a part is about security, it shows none of it, and the
-   terminal says so. See [ADR 23](adr/0023-the-pull-request-shows-the-review-as-data.md).
-   It shows at most 20 items and counts the rest. GitHub accepts 65,536 characters in the text. Near that, the new review
+   and before the risk, so that the person reads it first. Before it, in the same section, come the decisions for the
+   person that only the review found and nobody asked about. Without either, that section is left out. In an adjustment,
+   all this is in its own section. See [ADR 48](adr/0048-decisions-for-the-person-come-first.md).
+   The text ends with the rest of what the review of that content found. If a part is about security, neither place shows
+   anything of the review, and the terminal says so. See [ADR 23](adr/0023-the-pull-request-shows-the-review-as-data.md).
+   The two places show at most 20 items together, and the end counts the rest.
+   GitHub accepts 65,536 characters in the text. Near that, the new review
    shows fewer items, and what the pull request already had stays whole. If the text still does not fit, the task waits
    before any commit is sent.
 7. **CI.** If the pull request has conflicts with its base, CI does not start: instead of waiting for it, the task waits
