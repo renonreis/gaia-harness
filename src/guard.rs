@@ -333,7 +333,7 @@ mod tests {
             "src/task.rs",
             "src/agent.rs",
         ] {
-            assert_eq!(protected(&[file("README.md"), file(path)], &project), (vec![path.into()], vec![]));
+            assert_eq!(protected(&[file("README.md"), file(path)], &project), (vec![], vec![path.into()]));
         }
     }
 

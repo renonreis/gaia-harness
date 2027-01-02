@@ -4,7 +4,8 @@ checks = [
   "cargo clippy --locked --all-targets -- -D warnings",
   "cargo test --locked",
 ]
-# What limits the agent and the next tasks. A change here waits for a person before it is sent.
+ask_protected = "merge"
+# What limits the agent and the next tasks. A change here waits for a person at the merge, not before it is sent.
 protected = [
   "sandbox/",
   "scripts/",
