@@ -111,6 +111,9 @@ flowchart TB
    something else looks or behaves, or is expensive to undo. The others are written in the contract. The documents that
    have to change are shown by name. The agent knows the limit of changed lines. When it estimates that the task
    does not fit, the contract says so and suggests how to split it; this is only a warning, and the task goes on.
+   Apart from that limit, an estimate above `split_above` makes the task ask, once and before any other question, if it
+   should be split or go on whole. Whole, it goes on from the same contract. Split, it ends with the suggested parts, which
+   the person opens as issues. See [ADR 50](adr/0050-a-task-that-looks-too-large-asks-first.md).
    A contract that comes out wrong goes back to the agent once. The attempts are counted from the record, so running it
    again gives no more of them, and an answer to a question of the contract starts the count again.
 3. **Write.** In a new sandbox, with the packages of a pnpm project already installed, the agent writes the code, the
@@ -203,7 +206,8 @@ It also has the CPUs and memory that this `gaia` started with: they stay the sam
 
 **Adjustment.** With `gaia correct --apply`, what the person asks for becomes a new task on the same branch, from the
 latest commit of the pull request, and goes through the stages 2 to 7. The contract and the difference are about the
-adjustment alone, and the limits below count from zero for each one. Publishing adds a commit and a section to the text
+adjustment alone, and the limits below count from zero for each one. One that looks too large asks too, and splitting it ends only the
+adjustment: it is `done`, and the pull request stays open and takes another one. Publishing adds a commit and a section to the text
 of the pull request, and stops if the branch changed in the meantime. In that section, the decisions of the
 adjustment come after its summary and before its risk. The contracts of the earlier adjustments go along
 only if their commits are in the branch, also after a rebase. The commit that is being sent is kept in
@@ -218,6 +222,7 @@ the pull request shares with its base. The reasons are in [ADR
 | Attempts | 3 | The task stops, with what was still wrong |
 | Wrong contracts | 2, counted from the record, since the last answer to a question of the contract | The task waits, and running it again does not call the agent. `--restart`, or the issue changed and approved again, gives new attempts. With a pull request open, another adjustment does |
 | Changed lines | 750, without lock files | The task stops |
+| Lines that the plan estimates | 400, or what `split_above` says in `config.toml` | The task waits before any code is written, and only the answer `whole` lets it go on. An estimate that is missing, or too high without at least two parts, is a wrong contract |
 | Disk | 5 GB for each sandbox, or what `GAIA_DISK` says, in MB, which is what the agent is told, and 10 GB free on this computer, or 20 to start a second task | A sandbox over the limit stops the task, except the one of a copy, which only loses the copy. With less than that free on this computer, the task waits, with the last copy of the work, and does not call the agent before there is space. With no answer about a sandbox for 30 seconds, it stops, and running it again continues from the same stage |
 | CPUs and memory | 4 CPUs and 6 GB for each sandbox, in Rust and web projects, or what `config.toml` says | A command over the memory is killed. Zero, an invalid value or more CPUs or memory than Docker has is refused before the sandbox is created, and the message says what to change: `config.toml` in `gaia`, and the variables `GAIA_*` in the scripts of `sandbox/`. A second task only starts if it fits next to the first, counted with the memory that the first started with |
 | Memory for the difference | 256 MB, next to the sandbox of the agent | The task fails with the reason, and the next `gaia run` goes on from the last copy. If it was a copy, only the copy is lost |
@@ -238,11 +243,11 @@ ignores counts too, but not a folder that is ignored as a whole, such as `target
 | State | Meaning |
 |---|---|
 | `running` or `interrupted` | In progress, or stopped by `gaia stop`, with a last copy made then, or `gaia` died in the middle, with a copy up to about a minute old. `gaia run` continues, and so does the queue, unless `gaia` died twice in it |
-| `waiting` | A question, a permission or something only the person can solve, such as no time, no disk, two wrong contracts, a difference too large to review, a limit reached in the review or a pull request closed without a merge |
+| `waiting` | A question, also about the size, a permission or something only the person can solve, such as no time, no disk, two wrong contracts, a difference too large to review, a limit reached in the review or a pull request closed without a merge |
 | `paused` | The usage limit of the subscription or API key was reached |
 | `failed` | Something around the agent failed, such as the network. `gaia run` tries the stage again. In the queue, a failure of Docker, GitHub or the server of the project, or an agent that could not reach the API, leaves the task `interrupted` and stops the queue. If it failed because the settings in its change name the variable of the token or API key, trying again fails the same way: with a pull request open, `gaia correct --apply` accepts it |
 | `stopped` | A limit was reached. `gaia run` starts over |
-| `done` or `cancelled` | Pull request open with CI passing, or with only the approval of protected files missing, or without checks in a project that allows it, already merged, or closed without a merge and followed by a new task; or given up |
+| `done` or `cancelled` | Pull request open with CI passing, or with only the approval of protected files missing, or without checks in a project that allows it, already merged, or closed without a merge and followed by a new task; or given up, or ended to be split |
 
 **Planned:** publishing after the merge. More than one agent on the same task
 will also be possible, but only when the person asks for it or accepts a suggestion. The default stays at one.

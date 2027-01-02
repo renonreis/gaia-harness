@@ -1,10 +1,12 @@
 mod common;
 mod world;
 
-use std::fs;
+use std::fs::{self, File};
+use std::io::Write;
+use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
-use world::{CONTRACT, ISSUE, PASS, REPORT, World, answer, review};
+use world::{CONTRACT, ISSUE, PASS, REPORT, World, answer, review, sized};
 
 const BRANCH: &str = "gaia/7-say-hello";
 
@@ -132,9 +134,157 @@ fn who_plans_is_told_to_warn_only_about_a_task_that_does_not_fit() {
         "**If it fits,** write nothing about the size.",
         "**If it does not seem to fit,** add one line right below the risk, with the limit and how to split",
         "may not fit in the limit of 750 lines. To split it: <parts>. This contract still covers the whole request.",
-        "It is never a question and never changes the risk. Plan everything that was asked",
+        "above 400 estimated lines the program asks the person",
+        "leave it out of \"Questions\", and hand in the parts to suggest.",
+        "It never changes the risk. Plan everything that was asked",
     ] {
         assert!(size.contains(part), "{part}\n{size}");
+    }
+    assert!(plan.contains("with more than 400 in `lines`") && !plan.contains("@SPLIT@"), "{plan}");
+}
+
+const SIZE: &str = "This task looks too large: the plan estimates";
+
+#[test]
+fn up_to_the_number_nothing_is_asked() {
+    let w = World::new("run-split-below");
+    w.agent(&answer(&sized(CONTRACT, 400)), &format!("echo hello > hello.txt\n{}", answer(REPORT)));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute"), "{text}");
+    assert!(!text.contains(SIZE) && !w.gaia(&["status", "7"]).1.contains("Question:"), "{text}");
+}
+
+#[test]
+fn a_task_over_the_number_waits_and_goes_on_from_the_same_contract() {
+    let w = World::new("run-split-whole");
+    w.agent(&answer(&sized(CONTRACT, 401)), &format!("echo hello > hello.txt\n{}", answer(REPORT)));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(3), "plan"), "nothing is written before the answer: {text}");
+    for part in [
+        "estimates 401 changed lines, and `split_above` is 400",
+        "  1. Say hel\n  2. Say lo\n  Recommendation: split\n",
+        "To split it: gaia answer 7 split\n  To go on whole: gaia answer 7 whole",
+    ] {
+        assert!(text.contains(part), "{part}\n{text}");
+    }
+    assert_eq!((w.gaia(&["run", "7"]).0, w.log().as_str()), (Some(3), "plan"), "it does not decide by itself later");
+    for unclear in ["yes", "go on", "no"] {
+        let (code, text) = w.gaia(&["answer", "7", unclear]);
+        assert!(code == Some(1) && text.contains("this answer was not recorded"), "{unclear}: {text}");
+    }
+    assert_eq!((w.gaia(&["run", "7"]).0, w.log().as_str()), (Some(3), "plan"), "only `whole` lets it go on");
+
+    let (code, text) = w.gaia(&["answer", "7", "whole"]);
+    assert!(code == Some(0) && text.contains("No more questions. Continue with: gaia run 7"), "{text}");
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan execute"), "it is not planned again: {text}");
+    assert!(!text.contains(SIZE) && w.path("gh/pr").exists(), "{text}");
+    assert!(!w.read("gh/body").contains("split_above"), "the answer stays on this computer");
+}
+
+#[test]
+fn a_high_limit_of_lines_does_not_take_the_question_away() {
+    let w = World::new("run-split-limit");
+    w.write("config/config.toml", "limits.lines = 100000\nsplit_above = 20\n");
+    w.agent(&answer(&sized(CONTRACT, 21)), &format!("echo hello > hello.txt\n{}", answer(REPORT)));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(3), "plan"), "{text}");
+    assert!(text.contains("estimates 21 changed lines, and `split_above` is 20"), "{text}");
+    let plan = fs::read_to_string(w.runs(false)[0].join("instructions.md")).unwrap();
+    assert!(plan.contains("at most **100000 added") && plan.contains("above 20 estimated lines"), "{plan}");
+}
+
+#[test]
+fn a_split_task_ends_and_shows_the_parts_without_creating_an_issue() {
+    let w = World::new("run-split");
+    w.agent(&answer(&sized(CONTRACT, 900)), "exit 1");
+    assert_eq!(w.gaia(&["run", "7"]).0, Some(3));
+    // Any call to GitHub from now on is noted.
+    fs::rename(w.path("bin/gh"), w.path("bin/fake-gh")).unwrap();
+    w.program("gh", "echo \"$*\" >> \"$FAKE_GH/../called\"\nexec fake-gh \"$@\"");
+    let (code, text) = w.gaia(&["answer", "7", "split"]);
+    assert_eq!(code, Some(0), "{text}");
+    let parts = "Part 1 of 2: Say hel\n\nWrite hel in hello.txt.\n\nPart 2 of 2: Say lo\n\nWrite lo after it.\n";
+    assert!(text.contains("gaia does not create issues") && text.contains(parts), "{text}");
+    assert!(!w.path("called").exists(), "GitHub is not even asked: {}", w.read("called"));
+    let (_, status) = w.gaia(&["status", "7"]);
+    assert!(
+        status.contains("State: cancelled (plan)") && status.contains("Reason: split, as you answered"),
+        "{status}"
+    );
+    assert!(status.contains("  Answer: split\n") && status.contains(parts), "they can be read again: {status}");
+    assert!(status.contains("Wait for you: question (size)") && !status.contains("still going on"), "{status}");
+    assert_eq!((w.log().as_str(), w.sandboxes(), w.worktrees()), ("plan", 0, 0));
+    assert!(w.branches() == "main" && !w.path("gh/pr").exists());
+    let (code, text) = w.gaia(&["answer", "7", "whole"]);
+    assert!(code == Some(1) && text.contains("has no open question"), "it is over: {text}");
+}
+
+#[test]
+fn at_the_terminal_the_same_question_is_answered_at_once() {
+    for (word, log, state) in [("split", "plan", "cancelled (plan)"), ("whole", "plan execute", "done (done)")] {
+        let w = World::new(&format!("run-split-terminal-{word}"));
+        w.agent(&answer(&sized(CONTRACT, 900)), &format!("echo hello > hello.txt\n{}", answer(REPORT)));
+        let line = format!("exec '{}' run 7", env!("CARGO_BIN_EXE_gaia"));
+        let mac = cfg!(target_os = "macos");
+        let args = if mac { ["-q", "/dev/null", "sh", "-c", &line] } else { ["-q", "-e", "-c", &line, "/dev/null"] };
+        let c = w.command(&[]);
+        let mut s = Command::new("script");
+        s.args(args).env_clear().envs(c.get_envs().filter_map(|(k, v)| Some((k, v?)))).current_dir(w.path("repo"));
+        let mut s = s.stdin(Stdio::piped()).stdout(File::create(w.path("said")).unwrap()).spawn().unwrap();
+        // Kept open until the end: without it, the terminal would close.
+        let mut keys = s.stdin.take().unwrap();
+        let start = Instant::now();
+        while !w.read("said").contains("`split` or `whole`") {
+            assert!(start.elapsed() < Duration::from_secs(60), "{}", w.read("said"));
+            sleep(Duration::from_millis(20));
+        }
+        // Another terminal cannot answer it in the meantime.
+        let (code, text) = w.gaia(&["answer", "7", "whole"]);
+        assert!(code == Some(1) && text.contains("is being worked on"), "{text}");
+        keys.write_all(format!("yes\n{word}\n").as_bytes()).unwrap();
+        assert!(s.wait().unwrap().success(), "{}", w.read("said"));
+        let said = w.read("said");
+        assert!(said.contains("this answer was not recorded"), "{said}");
+        assert_eq!(said.contains("Part 2 of 2: Say lo"), word == "split", "{said}");
+        assert_eq!(w.log(), log, "{said}");
+        assert!(w.gaia(&["status", "7"]).1.contains(&format!("State: {state}")), "{said}");
+    }
+}
+
+#[test]
+fn the_size_comes_before_the_other_questions_and_is_asked_once() {
+    let w = World::new("run-split-questions");
+    let large = sized(CONTRACT, 900);
+    let asks = large.replace(r#""questions":[]"#, r#""questions":[{"question":"Delete it?","recommendation":"No"}]"#);
+    let recorded = large.replace(r#""docs":[]"#, r#""docs":["docs/adr/0001-keep.md"]"#);
+    let plan = format!("if [ -e \"$W/answered\" ]; then\n{}else\n{}fi", answer(&recorded), answer(&asks));
+    let write = format!("echo hello > hello.txt; echo '# Keep' > docs/adr/0001-keep.md\n{}", answer(REPORT));
+    w.agent(&plan, &write);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert!(code == Some(3) && text.contains(SIZE) && !text.contains("Delete it?"), "{text}");
+    let (code, text) = w.gaia(&["answer", "7", "whole"]);
+    assert!(code == Some(0) && text.contains("Next question: Delete it?"), "{text}");
+    assert_eq!((w.gaia(&["run", "7"]).0, w.log().as_str()), (Some(3), "plan"), "the other one still waits");
+    w.write("answered", "");
+    assert_eq!(w.gaia(&["answer", "7", "Never delete"]).0, Some(0));
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!((code, w.log().as_str()), (Some(0), "plan plan execute"), "{text}");
+    assert!(!text.contains(SIZE), "the second contract is as large, and nobody asks again: {text}");
+}
+
+#[test]
+fn an_estimate_that_is_missing_or_without_parts_goes_back_and_writes_nothing() {
+    for (name, wrong) in [
+        ("lines", CONTRACT.replace(r#""lines":10,"#, "")),
+        ("parts", CONTRACT.replace(r#""lines":10,"#, r#""lines":900,"#)),
+    ] {
+        let w = World::new(&format!("run-split-no-{name}"));
+        assert_ne!(wrong, CONTRACT);
+        w.agent(&answer(&wrong), "exit 1");
+        let (code, text) = w.gaia(&["run", "7"]);
+        assert_eq!((code, w.log().as_str()), (Some(3), "plan plan"), "{text}");
+        assert!(text.contains("the contract came out wrong twice") && text.contains(&format!("`{name}`")), "{text}");
     }
 }
 

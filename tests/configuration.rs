@@ -105,6 +105,18 @@ fn a_size_that_is_zero_or_invalid_starts_nothing() {
 }
 
 #[test]
+fn the_number_that_asks_to_split_is_400_unless_the_person_says_otherwise() {
+    use gaia::config::Personal;
+    let read = |text: &str| toml::from_str::<Personal>(text).map(|p| (p.split_above(), p.limits.lines));
+    assert_eq!(read("").unwrap(), (400, None));
+    assert_eq!(read("limits.lines = 5000").unwrap(), (400, Some(5000)), "apart from the limit");
+    assert_eq!(read("split_above = 90").unwrap(), (90, None));
+    for wrong in ["-1", "1.5", "\"400\""] {
+        assert!(read(&format!("split_above = {wrong}")).is_err(), "{wrong}");
+    }
+}
+
+#[test]
 fn the_person_is_asked_about_protected_files_before_sending_unless_the_project_says_otherwise() {
     use gaia::config::{AskProtected, Project};
     let read = |text: &str| Project::parse(Some(text), true).map(|p| p.ask_protected);

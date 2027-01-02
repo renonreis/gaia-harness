@@ -11,7 +11,20 @@ impl Harness {
     /// Writes the contract. It ends without open questions, or waits for the person.
     pub(crate) fn plan(&self, t: &mut Task, rules: &Rules) -> Result<()> {
         loop {
+            // Before the other questions: who splits the task does not need them.
+            let size = self.ask(t, "size")?;
+            if size.iter().any(Question::splits) {
+                // `finish` ends it.
+                t.stage = "done".into();
+                return Ok(());
+            }
             let questions = self.ask(t, "contract")?;
+            // The yes is for this contract. If it also asked something else, the answer to that needs another plan.
+            if !size.is_empty() && t.contract().is_ok_and(|c| c.questions.is_empty()) {
+                t.stage = "execute".into();
+                return Ok(());
+            }
+            let split_above = self.personal.split_above();
             // From the record, so that running it again gives no more attempts.
             let wrong = self.record.wrong_contracts(t.id)?;
             let feedback = wrong.last().cloned().unwrap_or_default();
@@ -23,6 +36,7 @@ impl Harness {
                 text: text + &rules.adjusting(),
                 instructions: stage::plan_instructions(
                     rules.limits,
+                    split_above,
                     self.personal.contract_language.as_deref(),
                     &rules.standards,
                     &self.personal.preferences()?,
@@ -38,6 +52,7 @@ impl Harness {
                     Err(e) => vec![e],
                     Ok(c) => {
                         let mut problems = stage::contract_problems(&c, &questions, rules.records.as_deref());
+                        problems.extend(stage::size_problems(&c, size.is_empty().then_some(split_above)));
                         let folder = |d: &&String| d.ends_with('/') || self.repo.is_folder(&t.base_commit, d);
                         problems.extend(c.docs.iter().find(folder).map(|d| {
                             format!("`docs` needs the name of each document, and `{}` is a folder", cmd::name(d))
@@ -52,11 +67,16 @@ impl Harness {
             };
             say!("\n{}\n", c.shown());
             t.contract = Some(serde_json::to_string(&c)?);
-            self.record.save(t)?;
-            for q in &c.questions {
-                self.record.ask(t.id, "contract", &q.question, &q.recommendation)?;
-            }
-            if c.questions.is_empty() {
+            let large = size.is_empty() && c.lines.is_none_or(|lines| lines > split_above);
+            // Together, so that a crash does not leave a contract that looks as if it had asked nothing.
+            self.record.together(|| {
+                self.record.save(t)?;
+                if large {
+                    return self.record.ask(t.id, "size", &c.about_size(split_above), "split");
+                }
+                person::ask_about_contract(&self.record, t)
+            })?;
+            if !large && c.questions.is_empty() {
                 t.stage = "execute".into();
                 return Ok(());
             }
@@ -94,7 +114,7 @@ impl Harness {
                     ),
                 ));
             };
-            self.record.answer(q.id, &answer, images)?;
+            self.record.together(|| person::settle(&self.record, t, q, &answer, images))?;
         }
         Ok(self.record.questions(t.id)?.into_iter().filter(|q| q.kind == kind).collect())
     }

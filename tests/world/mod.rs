@@ -10,7 +10,7 @@ pub struct World {
 }
 
 pub const ISSUE: &str = r#"{"data":{"viewer":{"login":"me"},"repository":{"issue":{"title":"Say hello","body":"Say hello in hello.txt.","state":"OPEN","lastEditedAt":null,"labels":{"nodes":[{"name":"ready"}]},"timelineItems":{"nodes":[{"__typename":"LabeledEvent","createdAt":"2026-01-02T00:00:00Z","actor":{"login":"me"},"label":{"name":"ready"}}]}}}}}"#;
-pub const CONTRACT: &str = r##"{"contract":"# Say hello\n\n## Questions\nNone.","risk":"low","criteria":["it says hello"],"files":["hello.txt"],"docs":[],"docs_reason":"nothing to explain","questions":[],"rollback":"","success_signal":""}"##;
+pub const CONTRACT: &str = r##"{"contract":"# Say hello\n\n## Questions\nNone.","risk":"low","criteria":["it says hello"],"files":["hello.txt"],"docs":[],"docs_reason":"nothing to explain","questions":[],"rollback":"","success_signal":"","lines":10,"parts":[]}"##;
 pub const REPORT: &str = r#"{"title":"feat: say hello","summary":"It says hello now.","criteria":[{"criterion":"It says hello","test":"check.sh"}],"decisions":[],"unplanned":[],"findings":[]}"#;
 pub const PASS: &str = r#"[{"name":"checks","bucket":"pass","link":"https://github.com/o/r/actions/runs/1/job/2"}]"#;
 
@@ -19,6 +19,16 @@ pub fn answer(json: &str) -> String {
     format!(
         "cat <<'END'\n{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"total_cost_usd\":0.5,\"structured_output\":{json}}}\nEND\n"
     )
+}
+
+/// This contract with another estimate, and two parts to suggest.
+#[allow(dead_code)] // not every test file uses it
+pub fn sized(contract: &str, lines: u64) -> String {
+    let parts =
+        r#"[{"title":"Say hel","text":"Write hel in hello.txt."},{"title":"Say lo","text":"Write lo after it."}]"#;
+    let all = contract.replace(r#""lines":10,"parts":[]"#, &format!(r#""lines":{lines},"parts":{parts}"#));
+    assert_ne!(all, contract);
+    all
 }
 
 /// What the fake reviewer hands in, twice, when these are its findings. It costs nothing, to be told apart.

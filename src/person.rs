@@ -60,7 +60,11 @@ fn ask_with(
 ) -> Result<Option<(String, bool)>> {
     let contract = q.kind == "contract";
     loop {
-        let text = read(if contract { "Your answer, or `r` to accept the recommendation" } else { "Yes or no" })?;
+        let text = read(match q.kind.as_str() {
+            "contract" => "Your answer, or `r` to accept the recommendation",
+            "size" => "`split` or `whole`",
+            _ => "Yes or no",
+        })?;
         let mut instead = None;
         match text.as_str() {
             "" => return Ok(None),
@@ -109,9 +113,52 @@ fn given(
         ("review", Some(false), Some(instead)) if !instead.is_empty() => Ok(format!("no. Instead: {instead}")),
         ("review", ..) => Err(format!("this answer was not recorded.\n{}", how(q, issue, visual))),
         (_, _, Some(_)) => Err("`--instead` is only for a decision that the review found".into()),
+        // Only these words: code is never written because of an answer that means something else.
+        ("size", ..) => match text.trim().to_lowercase().as_str() {
+            answer @ ("whole" | "split") => Ok(answer.into()),
+            _ => Err(format!("this answer was not recorded.\n{}", how(q, issue, visual))),
+        },
         ("contract", ..) | (_, Some(_), _) => Ok(text.into()),
         _ => Err("this question needs a yes or a no".into()),
     }
+}
+
+/// The questions that came with the contract of a task, to be answered.
+pub fn ask_about_contract(record: &Record, t: &Task) -> Result<()> {
+    t.contract()?.questions.iter().try_for_each(|q| record.ask(t.id, "contract", &q.question, &q.recommendation))
+}
+
+/// Records an answer. The other questions of a contract that looked too large only come after the one about its size, and
+/// before its answer, so that the wait for the person goes on.
+pub fn settle(record: &Record, t: &Task, q: &Question, answer: &str, images: bool) -> Result<()> {
+    if q.kind == "size" && answer == "whole" {
+        ask_about_contract(record, t)?;
+    }
+    record.answer(q.id, answer, images)
+}
+
+/// Ends, without saving it, a task that the person chose to split, and returns what they read. An adjustment ends alone: its
+/// pull request stays as it was, and takes another one.
+pub fn split(t: &mut Task) -> Result<String> {
+    let (issue, parts) = (t.issue, t.contract()?.parts());
+    t.reason = "split, as you answered".into();
+    Ok(match &t.pr {
+        None => {
+            (t.state, t.stage, t.kind) = ("cancelled".into(), "plan".into(), Some(Kind::Other));
+            format!(
+                "Issue #{issue}: the task ended to be split, and no code was written. gaia does not create issues: these \
+                 parts are ready for you to open.\n\n{parts}"
+            )
+        }
+        Some(pr) => {
+            (t.state, t.stage, t.kind) = ("done".into(), "done".into(), None);
+            format!(
+                "Issue #{issue}: the adjustment ended to be split, and no code was written for it. The pull request stays \
+                 open: {pr}\nAsk for one part at a time: gaia correct {issue} \"<part>\" --why \"<reason>\" \
+                 --apply\n\n{parts}"
+            )
+        }
+    })
 }
 
 /// Whether CI compares images in the project of this task. An adjustment starts from the pull request, which may have
@@ -126,6 +173,9 @@ pub fn visual(repo: &Repo, record: &Record, t: &Task) -> Result<bool> {
 
 /// How to answer a question later, from the command line.
 pub fn how(q: &Question, issue: u64, visual: bool) -> String {
+    if q.kind == "size" {
+        return format!("  To split it: gaia answer {issue} split\n  To go on whole: gaia answer {issue} whole");
+    }
     if q.kind != "review" {
         return format!("  Answer with: gaia answer {issue} \"<answer>\"");
     }
@@ -164,19 +214,33 @@ fn find(record: &Record, issue: u64) -> Result<Task> {
 }
 
 pub fn answer(issue: u64, text: &str, instead: Option<&str>, images: bool) -> Result<()> {
-    let record = Record::open(&config::state_folder()?)?;
-    let t = find(&record, issue)?;
+    let state = config::state_folder()?;
+    let record = Record::open(&state)?;
+    let mut t = find(&record, issue)?;
     // A no about security only makes the task wait, so it can still be accepted, and it comes before the others. So can
     // what the author did not change in the round for it.
-    let next = || {
+    let next = |t: &Task| {
         let open = record.questions(t.id)?.into_iter().find(|q| q.refused() || q.answer.is_none());
         Ok::<_, crate::Stop>(match open {
-            None => review::still_refused(&record, &t)?.into_iter().next(),
+            None => review::still_refused(&record, t)?.into_iter().next(),
             open => open,
         })
     };
-    let Some(q) = next()? else {
-        return fail(format!("issue #{issue} has no open question"));
+    let none = || fail(format!("issue #{issue} has no open question"));
+    let Some(q) = next(&t)? else { return none() };
+    // This answer may end the task, so nobody else may be at work on it, not even with the same question at a terminal.
+    let _lock = if q.kind == "size" {
+        let Some(lock) = keep::lock(&state, &keep::name(&t.repo, issue))? else {
+            return fail(format!("issue #{issue} is being worked on; answer it there, or stop it first"));
+        };
+        // Until the lock, it could change.
+        t = find(&record, issue)?;
+        if t.is_over() || next(&t)?.is_none_or(|now| now.id != q.id) {
+            return none();
+        }
+        Some(lock)
+    } else {
+        None
     };
     if q.instead() && (yes(text) != Some(true) || instead.is_some()) {
         return fail(format!(
@@ -186,16 +250,24 @@ pub fn answer(issue: u64, text: &str, instead: Option<&str>, images: bool) -> Re
     }
     let visual = visual(&Repo::here()?, &record, &t)?;
     let given = given(&q, issue, visual, text, instead).or_else(fail)?;
+    let parts = if q.kind == "size" && given == "split" { Some(split(&mut t)?) } else { None };
     record.together(|| {
-        record.answer(q.id, &given, images)?;
+        settle(&record, &t, &q, &given, images)?;
+        if parts.is_some() {
+            return record.save(&t);
+        }
         // Also if it waited because of what the author did not change, which has a reason of its own.
-        if next()?.is_none() { record.end_person_wait(t.id) } else { Ok(()) }
+        if next(&t)?.is_none() { record.end_person_wait(t.id) } else { Ok(()) }
     })?;
     say!("Answered: {}", q.question);
+    if let Some(parts) = parts {
+        say!("\n{parts}");
+        return Ok(());
+    }
     if visual && instead.is_some() && !images {
         say!("Without --images, this answer does not let a correction after CI change an image.");
     }
-    match next()? {
+    match next(&t)? {
         Some(q) if q.refused() => say!("The task waits. To accept it after all: gaia answer {issue} yes"),
         Some(q) if q.instead() => {
             say!("You also refused: {}\n  The task waits. To accept it too: gaia answer {issue} yes", q.question)
@@ -414,6 +486,9 @@ pub fn status(issue: Option<u64>) -> Result<()> {
         for q in record.questions(t.id)? {
             say!("Question: {}\n  Recommendation: {}", q.question, q.recommendation);
             say!("  Answer: {}", q.answer.as_deref().unwrap_or("(waiting)"));
+            if q.splits() {
+                say!("\n{}\n", t.contract()?.parts());
+            }
             if q.instead() && visual(&Repo::here()?, &record, &t)? {
                 say!("  Lets a correction after CI change images: {}", if q.images { "yes" } else { "no" });
             }
@@ -512,6 +587,11 @@ mod tests {
             );
         }
         assert_eq!(given(&about("contract"), 7, true, "Use blue", None).as_deref(), Ok("Use blue"));
+        assert_eq!(given(&about("size"), 7, true, " Whole ", None).as_deref(), Ok("whole"));
+        assert_eq!(given(&about("size"), 7, true, "split", None).as_deref(), Ok("split"));
+        for unclear in ["yes", "no", "r", "go on", "whole, but in blue", ""] {
+            assert!(given(&about("size"), 7, true, unclear, None).is_err(), "{unclear}");
+        }
     }
 
     #[test]

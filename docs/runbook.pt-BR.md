@@ -55,7 +55,7 @@ Uma versão anterior aos [marcadores nos logs](#uma-tarefa-parou) volta a gravar
 
 Tire as opções que a versão antiga não conhece, porque ela recusa o arquivo inteiro:
 
-- **No seu [`config.toml`](configuration.pt-BR.md):** `cpus`, `memory` e `projects`.
+- **No seu [`config.toml`](configuration.pt-BR.md):** `cpus`, `memory`, `projects` e `split_above`.
 - **No `gaia.toml` de cada projeto:** `allow_no_ci_checks` e `ask_protected`. O arquivo é lido da branch base, então a mudança tem de estar nela.
 
 Uma versão anterior aos [logs comprimidos](#logs-antigos) não os lê, e o `gaia status <issue>` mostra as ferramentas e o contexto deles
@@ -273,6 +273,16 @@ um significa. O que foi registrado antes dos tipos não tem nenhum.
     checado fica guardado. Pra enviar como estava, aceite a decisão com `gaia answer <issue> yes`, uma vez pra cada uma que você
     recusou, e depois `gaia run <issue>`, que não chama nenhum agente. Outro `--instead` não é gravado. Se você continua não querendo, recomece
     com `--restart` ou, com um pull request aberto, peça com `gaia correct ... --apply`. Uma rodada em que só faltou tempo continua.
+- **"This task looks too large":** o plano estima mais linhas alteradas que o seu [`split_above`](configuration.pt-BR.md), e nenhum código
+  foi escrito. Ele pergunta uma vez por tarefa, antes das outras perguntas do contrato, e só estas duas respostas são gravadas:
+  - **`gaia answer <issue> split`,** que é o que ele recomenda, encerra a tarefa na hora e mostra as partes, cada uma com título e
+    texto. O `gaia` não cria issues: abra você, ou deixe uma parte nesta issue e aprove de novo. O `gaia status <issue>`
+    mostra as partes outra vez.
+  - **`gaia answer <issue> whole`** e depois `gaia run <issue>` seguem com o mesmo contrato, sem planejar de novo. Se o
+    contrato tem outras perguntas, elas vêm em seguida, e as respostas delas ainda geram um novo.
+  - **Em um ajuste,** `split` encerra só o ajuste. O pull request continua aberto e como estava: peça uma parte por vez com
+    `gaia correct ... --apply`.
+  - **Se ele pergunta demais ou de menos,** mude o `split_above`. A estimativa é do agente, e pode errar.
 - **"the contract came out wrong twice":** nada foi escrito, e a mensagem diz o que estava errado. O `gaia run <issue>` dá a
   mesma resposta sem chamar o agente, também depois de uma interrupção.
   - **Ainda sem pull request:** deixe a issue mais clara e aprove de novo, ou recomece com `--restart`. Os dois dão duas
@@ -443,7 +453,7 @@ terminam ali; só com `--since`, ele vai até hoje.
   | `gate` | O contrato, os checks ou uma regra do `gaia` não passaram, e não houve outra tentativa |
   | `ci` | O CI não passou, não terminou ou não começou |
   | `finding` | A revisão achou algo que para a mudança. Uma correção que não passou, ou que não chegou ao fim por um limite, pelo tempo ou pelo agente, faz parte dessa parada, também depois que você recomeça |
-  | `question (...)` | Ele perguntou sobre o contrato (`contract`), arquivos protegidos (`protected`) ou uma decisão que a revisão achou (`review` ou `security`). Perguntas feitas juntas contam uma vez, mesmo que você tenha respondido na hora: `question (review, security)` tem os dois tipos |
+  | `question (...)` | Ele perguntou sobre o contrato (`contract`), o tamanho dele (`size`), arquivos protegidos (`protected`) ou uma decisão que a revisão achou (`review` ou `security`). Perguntas feitas juntas contam uma vez, mesmo que você tenha respondido na hora: `question (review, security)` tem os dois tipos, e `question (contract, size)` também |
   | `question` | O que voltou depois da sua resposta ainda era a mudança que você não queria |
   | `refusal` | O agente recusou, ou o token do modelo estava na mudança |
   | `interrupted` | O `gaia stop`, ou o `gaia` morreu, no meio de uma etapa ou entre duas, como na espera pelo CI |
