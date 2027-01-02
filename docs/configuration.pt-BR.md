@@ -17,8 +17,12 @@
 ## `config.toml`: o arquivo pessoal, em `~/.config/gaia/`
 A mesma pasta pode ter `preferences.md` e `golden-paths/`, explicados no [README](../README.pt-BR.md#configuração).
 
-- `model = "claude-opus-5-6"`: modelo que o agente usa. Padrão: o do exemplo.
-- `effort = "high"`: quanto o modelo pensa, como na opção `--effort` do Claude Code. Padrão: `medium`.
+- `model = "claude-opus-5-6"`: modelo que o agente usa em toda etapa que não tem o seu. Não pode ficar vazio. Padrão: o do exemplo.
+- `effort = "high"`: quanto o modelo pensa, como na opção `--effort` do Claude Code, em toda etapa que não tem o seu. Não pode ficar vazio. Padrão: `medium`.
+- O modelo e o esforço de uma etapa. Cada um que faltar vem de `model` ou `effort`, acima. Não podem ficar vazios. O `gaia status <issue>` mostra o que cada passo usou. Uma mudança vale pro próximo comando. Uma versão anterior do `gaia` recusa estas opções.
+  - `plan.model = "claude-opus-5-6"` e `plan.effort = "medium"`: quem escreve o contrato.
+  - `write.model = "claude-opus-5-6"` e `write.effort = "medium"`: quem escreve o código, também quando ele volta pra ser escrito de novo depois dos checks, da revisão, de uma resposta sua ou do CI.
+  - `review.model = "claude-opus-5-6"` e `review.effort = "medium"`: quem revisa, numa tarefa e no [`gaia review`](runbook.pt-BR.md#testar-só-o-revisor).
 - `contract_language = "Portuguese"`: idioma do contrato e das perguntas dele. Padrão: o idioma da issue.
 - `ready_label = "approved"`: etiqueta que marca uma issue como pronta. Padrão: `ready`.
 - `allow_domains = ["example.com"]`: domínios que um projeto pode usar, se pedir. Padrão: nenhum.

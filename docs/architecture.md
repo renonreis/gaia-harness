@@ -77,7 +77,7 @@ flowchart TB
 
 | Part | Where | Role |
 |---|---|---|
-| Task | `src/task.rs` | Picks up the issue, goes through the stages and records how each one ended |
+| Task | `src/task.rs` | Picks up the issue, goes through the stages and records how each one ended. The [model and effort](configuration.md) of a step are chosen once, by its stage: the record, the agent and the check that the model did not change all get the same ones. Whatever writes code again uses those of writing |
 | Queue | `src/queue.rs` | Goes on with a started task, or picks the next approved issue of the listed projects if fewer than 3 things wait for the person. It gives no time and does not ask. See [ADR 29](adr/0029-a-queue-starts-approved-issues.md) and [ADR 30](adr/0030-the-queue-goes-on-with-started-tasks.md). Without the API, it keeps the task and stops: [ADR 37](adr/0037-without-the-api-the-queue-keeps-the-task.md). It starts nothing before a usage limit comes back, also after a stop: [ADR 31](adr/0031-the-queue-remembers-the-usage-limit.md) |
 | Stages | `src/plan.rs`, `src/write.rs`, `src/publish.rs` | Contract; code and checks; pull request and CI |
 | Adjustment | `src/adjust.rs` | Starts a task from a pull request that is already open, and adds a commit to it |
@@ -464,7 +464,7 @@ The layers of protection, and what they do not cover, are in the [sandbox docume
 | The agent can read the model token or API key | Claude Code needs it. It only enters during the task, and the network is restricted. If in doubt, revoke it |
 | Containers share the kernel with the Docker host | A virtual machine per sandbox would isolate more. See [ADR 1](adr/0001-docker-behind-a-replaceable-layer.md) |
 | The proxy filters by name, and the model's domain is on shared servers | Low risk: in the tests, only another site of the same provider was reachable |
-| A refusal by the model ends the run | Claude Code would switch to another model by itself. That is turned off, so the model on record is the one that answered |
+| A refusal by the model ends the run | Claude Code would switch to another model by itself. That is turned off, so the model on record, which is the one of that stage, is the one that answered |
 | The disk limit is a check every second, not a wall | It is for accidents. A file hidden on purpose can fill the disk for a while, and so can a sandbox that gives no answer, for up to 30 seconds. The free space of this computer is checked apart, all the time. Docker needs more privileges to give a volume a fixed size |
 | Without a GitHub token, `gaia` uses the person's login | It says so every time. The [runbook](runbook.md#the-github-token) explains how to restrict it |
 | A dangerous change in an ordinary file comes out as medium risk | Paths do not explain intent. A person reads every pull request |

@@ -694,3 +694,23 @@ fn each_wait_for_the_person_shows_its_reason_and_if_it_goes_on() {
     db.execute_batch("DELETE FROM person_waits; UPDATE tasks SET waits_seen = NULL").unwrap();
     assert_eq!(waits(), ["Waits for you: unknown"]);
 }
+
+#[test]
+fn each_step_shows_the_model_and_the_effort_that_it_used() {
+    let w = World::new("status-agents");
+    let config = "plan.model = \"claude-plan\"\nwrite.model = \"claude-write\"\nwrite.effort = \"low\"\nreview.effort = \"high\"\n";
+    w.write("config/config.toml", config);
+    let (code, text) = w.gaia(&["run", "7"]);
+    assert_eq!(code, Some(0), "{text}");
+    // What is set later is not what those steps used.
+    w.write("config/config.toml", "model = \"claude-later\"\n");
+    let (_, status) = w.gaia(&["status", "7"]);
+    for step in [
+        "\nplan 1: passed, claude-plan medium\n",
+        "\nexecute 1: passed, claude-write low\n",
+        "\nreview 1: passed, claude-opus-5-6 high\n",
+    ] {
+        assert!(status.contains(step), "{step}{status}");
+    }
+    assert!(!status.contains("claude-later"), "{status}");
+}

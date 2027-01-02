@@ -9,6 +9,8 @@ use std::time::Duration;
 use std::{env, fs, io};
 
 pub const MODEL_DOMAIN: &str = "api.anthropic.com";
+const MODEL: &str = "claude-opus-5-6";
+const EFFORT: &str = "medium";
 
 #[derive(Debug, Default, Clone, Copy, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -68,11 +70,42 @@ pub struct Project {
     pub limits: Limits,
 }
 
+/// Who does the work of a step. Everything that writes code is the same one, also when it goes back to be written again.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Role {
+    Plan,
+    Write,
+    Review,
+}
+
+impl Role {
+    /// `stage` is the one of the task, as it is in the record.
+    pub fn of(stage: &str) -> Self {
+        match stage {
+            "plan" => Self::Plan,
+            "review" => Self::Review,
+            _ => Self::Write,
+        }
+    }
+}
+
+/// The agent of one role. What is not set comes from the general options.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Agent {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Personal {
+    /// Of every role that does not have its own.
     pub model: Option<String>,
     pub effort: Option<String>,
+    pub plan: Agent,
+    pub write: Agent,
+    pub review: Agent,
     /// Language of the contract and its questions. Without it, the language of the issue.
     pub contract_language: Option<String>,
     /// Label that marks an issue as ready. Without it, `ready`.
@@ -137,8 +170,34 @@ impl Personal {
                 "config.toml: `memory` has to be a whole number above zero with g or m, such as \"6g\", and not {memory:?}"
             ));
         }
+        // The layer would put its own default in the place of an empty one, and the record would not have it.
+        for (table, model, effort) in [
+            ("", &p.model, &p.effort),
+            ("plan.", &p.plan.model, &p.plan.effort),
+            ("write.", &p.write.model, &p.write.effort),
+            ("review.", &p.review.model, &p.review.effort),
+        ] {
+            for (name, value) in [("model", model), ("effort", effort)] {
+                if value.as_ref().is_some_and(|v| v.trim().is_empty()) {
+                    return fail(format!("config.toml: `{table}{name}` is empty: take it out to use the default"));
+                }
+            }
+        }
         p.folder = Some(folder);
         Ok(p)
+    }
+
+    /// The model and the effort of this role.
+    pub fn agent(&self, role: Role) -> (&str, &str) {
+        let own = match role {
+            Role::Plan => &self.plan,
+            Role::Write => &self.write,
+            Role::Review => &self.review,
+        };
+        (
+            own.model.as_deref().or(self.model.as_deref()).unwrap_or(MODEL),
+            own.effort.as_deref().or(self.effort.as_deref()).unwrap_or(EFFORT),
+        )
     }
 
     /// `GAIA_CPUS` and `GAIA_MEMORY` come first. The layer checks them, because it can also be used without `gaia`.

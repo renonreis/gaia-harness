@@ -59,7 +59,7 @@ Every `gaia run` ends with the total time, tokens and their cost. It says if you
 or if it is only an estimate, with a subscription (`Estimate at API prices`). Both in one task appear apart, never added
 together. A stage from before `gaia` recorded this is `Unknown`: it does not guess. The pull request shows no cost.
 
-`gaia status <issue>` shows the same for each stage, with its turns, and each tool, command, MCP tool, skill and web search: how many times,
+`gaia status <issue>` shows the same for each stage, with its model, effort and turns, and each tool, command, MCP tool, skill and web search: how many times,
 for how long, and how much it returned.
 
 A stage that was interrupted, failed without a result or ran out of time shows what was known until then: the time that `gaia` measured, and the turns
@@ -200,7 +200,7 @@ Each `install` adds a line to `~/.local/state/gaia/installs.log` with how long i
 
 - **The project,** in `gaia.toml`. It is read from the base branch, so a task cannot change its own rules.
 - **You,** in `~/.config/gaia/`, outside this repository. Without that folder, everything works with neutral defaults.
-  - **`config.toml`:** your options, such as the model, the limits and the domains you allow.
+  - **`config.toml`:** your options, such as the model and the effort of each stage, the limits and the domains you allow.
   - **`preferences.md`:** what you have already decided, whatever the project. The agent that plans follows it and does
     not ask again.
   - **`golden-paths/`:** one file per stack, such as `rust.md`. The agent gets only the ones the project uses.

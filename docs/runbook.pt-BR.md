@@ -55,7 +55,7 @@ Uma versão anterior aos [marcadores nos logs](#uma-tarefa-parou) volta a gravar
 
 Tire as opções que a versão antiga não conhece, porque ela recusa o arquivo inteiro:
 
-- **No seu [`config.toml`](configuration.pt-BR.md):** `cpus`, `memory` e `projects`.
+- **No seu [`config.toml`](configuration.pt-BR.md):** `cpus`, `memory`, `projects`, e o modelo e o esforço de cada etapa: tudo o que começa com `plan.`, `write.` ou `review.`. Todas as etapas passam a usar `model` e `effort`.
 - **No `gaia.toml` de cada projeto:** `allow_no_ci_checks` e `ask_protected`. O arquivo é lido da branch base, então a mudança tem de estar nela.
 
 Uma versão anterior aos [logs comprimidos](#logs-antigos) não os lê, e o `gaia status <issue>` mostra as ferramentas e o contexto deles
@@ -476,6 +476,7 @@ gaia review --base <commit ou pasta> --diff mudanca.diff --request pedido.md --c
   revisor também, o mesmo máximo de uma tarefa: divida.
 - **`--answers`:** o que a pessoa respondeu. Deixe de fora se não houve pergunta.
 - **`--report`:** o que o autor diz. O revisor só recebe depois da primeira resposta.
+- **O modelo e o esforço dele** são `review.model` e `review.effort` do seu [`config.toml`](configuration.pt-BR.md), como numa tarefa.
 - **O tempo dele** é o limite de uma tarefa, e o revisor recebe quanto falta. Aqui ele começa mesmo com menos de 6 minutos.
 - **`--output`:** um arquivo novo. `review` tem as duas respostas, `blocking` os números dos achados que parariam a
   mudança, `uses` o que cada resposta custou e quanto demorou, e `seconds` o tempo todo. Se falhar, `error` diz por quê.

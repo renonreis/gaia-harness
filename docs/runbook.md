@@ -56,7 +56,7 @@ come back.
 
 Take out the settings that the older version does not know, because it refuses the whole file:
 
-- **In your [`config.toml`](configuration.md):** `cpus`, `memory` and `projects`.
+- **In your [`config.toml`](configuration.md):** `cpus`, `memory`, `projects`, and the model and effort of each stage: everything that starts with `plan.`, `write.` or `review.`. Every stage then uses `model` and `effort`.
 - **In the `gaia.toml` of each project:** `allow_no_ci_checks` and `ask_protected`. The file is read from the base branch, so the change has to be there.
 
 A version from before the [compressed logs](#old-logs) does not read them, and `gaia status <issue>` shows their tools and context as
@@ -476,6 +476,7 @@ gaia review --base <commit or folder> --diff change.diff --request request.md --
   than 110,000 bytes, the same maximum of a task: split it.
 - **`--answers`:** what the person answered. Leave it out if there were no questions.
 - **`--report`:** what the author says. The reviewer gets it only after its first answer.
+- **Its model and effort** are `review.model` and `review.effort` of your [`config.toml`](configuration.md), as in a task.
 - **Its time** is the limit of a task, and the reviewer is told how much is left. Here it starts even with less than 6 minutes.
 - **`--output`:** a new file. `review` has both answers, `blocking` the numbers of the findings that would stop the
   change, `uses` what each answer cost and how long it took, and `seconds` the whole time. If it fails, `error` says why.

@@ -1,7 +1,7 @@
 //! A task from the issue to the pull request. Each stage starts from what is in the record, so running the same
 //! command again continues from where it stopped, after an answer, a pause or a crash.
 use crate::adjust::Adjustment;
-use crate::config::{self, Effective, Limits, Personal, Project};
+use crate::config::{self, Effective, Limits, Personal, Project, Role};
 use crate::git::{Release, Repo, applied};
 use crate::layer::{self, Layer};
 use crate::measure::Measures;
@@ -15,8 +15,6 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const MODEL: &str = "claude-opus-5-6";
-const EFFORT: &str = "medium";
 /// Minutes that the person gives to a review whose task has no time left, each time they run it again.
 pub(crate) const REVIEW_EXTRA: u64 = 10;
 /// Minutes that a review of a task needs to start: the longest one that ended took this long.
@@ -58,6 +56,8 @@ pub(crate) struct Harness {
     pub continuing: Cell<bool>,
     /// When the time of this step began to count, and how much there was.
     pub time: Cell<(Instant, Duration)>,
+    /// Whose model and effort this step uses. What is recorded and what the agent gets both come from here.
+    pub role: Cell<Role>,
     /// Of this task. Nothing else works on it.
     _lock: Option<File>,
 }
@@ -160,6 +160,7 @@ pub(crate) fn open(options: Options, repo: Repo, state: PathBuf) -> Result<Harne
         extra: None,
         continuing,
         time,
+        role: Cell::new(Role::Plan),
         _lock: None,
     })
 }
@@ -632,6 +633,8 @@ impl Harness {
         work: impl FnOnce(&Layer, i64) -> Result<Vec<String>>,
     ) -> Result<Vec<String>> {
         self.continuing.set(false);
+        self.role.set(Role::of(&t.stage));
+        let (model, effort) = self.model_and_effort();
         let run = self.record.new_run()?;
         // The time already spent comes from the record: a crash does not give it back.
         let before = self.record.latest(&t.repo, t.issue)?.map_or(0, |t| t.seconds);
@@ -654,7 +657,7 @@ impl Harness {
         let short = t.stage == "review" && left < REVIEW_NEEDS * 60;
         // Nothing is created, and the agent is not even called.
         if left == 0 || short {
-            let step = self.record.start_step(t, attempt, &run, self.model(), self.effort())?;
+            let step = self.record.start_step(t, attempt, &run, model, effort)?;
             let stop = if short {
                 Stop::Time(format!(
                     "the review did not start: it needs {REVIEW_NEEDS} minutes, and {} were left of the limit of {} \
@@ -680,7 +683,7 @@ impl Harness {
         let preparing = Waiting::on(PREPARING);
         layer.build()?;
         drop(preparing);
-        let step = self.record.start_step(t, attempt, &run, self.model(), self.effort())?;
+        let step = self.record.start_step(t, attempt, &run, model, effort)?;
         // Only now: without time, disk or Docker, the task still waits for the same thing.
         self.record.went_on(t.id)?;
         let (saver, id) = (Record::open(&self.state)?, t.id);
@@ -718,12 +721,9 @@ impl Harness {
         result
     }
 
-    pub(crate) fn model(&self) -> &str {
-        self.personal.model.as_deref().unwrap_or(MODEL)
-    }
-
-    pub(crate) fn effort(&self) -> &str {
-        self.personal.effort.as_deref().unwrap_or(EFFORT)
+    /// Of the step at work.
+    pub(crate) fn model_and_effort(&self) -> (&str, &str) {
+        self.personal.agent(self.role.get())
     }
 
     /// The project in a sandbox, in a repository made there: one commit for each of the last releases, with its tag,
@@ -815,13 +815,14 @@ impl Harness {
         }
         drop(preparing);
         let adjust = if rules.adjustment.is_some() { format!("{}\n", stage::ADJUST) } else { String::new() };
+        let (model, effort) = self.model_and_effort();
         let request = agent::Request {
             sandbox: NAME,
             text: &if going_on { ask.text + stage::UNFINISHED } else { ask.text },
             instructions: &format!("{}\n{adjust}{}", stage::sandbox(&layer.limits()?), ask.instructions),
             schema: &ask.schema,
-            model: self.model(),
-            effort: self.effort(),
+            model,
+            effort,
             tools: ask.tools,
             resume: None,
         };
